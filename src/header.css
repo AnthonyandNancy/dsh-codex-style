@@ -9,7 +9,7 @@ body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-conversation-header]
 body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-conversation-header] [data-dsc-header-title-row] { grid-area: 1 / 2; display: contents; }
 body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-conversation-header] [data-dsc-header-title-cluster] { display: contents; }
 body[data-dsh-codex-style][data-dsc-codex-header] [data-conversation-header-leading] .dsc-workspace-mark { width: 22px; height: 22px; }
-body[data-dsh-codex-style][data-dsc-codex-header] [data-conversation-header-leading] .dsc-workspace-mark svg { width: 18px; height: 18px; }
+body[data-dsh-codex-style][data-dsc-codex-header] [data-conversation-header-leading] .dsc-workspace-mark svg { width: var(--cx-icon-lg, 20px); height: var(--cx-icon-lg, 20px); }
 /* 当前会话标题灰度：宿主给标题 span 单独设色，需同时命中标题文本与容器；
    祖先面包屑按钮、操作与视图滑块保留宿主颜色。 */
 body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-title],

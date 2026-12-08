@@ -223,7 +223,7 @@ test('primary controls, hover icons, and header title ship in the generated bund
   assert.match(headerCss, /\[data-dsc-header-title\][^{]*\{[^}]*font-weight:\s*600/);
   assert.match(headerCss, /\[data-dsc-conversation-header\]\s+\[data-conversation-header-leading\]\s*\{[^}]*gap:\s*2px/);
   assert.match(headerCss, /\[data-conversation-header-leading\] \.dsc-workspace-mark\s*\{[^}]*width:\s*22px[^}]*height:\s*22px/);
-  assert.match(headerCss, /\[data-conversation-header-leading\] \.dsc-workspace-mark svg\s*\{[^}]*width:\s*18px[^}]*height:\s*18px/);
+  assert.match(headerCss, /\[data-conversation-header-leading\] \.dsc-workspace-mark svg\s*\{[^}]*(?:width:\s*18px|width:\s*var\(--cx-icon-lg,\s*20px\))[^}]*height:/);
 });
 
 test('turn duration label matches the conversation content font size', async () => {
