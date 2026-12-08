@@ -10,8 +10,9 @@ body[data-dsh-codex-style] [data-conversation-region="composer"] { --dsh-compose
 /* data-slot 与公开 data-* 标记作为外观边界；编辑器、输入状态和动作仍由宿主持有。 */
 body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] { --dsw-specific-input-major: var(--cx-composer-fill); --dsw-radius-panel: var(--cx-radius-composer); --dsw-alias-border-l2: var(--cx-border-strong); --dsw-elevation-soft: var(--cx-composer-shadow); }
 /* 宿主 Todo 默认 radius-lg、Goal 默认 radius-md；统一为同一 dock 外圆角。 */
-body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-testid="todo-panel"] { border-radius: 16px; }
-body[data-dsh-codex-style] [data-goal-bar] > div { border-radius: 16px; }
+/* Composer dock：Todo 为 12px secondary 卡片，Goal 为 22px elevated 胶囊；宽度继续由宿主 dock 轴向决定。 */
+body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-testid="todo-panel"] { border: 1px solid var(--cx-border-l1); border-radius: var(--cx-radius-xl); background: var(--cx-summary); box-shadow: none; }
+body[data-dsh-codex-style] [data-goal-bar] > div { border: 1px solid var(--cx-border-l1); border-radius: 22px; background: var(--cx-elevated); box-shadow: var(--cx-shadow-md); }
 /* 单行卡片按截图为 736×98；输入区保留自然增高，发送/停止不改变工具行高度。 */
 body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] > :has(> [data-composer-card]) { width: 100%; padding: 0; }
 body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] [data-composer-card] { min-height: var(--cx-composer-h); }
@@ -60,7 +61,7 @@ body[data-dsh-codex-chrome] [data-dsc-hero-workspace-trigger]:hover, body[data-d
 
 /* 新建聊天：hero 行本身是灰色组容器；项目选择器与宿主 AgentPreset
    同处左侧，行宽沿用输入卡宽度轴，避免灰色条铺满对话列。 */
-body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-dsc-hero-workspace-row]:has([data-dsc-composer-context]) { box-sizing: border-box; display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-start; gap: 4px; width: min(calc(100% - 32px), var(--dsh-composer-card-max-width)); max-width: var(--dsh-composer-card-max-width); min-height: 40px; margin: 0 auto -24px; padding: 6px 16px; background: var(--cx-summary); color: var(--cx-text-2); border-radius: 16px 16px 0 0; overflow: visible; }
+body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-dsc-hero-workspace-row]:has([data-dsc-composer-context]) { box-sizing: border-box; display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-start; gap: 8px; width: min(calc(100% - 32px), var(--dsh-composer-card-max-width)); max-width: var(--dsh-composer-card-max-width); height: 40px; min-height: 40px; margin: 0 auto -6px; padding: 0 12px; background: var(--cx-summary); color: var(--cx-text-2); border-radius: 12px 12px 0 0; box-shadow: inset 0 0 0 0.5px var(--cx-border-l1); overflow: visible; }
 body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-dsc-hero-workspace-row]:has([data-dsc-composer-context]) [data-dsc-hero-workspace-trigger] { display: none; }
 /* AgentPreset 保留；与项目选择器同处灰色组左侧，不推向右端。 */
 body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-dsc-hero-workspace-row]:has([data-dsc-composer-context]) [data-slot="conversation.hero.agentPreset"] { display: inline-flex; flex: 0 1 auto; min-width: 0; max-width: 100%; margin-left: 0; }
@@ -130,6 +131,8 @@ body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"
 @media (prefers-reduced-motion: reduce) { .dsc-update-spin, .dsc-update-progress-fill { animation: none !important; transition: none; } }
 .dsc-proto-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; line-height: 1; }
 .dsc-proto-icon svg { display: block; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.dsc-proto-icon.dsc-site-icon svg { fill: currentColor; stroke: none; }
+.dsc-site-icon { flex: none; line-height: 1; }
 .dsc-proto-icon svg:is(.dsc-rail__fill-icon, .dsc-rail__plugin-icon) { fill: currentColor; stroke: none; }
 /* 同一内容 portal 到 body：常驻时跟随宿主列，退场与浮卡不受 0px 列裁剪。只动画透明度和位移。 */
 .dsc-sidebar-shell { visibility: hidden; position: fixed; z-index: 20; min-width: 0; min-height: 0; display: flex; opacity: 0; transform: translateX(-24px); pointer-events: none; transition: opacity 180ms ease, transform 240ms var(--cx-ease-out), visibility 0s 240ms; -webkit-app-region: no-drag; }
@@ -373,11 +376,12 @@ body[data-dsh-codex-chrome] [data-conversation-content][data-content-phase="hero
 .dsc-thread:hover .dsc-thread-completion, .dsc-thread:has(:focus-visible) .dsc-thread-completion { opacity: 0; }
 .dsc-thread:hover .dsc-thread-running, .dsc-thread:has(:focus-visible) .dsc-thread-running { opacity: 0; }
 .dsc-thread .dsc-state[data-state=idle] { display: none; }
-.dsc-thread-actions { position: absolute; top: 0; right: 4px; height: 100%; display: flex; align-items: center; gap: 1px; opacity: 0; pointer-events: none; transition: opacity 150ms ease; }
+.dsc-thread-actions { position: absolute; top: 0; right: 16px; height: 100%; display: flex; align-items: center; gap: 2px; opacity: 0; pointer-events: none; transition: opacity 150ms ease; }
 .dsc-thread:hover .dsc-thread-actions, .dsc-thread:has(:focus-visible) .dsc-thread-actions { opacity: 1; pointer-events: auto; }
-.dsc-ui .dsc-thread-action { display: grid; place-items: center; flex: none; width: 25px; height: 26px; padding: 0; border-radius: 5px; color: var(--cx-sidebar-muted); font-size: 14px; line-height: 1; transition: color 120ms ease; }
-.dsc-ui .dsc-thread-action:hover, .dsc-ui .dsc-thread-action:focus-visible { color: var(--cx-sidebar-text); }
-.dsc-thread-action svg { width: var(--cx-icon-lg, 20px); height: var(--cx-icon-lg, 20px); }
+.dsc-ui .dsc-thread-action { display: grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border-radius: var(--cx-radius-md); color: var(--cx-sidebar-muted); line-height: 1; transition: color 120ms ease, background-color 120ms ease; }
+.dsc-ui .dsc-thread-action:hover, .dsc-ui .dsc-thread-action:focus-visible { color: var(--cx-sidebar-text); background: var(--cx-hover); }
+.dsc-thread-action:focus-visible { outline: 2px solid var(--cx-focus); outline-offset: -2px; }
+.dsc-thread-action svg { width: 16px; height: 16px; }
 .dsc-row-tooltip { position: fixed; z-index: 10001; pointer-events: none; padding: 5px 11px; border: 1px solid #ffffff08; border-radius: 13px; color: #dfdfdf; background: #2d2d2d; font-size: 13px; line-height: 18px; white-space: nowrap; box-shadow: 0 2px 5px #0002; opacity: 0; visibility: hidden; transform: translateY(3px); transition: opacity 80ms ease, transform 80ms ease, visibility 0s 80ms; }
 .dsc-row-tooltip[data-open=true] { opacity: 1; visibility: visible; transform: translateY(0); transition: opacity 120ms ease 350ms, transform 120ms ease 350ms, visibility 0s 350ms; }
 .dsc-state { color: var(--cx-sidebar-muted); flex: none; display: flex; align-items: center; }
@@ -410,17 +414,18 @@ body[data-dsh-codex-chrome] [data-conversation-content][data-content-phase="hero
 .dsc-error { padding: 4px 8px; color: var(--cx-danger); font: 12px/17px var(--cx-font-sans); white-space: normal; max-width: 310px; }
 .dsc-menu { z-index: 10000; padding: 6px; background: var(--cx-popover-fill); border: 1px solid var(--cx-border-l1); border-radius: 14px; box-shadow: 0 12px 36px #0007; overflow: auto; animation: dsc-pop-in 130ms ease both; }
 /* 视图选项沿用宿主原生大圆角；会话、模型、权限等菜单保持原有 14px。 */
-.dsc-menu.dsc-view-menu { border-radius: var(--dsw-radius-lg, 16px); }
+/* 视图选项菜单：16px 主圆角、6px 内缩，使用浮层层级；其他 .dsc-menu 保持 14px。 */
+.dsc-menu.dsc-view-menu { border-radius: 16px; padding: 6px; min-width: 160px; box-shadow: var(--cx-elevation-menu, var(--cx-shadow-xl)); overflow: auto; }
 .dsc-menu.dsc-view-menu--child { padding: 6px; }
 .dsc-menu-heading { font-size: 12px; color: var(--cx-text-3); padding: 5px 8px 8px; }
 .dsc-option { width: 100%; display: flex; gap: 9px; align-items: center; text-align: left; padding: 7px 8px; border-radius: 7px; min-height: 32px; }
 .dsc-option:hover, .dsc-option:focus-visible { background: #ffffff12; }
 .dsc-option-copy { display: flex; flex: 1; min-width: 0; flex-direction: column; line-height: 20px; }
 .dsc-option-copy small { font-size: 12px; color: var(--cx-text-3); line-height: 17px; }
-.dsc-view-option { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 34px; padding: 7px 8px; border-radius: 8px; text-align: left; }
+.dsc-view-option { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 24px; padding: 0 8px; border-radius: 10px; text-align: left; font-size: 13px; line-height: 20px; }
 .dsc-view-option:hover, .dsc-view-option:focus-visible { background: #ffffff12; }
-.dsc-view-option > span { flex: 1; }
-.dsc-view-option > svg:last-child { color: var(--cx-sidebar-muted); }
+.dsc-view-option > span { flex: 1; min-width: 0; }
+.dsc-view-option > svg:last-child, .dsc-view-option > .dsc-site-icon:last-child { color: var(--cx-sidebar-muted); }
 /* 行悬停详情卡：几何按原型实测（项目卡 321×130、右侧 5px；会话卡 470 宽、右侧 12px、上移 6px）。 */
 .dsc-row-pop { position: fixed; z-index: 10000; max-width: calc(100vw - 32px); padding: 6px; border-radius: var(--cx-radius-xl); border: 1px solid var(--cx-border-l1); background: var(--cx-popover-fill); box-shadow: var(--cx-shadow-2xl); animation: dsc-row-pop-in 120ms var(--cx-ease-out) both; }
 .dsc-row-pop--project { width: 321px; padding: 8px; }

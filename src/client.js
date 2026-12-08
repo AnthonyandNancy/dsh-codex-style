@@ -175,7 +175,8 @@ function menuFocusItems(primary, extras) {
 }
 
 // 所有浮层位于自己的 portal 根；只读取 anchor 与自己的 DOM，不查宿主私有选择器。
-// placement: 'top' 为默认（上方优先、右缘对齐），'top-start' 为左缘对齐，'right' 用于行尾菜单。
+// placement: 'top' 为默认（上方优先、右缘对齐），'top-start' 为左缘对齐，
+// 'bottom-start' 用于触发器下方、左缘对齐的菜单，'right' 用于行尾菜单。
 function Popover({ anchor, point, onClose, label, width = 300, children, className = '', autoFocus = true, role = 'menu', placement = 'top', extraRoots = [], panelRef }) {
   const localRef = useRef(null);
   const ref = panelRef || localRef;
@@ -200,6 +201,12 @@ function Popover({ anchor, point, onClose, label, width = 300, children, classNa
       }
       if (placement === 'bottom-end') {
         const left = Math.max(12, Math.min(window.innerWidth - w - 12, box.right - w));
+        const top = Math.max(12, Math.min(box.bottom + 9, window.innerHeight - size.height - 12));
+        setPosition({ position: 'fixed', left, top, width: w, maxHeight: Math.max(100, window.innerHeight - 24) });
+        return;
+      }
+      if (placement === 'bottom-start') {
+        const left = Math.max(12, Math.min(window.innerWidth - w - 12, box.left));
         const top = Math.max(12, Math.min(box.bottom + 9, window.innerHeight - size.height - 12));
         setPosition({ position: 'fixed', left, top, width: w, maxHeight: Math.max(100, window.innerHeight - 24) });
         return;
@@ -301,10 +308,9 @@ function HoverCard({ anchor, kind, onClose, onEnter, onLeave, children }) {
   }, [onClose]);
   return createPortal(h('div', { ref, className: 'dsc-ui dsc-row-pop dsc-row-pop--' + kind, style: position, role: 'dialog', 'aria-label': kind === 'project' ? '项目详情' : '对话详情', onPointerEnter: onEnter, onPointerLeave: onLeave }, children), document.body);
 }
-// 图钉为真实状态指示：DSH 只有会话置顶、没有工作区置顶，因此工作区始终显示空心「未置顶」。
+// 图钉为真实状态指示：DSH 只有会话置顶、没有工作区置顶；源素材由 ChatGPT sprite 的 outline/fill 两态提供。
 function PinMark({ filled }) {
-  return h('svg', { viewBox: '0 0 16 16', width: 14, height: 14, fill: filled ? 'currentColor' : 'none', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
-    h('g', { transform: 'rotate(45 8 8)' }, h('path', { d: 'M6 2.5h4v3L12 8.5H4L6 5.5ZM8 8.5V14' })));
+  return h(PrototypeIcon, { name: filled ? 'sitePinFill' : 'sitePin', className: 'dsc-site-icon dsc-site-icon--pin' });
 }
 function ProjectHoverCard({ data, anchor, onReveal, onEdit, ...root }) {
   return h(HoverCard, { anchor, kind: 'project', ...root },
@@ -887,7 +893,7 @@ function makeWorkspaceTree(ctx, completionStore, archiveNotice) {
             : completed ? h('span', { className: 'dsc-thread-completion', role: 'img', 'aria-label': '对话已完成，未读', title: '对话已完成，未读' }) : h('small', { className: 'dsc-thread-time' }, activity)),
         h('div', { className: 'dsc-thread-actions' },
           h(ThreadAction, { label: pinned.has(s.sessionId) ? '取消置顶聊天' : '置顶聊天', className: 'dsc-pin-action', pressed: pinned.has(s.sessionId), active: actionsActive, onIntent: hideHover, onClick: () => togglePin(s) }, h(PinMark, { filled: pinned.has(s.sessionId) })),
-          h(ThreadAction, { label: archived.has(s.sessionId) ? '取消归档聊天' : '归档聊天', active: actionsActive, onIntent: hideHover, onClick: () => toggleArchive(s) }, h(Icon, { name: 'archive', size: 14 }))));
+          h(ThreadAction, { label: archived.has(s.sessionId) ? '取消归档聊天' : '归档聊天', active: actionsActive, onIntent: hideHover, onClick: () => toggleArchive(s) }, h(PrototypeIcon, { name: 'siteArchive', className: 'dsc-site-icon' }))));
     };
     const openWorkspace = async workspaceId => {
       await ctx.uiWorkspace.openWorkspace(workspaceId);
@@ -925,7 +931,7 @@ function makeWorkspaceTree(ctx, completionStore, archiveNotice) {
         ? h('span', { className: 'dsc-tree-tools-label' }, '会话')
         : h('button', { type: 'button', className: 'dsc-projects-toggle', 'aria-label': '项目', 'aria-expanded': projectsOpen, onClick: () => { hideHover(); setMenu(null); setProjectMenu(null); setProjectsOpen(!projectsOpen); } }, h('span', { className: 'dsc-tree-tools-label' }, '项目'), h(Icon, { name: 'chevron', size: 12 })),
       h('div', { className: 'dsc-tree-actions' },
-        view && typeof onToggleViewMenu === 'function' && h('button', { type: 'button', ref: viewAnchor, className: 'dsc-icon-button', title: '视图选项', 'aria-label': '视图选项', 'aria-haspopup': 'menu', 'aria-expanded': viewMenuOpen, 'data-dsc-sidebar-view-options': '', onClick: onToggleViewMenu }, h(Icon, { name: 'sliders' })),
+        view && typeof onToggleViewMenu === 'function' && h('button', { type: 'button', ref: viewAnchor, className: 'dsc-icon-button', title: '视图选项', 'aria-label': '视图选项', 'aria-haspopup': 'menu', 'aria-expanded': viewMenuOpen, 'data-dsc-sidebar-view-options': '', onClick: onToggleViewMenu }, h(PrototypeIcon, { name: 'siteSort', className: 'dsc-site-icon' })),
         h('button', { type: 'button', ref: addAnchor, className: 'dsc-icon-button', title: '添加工作区', onClick: addWorkspace, disabled: adding }, h(Icon, { name: 'plus' }))));
     const moreButton = (scope, collapse, onClick) => h('button', {
       type: 'button', className: 'dsc-project-more', 'data-dsc-sidebar-more': scope,

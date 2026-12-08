@@ -286,26 +286,29 @@ function makeNavigationRail(ctx, sidebar) {
       try { ctx.layout.selectPanel(id); } catch (e) { setError(errorText(e)); }
     };
     const openMore = () => { openMorePanel(ctx, sidebar, setError); };
-    const item = (id, name, icon, action, active, pinRow) => h('button', {
-      key: id, type: 'button', className: 'dsc-rail__item' + ((active === true || category === id) ? ' dsc-rail__item--active' : ''),
-      title: collapsed ? undefined : name, 'data-tip': name, 'data-dsc-preview-trigger': id, 'data-preview-enabled': collapsed,
-      'aria-label': name, 'aria-current': (active === true || category === id) ? 'page' : undefined,
-      'aria-haspopup': collapsed ? 'dialog' : undefined, 'aria-expanded': collapsed ? preview === id : undefined,
-      'aria-controls': collapsed ? 'dsc-sidebar-card' : undefined,
-      onPointerEnter: e => { if (e.pointerType !== 'touch') sidebar.enter(id); }, onPointerLeave: sidebar.leave,
-      onFocus: () => sidebar.enter(id), onBlur: sidebar.leave,
-      onContextMenu: e => { if (hasMore && pinRow) openSidebarPinContext(e, sidebar, pinRow, e.currentTarget); },
-      onKeyDown: e => {
-        if (hasMore && pinRow && e.key === 'F10' && e.shiftKey && openSidebarPinContext(e, sidebar, pinRow, e.currentTarget)) return;
-        if (e.key === 'Escape') { sidebar.hide(); e.preventDefault(); }
-      }, onClick: action
-    }, h(PrototypeIcon, { name: icon }));
+    const item = (id, name, icon, activeIcon, action, active, pinRow) => {
+      const selected = active === true || category === id;
+      return h('button', {
+        key: id, type: 'button', className: 'dsc-rail__item' + (selected ? ' dsc-rail__item--active' : ''),
+        title: collapsed ? undefined : name, 'data-tip': name, 'data-dsc-preview-trigger': id, 'data-preview-enabled': collapsed,
+        'aria-label': name, 'aria-current': selected ? 'page' : undefined,
+        'aria-haspopup': collapsed ? 'dialog' : undefined, 'aria-expanded': collapsed ? preview === id : undefined,
+        'aria-controls': collapsed ? 'dsc-sidebar-card' : undefined,
+        onPointerEnter: e => { if (e.pointerType !== 'touch') sidebar.enter(id); }, onPointerLeave: sidebar.leave,
+        onFocus: () => sidebar.enter(id), onBlur: sidebar.leave,
+        onContextMenu: e => { if (hasMore && pinRow) openSidebarPinContext(e, sidebar, pinRow, e.currentTarget); },
+        onKeyDown: e => {
+          if (hasMore && pinRow && e.key === 'F10' && e.shiftKey && openSidebarPinContext(e, sidebar, pinRow, e.currentTarget)) return;
+          if (e.key === 'Escape') { sidebar.hide(); e.preventDefault(); }
+        }, onClick: action
+      }, h(PrototypeIcon, { name: selected ? activeIcon : icon, className: 'dsc-site-icon' }));
+    };
     return createPortal(h(React.Fragment, null,
       h('nav', { className: 'dsc-ui dsc-rail dsc-independent-rail', 'aria-label': '主导航' },
-        item('home', '首页', 'home', () => pick(null)),
-        pinnedTaskRows.length > 0 && item('tasks', '定时任务', 'tasks', () => pick(pinnedTaskRows[0].id), undefined, pinnedTaskRows[0]),
-        pluginRows.length > 0 && item('plugins', '自定义', 'plugins', () => pick(pluginRows.some(row => row.id === 'plugins') ? 'plugins' : SKILLS_PANEL_ID), category === 'skills'),
-        hasMore && item('more', '更多', 'more', openMore),
+        item('home', '首页', 'siteHome', 'siteHomeFill', () => pick(null)),
+        pinnedTaskRows.length > 0 && item('tasks', '定时任务', 'siteTasks', 'siteTasksFill', () => pick(pinnedTaskRows[0].id), undefined, pinnedTaskRows[0]),
+        pluginRows.length > 0 && item('plugins', '自定义', 'sitePlugins', 'sitePlugins', () => pick(pluginRows.some(row => row.id === 'plugins') ? 'plugins' : SKILLS_PANEL_ID), category === 'skills'),
+        hasMore && item('more', '更多', 'siteMore', 'siteMore', openMore),
         h('div', { ref: extensions, className: 'dsc-extension-navigation-anchor', 'aria-hidden': true }),
         h('span', { className: 'dsc-rail-hitblock', 'aria-hidden': true })),
       error && h('div', { className: 'dsc-ui dsc-navigation-error' }, h(ErrorLine, { text: error })),
@@ -431,7 +434,7 @@ function makeSidebarChrome(ctx, sidebar, archiveNotice) {
         onClose: closeView,
         label: '视图选项',
         width: 240,
-        placement: 'bottom-end',
+        placement: 'bottom-start',
         className: 'dsc-view-menu',
         panelRef: viewRootPanel,
         extraRoots: childOpen ? [viewChildPanel] : []
@@ -443,7 +446,7 @@ function makeSidebarChrome(ctx, sidebar, archiveNotice) {
           'aria-haspopup': 'menu',
           'aria-expanded': viewMenu === 'organize',
           onClick: () => setViewMenu('organize')
-        }, h(Icon, { name: 'folder' }), h('span', null, '整理侧边栏'), h(Icon, { name: 'chevron', size: 14 })),
+        }, h(PrototypeIcon, { name: 'siteFolder', className: 'dsc-site-icon' }), h('span', null, '整理侧边栏'), h(PrototypeIcon, { name: 'siteChevronRight', className: 'dsc-site-icon' })),
         h('button', {
           ref: viewOrderAnchor,
           type: 'button',
@@ -451,7 +454,7 @@ function makeSidebarChrome(ctx, sidebar, archiveNotice) {
           'aria-haspopup': 'menu',
           'aria-expanded': viewMenu === 'order',
           onClick: () => setViewMenu('order')
-        }, h(Icon, { name: 'more' }), h('span', null, '聊天排序方式'), h(Icon, { name: 'chevron', size: 14 })));
+        }, h(PrototypeIcon, { name: 'siteSort', className: 'dsc-site-icon' }), h('span', null, '聊天排序方式'), h(PrototypeIcon, { name: 'siteChevronRight', className: 'dsc-site-icon' })));
       if (!childOpen) return root;
       const childAnchor = viewMenu === 'organize' ? viewOrganizeAnchor : viewOrderAnchor;
       const child = viewMenu === 'organize'

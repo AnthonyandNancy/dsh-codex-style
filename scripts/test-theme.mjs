@@ -170,11 +170,12 @@ test('composer width axis and active row styles ship in the generated bundle', a
   assert.match(css, /--dsc-composer-visual-width/);
   assert.match(css, /\[data-session-drop-before\]/);
   assert.match(css, /\.dsc-view-option/);
-  assert.match(css, /\.dsc-menu\.dsc-view-menu\s*\{[^}]*border-radius:\s*var\(--dsw-radius-lg/);
+  assert.match(css, /\.dsc-menu\.dsc-view-menu\s*\{[^}]*border-radius:\s*16px[^}]*padding:\s*6px[^}]*min-width:\s*160px/);
   assert.match(css, /\.dsc-menu\.dsc-view-menu--child\s*\{[^}]*padding:\s*6px/);
+  assert.match(css, /\.dsc-view-option\s*\{[^}]*gap:\s*10px[^}]*min-height:\s*24px[^}]*padding:\s*0\s+8px/);
   assert.match(css, /\.dsc-menu\s*\{[^}]*border-radius:\s*14px/);
-  assert.match(css, /\[data-testid="todo-panel"\]\s*\{[^}]*border-radius:\s*16px/);
-  assert.match(css, /\[data-goal-bar\]\s*>\s*div\s*\{[^}]*border-radius:\s*16px/);
+  assert.match(css, /\[data-testid="todo-panel"\]\s*\{[^}]*border-radius:\s*var\(--cx-radius-xl\)[^}]*background:\s*var\(--cx-summary\)[^}]*box-shadow:\s*none/);
+  assert.match(css, /\[data-goal-bar\]\s*>\s*div\s*\{[^}]*border-radius:\s*22px[^}]*background:\s*var\(--cx-elevated\)[^}]*box-shadow:\s*var\(--cx-shadow-md\)/);
 });
 
 test('hero composer context strip and card styles ship in the generated bundle', async () => {
@@ -186,7 +187,8 @@ test('hero composer context strip and card styles ship in the generated bundle',
   const groupRule = /\[data-dsc-hero-workspace-row\]:has\(\[data-dsc-composer-context\]\)\s*\{[^}]*background:\s*var\(--cx-summary\)/;
   assert.match(css, groupRule, 'gray background must live on the hero row');
   assert.match(css, /\[data-dsc-hero-workspace-row\]:has\(\[data-dsc-composer-context\]\)\s*\{[^}]*width:\s*min\(calc\(100% - 32px\),\s*var\(--dsh-composer-card-max-width\)\)/);
-  assert.match(css, /\[data-dsc-hero-workspace-row\]:has\(\[data-dsc-composer-context\]\)\s*\{[^}]*margin:\s*0 auto -24px/);
+  assert.doesNotMatch(css, /\[data-dsc-hero-workspace-row\]:has\(\[data-dsc-composer-context\]\)\s*\{[^}]*margin:\s*0 auto -24px/);
+  assert.match(css, /\[data-dsc-hero-workspace-row\]:has\(\[data-dsc-composer-context\]\)\s*\{[^}]*height:\s*40px[^}]*margin:\s*0 auto -6px[^}]*padding:\s*0 12px[^}]*border-radius:\s*12px 12px 0 0/);
   assert.match(css, /\[data-dsc-hero-workspace-row\]:has\(\[data-dsc-composer-context\]\)\s*\[data-dsc-hero-workspace-trigger\]\s*\{[^}]*display:\s*none/);
   assert.match(css, /\[data-dsc-hero-workspace-row\]:has\(\[data-dsc-composer-context\]\)\s*\[data-slot="conversation\.hero\.agentPreset"\]\s*\{[^}]*display:\s*inline-flex/);
   assert.doesNotMatch(css, /\[data-slot="conversation\.hero\.agentPreset"\]\s*\{[^}]*display:\s*none/);
@@ -226,8 +228,12 @@ test('primary controls, hover icons, and header title ship in the generated bund
   assert.match(imageCss, /\.dsc-ia-popup-send\s*\{[^}]*background:\s*#0D0D0D/);
   assert.match(skillsCss, /\.dsc-ui \.dsc-skills-try\s*\{[^}]*background:\s*#0D0D0D/);
 
-  // Session hover actions use the same large-icon token as the other Codex icon surfaces.
-  assert.match(css, /\.dsc-thread-action svg\s*\{[^}]*width:\s*var\(--cx-icon-lg,\s*20px\)[^}]*height:\s*var\(--cx-icon-lg,\s*20px\)/);
+  // Session trailing actions: 24px hit area, 16px source glyph, 16px row inset.
+  assert.match(css, /\.dsc-thread-actions\s*\{[^}]*right:\s*16px/);
+  assert.match(css, /\.dsc-ui \.dsc-thread-action\s*\{[^}]*width:\s*24px[^}]*height:\s*24px/);
+  assert.match(css, /\.dsc-thread-action svg\s*\{[^}]*width:\s*16px[^}]*height:\s*16px/);
+  // Source SVG entries keep their fill; plugin-drawn proto icons keep stroke rendering.
+  assert.match(css, /\.dsc-proto-icon\.dsc-site-icon svg\s*\{[^}]*fill:\s*currentColor[^}]*stroke:\s*none/);
   // Large Codex icon surfaces use the 1.25rem-equivalent token; small icons keep their own sizes.
   assert.match(css, /--cx-icon-lg:\s*20px/);
   assert.match(css, /\.dsc-icon-button > svg\s*\{[^}]*width:\s*var\(--cx-icon-lg,\s*20px\)[^}]*height:\s*var\(--cx-icon-lg,\s*20px\)/);

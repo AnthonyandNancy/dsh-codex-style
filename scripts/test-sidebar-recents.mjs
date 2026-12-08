@@ -313,7 +313,8 @@ test('view options sit beside add workspace in every grouping mode', async () =>
     assert.equal(buttons[0].props['aria-label'], '视图选项');
     assert.equal(buttons[0].props['aria-haspopup'], 'menu');
     assert.equal(buttons[0].props['aria-expanded'], false);
-    assert.equal(buttons[0].children[0].props.name, 'sliders');
+    assert.equal(buttons[0].children[0].props.name, 'siteSort');
+    assert.equal(buttons[0].children[0].props.className, 'dsc-site-icon');
     assert.equal(buttons[1].props.title, '添加工作区');
     buttons[0].props.onClick();
     tree = f.render({ ...props, viewMenuOpen: true });
@@ -321,6 +322,23 @@ test('view options sit beside add workspace in every grouping mode', async () =>
     assert.equal(expanded.props['aria-expanded'], true);
   }
   assert.deepEqual(toggles, ['workspace', 'flat']);
+});
+
+test('view menu opens below-start and uses source row icons', async () => {
+  const bundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
+  const menuStart = bundle.indexOf("label: '视图选项'");
+  const organizeStart = bundle.indexOf("label: '整理侧边栏'", menuStart);
+  assert.ok(menuStart >= 0, 'view menu root exists');
+  assert.ok(organizeStart > menuStart, 'view menu child label follows root');
+  const viewMenu = bundle.slice(menuStart, organizeStart);
+  assert.match(viewMenu, /placement:\s*'bottom-start'/);
+  assert.match(viewMenu, /name:\s*'siteFolder'/);
+  assert.match(viewMenu, /name:\s*'siteSort'/);
+  assert.match(viewMenu, /name:\s*'siteChevronRight'/);
+  assert.doesNotMatch(viewMenu, /name:\s*'sliders'/);
+  const orderStart = bundle.indexOf("label: '聊天排序方式'", menuStart);
+  assert.ok(orderStart > organizeStart, 'sort child menu exists');
+  assert.match(bundle.slice(organizeStart, orderStart), /placement:\s*'right-start'/);
 });
 
 test('toolbar is shared by grouped and flat lists', async () => {

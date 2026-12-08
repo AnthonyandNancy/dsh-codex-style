@@ -271,20 +271,32 @@ async function railFixture() {
   return plugin.fixture;
 }
 
-test('rail uses the plugin Codex artwork for home, tasks, plugins, and more', async () => {
+test('rail uses the ChatGPT artwork and switches only available source states', async () => {
   const { makeNavigationRail, PrototypeIcon, PROTOTYPE_ICONS } = await railFixture();
-  for (const name of ['home', 'tasks', 'plugins', 'more']) {
-    assert.equal(Object.prototype.hasOwnProperty.call(PROTOTYPE_ICONS, name), true, name + ' artwork exists');
-    const icon = PrototypeIcon({ name });
-    assert.equal(icon.type, 'span');
-    assert.equal(icon.props.className, 'dsc-proto-icon ');
-    assert.match(icon.props.dangerouslySetInnerHTML.__html, /^<svg\b/);
-    assert.match(icon.props.dangerouslySetInnerHTML.__html, /viewBox="0 0 20 20"/);
+  const entries = { siteHome: 'siteHomeFill', siteTasks: 'siteTasksFill', sitePlugins: null, siteMore: null };
+  for (const [inactive, active] of Object.entries(entries)) {
+    for (const name of [inactive, ...(active ? [active] : [])]) {
+      assert.equal(Object.prototype.hasOwnProperty.call(PROTOTYPE_ICONS, name), true, name + ' artwork exists');
+      const icon = PrototypeIcon({ name });
+      assert.equal(icon.type, 'span');
+      assert.equal(icon.props.className, 'dsc-proto-icon ');
+      assert.match(icon.props.dangerouslySetInnerHTML.__html, /^<svg /);
+      assert.match(icon.props.dangerouslySetInnerHTML.__html, /fill="currentColor"/);
+      assert.doesNotMatch(icon.props.dangerouslySetInnerHTML.__html, /dsc-rail__fill-icon/);
+    }
   }
-  assert.match(PROTOTYPE_ICONS.home, /dsc-rail__fill-icon/);
-  assert.match(PROTOTYPE_ICONS.tasks, /dsc-rail__fill-icon/);
-  assert.match(PROTOTYPE_ICONS.more, /dsc-rail__fill-icon/);
-  assert.match(PROTOTYPE_ICONS.plugins, /dsc-rail__plugin-icon/);
+  for (const name of ['siteHome', 'siteHomeFill', 'siteTasks', 'siteTasksFill', 'sitePlugins', 'siteMore', 'siteFolder']) {
+    assert.match(PROTOTYPE_ICONS[name], /viewBox="0 0 20 20"/, name + ' keeps the source viewBox');
+  }
+  for (const name of ['sitePin', 'sitePinFill', 'siteArchive', 'siteSort']) {
+    assert.match(PROTOTYPE_ICONS[name], /viewBox="0 0 16 16"/, name + ' keeps the source viewBox');
+  }
+  assert.match(PROTOTYPE_ICONS.siteChevronRight, /viewBox="0 0 12 12"/);
+  assert.equal(Object.prototype.hasOwnProperty.call(PROTOTYPE_ICONS, 'sitePluginsFill'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(PROTOTYPE_ICONS, 'siteMoreFill'), false);
+  for (const name of ['home', 'tasks', 'plugins', 'more', 'newChat', 'settings']) {
+    assert.equal(Object.prototype.hasOwnProperty.call(PROTOTYPE_ICONS, name), true, name + ' legacy artwork remains');
+  }
   const store = value => ({ getSnapshot: () => value, subscribe: () => () => {}, set() {} });
   const ctx = {
     layout: { panelInfo: store({ activePanelId: null }), selectPanel() {} },
@@ -307,9 +319,50 @@ test('rail uses the plugin Codex artwork for home, tasks, plugins, and more', as
   for (const label of ['首页', '自定义', '更多']) {
     const item = items.find(node => node.props['aria-label'] === label);
     assert.ok(item, label + ' rail item exists');
-    assert.equal(item.children[0].props.name, label === '首页' ? 'home' : label === '自定义' ? 'plugins' : 'more');
+    assert.equal(item.children[0].props.name, label === '首页' ? 'siteHomeFill' : label === '自定义' ? 'sitePlugins' : 'siteMore');
+    assert.equal(item.children[0].props.className, 'dsc-site-icon');
     assert.equal(item.children[0].props.size, undefined, label + ' uses the shared prototype icon path');
+    assert.equal(item.props['aria-current'], label === '首页' ? 'page' : undefined);
   }
+});
+
+test('home and scheduled rail items switch source glyphs with activePanelId', async () => {
+  const { makeNavigationRail } = await railFixture();
+  const store = value => ({ getSnapshot: () => value, subscribe: () => () => {}, set() {} });
+  const render = activePanelId => {
+    const ctx = {
+      layout: { panelInfo: store({ activePanelId }), selectPanel() {} },
+      locale: store('zh'), effect() {},
+      slots: {
+        entriesOfSlot: name => {
+          if (name === 'main') return [{ options: { key: 'schedules' } }];
+          if (name === 'sidebar.panellist') return [{ options: { id: 'schedules', order: 10, label: '定时任务' } }];
+          if (name === 'sidebar.panellist.actions') return [{ options: { id: 'entry-customization' } }];
+          return [];
+        },
+        getVersion: () => 1, subscribe: () => () => {}
+      },
+      sessions: { list: store({ phase: 'ready', ids: [], byId: {} }) },
+      workspaces: { list: store({ items: [], archivedSessionIds: [], pinnedSessionIds: [] }) },
+      uiSession: { sessionStatus: store(new Map()) }
+    };
+    const sidebar = {
+      store: store({ collapsed: false, preview: null }), hide() {}, enter() {}, leave() {}, hold() {},
+      pins: { store: store({ available: false, unpinned: [] }), canPin: () => false, setPinned() {} },
+      pinMenu: { store: store(null), open() {}, close() {} }
+    };
+    const rail = makeNavigationRail(ctx, sidebar)();
+    return rail.children[0].children.filter(node => node?.props?.['aria-label']);
+  };
+  const iconName = (items, label) => items.find(node => node.props['aria-label'] === label)?.children[0].props.name;
+  const homePage = render(null);
+  assert.equal(iconName(homePage, '首页'), 'siteHomeFill');
+  assert.equal(iconName(homePage, '定时任务'), 'siteTasks');
+  const tasksPage = render('schedules');
+  assert.equal(iconName(tasksPage, '首页'), 'siteHome');
+  assert.equal(iconName(tasksPage, '定时任务'), 'siteTasksFill');
+  assert.equal(tasksPage.find(node => node.props['aria-label'] === '定时任务').props['aria-current'], 'page');
+  assert.equal(homePage.find(node => node.props['aria-label'] === '首页').props['aria-current'], 'page');
 });
 
 test('more entry selects the plugin main panel and derives its category from activePanelId', async () => {
