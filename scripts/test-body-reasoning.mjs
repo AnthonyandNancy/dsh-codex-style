@@ -95,7 +95,7 @@ test('running reasoning stays expandable and tool title entrances stay scoped', 
     bodyCss = JSON.parse(match[1]);
     const marker = '    return module.exports;';
     assert.ok(bundle.includes(marker), 'bundle test export seam must exist');
-    pluginBundle = bundle.replace(marker, `module.exports.fixture={mountBodySmoothing,dscBodyIsRoot,mountBodyToolEntrance};${marker}`);
+    pluginBundle = bundle.replace(marker, `module.exports.fixture={mountBodySmoothing,dscBodyIsRoot,mountBodyToolEntrance,mountBodyThinkingHeader};${marker}`);
   } else {
     bodyCss = fs.readFileSync(new URL('../src/body.css', import.meta.url), 'utf8');
   }
@@ -128,7 +128,7 @@ const useChatNode=(key,selector=x=>x)=>useSource(nodes,s=>selector(s.get(key)));
 const useChatNodeBottom=()=>false,useChatNodeProcess=()=>process,useChatGroup=(key,selector=x=>x)=>useSource(groups,s=>selector(s.get(key)));
 const motion=C.createFlowMotion(()=>null,()=>{}),useGroupAction=(hidden,reveal)=>C.useFlowHidden(hidden,reveal,motion);
 function useGroupHeaderAction(ref,hidden){C.useMotionHidden(ref,hidden,motion);}
-const translate=key=>({'message.think':'Thinking','message.stepProcess.thinking':'Thinking','row.running':'Running','tool.title.bash':'正在运行'}[key]||key);
+const translate=key=>({'message.think':'Thinking','message.stepProcess.thinking':'正在分析请求','row.running':'Running','tool.title.bash':'正在运行'}[key]||key);
 const renderSlot=(name,owner,opts)=>{
   if(name==='conversation.chat.node'&&opts.entryKey==='assistant-step')return h(C.AssistantNodeView,{...owner,useContextMenu:()=>({getTriggerProps:()=>({})}),resolveFilePath:x=>x,useTurnData:()=>null,useDisclosure:C.useDisclosure,useGroupAction,usePresentation,renderSlot,t:translate});
   if(name==='conversation.chat.node'&&opts.entryKey==='tool-call')return h(FixtureTool,{id:owner.node.data.root.callId,kind:'generic',state:owner.node.data.root.kind?'ok':'running',turn:1});
@@ -158,6 +158,7 @@ fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture')
 window.fixture={
   change(key,patch){const next=new Map(nodes.getSnapshot()),node=next.get(key);next.set(key,{...node,data:{...node.data,...patch}});nodes.set(next);},
   text(key,text){this.change(key,{blocks:[{kind:'reasoning',text}]});},
+  summary(detail){const next=new Map(groups.getSnapshot()),g=next.get('g');next.set('g',{...g,data:{...g.data,summary:{...g.data.summary,runningDetail:detail}}});groups.set(next);},
   addSecond(){const next=new Map(nodes.getSnapshot());next.set('second',{...first,key:'second',anchorSeq:4,data:{...first.data,step:2,blocks:[{kind:'reasoning',text:'Later reasoning.'}]}});nodes.set(next);const grouped=new Map(groups.getSnapshot()),g=grouped.get('g');grouped.set('g',{...g,members:[...g.members,{kind:'node',key:'second',groupPart:'reasoning'}]});groups.set(grouped);},
   tool(id,kind,state,turn=2,hidden=false){toolRows.set([...toolRows.getSnapshot().filter(tool=>tool.id!==id),...state?[{id,kind,state,turn,hidden}]:[]]);},
   switchTools(){toolSession.set('other-session');toolRows.set([{id:'history',kind:'shell',state:'running',turn:2}]);},
@@ -196,6 +197,7 @@ window.ready=true;
   await page.evaluate(() => {
     const compiled = window.loaded['@xinxing1708/dsh-codex-style']?.fixture;
     const mountSmoothing = compiled?.mountBodySmoothing ?? window.mountBodySmoothing;
+    const mountThinking = compiled?.mountBodyThinkingHeader ?? window.mountBodyThinkingHeader;
     const isBodyRoot = compiled?.dscBodyIsRoot ?? window.dscBodyIsRoot;
     const nativeFrame = window.requestAnimationFrame.bind(window);
     const nativeQuery = document.querySelectorAll.bind(document);
@@ -209,6 +211,7 @@ window.ready=true;
       return nativeQuery(selector);
     };
     window.disposeSmoothing = mountSmoothing();
+    window.disposeThinkingHeader = mountThinking(window.fixtureBodyContext);
     window.measureReasoning = async (firstUpdate, lastUpdate) => {
       const paint = () => new Promise(resolve => nativeFrame(() => nativeFrame(resolve)));
       await paint();
@@ -238,11 +241,23 @@ window.ready=true;
   const thinkingText = group.locator(':scope > [data-shimmer] > :first-child > :first-child');
   await thinkingText.waitFor({ state: 'visible' });
   assert.match((await thinkingText.textContent()).trim(), /Initial reasoning/,
-    'running process group keeps the host DSH reasoning summary');
-  assert.equal(await thinkingText.evaluate(node => getComputedStyle(node, '::before').content), '"正在思考 · "',
-    'running process group prefixes its DSH summary with the plugin label');
+    'host source text remains available for fallback and accessibility');
+  assert.equal(
+    await thinkingText.evaluate(node => getComputedStyle(node, '::before').content),
+    '"正在思考 Initial reasoning."',
+    'visible header uses the plugin label plus the host live summary');
+  assert.doesNotMatch(
+    await thinkingText.evaluate(node => getComputedStyle(node, '::before').content),
+    /正在分析请求/,
+    'host-native thinking label is not visible');
   assert.equal(await thinkingText.evaluate(node => getComputedStyle(node, '::before').animationName), 'dsc-body-thinking',
-    'running process group keeps the plugin thinking shimmer');
+    'plugin thinking shimmer remains active');
+  assert.equal(await group.getAttribute('aria-label'), '正在思考 Initial reasoning.',
+    'accessible name matches the visible plugin label and summary');
+  assert.equal(
+    await group.locator(':scope > [data-shimmer] > [aria-hidden="true"]').evaluate(node => getComputedStyle(node).display),
+    'none',
+    'host shimmer decoration is hidden to avoid the duplicate host label');
   const first = page.locator('[data-chat-node-key="first"] [data-variant="think"]');
   await first.waitFor({ state: 'attached' });
   assert.equal(await first.isVisible(), true, 'running thinking must remain visible after its group opens');
@@ -265,6 +280,43 @@ window.ready=true;
   await thinkingText.waitFor({ state: 'visible' });
   const inlineText = (await summary.textContent()).trim();
   assert.match(inlineText, /^Reasoning \d+$/, 'running DSH reasoning fills the inline row');
+  await page.evaluate(() => window.fixture.summary('Updated live reasoning.'));
+  await page.waitForFunction(() =>
+    document.querySelector('[data-chat-group-key="g"] > div > [data-process-activity="thinking"]')?.getAttribute('aria-label') === '正在思考 Updated live reasoning.');
+  assert.equal(
+    await thinkingText.evaluate(node => getComputedStyle(node, '::before').content),
+    '"正在思考 Updated live reasoning."',
+    'live host summary updates the visible plugin text');
+  await page.evaluate(() => window.fixture.summary(''));
+  await page.waitForFunction(() =>
+    document.querySelector('[data-chat-group-key="g"] > div > [data-process-activity="thinking"]')?.getAttribute('aria-label') === '正在思考');
+  assert.equal(
+    await thinkingText.evaluate(node => getComputedStyle(node, '::before').content),
+    '"正在思考"',
+    'empty host summary leaves only the plugin label');
+  await page.evaluate(() => {
+    document.getElementById('fixture').style.width = '240px';
+    window.fixture.summary('Need inspect commit that introduced 2-row and worktrees. Maybe an existing plan with a long continuation.');
+  });
+  await page.waitForFunction(() =>
+    document.querySelector('[data-chat-group-key="g"] > div > [data-process-activity="thinking"]')?.getAttribute('aria-label')?.includes('Need inspect commit'));
+  const narrow = await group.evaluate(node => {
+    const text = node.querySelector(':scope > [data-shimmer] > :first-child > :first-child');
+    const before = getComputedStyle(text, '::before');
+    return {
+      button: node.getBoundingClientRect().width,
+      text: text.getBoundingClientRect().width,
+      fixture: document.getElementById('fixture').getBoundingClientRect().width,
+      overflow: before.overflow,
+      textOverflow: before.textOverflow,
+      whiteSpace: before.whiteSpace
+    };
+  });
+  assert.ok(narrow.button <= narrow.fixture + 1, 'header stays within the fixture width');
+  assert.ok(narrow.text <= narrow.button + 1, 'replacement text stays within the header');
+  assert.equal(narrow.overflow, 'hidden');
+  assert.equal(narrow.textOverflow, 'ellipsis');
+  assert.equal(narrow.whiteSpace, 'pre');
   await firstRow.click();
   assert.equal(await firstRow.getAttribute('aria-expanded'), 'true');
   assert.equal(await first.evaluate(node => node.hasAttribute('data-expanded')), true,
@@ -468,6 +520,14 @@ window.ready=true;
   await reduced.waitFor();
   assert.equal(await reduced.getAttribute(introAttribute), null);
   assert.equal(await reduced.locator(':scope > [aria-hidden]').evaluate(el => getComputedStyle(el).display), 'none');
+  const teardown = await page.evaluate(() => {
+    const header = document.querySelector('[data-chat-group-key="g"] > div > [data-process-activity="thinking"]');
+    const text = header?.querySelector(':scope > [data-shimmer] > :first-child > :first-child');
+    window.disposeThinkingHeader();
+    return { label: header?.getAttribute('aria-label') ?? null, detail: text?.getAttribute('data-dsc-body-thinking-detail') ?? null };
+  });
+  assert.equal(teardown.label, null, 'disposal restores the host header label');
+  assert.equal(teardown.detail, null, 'disposal removes the plugin summary attribute');
   await page.evaluate(() => { window.disposeToolEntrance(); window.disposeSmoothing(); });
   assert.deepEqual(errors, []);
   t.diagnostic(`Host ${hostVersion}; plugin ${bundlePath ? 'bundle' : 'source'}; actual host components, synthetic stream; no model request`);

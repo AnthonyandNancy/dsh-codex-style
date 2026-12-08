@@ -266,8 +266,16 @@ test('generated body CSS keeps host reasoning content visible', async () => {
   const cssMatch = bundle.match(/\bconst\s+BODY_CSS_TEXT\s*=\s*("(?:\\.|[^"\\])*")\s*;/);
   assert.ok(cssMatch, 'BODY_CSS_TEXT literal must exist');
   const css = JSON.parse(cssMatch[1]);
-  assert.match(css, /content:\s*'正在思考 · '/);
-  assert.match(css, /@keyframes\s+dsc-body-thinking/);
+  assert.match(css, /content:\s*'正在思考'\s*attr\(data-dsc-body-thinking-detail\)/,
+    'generated CSS renders the plugin label plus the host summary attribute');
+  assert.doesNotMatch(css, /content:\s*'正在思考 · '/,
+    'generated CSS no longer hard-codes the old host-label prefix');
+  assert.match(css, /@keyframes\s+dsc-body-thinking/,
+    'generated CSS keeps the original thinking animation');
+  assert.match(css, /\[data-process-activity="thinking"\][\s\S]*?\[aria-hidden="true"\][\s\S]*?\{\s*display:\s*none/,
+    'generated CSS hides the host shimmer decoration for decorated thinking headers');
+  assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\[data-dsc-body-thinking-detail\][^{]*::before\s*\{[^}]*animation:\s*none/,
+    'reduced motion stops the replacement shimmer');
   assert.match(css, /\[data-variant="think"\] \[data-disclosure-row\] > :first-child\s*\{\s*display:\s*none/);
   assert.match(css, /\[data-variant="think"\] \[data-disclosure-row\] \[data-streaming\]/);
   assert.doesNotMatch(css, /\[data-variant="think"\] \[data-disclosure-row\] > span:last-child > span:first-child > span:not\(:first-child\)\s*\{\s*display:\s*none/);

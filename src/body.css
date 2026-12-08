@@ -33,27 +33,38 @@ body[data-dsc-codex-body] .dsc-body-turn__label[aria-expanded="true"] svg { tran
 body[data-dsc-codex-body] .dsc-body-turn__divider { height: 1px; background: #ffffff12; margin-top: 9px; }
 /* 没有真实回合头时保留底部状态，避免连接/加载阶段丢失运行提示。 */
 body[data-dsc-codex-body] :is([data-chat-flow], [data-slot="conversation.chat.flow"]):has(.dsc-body-turn[data-dsc-body-running]) > [data-chat-running] { display: none; }
-/* 思考保留插件原有文案和流光，并把宿主实时思考摘要接到同一行。
-   宿主标题仍负责摘要文本与无障碍内容；插件只在文字前注入“正在思考 · ”。 */
-body[data-dsc-codex-body] [data-process-activity="thinking"]:has(> [data-shimmer]) > [data-shimmer] { position: relative; }
-body[data-dsc-codex-body] [data-process-activity="thinking"]:has(> [data-shimmer]) > [data-shimmer] > :first-child > :first-child {
-  display: inline-flex;
-  align-items: center;
-  gap: 0;
+/* 运行中的思考组头只显示插件的“正在思考”和宿主实时摘要。
+   宿主把标签和摘要渲染在同一个文本节点里，脚本把摘要拆到属性；
+   原文本仍保留在 DOM，供无障碍和脚本未启用时回退。 */
+body[data-dsc-codex-body] [data-process-activity="thinking"]:has(> [data-shimmer]) > [data-shimmer] { position: relative; max-width: 100%; min-width: 0; }
+body[data-dsc-codex-body] [data-process-activity="thinking"]:has(> [data-shimmer]) > [data-shimmer] > :first-child { min-width: 0; max-width: 100%; }
+body[data-dsc-codex-body] [data-process-activity="thinking"]:has(> [data-shimmer]) > [data-shimmer] > :first-child > :first-child[data-dsc-body-thinking-detail] {
+  display: inline-block;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0;
+  line-height: 0;
 }
-body[data-dsc-codex-body] [data-process-activity="thinking"]:has(> [data-shimmer]) > [data-shimmer] > :first-child > :first-child::before {
-  content: '正在思考 · ';
+body[data-dsc-codex-body] [data-process-activity="thinking"]:has(> [data-shimmer]) > [data-shimmer] > :first-child > :first-child[data-dsc-body-thinking-detail]::before {
+  content: '正在思考' attr(data-dsc-body-thinking-detail);
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+  vertical-align: top;
   color: transparent;
   background: linear-gradient(105deg, var(--dsc-body-running) 42%, var(--dsc-body-shimmer) 50%, var(--dsc-body-running) 58%);
   background-clip: text;
   background-size: 250% 100%;
   animation: dsc-body-thinking 2s linear infinite;
+  font-size: var(--dsh-content-font-size, 14px);
+  line-height: calc(24px + var(--dsh-content-font-delta, 0px));
 }
-body[data-dsc-codex-body] [data-process-activity="thinking"]:has(> [data-shimmer]) > [data-shimmer] > :first-child > :first-child > :not(:first-child) {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+body[data-dsc-codex-body] [data-process-activity="thinking"]:has(> [data-shimmer] > :first-child > :first-child[data-dsc-body-thinking-detail]) > [data-shimmer] > [aria-hidden="true"] { display: none; }
 /* 思考行不显示前导图标；过程组和单条思考都只保留原有文案与流光。 */
 body[data-dsc-codex-body] [data-process-activity="thinking"] [data-step-process-icon],
 body[data-dsc-codex-body] [data-chat-flow] [data-variant="think"] [data-disclosure-row] > :first-child { display: none; }
@@ -226,7 +237,11 @@ body[data-dsc-codex-body] .dsc-body-message-fold-toggle:focus-visible {
 }
 @media (prefers-reduced-motion: reduce) {
   body[data-dsc-codex-body] [data-chat-flow] [data-shimmer] > [aria-hidden="true"] { display: none; }
-  body[data-dsc-codex-body] [data-process-activity="thinking"]::after { animation: none !important; color: var(--dsc-body-running) !important; background: none !important; }
+  body[data-dsc-codex-body] [data-process-activity="thinking"]:has(> [data-shimmer]) > [data-shimmer] > :first-child > :first-child[data-dsc-body-thinking-detail]::before {
+    animation: none !important;
+    color: var(--dsc-body-running) !important;
+    background: none !important;
+  }
   body[data-dsc-codex-body] [data-chat-flow] [data-disclosure-header]:not([data-tool] *) + * { animation: none !important; }
   body[data-dsc-codex-body] .dsc-body-smooth-fade { animation: none !important; }
   body[data-dsc-codex-body] .dsc-body-turn__label svg,
