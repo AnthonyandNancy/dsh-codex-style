@@ -226,8 +226,8 @@ test('primary controls, hover icons, and header title ship in the generated bund
   assert.match(imageCss, /\.dsc-ia-popup-send\s*\{[^}]*background:\s*#0D0D0D/);
   assert.match(skillsCss, /\.dsc-ui \.dsc-skills-try\s*\{[^}]*background:\s*#0D0D0D/);
 
-  // Hover icons follow the title text size instead of a separate fixed size.
-  assert.match(css, /\.dsc-thread-action svg\s*\{[^}]*width:\s*1em[^}]*height:\s*1em/);
+  // Session hover actions use the same large-icon token as the other Codex icon surfaces.
+  assert.match(css, /\.dsc-thread-action svg\s*\{[^}]*width:\s*var\(--cx-icon-lg,\s*20px\)[^}]*height:\s*var\(--cx-icon-lg,\s*20px\)/);
   // Large Codex icon surfaces use the 1.25rem-equivalent token; small icons keep their own sizes.
   assert.match(css, /--cx-icon-lg:\s*20px/);
   assert.match(css, /\.dsc-icon-button > svg\s*\{[^}]*width:\s*var\(--cx-icon-lg,\s*20px\)[^}]*height:\s*var\(--cx-icon-lg,\s*20px\)/);

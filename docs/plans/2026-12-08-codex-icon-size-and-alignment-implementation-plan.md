@@ -661,6 +661,35 @@ Record the exact commands and results in the Execution Log and Final Report. Do 
 
 - User confirmed the adjustment before execution.
 
+
+### Adjustment 2: Session hover pin/archive actions were missed
+
+**Original plan:**
+
+- The plan explicitly preserved `.dsc-thread-action svg { width: 1em; height: 1em; }` as a small icon.
+- User confirmed all Codex icon surfaces must be 20px.
+
+**New finding:**
+
+- Hovering a project session reveals two `.dsc-thread-action` buttons: pin and archive.
+- Their SVGs were `PinMark` at 14px and `Icon(archive)` at 14px, both further constrained by the `1em` rule.
+
+**Why adjustment is needed:**
+
+- These are part of the confirmed "global icon size" surface and were missed by the first pass.
+
+**Adjusted scope:**
+
+- `src/style.css`: change `.dsc-thread-action svg` to the 20px token.
+- `scripts/test-theme.mjs`: change the corresponding assertion from `1em` to the 20px token.
+- `lib/client.js`: rebuild.
+- No JS/DOM change; the existing `25×26` action buttons remain unchanged.
+
+**Approval:**
+
+- User requested the missing hover icons be covered globally.
+
+
 ---
 
 ## Execution Log
@@ -805,3 +834,11 @@ Result: `browser icon measurements ok`.
 - `main` advanced during the work to 0.5.0; the merge retained that release version and did not downgrade the generated bundle.
 - Merge conflicts were limited to generated `lib/client.js` and the stricter header assertion in `scripts/test-theme.mjs`. The generated file was rebuilt from merged sources; the stricter 20px assertion was kept.
 - Post-merge full verification passed with the same counts recorded above.
+
+### Adjustment 2 Verification
+
+- `npm run build` succeeded (version 0.5.2).
+- `node --check lib/client.js` succeeded.
+- Targeted generated-bundle test passed.
+- `DSH_ASAR=... node --test scripts/test-client.mjs`: 27 passed, 0 failed.
+- `DSH_ASAR=... npm test`: 306 tests, 287 passed, 0 failed, 19 skipped.
