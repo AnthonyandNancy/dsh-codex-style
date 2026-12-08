@@ -984,21 +984,47 @@ function createHarness(options = {}) {
       browser.registerUrl(url, new browser.Blob([params.bytes || 'HISTORY_BYTES'], { type: attachment.mediaType || 'image/png' }));
       return url;
     });
-    return mini.mount(entry.component, {
+    const menuCalls = [];
+    const useContextMenu = params.useContextMenu === undefined
+      ? (() => ({
+        getTriggerProps(target, handlers = {}) {
+          menuCalls.push(target);
+          return {
+            ...handlers,
+            tabIndex: 0,
+            onContextMenu() {},
+            onKeyDown() {}
+          };
+        }
+      }))
+      : params.useContextMenu;
+    const mounted = mini.mount(entry.component, {
       sessionId: params.sessionId,
       images: params.images || [{ attachment: params.attachment }],
       align: params.align || 'end',
       compact: params.compact === true,
       loadImage,
       useInput: input.useInput,
-      inputActions: input.inputActions
+      inputActions: input.inputActions,
+      useContextMenu
     });
+    mounted.menuCalls = menuCalls;
+    return mounted;
   };
 
   const mountHost = () => {
     const entry = listEntries('shell.overlay').find(row => row.options.id === 'codex-style:image-annotations-host');
     assert.ok(entry, '应注册图片批注预览宿主');
-    return mini.mount(entry.component, {});
+    const menuCalls = [];
+    const useContextMenu = () => ({
+      getTriggerProps(target, handlers = {}) {
+        menuCalls.push(target);
+        return { ...handlers, tabIndex: 0, onContextMenu() {}, onKeyDown() {} };
+      }
+    });
+    const mounted = mini.mount(entry.component, { useContextMenu });
+    mounted.menuCalls = menuCalls;
+    return mounted;
   };
 
   const findViewerButtons = () => {
@@ -1673,6 +1699,98 @@ test('历史图片：点击打开预览、批注完成后追加当前草稿且�
   assert.deepEqual(input.ids(), ['d1', harness.conversation.created[0].id], '历史图追加到当前草稿');
   assert.equal(attachment.name, 'shot.png', '历史附件未被改写');
   assert.deepEqual(input.calls.setDraft, [], '不改正文/编辑器');
+});
+
+test('历史图片：预览原图绑定同一宿主菜单 target，打开菜单不关闭预览', async () => {
+  const harness = createHarness();
+  harness.mountHostIfNeeded();
+  const attachment = { attachmentId: 'sha256-menu-view', mediaType: 'image/png', width: 900, height: 500, bytes: 14, name: 'view.png' };
+  const history = harness.mountHistory({ sessionId: 's1', attachment, bytes: 'VIEW_BYTES' });
+  await harness.settle();
+
+  const frame = nodeByClass(history.output, 'dsc-iai-history-frame');
+  await click(harness, frame);
+  const host = harness.mountHostIfNeeded();
+  const imageNode = nodeByClass(host.output, 'dsc-ia-image');
+  assert.ok(imageNode, '预览器必须渲染原图');
+  assert.equal(typeof imageNode.props.onContextMenu, 'function', '预览原图必须支持宿主 contextmenu');
+  assert.equal(typeof imageNode.props.onKeyDown, 'function', '预览原图必须支持键盘菜单');
+
+  const target = host.menuCalls.find(call => call && call.kind === 'image');
+  assert.ok(target, '预览原图必须有 image target');
+  assert.equal(target.value.url, 'blob:history-sha256-menu-view');
+  assert.equal(target.value.name, 'view.png');
+  assert.equal(nodesByClass(host.output, 'dsc-ia-root').length, 1, '菜单绑定不得关闭预览');
+});
+
+test('历史图片：菜单 target 使用授权 URL、清理载体后缀并支持预览来源', async () => {
+  const harness = createHarness();
+  const token = '12345678-1234-1234-1234-123456789abc';
+  const attachment = {
+    attachmentId: 'sha256-carrier', mediaType: 'image/png', width: 800, height: 600, bytes: 10,
+    name: '报告.__dsc_ia_' + token + '__.png'
+  };
+  const history = harness.mountHistory({ sessionId: 's1', attachment, bytes: 'CARRIER_BYTES' });
+  await harness.settle();
+  const target = history.menuCalls.find(call => call && call.kind === 'image');
+  assert.ok(target);
+  assert.equal(target.value.name, '报告.png');
+  assert.equal(target.value.url, 'blob:history-sha256-carrier');
+
+  const previewHarness = createHarness();
+  const preview = previewHarness.mountHistory({
+    sessionId: 's1',
+    images: [{ preview: { url: 'blob:local-preview', name: 'local.png', width: 400, height: 300 } }]
+  });
+  await previewHarness.settle();
+  const previewTarget = preview.menuCalls.find(call => call && call.kind === 'image');
+  assert.ok(previewTarget);
+  assert.equal(previewTarget.value.url, 'blob:local-preview');
+  assert.equal(previewTarget.value.name, 'local.png');
+});
+
+test('历史图片：加载失败时不产生空 URL target；停用后宿主条目恢复', async () => {
+  const harness = createHarness();
+  const attachment = { attachmentId: 'sha256-missing', mediaType: 'image/png', width: 10, height: 10, bytes: 1, name: 'missing.png' };
+  const history = harness.mountHistory({
+    sessionId: 's1',
+    attachment,
+    loadImage: async () => { throw new Error('denied'); }
+  });
+  await harness.settle();
+  assert.equal(
+    history.menuCalls.filter(call => call && call.kind === 'image' && call.value && call.value.url).length,
+    0,
+    '失败时不得捕获空图 URL'
+  );
+  const error = nodeByClass(history.output, 'dsc-iai-history-error');
+  assert.ok(error, '失败时显示重试按钮');
+
+  harness.dispose();
+  assert.equal(harness.activeEntry('conversation.chat.user.images').options.priority, 100, '停用后恢复宿主图片条目');
+});
+
+test('历史图片：缩略图绑定宿主图片菜单 target，左键仍打开批注预览', async t => {
+  const harness = createHarness();
+  harness.mountHostIfNeeded();
+  const attachment = { attachmentId: 'sha256-menu-a', mediaType: 'image/png', width: 800, height: 600, bytes: 12, name: 'menu.png' };
+  const history = harness.mountHistory({ sessionId: 's1', attachment, bytes: 'MENU_BYTES' });
+  await harness.settle();
+
+  assert.ok(history.menuCalls.length >= 1, '缩略图必须请求宿主菜单绑定');
+  const captured = history.menuCalls.find(target => target && target.kind === 'image');
+  assert.ok(captured, '必须捕获 image target');
+  assert.equal(captured.value.url, 'blob:history-sha256-menu-a');
+  assert.equal(captured.value.name, 'menu.png');
+  assert.equal(captured.value.mediaType, 'image/png');
+
+  const frame = nodeByClass(history.output, 'dsc-iai-history-frame');
+  assert.equal(typeof frame.props.onContextMenu, 'function', 'frame 必须有 contextmenu 处理器');
+  assert.equal(typeof frame.props.onKeyDown, 'function', 'frame 必须有键盘菜单处理器');
+  assert.equal(frame.props.tabIndex, 0, 'frame 必须可作为键盘菜单焦点');
+
+  await click(harness, frame);
+  assert.equal(nodesByClass(harness.mountHostIfNeeded().output, 'dsc-ia-root').length, 1, '左键仍打开批注预览');
 });
 
 test('历史图片重复编辑：更新同一个目标草稿而不是每次追加重复附件', async () => {

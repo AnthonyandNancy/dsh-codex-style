@@ -1365,6 +1365,8 @@ function imageAnnotationIntegrationHistoryCell(props) {
   const index = props.index;
   const loadImage = props.loadImage;
   imageAnnotationIntegrationUseRevision(runtime);
+  const useContextMenu = typeof props.useContextMenu === 'function' ? props.useContextMenu : null;
+  const menuBindings = useContextMenu === null ? null : useContextMenu();
   const [loaded, setLoaded] = useState(() => (source && source.preview && source.preview.url ? source.preview.url : null));
   const [loadError, setLoadError] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -1424,6 +1426,18 @@ function imageAnnotationIntegrationHistoryCell(props) {
     if (typeof props.onOpen === 'function') props.onOpen(index);
   };
 
+  const menuTarget = src === null ? undefined : {
+    kind: 'image',
+    value: {
+      url: src,
+      name: displayName,
+      ...(attachment && attachment.mediaType !== undefined ? { mediaType: attachment.mediaType } : {})
+    }
+  };
+  const menuProps = menuBindings && typeof menuBindings.getTriggerProps === 'function'
+    ? menuBindings.getTriggerProps(menuTarget, { onClick: openViewer })
+    : { onClick: openViewer };
+
   const clearItem = async () => {
     setActionError('');
     try {
@@ -1452,7 +1466,7 @@ function imageAnnotationIntegrationHistoryCell(props) {
         style: { width: fit.width + 'px', height: fit.height + 'px' },
         title: '预览并批注 ' + displayName,
         'aria-label': '预览并批注 ' + displayName,
-        onClick: openViewer
+        ...menuProps
       },
         src
           ? h('img', { src, alt: displayName, style: { objectPosition: fit.objectPosition } })
@@ -1505,7 +1519,8 @@ function makeImageAnnotationIntegrationMessageImage(runtime) {
           name: info.target.displayName,
           width: dimensions.width,
           height: dimensions.height,
-          sourceIndex: position
+          sourceIndex: position,
+          mediaType: sources[position].attachment && sources[position].attachment.mediaType
         });
       }
       if (!entries.length) return;
@@ -1523,6 +1538,7 @@ function makeImageAnnotationIntegrationMessageImage(runtime) {
       loadImage: props.loadImage,
       align: props.align,
       compact: props.compact,
+      useContextMenu: props.useContextMenu,
       onOpen: openAt,
       onLoaded: registerLoaded
     }));
@@ -1534,13 +1550,27 @@ function makeImageAnnotationIntegrationMessageImage(runtime) {
 /* --------------------------- 组件：预览宿主 --------------------------- */
 
 function makeImageAnnotationIntegrationHost(runtime) {
-  return function CodexImageAnnotationHost() {
+  return function CodexImageAnnotationHost(props) {
     const viewer = imageAnnotationIntegrationUseViewer(runtime);
+    const useContextMenu = props && typeof props.useContextMenu === 'function' ? props.useContextMenu : null;
+    const menuBindings = useContextMenu === null ? null : useContextMenu();
     if (!viewer || typeof document === 'undefined' || typeof createPortal !== 'function') return null;
+    const menuTarget = image => image && image.src
+      ? {
+        kind: 'image',
+        value: {
+          url: image.src,
+          name: image.name,
+          ...(image.mediaType === undefined ? {} : { mediaType: image.mediaType })
+        }
+      }
+      : undefined;
     const viewerNode = h(ImageAnnotationViewer, {
       images: viewer.images,
       initialIndex: viewer.initialIndex,
       store: runtime.store,
+      contextMenuTarget: menuTarget,
+      contextMenuProps: menuBindings && typeof menuBindings.getTriggerProps === 'function' ? menuBindings : null,
       onClose: () => imageAnnotationIntegrationCloseViewer(runtime),
       onComplete: payload => imageAnnotationIntegrationCompleteViewer(runtime, viewer, payload)
     });

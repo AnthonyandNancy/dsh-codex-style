@@ -822,6 +822,12 @@ function ImageAnnotationViewer(props) {
   if (!fallbackStoreRef.current) fallbackStoreRef.current = createImageAnnotationStore();
   const store = props && props.store && typeof props.store.get === 'function' ? props.store : fallbackStoreRef.current;
   const activeImage = images[index] || null;
+  const activeMenuTarget = activeImage && typeof props.contextMenuTarget === 'function'
+    ? props.contextMenuTarget(activeImage)
+    : undefined;
+  const activeMenuProps = props.contextMenuProps && typeof props.contextMenuProps.getTriggerProps === 'function'
+    ? props.contextMenuProps.getTriggerProps(activeMenuTarget)
+    : {};
   const activeKey = activeImage ? activeImage.key : undefined;
   const activeKeyRef = useRef(activeKey);
   activeKeyRef.current = activeKey;
@@ -1790,6 +1796,7 @@ function ImageAnnotationViewer(props) {
         src: activeImage ? activeImage.src : undefined,
         alt: (activeImage && activeImage.name) || '图片预览',
         draggable: false,
+        ...activeMenuProps,
         onLoad: event => {
           const node = event.currentTarget;
           if (node && node.naturalWidth && node.naturalHeight) setNatural({ width: node.naturalWidth, height: node.naturalHeight });
