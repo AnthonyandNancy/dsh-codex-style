@@ -73,7 +73,7 @@ test('running reasoning stays expandable and tool title entrances stay scoped', 
     const base = 'dsh/node_modules/@deepseek-ai/dsh-client-ui-chat/';
     hostVersion = JSON.parse(asar.read(base + 'package.json').toString('utf8')).version;
     chat = asar.read(base + 'lib/client.js').toString('utf8');
-    const exports = 'ChatGroupSeat,AssistantNodeView,ReasoningContent,useDisclosure,useFlowHidden,useMotionHidden,createFlowMotion';
+    const exports = 'ChatGroupSeat,AssistantNodeView,ReasoningRow,ReasoningContent,useDisclosure,useFlowHidden,useMotionHidden,createFlowMotion';
     const marker = 'return module.exports}});';
     assert.ok(chat.includes(marker), 'host component test export seam must exist');
     chat = chat.replace(marker, `module.exports.fixture={${exports}};${marker}`);
@@ -245,8 +245,8 @@ window.ready=true;
   const firstRow = first.locator('[data-disclosure-row]');
   assert.equal((await firstRow.textContent()).trim(), 'Thinking',
     'reasoning row keeps the original "思考" title');
-  assert.equal(await firstRow.evaluate(node => getComputedStyle(node.querySelector(':scope > span:first-child')).display), 'none',
-    'reasoning row keeps the plugin title without an extra host icon');
+  assert.notEqual(await firstRow.evaluate(node => getComputedStyle(node.querySelector(':scope > span:first-child')).display), 'none',
+    'reasoning row keeps the plugin leading icon');
   const collapsed = await page.evaluate(() => window.measureReasoning(0, 5));
   await firstRow.click();
   assert.equal(await firstRow.getAttribute('aria-expanded'), 'true');
