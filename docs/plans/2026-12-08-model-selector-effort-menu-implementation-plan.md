@@ -212,15 +212,15 @@ npm test
 
 ## 4. Changed Files Tracking
 
-实际修改记录：
+实际修改记录（最终修正版）：
 
 | File | Action | Change |
 | ---- | ------ | ------ |
-| `src/client.js` | Modify | 新增 root/model/effort 三层面板；有当前模型时进入 root；root 提供模型和推理强度入口；推理面板顶部强度和模型名合并为单个按钮；补充 pane-aware Escape/Shift+Tab 返回；保持 `directory.select()` 提交与现有禁用逻辑 |
-| `src/style.css` | Modify | 增加 root 菜单行和统一顶部命中区域的局部样式、hover/focus/disabled 状态及浅色主题覆盖；保持 Max 颜色、滑条和 reset 样式 |
-| `scripts/test-client.mjs` | Modify | 增加真实宿主 React 浏览器夹具，验证 root、模型/推理入口、Max 文本点击、reset、模型选择、层级关闭、无模型、无档位、pending、浅色窄窗口和生成 CSS |
-| `lib/client.js` | Modify | 由 `npm run build` 从源码和样式重新生成的可复现发布 bundle |
-| `docs/plans/2026-12-08-model-selector-effort-menu-implementation-plan.md` | Modify | 更新实际 Changed Files、Verification Checklist 和 Execution Log |
+| `src/client.js` | Modify | 恢复原有推理弹层交互和视觉：有推理档位时首次点击直接打开 effort；移除 root/model 中间菜单及层级回调；仅给 `.dsc-reasoning-heading` 容器增加点击处理，使顶部 Max/High 等强度文字与模型名胶囊都能直接进入原模型列表；模型名按钮阻止冒泡，避免父子重复触发 |
+| `src/style.css` | Modify | 恢复推理标题、模型名胶囊和浅色主题的原样式；移除 root 菜单和新增 hover/focus 视觉 |
+| `scripts/test-client.mjs` | Modify | 将浏览器测试改为验证原单次点击交互、无 root 中间层、点击 Max 强度直接进入模型列表、点击模型名直达、无模型/无档位/pending 边界 |
+| `lib/client.js` | Modify | 从修正后的源码和样式重新生成的发布 bundle |
+| `docs/plans/2026-12-08-model-selector-effort-menu-implementation-plan.md` | Modify | 记录最终修正范围、验证结果和 Execution Log |
 
 未修改计划外文件。
 
@@ -272,81 +272,31 @@ npm test
 
 ## Execution Log
 
-### Step 1 Completed
+### Initial Implementation (superseded)
+
+首次实现新增了 root 中间菜单并调整了标题样式，导致用户需要两次点击且视觉偏离原版；该行为不符合确认需求，已由下面的修正步骤取代。
+
+### Correction Step Completed
 
 Modified:
 - `src/client.js`
-
-Changes:
-- 将 `ReasoningSlider` 顶部从静态强度文本 + 独立模型按钮改为一个合法按钮，承载当前强度和模型名。
-- 保留 reset 为同级独立按钮。
-- `ModelPicker` 增加真实 root 面板和 root/model/effort 三层面板状态。
-- 有 current model 时打开 root；无 current model 时直接打开 model。
-- root 提供模型和推理强度入口；滑条顶部入口进入 model 列表。
-- 通过可选 `onBack` 回调实现 model/effort 下钻时 Escape/Shift+Tab 返回 root，root 再关闭；外部点击直接关闭，其他 Popover 调用方行为不变。
-- 保持所有选择通过既有 `directory.select()`。
-
-Reason:
-- 当前 `root` 实际落入模型列表，且顶部 Max/High 文本不可点击，不满足原版 Codex 的单一触发入口和 root 层级。
-
-Verification:
-- 真实宿主 React 浏览器夹具：4 项模型选择器测试通过。
-- `test-client` 25 项全部通过。
-- 完整 `npm test` 通过：294 项，275 passed，19 skipped，0 failed。
-
-### Step 2 Completed
-
-Modified:
 - `src/style.css`
-
-Changes:
-- 新增 `.dsc-model-root` 和 root 行局部样式。
-- 为统一顶部命中区域增加 hover/focus-visible/disabled 样式。
-- 增加浅色主题下 root 行与顶部区域的背景覆盖。
-- 保持 Max 特殊颜色、滑条、reset 的既有样式。
-
-Reason:
-- 扩大实际点击区域后需要同步视觉反馈，并让 root 菜单与现有 Codex 风格一致。
-
-Verification:
-- 生成 bundle 的 CSS 包含 root 与 unified heading 样式。
-- 浏览器夹具在浅色 420px 视口检查 root 不越界。
-- 完整测试通过。
-
-### Step 3 Completed
-
-Modified:
 - `scripts/test-client.mjs`
 - `lib/client.js`
 
 Changes:
-- 新增真实宿主 React 浏览器夹具，挂载生成 bundle 的 `ModelPicker`。
-- 覆盖 root 菜单、模型/推理入口、Max 文本点击、reset、模型选择默认档位、Escape/Shift+Tab/外部点击、无模型、无档位、pending、浅色窄窗口和生成 CSS。
-- 使用 `npm run build` 生成 `lib/client.js`，未手工修改生成文件。
+- 移除 `root` 中间菜单、`onBack` 层级回调和 root 相关渲染分支。
+- 恢复首次点击直接打开原推理弹层。
+- 仅扩大 `.dsc-reasoning-heading` 的点击范围：点击顶部强度文字可直接进入模型列表，点击模型名仍进入模型列表，模型名点击阻止冒泡以避免重复触发。
+- 恢复原有推理标题、模型名胶囊、hover 和浅色主题样式；未新增视觉样式。
+- 测试改为验证一次点击、无 root 中间层、点击 Max 直达模型列表、无模型/无档位/pending 边界。
 
 Reason:
-- 原测试只覆盖目录服务生命周期，无法验证本次 React 交互层级。
+- 用户明确要求保留原选择器样式，只扩大点击范围，不接受分两次点击。
 
 Verification:
-- `node --test scripts/test-client.mjs`：25 passed，0 failed。
-- `npm test`：294 tests，275 passed，19 skipped，0 failed。
-- `npm run build`：成功，重复构建结果一致。
-
-### Step 4 Completed
-
-Modified:
-- `lib/client.js`
-- `docs/plans/2026-12-08-model-selector-effort-menu-implementation-plan.md`
-
-Changes:
-- 确认生成 bundle 包含本次源码/CSS 修改。
-- 检查 diff 仅涉及计划内文件。
-- 更新 Changed Files Tracking、Verification Checklist 和本 Execution Log。
-
-Reason:
-- 发布入口读取 `lib/client.js`，并需要留下可审计的实际执行记录。
-
-Verification:
-- `git diff --check` 无空白错误。
-- 构建可复现，完整测试通过。
-- `package.json` 无独立 lint/typecheck 脚本。
+- `node --test --test-name-pattern='model picker' scripts/test-client.mjs`：4/4 通过。
+- `node --test scripts/test-client.mjs`：25/25 通过。
+- `npm test`：303 项，284 passed，19 skipped，0 failed。
+- `npm run build`：成功，生成 bundle 可复现。
+- 源码和生成产物中不再包含 root 菜单实现。
