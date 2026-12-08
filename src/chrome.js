@@ -358,7 +358,12 @@ function makeSidebarChrome(ctx, sidebar, archiveNotice) {
     const search = useRef(null);
     const searchAnchor = useRef(null);
     const viewAnchor = useRef(null);
+    const viewRootPanel = useRef(null);
+    const viewChildPanel = useRef(null);
+    const viewOrganizeAnchor = useRef(null);
+    const viewOrderAnchor = useRef(null);
     const [viewMenu, setViewMenu] = useState(null);
+    const [activeOrders, setActiveOrders] = useState({});
     useEffect(() => {
       if (!view) return undefined;
       setViewSnapshot(view.getSnapshot());
@@ -417,17 +422,64 @@ function makeSidebarChrome(ctx, sidebar, archiveNotice) {
     const closeView = () => setViewMenu(null);
     const applyView = action => run(() => action());
     const viewState = viewSnapshot;
+    const receiveActiveOrders = useCallback(orders => setActiveOrders(orders), []);
     const viewMenuPanel = (() => {
       if (!viewMenu || !view) return null;
-      if (viewMenu === 'organize') return h(Popover, { anchor: viewAnchor, onClose: closeView, label: '整理侧边栏', width: 260, placement: 'bottom' },
-        h(Option, { title: '分项目显示', icon: 'folder', selected: viewState?.groupBy === 'workspace', onClick: () => { closeView(); applyView(() => view.actions.setGroupBy('workspace')); } }),
-        h(Option, { title: '合并显示', icon: 'more', selected: viewState?.groupBy === 'flat', onClick: () => { closeView(); applyView(() => view.actions.setGroupBy('flat')); } }));
-      if (viewMenu === 'order') return h(Popover, { anchor: viewAnchor, onClose: closeView, label: '聊天排序方式', width: 260, placement: 'bottom' },
-        h(Option, { title: '最近更新', icon: 'chevron', selected: viewState?.orderBy === 'updated', onClick: () => { closeView(); applyView(() => view.actions.setOrderBy('updated', {})); } }),
-        h(Option, { title: '手动排序', icon: 'chevron', selected: viewState?.orderBy === 'manual', onClick: () => { closeView(); applyView(() => view.actions.setOrderBy('manual', {})); } }));
-      return h(Popover, { anchor: viewAnchor, onClose: closeView, label: '视图选项', width: 240, placement: 'bottom' },
-        h('button', { type: 'button', className: 'dsc-view-option', onClick: () => setViewMenu('organize') }, h(Icon, { name: 'folder' }), h('span', null, '整理侧边栏'), h(Icon, { name: 'chevron', size: 14 })),
-        h('button', { type: 'button', className: 'dsc-view-option', onClick: () => setViewMenu('order') }, h(Icon, { name: 'more' }), h('span', null, '聊天排序方式'), h(Icon, { name: 'chevron', size: 14 })));
+      const childOpen = viewMenu === 'organize' || viewMenu === 'order';
+      const root = h(Popover, {
+        anchor: viewAnchor,
+        onClose: closeView,
+        label: '视图选项',
+        width: 240,
+        placement: 'bottom-end',
+        className: 'dsc-view-menu',
+        panelRef: viewRootPanel,
+        extraRoots: childOpen ? [viewChildPanel] : []
+      },
+        h('button', {
+          ref: viewOrganizeAnchor,
+          type: 'button',
+          className: 'dsc-view-option',
+          'aria-haspopup': 'menu',
+          'aria-expanded': viewMenu === 'organize',
+          onClick: () => setViewMenu('organize')
+        }, h(Icon, { name: 'folder' }), h('span', null, '整理侧边栏'), h(Icon, { name: 'chevron', size: 14 })),
+        h('button', {
+          ref: viewOrderAnchor,
+          type: 'button',
+          className: 'dsc-view-option',
+          'aria-haspopup': 'menu',
+          'aria-expanded': viewMenu === 'order',
+          onClick: () => setViewMenu('order')
+        }, h(Icon, { name: 'more' }), h('span', null, '聊天排序方式'), h(Icon, { name: 'chevron', size: 14 })));
+      if (!childOpen) return root;
+      const childAnchor = viewMenu === 'organize' ? viewOrganizeAnchor : viewOrderAnchor;
+      const child = viewMenu === 'organize'
+        ? h(Popover, {
+          anchor: childAnchor,
+          onClose: closeView,
+          label: '整理侧边栏',
+          width: 260,
+          placement: 'right-start',
+          className: 'dsc-view-menu dsc-view-menu--child',
+          panelRef: viewChildPanel,
+          extraRoots: [viewRootPanel]
+        },
+          h(Option, { title: '分项目显示', icon: 'folder', selected: viewState?.groupBy === 'workspace', onClick: () => { closeView(); applyView(() => view.actions.setGroupBy('workspace')); } }),
+          h(Option, { title: '合并显示', icon: 'more', selected: viewState?.groupBy === 'flat', onClick: () => { closeView(); applyView(() => view.actions.setGroupBy('flat')); } }))
+        : h(Popover, {
+          anchor: childAnchor,
+          onClose: closeView,
+          label: '聊天排序方式',
+          width: 260,
+          placement: 'right-start',
+          className: 'dsc-view-menu dsc-view-menu--child',
+          panelRef: viewChildPanel,
+          extraRoots: [viewRootPanel]
+        },
+          h(Option, { title: '最近更新', icon: 'chevron', selected: viewState?.orderBy === 'updated', onClick: () => { closeView(); applyView(() => view.actions.setOrderBy('updated', {})); } }),
+          h(Option, { title: '手动排序', icon: 'chevron', selected: viewState?.orderBy === 'manual', onClick: () => { closeView(); applyView(() => view.actions.setOrderBy('manual', activeOrders)); } }));
+      return h(React.Fragment, null, root, child);
     })();
     const pageRows = category === 'tasks' ? taskRows : pluginRows;
     const inset = mode === 'floating' ? 4 : 0;
@@ -447,7 +499,7 @@ function makeSidebarChrome(ctx, sidebar, archiveNotice) {
         category === 'home' && h('button', { type: 'button', className: 'dsc-new-chat', title: '新聊天', onClick: () => { setSearchOpen(false); setQuery(''); run(() => { ctx.uiWorkspace.startSession(); sidebar.hide(); }); } }, h(PrototypeIcon, { name: 'newChat' }), h('span', null, '新聊天')),
         category === 'home' && searchOpen && h('label', { className: 'dsc-search dsc-sidebar-search' }, h(Icon, { name: 'search' }), h('input', { ref: search, value: query, onChange: e => setQuery(e.target.value), onKeyDown: e => { if (e.key === 'Escape') { e.preventDefault(); closeSearch(); } }, placeholder: '搜索标题或项目', 'aria-label': '搜索标题或项目' }), h('button', { type: 'button', onClick: closeSearch, 'aria-label': '关闭搜索' }, '×')),
         h(ErrorLine, { text: error }),
-        category === 'home' ? h(Tree, { query, tools: false, active: shown, onNavigate: sidebar.hide, renderFactorySlot, useRemoteAccess, view: viewState, viewAnchor, viewMenuOpen: viewMenu !== null, onToggleViewMenu: () => setViewMenu(viewMenu === null ? 'root' : null) }) : category === 'more' ? h('div', { className: 'dsc-secondary-nav' },
+        category === 'home' ? h(Tree, { query, tools: false, active: shown, onNavigate: sidebar.hide, renderFactorySlot, useRemoteAccess, view: viewState, viewAnchor, viewMenuOpen: viewMenu !== null, onToggleViewMenu: () => setViewMenu(viewMenu === null ? 'root' : null), onSessionOrder: (workspaceId, order, initialOrders) => view.actions.setSessionOrder(workspaceId, order, initialOrders), onActiveOrders: receiveActiveOrders }) : category === 'more' ? h('div', { className: 'dsc-secondary-nav' },
           h('p', { className: 'dsc-more-hint' }, '点击名称打开页面，点击图钉管理固定。', h('br'), '也可右键导航图标快捷取消固定。'),
           moreRows.length > 0 && [false, true].map(pinned => {
             const rows = moreRows.filter(row => row.pinned === pinned);

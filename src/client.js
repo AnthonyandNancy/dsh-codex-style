@@ -157,7 +157,11 @@ function Option({ title, detail, icon, selected, onClick, disabled, warning }) {
 // 这些节点不在 Popover 的 DOM 子树内，因此把“点内/键盘范围”判定独立出来，供菜单与测试复用。
 function isInsideMenuTarget(target, primary, extras) {
   if (!target) return false;
-  const inside = node => Boolean(node && typeof node.contains === 'function' && node.contains(target));
+  const node = root => root?.current !== undefined ? root.current : root;
+  const inside = root => {
+    const element = node(root);
+    return Boolean(element && typeof element.contains === 'function' && element.contains(target));
+  };
   return inside(primary) || (extras || []).some(inside);
 }
 // 视觉顺序：外部分组在菜单上方，先参与方向键循环；菜单自身按钮随后。
@@ -194,6 +198,19 @@ function Popover({ anchor, point, onClose, label, width = 300, children, classNa
         setPosition({ position: 'fixed', left, top, width: w, maxHeight: Math.max(100, window.innerHeight - 24) });
         return;
       }
+      if (placement === 'bottom-end') {
+        const left = Math.max(12, Math.min(window.innerWidth - w - 12, box.right - w));
+        const top = Math.max(12, Math.min(box.bottom + 9, window.innerHeight - size.height - 12));
+        setPosition({ position: 'fixed', left, top, width: w, maxHeight: Math.max(100, window.innerHeight - 24) });
+        return;
+      }
+      if (placement === 'right-start') {
+        const spaceRight = window.innerWidth - box.right - 12;
+        const left = spaceRight >= w ? box.right + 6 : Math.max(12, box.left - w - 6);
+        const top = Math.max(12, Math.min(box.top, window.innerHeight - size.height - 12));
+        setPosition({ position: 'fixed', left, top, width: w, maxHeight: Math.max(100, window.innerHeight - 24) });
+        return;
+      }
       if (placement === 'right') {
         const spaceRight = window.innerWidth - box.right - 12;
         const left = spaceRight >= w ? box.right + 6 : Math.max(12, box.left - w - 6);
@@ -211,7 +228,7 @@ function Popover({ anchor, point, onClose, label, width = 300, children, classNa
     window.addEventListener('resize', place);
     window.addEventListener('scroll', place, true);
     return () => { observer.disconnect(); window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); };
-  }, [anchor, point, width, placement]);
+  }, [anchor, point, width, placement, panelRef]);
   useEffect(() => {
     // 首次定位前菜单 visibility:hidden；等位置就绪再聚焦，冷启动从输入卡打开也能用 Escape。
     if (autoFocus && position.visibility !== 'hidden') (ref.current?.querySelector('input, [aria-checked="true"], button, [role="slider"]'))?.focus({ preventScroll: true });
@@ -545,22 +562,68 @@ function projectDropTarget(items, sourceId, targetId, half) {
   return { move: true, anchor };
 }
 
-// 会话手动排序落点；items 为当前项目已渲染会话，anchor 省略表示追加。
-function sessionDropTarget(items, sourceId, targetId, half) {
-  const ids = items.map(item => item.sessionId);
+// 手动排序遵循宿主已保存的账户顺序，再把新成员按置顶、普通、归档三段补入；
+// 自动排序保持置顶优先。两者都基于完整成员，避免五行展示上限截断保存顺序。
+function sortProjectMembers(members, savedOrder, pinnedOrder, archived, updatedAtOf, manual) {
+  if (!manual) {
+    return [...members].sort((a, b) => {
+      const aPinned = !archived.has(a.sessionId) && pinnedOrder.has(a.sessionId);
+      const bPinned = !archived.has(b.sessionId) && pinnedOrder.has(b.sessionId);
+      if (aPinned !== bPinned) return aPinned ? -1 : 1;
+      if (aPinned && bPinned) return pinnedOrder.get(a.sessionId) - pinnedOrder.get(b.sessionId);
+      return updatedAtOf(b) - updatedAtOf(a);
+    });
+  }
+  const byId = new Map(members.map(session => [session.sessionId, session]));
+  const included = new Set();
+  const ordered = [];
+  for (const id of savedOrder ?? []) {
+    const session = byId.get(id);
+    if (!session || included.has(id)) continue;
+    ordered.push(session);
+    included.add(id);
+  }
+  const append = (filter, compare) => {
+    const next = members.filter(session =>
+      !included.has(session.sessionId) && filter(session));
+    next.sort(compare);
+    for (const session of next) {
+      ordered.push(session);
+      included.add(session.sessionId);
+    }
+  };
+  append(
+    session => !archived.has(session.sessionId) && pinnedOrder.has(session.sessionId),
+    (a, b) => pinnedOrder.get(a.sessionId) - pinnedOrder.get(b.sessionId)
+  );
+  append(
+    session => !archived.has(session.sessionId),
+    (a, b) => updatedAtOf(b) - updatedAtOf(a)
+  );
+  append(
+    session => archived.has(session.sessionId),
+    (a, b) => updatedAtOf(b) - updatedAtOf(a)
+  );
+  return ordered;
+}
+
+// 计算下一份完整顺序，不丢失分页或归档过滤隐藏的成员。
+function sessionDropOrder(order, sourceId, targetId, half) {
+  const ids = order.map(session => session.sessionId);
   const sourceIndex = ids.indexOf(sourceId);
   const targetIndex = ids.indexOf(targetId);
-  if (sourceIndex === -1 || targetIndex === -1 || sourceId === targetId) return { move: false };
-  const anchor = half === 'before' ? ids[targetIndex] : ids[targetIndex + 1];
-  if (anchor === ids[sourceIndex + 1]) return { move: false };
-  if (anchor === undefined && sourceIndex === ids.length - 1) return { move: false };
-  return { move: true, anchor };
+  if (sourceIndex === -1 || targetIndex === -1 || sourceId === targetId) return null;
+  const next = ids.filter(id => id !== sourceId);
+  const targetAfterRemoval = next.indexOf(targetId);
+  if (targetAfterRemoval === -1) return null;
+  next.splice(targetAfterRemoval + (half === 'after' ? 1 : 0), 0, sourceId);
+  return next;
 }
 
 function makeWorkspaceTree(ctx, completionStore, archiveNotice) {
   return function WorkspaceTree({
     query = '', tools = true, active = true, onNavigate, renderFactorySlot, useRemoteAccess, view,
-    viewAnchor, viewMenuOpen = false, onToggleViewMenu
+    viewAnchor, viewMenuOpen = false, onToggleViewMenu, onSessionOrder, onActiveOrders
   }) {
     const catalog = useSource(ctx.sessions.list);
     const workspaces = useSource(ctx.workspaces.list);
@@ -633,43 +696,52 @@ function makeWorkspaceTree(ctx, completionStore, archiveNotice) {
       if (!onlyArchived && !showArchivedRows && archived.has(s.sessionId)) return false;
       return !searchText || `${s.title || ''} ${memberships.get(s.sessionId)?.[0]?.title || ''}`.toLowerCase().includes(searchText);
     }), [ordered, archived, onlyArchived, showArchivedRows, searchText, memberships]);
+    const visibleIds = useMemo(() => new Set(visible.map(session => session.sessionId)), [visible]);
+    const projectMembers = useMemo(() => {
+      const index = new Map();
+      for (const workspace of workspaces.items) {
+        const members = workspace.sessionIds
+          .map(id => catalog.byId[id])
+          .filter(session => session && session.origin !== 'subagent' && !session.blank)
+          .map(session => ({
+            ...session,
+            sessionId: session.id,
+            title: session.title || session.displayTitle,
+            workspaceId: workspace.workspaceId
+          }));
+        index.set(workspace.workspaceId, members);
+      }
+      return index;
+    }, [catalog.byId, workspaces.items]);
+    const activeProjectOrders = useMemo(() => {
+      const orders = new Map();
+      const pinnedOrder = new Map(workspaces.pinnedSessionIds.map((id, index) => [id, index]));
+      for (const [workspaceId, members] of projectMembers) {
+        const saved = view?.sessionOrderByAccount?.[workspaceId];
+        orders.set(workspaceId, sortProjectMembers(
+          members, saved, pinnedOrder, archived, sessionUpdatedAt, manual
+        ));
+      }
+      return orders;
+    }, [projectMembers, view?.sessionOrderByAccount, workspaces.pinnedSessionIds, archived, manual]);
     const groups = useMemo(() => {
       const projects = new Map(), pins = [];
-      const pinnedOrder = new Map(workspaces.pinnedSessionIds.map((id, index) => [id, index]));
-      for (const session of visible) {
-        if (pinned.has(session.sessionId)) pins.push(session);
-        for (const workspace of memberships.get(session.sessionId) || []) {
-          if (!projects.has(workspace.workspaceId)) projects.set(workspace.workspaceId, []);
-          projects.get(workspace.workspaceId).push(session);
-        }
-      }
-      // 手动排序时宿主 account 顺序优先；未记录的成员按更新时间兜底。
-      for (const [workspaceId, sessions] of projects.entries()) {
-        if (manual) {
-          const saved = view?.sessionOrderByAccount?.[workspaceId] ?? [];
-          const rank = new Map(saved.map((id, index) => [id, index]));
-          sessions.sort((a, b) => {
-            const ai = rank.get(a.sessionId);
-            const bi = rank.get(b.sessionId);
-            if (ai !== undefined || bi !== undefined) {
-              if (ai === undefined) return 1;
-              if (bi === undefined) return -1;
-              return ai - bi;
-            }
-            return sessionUpdatedAt(b) - sessionUpdatedAt(a);
-          });
-        } else {
-          sessions.sort((a, b) => {
-            const aPinned = pinned.has(a.sessionId);
-            const bPinned = pinned.has(b.sessionId);
-            if (aPinned !== bPinned) return aPinned ? -1 : 1;
-            if (aPinned && bPinned) return pinnedOrder.get(a.sessionId) - pinnedOrder.get(b.sessionId);
-            return sessionUpdatedAt(b) - sessionUpdatedAt(a);
-          });
-        }
+      for (const session of visible) if (pinned.has(session.sessionId)) pins.push(session);
+      for (const workspace of workspaces.items) {
+        const ordered = activeProjectOrders.get(workspace.workspaceId) ?? [];
+        projects.set(workspace.workspaceId, ordered.filter(session => visibleIds.has(session.sessionId)));
       }
       return { projects, pins };
-    }, [visible, pinned, memberships, workspaces.pinnedSessionIds, manual, view?.sessionOrderByAccount]);
+    }, [visible, visibleIds, pinned, workspaces.items, activeProjectOrders]);
+    useEffect(() => {
+      if (typeof onActiveOrders !== 'function') return;
+      onActiveOrders(Object.fromEntries(
+        [...activeProjectOrders].map(([workspaceId, rows]) => [
+          workspaceId,
+          rows.map(row => row.sessionId)
+        ])
+      ));
+    }, [activeProjectOrders, onActiveOrders]);
     // 归属只读宿主公开目录：首次发现当前会话所属项目时固化为展开，避免切换会话后按 currentId 实时派生把它误折叠。
     // 已有记录（含用户显式收起）一律保留；空白会话或目录异步到达时，等 currentId / memberships 更新再补记。
     useLayoutEffect(() => {
@@ -728,24 +800,34 @@ function makeWorkspaceTree(ctx, completionStore, archiveNotice) {
       const point = event.type === 'contextmenu' && (event.clientX || event.clientY) ? { x: event.clientX, y: event.clientY } : { x: box.left + 16, y: box.bottom };
       hideHover(); setProjectMenu(null); setMenu({ ...s, point });
     };
-    const row = (s, rowActive = active) => {
+    const row = (s, rowActive = active, reorderWorkspaceId = null) => {
       const state = status.get(s.sessionId);
       const actionsActive = rowActive && !menu && !projectMenu && !editing && !renaming;
       const pending = state?.pendingInteraction;
       const running = state?.running && !pending;
       const completed = completions.has(s.sessionId) && !pending && !state?.running;
       const activity = pending ? '等待处理' : state?.running ? '运行中' : completed ? '已完成' : relativeTime(s.updatedAt);
-      const sessionDragProps = manual && s.workspaceId ? {
+      const sessionDragProps = reorderWorkspaceId && typeof onSessionOrder === 'function' ? {
         draggable: !archived.has(s.sessionId),
         onDragStart: event => {
           event.stopPropagation();
           sessionDropCommitted.current = false;
-          setSessionDrag({ workspaceId: s.workspaceId, sessionId: s.sessionId, over: null });
+          setSessionDrag({
+            workspaceId: reorderWorkspaceId,
+            sessionId: s.sessionId,
+            pinned: pinned.has(s.sessionId),
+            over: null
+          });
           event.dataTransfer.effectAllowed = 'move';
           event.dataTransfer.setData('text/plain', s.sessionId);
         },
         onDragOver: event => {
-          if (!sessionDrag || sessionDrag.workspaceId !== s.workspaceId || sessionDrag.sessionId === s.sessionId) return;
+          if (!sessionDrag || sessionDrag.workspaceId !== reorderWorkspaceId) return;
+          if (sessionDrag.sessionId === s.sessionId
+            || sessionDrag.pinned !== pinned.has(s.sessionId)) {
+            setSessionDrag(current => current?.over ? { ...current, over: null } : current);
+            return;
+          }
           event.preventDefault();
           event.stopPropagation();
           event.dataTransfer.dropEffect = 'move';
@@ -758,17 +840,31 @@ function makeWorkspaceTree(ctx, completionStore, archiveNotice) {
           setSessionDrag(current => current?.over?.id === s.sessionId ? { ...current, over: null } : current);
         },
         onDrop: event => {
+          if (!sessionDrag || sessionDropCommitted.current
+            || sessionDrag.workspaceId !== reorderWorkspaceId
+            || sessionDrag.pinned !== pinned.has(s.sessionId)) return;
           event.preventDefault();
           event.stopPropagation();
-          if (!sessionDrag || sessionDropCommitted.current) return;
           const half = sessionDrag.over?.id === s.sessionId ? sessionDrag.over.half : 'after';
-          const order = groups.projects.get(sessionDrag.workspaceId) ?? [];
-          const target = sessionDropTarget(order, sessionDrag.sessionId, s.sessionId, half);
-          sessionDropCommitted.current = true;
           const drag = sessionDrag;
+          const order = activeProjectOrders.get(reorderWorkspaceId) ?? [];
+          const complete = sessionDropOrder(order, drag.sessionId, s.sessionId, half);
+          sessionDropCommitted.current = true;
           setSessionDrag(null);
-          if (!target.move) return;
-          run(() => ctx.workspaces.insertSessionBefore(drag.workspaceId, drag.sessionId, target.anchor));
+          if (complete === null) return;
+          const current = order.map(row => row.sessionId);
+          if (complete.length === current.length && complete.every((id, index) => id === current[index])) return;
+          const initialOrders = Object.fromEntries(
+            [...activeProjectOrders].map(([workspaceId, rows]) => [
+              workspaceId,
+              rows.map(row => row.sessionId)
+            ])
+          );
+          const anchor = complete[complete.indexOf(drag.sessionId) + 1];
+          run(async () => {
+            await ctx.workspaces.insertSessionBefore(reorderWorkspaceId, drag.sessionId, anchor);
+            onSessionOrder(reorderWorkspaceId, complete, initialOrders);
+          });
         },
         onDragEnd: () => {
           setSessionDrag(null);
@@ -891,7 +987,7 @@ function makeWorkspaceTree(ctx, completionStore, archiveNotice) {
         h('button', { type: 'button', className: 'dsc-row-action', title: '项目菜单', 'aria-label': '项目菜单', 'aria-haspopup': 'menu', 'aria-expanded': projectMenu?.workspaceId === w.workspaceId, onClick: e => { projectAnchor.current = e.currentTarget; setHover(null); setProjectMenu(projectMenu?.workspaceId === w.workspaceId ? null : w); } }, '⋯'),
         h('button', { type: 'button', className: 'dsc-row-action', title: '在此项目新建对话', 'aria-label': '在此项目新建对话', onClick: () => { ctx.uiWorkspace.startSession(w.workspaceId); onNavigate?.(); } }, h(Icon, { name: 'pencil', size: 14 }))),
         h(ProjectFold, { open }, () => h('div', { className: 'dsc-project-children' }, children.length
-          ? h(React.Fragment, null, children.slice(0, limit).map(s => row(s, active && projectsOpen && open)),
+          ? h(React.Fragment, null, children.slice(0, limit).map(s => row(s, active && projectsOpen && open, w.workspaceId)),
             children.length > PROJECT_SESSION_LIMIT && moreButton('project', allShown, () => setProjectLimits(previous => ({
               ...previous, [w.workspaceId]: allShown ? PROJECT_SESSION_LIMIT : (previous[w.workspaceId] ?? PROJECT_SESSION_LIMIT) + SESSION_PAGE_SIZE
             }))))

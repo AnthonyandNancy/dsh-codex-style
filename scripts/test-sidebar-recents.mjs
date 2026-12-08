@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { Script } from 'node:vm';
 
+const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+
 // Exercise the shipped WorkspaceTree and its row callbacks, with synchronous stores/hooks.
 // Browser layout and effects are checked separately; this fixture owns no host data.
 async function fixture(input) {
@@ -14,7 +16,8 @@ async function fixture(input) {
     useState(initial) { const index = cursor++; if (!(index in states)) states[index] = typeof initial === 'function' ? initial() : initial; return [states[index], next => { states[index] = typeof next === 'function' ? next(states[index]) : next; }]; },
     useMemo: fn => fn(), useCallback: fn => fn,
     useRef(current) { const index = cursor++; return states[index] ??= { current }; },
-    useEffect() {}, useLayoutEffect() {}, useSyncExternalStore: (_, snapshot) => snapshot(), useId: () => 'fixture'
+    useEffect(fn) { fn(); }, useLayoutEffect(fn) { fn(); },
+    useSyncExternalStore: (_, snapshot) => snapshot(), useId: () => 'fixture'
   };
   const bundle = (await readFile(process.env.DSH_RECENTS_BUNDLE || new URL('../lib/client.js', import.meta.url), 'utf8'))
     .replace('    return module.exports;', 'module.exports.fixture = { makeWorkspaceTree }; return module.exports;');
@@ -34,7 +37,8 @@ async function fixture(input) {
     { workspaceId: 'one', title: 'Project one', sessionIds: ['a', 'p', 'archived', 'blank', 'child'] },
     { workspaceId: 'two', title: 'Project two', sessionIds: ['b', 'a'] }
   ], archivedSessionIds: ['archived'], pinnedSessionIds: ['p'] });
-  const opened = [], status = store(new Map()), completions = store(new Set()), inserted = [], sessionInserted = [];
+  const opened = [], status = store(new Map()), completions = store(new Set()),
+    inserted = [], sessionInserted = [], sessionOrders = [], activeOrders = [];
   const view = {
     groupBy: 'workspace',
     orderBy: 'updated',
@@ -45,12 +49,16 @@ async function fixture(input) {
   const viewActions = {
     setGroupBy(mode) { view.groupBy = mode; },
     setOrderBy(mode, initialOrders = {}) {
-      if (mode === 'manual') view.sessionOrderByAccount = { ...initialOrders };
-      else view.sessionOrderByAccount = {};
+      view.sessionOrderByAccount = mode === 'manual'
+        ? Object.fromEntries(Object.entries(initialOrders).map(([key, order]) => [key, [...order]]))
+        : {};
       view.orderBy = mode;
     },
     setArchivedFilter(mode) { view.archivedFilter = mode; },
-    setSessionOrder(accountKey, order) {
+    setSessionOrder(accountKey, order, initialOrders = {}) {
+      view.sessionOrderByAccount = Object.fromEntries(
+        Object.entries(initialOrders).map(([key, entries]) => [key, [...entries]])
+      );
       view.orderBy = 'manual';
       view.sessionOrderByAccount[accountKey] = [...order];
     }
@@ -75,8 +83,25 @@ async function fixture(input) {
   ctx.workspaces.insertSessionBefore = input?.insertSessionBefore ?? (async (workspaceId, sessionId, beforeSessionId) => {
     sessionInserted.push([workspaceId, sessionId, beforeSessionId]);
   });
+  const onSessionOrder = (accountKey, order, initialOrders = {}) => {
+    sessionOrders.push([
+      accountKey,
+      [...order],
+      Object.keys(initialOrders).sort()
+    ]);
+    viewActions.setSessionOrder(accountKey, order, initialOrders);
+  };
+  const onActiveOrders = orders => {
+    activeOrders.push(Object.fromEntries(
+      Object.entries(orders).map(([key, order]) => [key, [...order]])
+    ));
+  };
   const Tree = plugin.fixture.makeWorkspaceTree(ctx, completions, { show() {} });
-  return { catalog, workspaces, opened, status, completions, inserted, sessionInserted, view, viewActions, render: props => { cursor = 0; return Tree(props || {}); } };
+  return {
+    catalog, workspaces, opened, status, completions, inserted, sessionInserted,
+    sessionOrders, activeOrders, view, viewActions,
+    render: props => { cursor = 0; return Tree({ onSessionOrder, onActiveOrders, ...(props || {}) }); }
+  };
 }
 function all(node, predicate) {
   if (!node || typeof node !== 'object') return [];
@@ -325,18 +350,22 @@ test('manual order follows the host sessionOrderByAccount', async () => {
   assert.deepEqual(ids(project(f.render({ view: f.view }), 'one')), ['a', 'p']);
 });
 
-test('dragging a session calls insertSessionBefore with the workspace and anchor', async () => {
+test('dragging a session in updated mode switches to manual and persists the complete order', async () => {
   const f = await fixture();
-  f.view.orderBy = 'manual';
-  f.view.sessionOrderByAccount = { one: ['a', 'p'] };
+  f.view.sessionOrderByAccount = { two: ['b', 'a'] };
   let tree = f.render({ view: f.view });
-  const projectRows = all(project(tree, 'one'), byClass('dsc-thread'));
-  projectRows[1].props.onDragStart({
+  openProject(tree, 'two');
+  tree = f.render({ view: f.view });
+  const projectRows = all(project(tree, 'two'), byClass('dsc-thread'));
+  assert.deepEqual(projectRows.map(node => node.props.key), ['b', 'a']);
+  const source = projectRows[1];
+  assert.equal(source.props.draggable, true, 'drag is available without manual mode');
+  source.props.onDragStart({
     dataTransfer: { effectAllowed: 'move', setData() {} },
     preventDefault() {}, stopPropagation() {}
   });
   tree = f.render({ view: f.view });
-  const target = all(project(tree, 'one'), byClass('dsc-thread'))[0];
+  const target = all(project(tree, 'two'), byClass('dsc-thread'))[0];
   target.props.onDragOver({
     preventDefault() {}, stopPropagation() {},
     clientY: 1,
@@ -344,14 +373,148 @@ test('dragging a session calls insertSessionBefore with the workspace and anchor
     dataTransfer: { dropEffect: 'move' }
   });
   tree = f.render({ view: f.view });
-  const dropTarget = all(project(tree, 'one'), byClass('dsc-thread'))[0];
+  const dropTarget = all(project(tree, 'two'), byClass('dsc-thread'))[0];
   dropTarget.props.onDrop({
     preventDefault() {}, stopPropagation() {},
+    currentTarget: { getBoundingClientRect: () => ({ top: 0, height: 30 }) },
+    dataTransfer: { dropEffect: 'move' }
+  });
+  await settle();
+  assert.deepEqual(f.sessionInserted, [['two', 'a', 'b']]);
+  assert.equal(f.view.orderBy, 'manual');
+  assert.deepEqual(f.view.sessionOrderByAccount.one, ['p', 'archived', 'a'], 'other account orders survive');
+  assert.deepEqual(f.view.sessionOrderByAccount.two, ['a', 'b']);
+  assert.deepEqual(f.sessionOrders, [['two', ['a', 'b'], ['one', 'two']]]);
+});
+
+test('renders complete per-project orders for manual-mode initialization', async () => {
+  const f = await fixture();
+  f.render({ view: f.view });
+  const latest = f.activeOrders.at(-1);
+  assert.deepEqual(latest.one, ['p', 'archived', 'a'], 'complete membership includes hidden archives');
+  assert.deepEqual(latest.two, ['b', 'a']);
+  f.viewActions.setOrderBy('manual', latest);
+  assert.equal(f.view.orderBy, 'manual');
+  assert.deepEqual(f.view.sessionOrderByAccount.one, ['p', 'archived', 'a']);
+  assert.deepEqual(f.view.sessionOrderByAccount.two, ['b', 'a']);
+});
+
+test('dragging the first session below the last appends with an omitted anchor', async () => {
+  const f = await fixture();
+  let tree = f.render({ view: f.view });
+  openProject(tree, 'two');
+  tree = f.render({ view: f.view });
+  const rows = all(project(tree, 'two'), byClass('dsc-thread'));
+  rows[0].props.onDragStart({
+    dataTransfer: { effectAllowed: 'move', setData() {} },
+    preventDefault() {}, stopPropagation() {}
+  });
+  tree = f.render({ view: f.view });
+  const target = all(project(tree, 'two'), byClass('dsc-thread'))[1];
+  target.props.onDragOver({
+    preventDefault() {}, stopPropagation() {},
+    clientY: 29,
+    currentTarget: { getBoundingClientRect: () => ({ top: 0, height: 30 }) },
+    dataTransfer: { dropEffect: 'move' }
+  });
+  tree = f.render({ view: f.view });
+  const dropTarget = all(project(tree, 'two'), byClass('dsc-thread'))[1];
+  dropTarget.props.onDrop({
+    preventDefault() {}, stopPropagation() {},
+    currentTarget: { getBoundingClientRect: () => ({ top: 0, height: 30 }) },
+    dataTransfer: { dropEffect: 'move' }
+  });
+  await settle();
+  assert.deepEqual(f.sessionInserted, [['two', 'b', undefined]]);
+  assert.deepEqual(f.view.sessionOrderByAccount.two, ['a', 'b']);
+});
+
+test('dragging a visually truncated project persists every workspace member', async () => {
+  const sessions = Array.from({ length: 7 }, (_, index) => ({
+    id: `s${index + 1}`,
+    title: `Session ${index + 1}`,
+    updatedAt: 100 - index
+  }));
+  const f = await fixture({
+    sessions,
+    workspaces: {
+      items: [{ workspaceId: 'many', title: 'Many', sessionIds: sessions.map(row => row.id) }],
+      archivedSessionIds: [],
+      pinnedSessionIds: []
+    }
+  });
+  let tree = f.render({ view: f.view });
+  openProject(tree, 'many');
+  tree = f.render({ view: f.view });
+  const rows = all(project(tree, 'many'), byClass('dsc-thread'));
+  assert.equal(rows.length, 5, 'the UI still paginates at five rows');
+  rows[0].props.onDragStart({
+    dataTransfer: { effectAllowed: 'move', setData() {} },
+    preventDefault() {}, stopPropagation() {}
+  });
+  tree = f.render({ view: f.view });
+  const lastRendered = all(project(tree, 'many'), byClass('dsc-thread'))[4];
+  lastRendered.props.onDragOver({
+    preventDefault() {}, stopPropagation() {},
+    clientY: 29,
+    currentTarget: { getBoundingClientRect: () => ({ top: 0, height: 30 }) },
+    dataTransfer: { dropEffect: 'move' }
+  });
+  tree = f.render({ view: f.view });
+  const dropTarget = all(project(tree, 'many'), byClass('dsc-thread'))[4];
+  dropTarget.props.onDrop({
+    preventDefault() {}, stopPropagation() {},
+    currentTarget: { getBoundingClientRect: () => ({ top: 0, height: 30 }) },
+    dataTransfer: { dropEffect: 'move' }
+  });
+  await settle();
+  assert.deepEqual(f.sessionInserted, [['many', 's1', 's6']]);
+  assert.deepEqual(f.view.sessionOrderByAccount.many, ['s2', 's3', 's4', 's5', 's1', 's6', 's7']);
+  assert.deepEqual(f.sessionOrders[0][2], ['many']);
+});
+
+test('manual order inserts unrecorded members as pinned, recency, then archived', async () => {
+  const f = await fixture();
+  f.view.orderBy = 'manual';
+  f.view.sessionOrderByAccount = {};
+  f.view.archivedFilter = 'show';
+  openProject(f.render({ view: f.view }), 'one');
+  assert.deepEqual(ids(project(f.render({ view: f.view }), 'one')), ['p', 'a', 'archived']);
+});
+
+test('a session drag cannot target a row in the other pinned partition', async () => {
+  const f = await fixture();
+  let tree = f.render({ view: f.view });
+  openProject(tree, 'one');
+  tree = f.render({ view: f.view });
+  const rows = all(project(tree, 'one'), byClass('dsc-thread'));
+  const pinnedRow = rows.find(node => node.props.key === 'p');
+  const ordinaryRow = rows.find(node => node.props.key === 'a');
+  pinnedRow.props.onDragStart({
+    dataTransfer: { effectAllowed: 'move', setData() {} },
+    preventDefault() {}, stopPropagation() {}
+  });
+  tree = f.render({ view: f.view });
+  const target = all(project(tree, 'one'), byClass('dsc-thread'))
+    .find(node => node.props.key === 'a');
+  let prevented = 0;
+  target.props.onDragOver({
+    preventDefault() { prevented += 1 }, stopPropagation() {},
     clientY: 1,
     currentTarget: { getBoundingClientRect: () => ({ top: 0, height: 30 }) },
     dataTransfer: { dropEffect: 'move' }
   });
-  assert.deepEqual(f.sessionInserted, [['one', 'p', 'a']]);
+  target.props.onDrop({
+    preventDefault() {}, stopPropagation() {},
+    currentTarget: { getBoundingClientRect: () => ({ top: 0, height: 30 }) },
+    dataTransfer: { dropEffect: 'move' }
+  });
+  await settle();
+  assert.equal(prevented, 0, 'cross-partition target rejects the drag');
+  assert.equal(target.props['data-session-drop-before'], undefined);
+  assert.equal(ordinaryRow.props.draggable, true);
+  assert.deepEqual(f.sessionInserted, []);
+  assert.deepEqual(f.sessionOrders, []);
 });
 
 function paginationData() {

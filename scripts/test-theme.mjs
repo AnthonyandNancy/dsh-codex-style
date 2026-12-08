@@ -170,6 +170,9 @@ test('composer width axis and active row styles ship in the generated bundle', a
   assert.match(css, /--dsc-composer-visual-width/);
   assert.match(css, /\[data-session-drop-before\]/);
   assert.match(css, /\.dsc-view-option/);
+  assert.match(css, /\.dsc-menu\.dsc-view-menu\s*\{[^}]*border-radius:\s*var\(--dsw-radius-lg/);
+  assert.match(css, /\.dsc-menu\.dsc-view-menu--child\s*\{[^}]*padding:\s*6px/);
+  assert.match(css, /\.dsc-menu\s*\{[^}]*border-radius:\s*14px/);
   assert.match(css, /\[data-testid="todo-panel"\]\s*\{[^}]*border-radius:\s*16px/);
   assert.match(css, /\[data-goal-bar\]\s*>\s*div\s*\{[^}]*border-radius:\s*16px/);
 });
