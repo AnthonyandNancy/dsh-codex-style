@@ -1088,6 +1088,21 @@ window.ready=true;
   catch (error) {
     throw new Error(`model picker fixture did not boot: ${error.message}; page errors: ${errors.join(' | ') || 'none'}; console errors: ${consoleErrors.join(' | ') || 'none'}; failed requests: ${failedRequests.join(' | ') || 'none'}`);
   }
+  const selectorTypography = await page.evaluate(() => {
+    const trigger = document.querySelector('.dsc-model-trigger');
+    const name = trigger?.querySelector('.dsc-model-name');
+    const effort = trigger?.querySelector('.dsc-effort-name');
+    return [trigger, name, effort].map(element => {
+      if (!element) return null;
+      const style = getComputedStyle(element);
+      return { fontSize: style.fontSize, lineHeight: style.lineHeight };
+    });
+  });
+  assert.deepEqual(selectorTypography, [
+    { fontSize: '14px', lineHeight: '22px' },
+    { fontSize: '14px', lineHeight: '22px' },
+    { fontSize: '14px', lineHeight: '22px' }
+  ], 'model trigger and its text children use the 14px/22px plugin baseline');
   await page.locator('.dsc-model-trigger').click();
   await page.waitForSelector('.dsc-reasoning-heading');
   assert.equal(await page.locator('.dsc-model-root').count(), 0, 'no intermediate root menu');
