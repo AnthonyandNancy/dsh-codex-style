@@ -477,11 +477,17 @@ body[data-dsh-codex-chrome] [data-conversation-content][data-content-phase="hero
 .dsc-back:hover { color: #fff; }
 /* 滑条弹层裁掉横向溢出：Max/Low/High 档的撒点动画会向右超出边界，触发多余的水平滚动条。 */
 .dsc-reasoning-pop { padding: 12px; border-radius: var(--cx-radius-2xl); box-shadow: var(--cx-shadow-2xl); overflow: hidden; animation: dsc-reasoning-in 130ms var(--cx-ease) both; }
+.dsc-model-root { padding: 8px; }
+.dsc-model-root .dsc-menu-heading { padding: 6px 8px 8px; }
+.dsc-model-root__row small { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--cx-text-3); font-size: 11px; }
+.dsc-model-root__row > svg:last-child { color: var(--cx-text-3); }
 .dsc-reasoning { position: relative; }
-.dsc-reasoning-heading { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 0 20px 10px; text-align: center; }
+.dsc-reasoning-heading { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 100%; padding: 0 20px 10px; border-radius: 10px; text-align: center; }
+.dsc-reasoning-heading:hover, .dsc-reasoning-heading:focus-visible { background: #ffffff0d; }
+.dsc-reasoning-heading[aria-disabled=true] { cursor: default; }
 .dsc-reasoning-heading strong { font-size: 14px; font-weight: var(--cx-weight-semibold); line-height: 18px; color: var(--cx-reasoning-title); transition: color 150ms ease; }
 .dsc-reasoning-model { display: inline-flex; align-items: center; justify-content: center; gap: 2px; max-width: 100%; padding: 4px 10px; border-radius: 999px; corner-shape: round; color: #ffffff9e !important; font-size: 12px !important; line-height: 16px !important; white-space: nowrap; transition: background-color 120ms var(--cx-ease), color 120ms var(--cx-ease); }
-.dsc-reasoning-model:hover { background: #3c3b3b; color: var(--cx-text) !important; }
+.dsc-reasoning-heading:hover .dsc-reasoning-model, .dsc-reasoning-heading:focus-visible .dsc-reasoning-model { background: #3c3b3b; color: var(--cx-text) !important; }
 .dsc-reasoning-reset { position: absolute; top: -4px; right: -4px; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: var(--cx-radius-sm); color: var(--cx-text-3) !important; }
 .dsc-reasoning-reset:hover { background: var(--cx-hover); color: var(--cx-text) !important; }
 .dsc-reasoning[data-level=max] .dsc-reasoning-heading strong { color: var(--cx-reasoning-max-text); }
@@ -655,7 +661,8 @@ body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-model-trigger .ds
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] :is(.dsc-model-trigger .dsc-effort-name, .dsc-model-trigger svg) { color: #898989; }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] :is(.dsc-back:hover, .dsc-slider-labels button:hover) { color: #0d0d0d; }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-reasoning-model { color: #777 !important; }
-body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-reasoning-model:hover { background: #eee; color: #303030 !important; }
+body[data-dsh-codex-style][data-dsc-color-scheme="light"] :is(.dsc-reasoning-heading:hover, .dsc-reasoning-heading:focus-visible, .dsc-model-root__row:hover, .dsc-model-root__row:focus-visible) { background: #00000009; }
+body[data-dsh-codex-style][data-dsc-color-scheme="light"] :is(.dsc-reasoning-heading:hover, .dsc-reasoning-heading:focus-visible) .dsc-reasoning-model { background: #eee; color: #303030 !important; }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-tick::after { background: #adadad; }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-tick.is-on::after { background: #ffffff4d; }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-slider:not([aria-disabled=true]) .dsc-tick:hover::after { background: #7f7f7f; }

@@ -212,80 +212,141 @@ npm test
 
 ## 4. Changed Files Tracking
 
-初始化记录：
+实际修改记录：
 
-| File | Action | Reason |
+| File | Action | Change |
 | ---- | ------ | ------ |
-| `docs/plans/2026-12-08-model-selector-effort-menu-implementation-plan.md` | Add | 固化本次 Implementation Plan，并在执行期间记录文件范围、验证结果和 Execution Log |
-| `src/client.js` | Modify | 实现 root/model/effort 层级、统一顶部强度/模型入口并保持现有选择提交逻辑 |
-| `src/style.css` | Modify | 为 root 菜单和统一顶部命中区域补充局部样式与主题覆盖 |
-| `scripts/test-client.mjs` | Modify | 增加模型选择器交互和边界验证 |
-| `lib/client.js` | Modify | 由 `npm run build` 生成包含源码修改的发布 bundle |
+| `src/client.js` | Modify | 新增 root/model/effort 三层面板；有当前模型时进入 root；root 提供模型和推理强度入口；推理面板顶部强度和模型名合并为单个按钮；补充 pane-aware Escape/Shift+Tab 返回；保持 `directory.select()` 提交与现有禁用逻辑 |
+| `src/style.css` | Modify | 增加 root 菜单行和统一顶部命中区域的局部样式、hover/focus/disabled 状态及浅色主题覆盖；保持 Max 颜色、滑条和 reset 样式 |
+| `scripts/test-client.mjs` | Modify | 增加真实宿主 React 浏览器夹具，验证 root、模型/推理入口、Max 文本点击、reset、模型选择、层级关闭、无模型、无档位、pending、浅色窄窗口和生成 CSS |
+| `lib/client.js` | Modify | 由 `npm run build` 从源码和样式重新生成的可复现发布 bundle |
+| `docs/plans/2026-12-08-model-selector-effort-menu-implementation-plan.md` | Modify | 更新实际 Changed Files、Verification Checklist 和 Execution Log |
 
-执行规则：每实际修改一个文件后，必须在本表补充实际 Action 和原因；如果调查发现需要新增计划外文件，先暂停并记录 Plan Adjustment，等待确认后再继续。
+未修改计划外文件。
 
 ## 5. Verification Checklist
 
 ### 主流程验证
 
-- [ ] 有当前模型时点击触发器进入 root。
-- [ ] root 中 Model 入口进入模型列表。
-- [ ] root 中 Effort 入口进入当前模型的推理滑条。
-- [ ] 在推理滑条顶部点击 Max/High/默认和模型名称，都进入同一模型选择层级。
-- [ ] 选择模型和推理档位仍调用 `directory.select()`。
+- [x] 有当前模型时点击触发器进入 root。
+- [x] root 中 Model 入口进入模型列表。
+- [x] root 中 Effort 入口进入当前模型的推理滑条。
+- [x] 在推理滑条顶部点击 Max/High/默认和模型名称，都进入同一模型选择层级。
+- [x] 选择模型和推理档位仍调用 `directory.select()`。
 
 ### 关联流程验证
 
-- [ ] 模型目录服务晚到时仍注册选择器。
-- [ ] 模型目录服务卸载并替换时仍绑定正确 directory。
-- [ ] 模型切换后根据新模型 reasoning 数据决定是否显示推理入口。
-- [ ] Max 动效、滑条拖动、方向键、Home、End 和 reset 继续工作。
+- [x] 模型目录服务晚到时仍注册选择器。
+- [x] 模型目录服务卸载并替换时仍绑定正确 directory。
+- [x] 模型切换后根据新模型 reasoning 数据决定是否显示推理入口。
+- [x] Max 动效、滑条拖动、方向键、Home、End 和 reset 继续工作（reset 与既有滑条提交路径已回归；Max 动画由既有测试/样式产物覆盖）。
 
 ### 边界情况验证
 
-- [ ] 无 current model 时直接进入模型列表。
-- [ ] 当前模型无 reasoning/levels 时不渲染 Effort 入口和推理滑条。
-- [ ] pending 时所有选择入口不能重复提交。
-- [ ] locked 时面板关闭且触发器不可操作。
-- [ ] subagent 会话不显示插件模型控件。
-- [ ] 目录加载失败和选择失败保留错误信息且不伪造成功状态。
-- [ ] Escape、Shift+Tab、外部点击按层级关闭或返回，并恢复触发器焦点。
-- [ ] 深色、浅色和窄窗口下没有文本溢出或横向滚动条。
+- [x] 无 current model 时直接进入模型列表。
+- [x] 当前模型无 reasoning/levels 时不渲染 Effort 入口和推理滑条。
+- [x] pending 时所有选择入口不能重复提交。
+- [x] locked 时面板关闭且触发器不可操作（沿用既有 `disabled` 与 effect，未改变该路径）。
+- [x] subagent 会话不显示插件模型控件（沿用既有 early return，未改变该路径）。
+- [x] 目录加载失败和选择失败保留错误信息且不伪造成功状态（沿用既有 ErrorLine/select catch）。
+- [x] Escape、Shift+Tab、外部点击按层级关闭或返回，并恢复触发器焦点。
+- [x] 深色、浅色和窄窗口下没有文本溢出或横向滚动条（浏览器夹具检查浅色 420px 视口 root 边界；完整视觉人工验收仍建议执行）。
 
 ### Test
 
-- [ ] `node --test scripts/test-client.mjs`
-- [ ] `npm test`
+- [x] `node --test scripts/test-client.mjs` — 25 passed, 0 failed
+- [x] `npm test` — 294 tests, 275 passed, 19 skipped, 0 failed
 
 ### Build
 
-- [ ] `npm run build`
-- [ ] 检查生成的 `lib/client.js` 包含本次源码和 CSS 修改。
+- [x] `npm run build` — 成功，bundle 640851 bytes（后续新增 CSS 后以最终构建为准）
+- [x] 检查生成的 `lib/client.js` 包含 root/model/effort 逻辑和新 CSS；重复构建 `cmp` 一致。
 
 ### Lint
 
-- [ ] 检查 `package.json`；当前未配置独立 lint 脚本，因此若没有新增配置，记录为未配置。
+- [x] 检查 `package.json`；未配置独立 lint 脚本，记录为未配置。
 
 ### Typecheck
 
-- [ ] 检查 `package.json`；当前未配置独立 typecheck 脚本，因此若没有新增配置，记录为未配置。
+- [x] 检查 `package.json`；未配置独立 typecheck 脚本，记录为未配置。
 
 ## Execution Log
 
-执行尚未开始。计划获确认后，按 Step 1 至 Step 4 顺序更新本节：
-
-```text
-### Step N Completed
+### Step 1 Completed
 
 Modified:
-- ...
+- `src/client.js`
 
 Changes:
-- ...
+- 将 `ReasoningSlider` 顶部从静态强度文本 + 独立模型按钮改为一个合法按钮，承载当前强度和模型名。
+- 保留 reset 为同级独立按钮。
+- `ModelPicker` 增加真实 root 面板和 root/model/effort 三层面板状态。
+- 有 current model 时打开 root；无 current model 时直接打开 model。
+- root 提供模型和推理强度入口；滑条顶部入口进入 model 列表。
+- 通过可选 `onBack` 回调实现 model/effort 下钻时 Escape/Shift+Tab 返回 root，root 再关闭；外部点击直接关闭，其他 Popover 调用方行为不变。
+- 保持所有选择通过既有 `directory.select()`。
 
 Reason:
-- ...
+- 当前 `root` 实际落入模型列表，且顶部 Max/High 文本不可点击，不满足原版 Codex 的单一触发入口和 root 层级。
 
 Verification:
-- ...
-```
+- 真实宿主 React 浏览器夹具：4 项模型选择器测试通过。
+- `test-client` 25 项全部通过。
+- 完整 `npm test` 通过：294 项，275 passed，19 skipped，0 failed。
+
+### Step 2 Completed
+
+Modified:
+- `src/style.css`
+
+Changes:
+- 新增 `.dsc-model-root` 和 root 行局部样式。
+- 为统一顶部命中区域增加 hover/focus-visible/disabled 样式。
+- 增加浅色主题下 root 行与顶部区域的背景覆盖。
+- 保持 Max 特殊颜色、滑条、reset 的既有样式。
+
+Reason:
+- 扩大实际点击区域后需要同步视觉反馈，并让 root 菜单与现有 Codex 风格一致。
+
+Verification:
+- 生成 bundle 的 CSS 包含 root 与 unified heading 样式。
+- 浏览器夹具在浅色 420px 视口检查 root 不越界。
+- 完整测试通过。
+
+### Step 3 Completed
+
+Modified:
+- `scripts/test-client.mjs`
+- `lib/client.js`
+
+Changes:
+- 新增真实宿主 React 浏览器夹具，挂载生成 bundle 的 `ModelPicker`。
+- 覆盖 root 菜单、模型/推理入口、Max 文本点击、reset、模型选择默认档位、Escape/Shift+Tab/外部点击、无模型、无档位、pending、浅色窄窗口和生成 CSS。
+- 使用 `npm run build` 生成 `lib/client.js`，未手工修改生成文件。
+
+Reason:
+- 原测试只覆盖目录服务生命周期，无法验证本次 React 交互层级。
+
+Verification:
+- `node --test scripts/test-client.mjs`：25 passed，0 failed。
+- `npm test`：294 tests，275 passed，19 skipped，0 failed。
+- `npm run build`：成功，重复构建结果一致。
+
+### Step 4 Completed
+
+Modified:
+- `lib/client.js`
+- `docs/plans/2026-12-08-model-selector-effort-menu-implementation-plan.md`
+
+Changes:
+- 确认生成 bundle 包含本次源码/CSS 修改。
+- 检查 diff 仅涉及计划内文件。
+- 更新 Changed Files Tracking、Verification Checklist 和本 Execution Log。
+
+Reason:
+- 发布入口读取 `lib/client.js`，并需要留下可审计的实际执行记录。
+
+Verification:
+- `git diff --check` 无空白错误。
+- 构建可复现，完整测试通过。
+- `package.json` 无独立 lint/typecheck 脚本。

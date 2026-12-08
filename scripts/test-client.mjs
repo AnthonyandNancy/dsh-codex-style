@@ -1,8 +1,35 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { Script } from 'node:vm';
 import { Context, Service } from '@deepseek-ai/cordis';
+
+const require = createRequire(import.meta.url);
+const playwrightPaths = [
+  process.env.DSC_PLAYWRIGHT_PATH,
+  process.env.CODEX_PLAYWRIGHT_MODULE,
+  'playwright',
+  path.join(os.homedir(), '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')
+].filter(Boolean);
+let chromium;
+for (const candidate of playwrightPaths) {
+  try { ({ chromium } = require(candidate)); break; } catch { /* 尝试下一个已安装路径 */ }
+}
+const asarPath = process.env.DSH_ASAR || '';
+const browserPath = chromium && [
+  process.env.DSH_BROWSER_EXECUTABLE,
+  chromium.executablePath(),
+  process.platform === 'win32' && path.join(process.env['ProgramFiles(x86)'] || 'C:/Program Files (x86)', 'Microsoft/Edge/Application/msedge.exe'),
+  process.platform === 'win32' && path.join(process.env.ProgramFiles || 'C:/Program Files', 'Google/Chrome/Application/chrome.exe')
+].filter(Boolean).find(candidate => fs.existsSync(candidate));
+const modelPickerBrowserSkip = !asarPath || !fs.existsSync(asarPath)
+  ? 'set DSH_ASAR to an installed DSH app.asar'
+  : !chromium ? 'Playwright unavailable; set DSC_PLAYWRIGHT_PATH'
+    : !browserPath ? 'Chromium unavailable; set DSH_BROWSER_EXECUTABLE' : false;
 
 // 加载实际发行 bundle；DOM 呈现另用原生前端隔离检查，这里只验证服务生命周期。
 async function modelRegistration() {
@@ -957,4 +984,242 @@ test('menu range helpers treat the hosted group as inside and order it before me
   assert.equal(isInsideMenuTarget({ id: 'outside' }, menu, [group]), false);
   assert.equal(isInsideMenuTarget(child, menu, []), false);
   assert.deepEqual(Array.from(menuFocusItems(menu, [group]), item => item.id), ['third', 'menu-a', 'menu-b']);
+});
+
+// 用宿主真实 React 运行时挂载生成 bundle 里的 ModelPicker；目录和选择提交使用本地夹具。
+function openModelPickerAsar(filename) {
+  const fd = fs.openSync(filename, 'r');
+  const head = Buffer.alloc(8);
+  fs.readSync(fd, head, 0, 8, 0);
+  const headerSize = head.readUInt32LE(4), headerBytes = Buffer.alloc(headerSize);
+  fs.readSync(fd, headerBytes, 0, headerSize, 8);
+  const header = JSON.parse(headerBytes.subarray(8, 8 + headerBytes.readUInt32LE(4)).toString('utf8'));
+  const files = new Map();
+  const walk = (node, prefix = '') => {
+    for (const [name, item] of Object.entries(node.files || {})) {
+      const key = prefix ? `${prefix}/${name}` : name;
+      if (item.files) walk(item, key); else files.set(key, item);
+    }
+  };
+  walk(header);
+  return {
+    files,
+    read(key) {
+      const item = files.get(key);
+      assert.ok(item, `ASAR member not found: ${key}`);
+      const bytes = Buffer.alloc(item.size);
+      fs.readSync(fd, bytes, 0, item.size, 8 + headerSize + Number(item.offset));
+      return bytes;
+    },
+    close: () => fs.closeSync(fd)
+  };
+}
+
+test('model picker opens root and unifies effort heading with model selection', { skip: modelPickerBrowserSkip }, async t => {
+  const asar = openModelPickerAsar(asarPath);
+  let host, hostCss, vendorCss, indexCss, vendorJs, vendorName;
+  try {
+    const prefix = 'dsh/node_modules/@deepseek-ai/dsh-web-frontend/dist/assets/';
+    const asset = pattern => [...asar.files.keys()].find(key => key.startsWith(prefix) && pattern.test(path.basename(key)));
+    const indexJs = asset(/^index-.*\.js$/), indexStyle = asset(/^index-.*\.css$/), vendorStyle = asset(/^vendor-.*\.css$/), vendorScript = asset(/^vendor-.*\.js$/);
+    assert.ok(indexJs && indexStyle && vendorStyle && vendorScript, 'host frontend assets must exist');
+    host = asar.read(indexJs).toString('utf8');
+    const boot = host.match(/(?:const|let|var)\s+([$\w]+)=globalThis\.dshDesktopBoot/);
+    const table = host.match(/function ([$\w]+)\(\)\{return\{react:/);
+    assert.ok(boot && table, 'host module table must be discoverable');
+    host = host.slice(0, boot.index) + `\nwindow.fixtureModules=${table[1]}();`;
+    hostCss = asar.read(indexStyle);
+    vendorCss = asar.read(vendorStyle);
+    vendorJs = asar.read(vendorScript);
+    vendorName = path.basename(vendorScript);
+  } finally { asar.close(); }
+
+  const bundle = (await readFile(new URL('../lib/client.js', import.meta.url), 'utf8'))
+    .replace('    return module.exports;', 'module.exports.fixture = { makeModelPicker, CSS_TEXT }; return module.exports;');
+  const cssStart = bundle.indexOf('    const CSS_TEXT = ');
+  assert.ok(cssStart >= 0, 'generated client bundle must expose CSS_TEXT');
+  const cssLineEnd = bundle.indexOf(';', cssStart);
+  assert.ok(cssLineEnd > cssStart, 'generated CSS_TEXT literal must terminate');
+  assert.ok(bundle.slice(cssStart, cssLineEnd).length > 100, 'generated CSS_TEXT must not be empty');
+  assert.ok(bundle.includes('.dsc-model-root { padding: 8px; }'), 'generated CSS must include root menu styles');
+  assert.ok(bundle.includes('.dsc-reasoning-heading:hover'), 'generated CSS must include unified heading hover');
+  const html = `<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/host.css"><link rel="stylesheet" href="/vendor.css"></head><body data-dsh-codex-style="fixture" style="margin:0;background:#181818;color:#eee;font:14px/24px 'Segoe UI',sans-serif"><div id="fixture" style="padding:120px 24px"></div><script type="module">
+import '/host.js';
+window.loaded={};
+window.__ModuleLoader__={load:d=>loaded[d.id]=d.factory(Object.assign(id=>{if(!(id in fixtureModules))throw Error('Missing '+id);return fixtureModules[id];},{asset:x=>'/fixture-asset/'+x}))};
+await import('/plugin.js');
+const React=fixtureModules.react,h=React.createElement,P=loaded['@xinxing1708/dsh-codex-style'].fixture;
+const style=document.createElement('style');style.textContent=P.CSS_TEXT;document.head.append(style);
+const snapshot={current:{provider:'p',model:'m',reasoningEffort:'max'},groups:[{id:'p',name:'Provider',models:[{id:'m',name:'Test Model',reasoning:{defaultEffort:'medium',efforts:[{id:'low',name:'Low'},{id:'high',name:'High'},{id:'max',name:'Max'}]}},{id:'other',name:'Other Model',reasoning:{defaultEffort:'medium',efforts:[{id:'low',name:'Low'},{id:'max',name:'Max'}]}}]}],failures:[],status:'ready',pending:false,error:null};
+const store={value:snapshot,listeners:new Set(),getSnapshot(){return this.value},subscribe(fn){this.listeners.add(fn);return()=>this.listeners.delete(fn)},set(next){this.value=next;for(const fn of this.listeners)fn()}};
+const directory={store,load:async()=>{},select:async selection=>{window.__selectCalls=(window.__selectCalls||[]).concat([selection]);return {ok:true,value:undefined}}};
+const ctx={sessions:{subagentAddress:()=>undefined}};
+const ModelPicker=P.makeModelPicker(ctx);
+fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture')).render(h(ModelPicker,{sessionId:'s',locked:false,directory}));
+window.__directory=directory;window.__store=store;
+window.__setSnapshot=patch=>store.set({...snapshot,...patch});
+window.ready=true;
+</script></body></html>`;
+  const routes = new Map([
+    ['/', ['text/html', html]],
+    ['/host.js', ['text/javascript', host]],
+    ['/plugin.js', ['text/javascript', bundle]],
+    ['/host.css', ['text/css', hostCss]],
+    ['/vendor.css', ['text/css', vendorCss]],
+    ['/' + vendorName, ['text/javascript', vendorJs]]
+  ]);
+  const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 900, height: 760 } });
+  page.setDefaultTimeout(5000);
+  const errors = [], consoleErrors = [], failedRequests = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()); });
+  page.on('response', response => { if (response.status() >= 400) failedRequests.push(`${response.status()} ${response.url()}`); });
+  page.on('requestfailed', request => failedRequests.push(`failed ${request.url()} ${request.failure()?.errorText || ''}`));
+  await page.route('**/*', route => {
+    const item = routes.get(new URL(route.request().url()).pathname);
+    if (!item) return route.fulfill({ status: 404, body: 'not found' });
+    return route.fulfill({ status: 200, contentType: item[0], body: item[1] });
+  });
+  await page.goto('http://model-picker.fixture/');
+  try { await page.waitForFunction(() => window.ready === true); }
+  catch (error) {
+    throw new Error(`model picker fixture did not boot: ${error.message}; page errors: ${errors.join(' | ') || 'none'}; console errors: ${consoleErrors.join(' | ') || 'none'}; failed requests: ${failedRequests.join(' | ') || 'none'}`);
+  }
+  await page.locator('.dsc-model-trigger').click();
+  await page.waitForSelector('.dsc-model-root');
+  assert.equal(await page.locator('.dsc-model-root').getByRole('menuitem', { name: '模型' }).count(), 1, 'root exposes model entry');
+  assert.equal(await page.locator('.dsc-model-root').getByRole('menuitem', { name: '推理强度' }).count(), 1, 'root exposes effort entry');
+  await page.locator('.dsc-model-root').getByRole('menuitem', { name: '推理强度' }).click();
+  await page.waitForSelector('.dsc-reasoning-heading');
+  assert.equal(await page.locator('.dsc-reasoning-heading').evaluate(node => node.tagName), 'BUTTON', 'heading is one clickable control');
+  assert.match(await page.locator('.dsc-reasoning-heading').textContent(), /Max.*Test Model/s, 'heading contains both current effort and model name');
+  assert.equal(await page.locator('.dsc-reasoning-reset').count(), 1, 'reset remains a separate control');
+  await page.locator('.dsc-reasoning-heading strong', { hasText: 'Max' }).click();
+  await page.waitForSelector('.dsc-model-panel');
+  assert.equal(await page.evaluate(() => (window.__selectCalls || []).length), 0, 'clicking Max only navigates and does not submit');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.dsc-model-root');
+  await page.locator('.dsc-model-root').getByRole('menuitem', { name: '推理强度' }).click();
+  await page.waitForSelector('.dsc-reasoning-heading');
+  await page.locator('.dsc-reasoning-reset').click();
+  await page.waitForFunction(() => window.__selectCalls?.length === 1);
+  assert.deepEqual(await page.evaluate(() => window.__selectCalls[0]), { provider: 'p', model: 'm', reasoningEffort: 'medium' });
+  await page.locator('.dsc-reasoning-heading').click();
+  await page.waitForSelector('.dsc-model-panel');
+  await page.getByRole('menuitemradio', { name: /Other Model/ }).click();
+  await page.waitForFunction(() => window.__selectCalls?.length === 2);
+  assert.deepEqual(await page.evaluate(() => window.__selectCalls[1]), { provider: 'p', model: 'other', reasoningEffort: 'medium' });
+  assert.deepEqual(errors, [], 'model picker browser fixture has no page errors');
+});
+
+test('model picker handles root hierarchy, missing current model and pending state', { skip: modelPickerBrowserSkip }, async t => {
+  const asar = openModelPickerAsar(asarPath);
+  let host, hostCss, vendorCss, vendorJs, vendorName;
+  try {
+    const prefix = 'dsh/node_modules/@deepseek-ai/dsh-web-frontend/dist/assets/';
+    const asset = pattern => [...asar.files.keys()].find(key => key.startsWith(prefix) && pattern.test(path.basename(key)));
+    const indexJs = asset(/^index-.*\.js$/), indexStyle = asset(/^index-.*\.css$/), vendorStyle = asset(/^vendor-.*\.css$/), vendorScript = asset(/^vendor-.*\.js$/);
+    assert.ok(indexJs && indexStyle && vendorStyle && vendorScript, 'host frontend assets must exist');
+    host = asar.read(indexJs).toString('utf8');
+    const boot = host.match(/(?:const|let|var)\s+([$\w]+)=globalThis\.dshDesktopBoot/);
+    const table = host.match(/function ([$\w]+)\(\)\{return\{react:/);
+    assert.ok(boot && table, 'host module table must be discoverable');
+    host = host.slice(0, boot.index) + `\nwindow.fixtureModules=${table[1]}();`;
+    hostCss = asar.read(indexStyle);
+    vendorCss = asar.read(vendorStyle);
+    vendorJs = asar.read(vendorScript);
+    vendorName = path.basename(vendorScript);
+  } finally { asar.close(); }
+
+  const bundle = (await readFile(new URL('../lib/client.js', import.meta.url), 'utf8'))
+    .replace('    return module.exports;', 'module.exports.fixture = { makeModelPicker, CSS_TEXT }; return module.exports;');
+  const cssStart = bundle.indexOf('    const CSS_TEXT = ');
+  assert.ok(cssStart >= 0, 'generated client bundle must expose CSS_TEXT');
+  const cssLineEnd = bundle.indexOf(';', cssStart);
+  assert.ok(cssLineEnd > cssStart, 'generated CSS_TEXT literal must terminate');
+  assert.ok(bundle.slice(cssStart, cssLineEnd).length > 100, 'generated CSS_TEXT must not be empty');
+  const html = `<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/host.css"><link rel="stylesheet" href="/vendor.css"></head><body data-dsh-codex-style="fixture" style="margin:0;background:#181818;color:#eee;font:14px/24px 'Segoe UI',sans-serif"><div id="fixture" style="padding:120px 24px"></div><script type="module">
+import '/host.js';
+window.loaded={};
+window.__ModuleLoader__={load:d=>loaded[d.id]=d.factory(Object.assign(id=>{if(!(id in fixtureModules))throw Error('Missing '+id);return fixtureModules[id];},{asset:x=>'/fixture-asset/'+x}))};
+await import('/plugin.js');
+const React=fixtureModules.react,h=React.createElement,P=loaded['@xinxing1708/dsh-codex-style'].fixture;
+const style=document.createElement('style');style.textContent=P.CSS_TEXT;document.head.append(style);
+const snapshot={current:{provider:'p',model:'m',reasoningEffort:'max'},groups:[{id:'p',name:'Provider',models:[{id:'m',name:'Test Model',reasoning:{defaultEffort:'medium',efforts:[{id:'low',name:'Low'},{id:'high',name:'High'},{id:'max',name:'Max'}]}},{id:'plain',name:'Plain Model'}]}],failures:[],status:'ready',pending:false,error:null};
+const store={value:snapshot,listeners:new Set(),getSnapshot(){return this.value},subscribe(fn){this.listeners.add(fn);return()=>this.listeners.delete(fn)},set(next){this.value=next;for(const fn of this.listeners)fn()}};
+const directory={store,load:async()=>{},select:async selection=>{window.__selectCalls=(window.__selectCalls||[]).concat([selection]);return {ok:true,value:undefined}}};
+const ctx={sessions:{subagentAddress:()=>undefined}};
+const ModelPicker=P.makeModelPicker(ctx);
+fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture')).render(h(ModelPicker,{sessionId:'s',locked:false,directory}));
+window.__setSnapshot=patch=>store.set({...snapshot,...patch});
+window.ready=true;
+</script></body></html>`;
+  const routes = new Map([
+    ['/', ['text/html', html]],
+    ['/host.js', ['text/javascript', host]],
+    ['/plugin.js', ['text/javascript', bundle]],
+    ['/host.css', ['text/css', hostCss]],
+    ['/vendor.css', ['text/css', vendorCss]],
+    ['/' + vendorName, ['text/javascript', vendorJs]]
+  ]);
+  const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 900, height: 760 } });
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route('**/*', route => {
+    const item = routes.get(new URL(route.request().url()).pathname);
+    if (!item) return route.fulfill({ status: 404, body: 'not found' });
+    return route.fulfill({ status: 200, contentType: item[0], body: item[1] });
+  });
+  await page.goto('http://model-picker.fixture/');
+  await page.waitForFunction(() => window.ready === true);
+
+  await page.setViewportSize({ width: 420, height: 640 });
+  await page.evaluate(() => document.body.setAttribute('data-dsc-color-scheme', 'light'));
+  await page.locator('.dsc-model-trigger').click();
+  await page.waitForSelector('.dsc-model-root');
+  assert.equal(await page.locator('.dsc-model-root').evaluate(node => node.getBoundingClientRect().right <= window.innerWidth), true, 'root stays inside a narrow viewport');
+  await page.locator('.dsc-model-root').getByRole('menuitem', { name: '模型' }).click();
+  await page.waitForSelector('.dsc-model-panel');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.dsc-model-root');
+  await page.locator('.dsc-model-root').getByRole('menuitem', { name: '推理强度' }).click();
+  await page.waitForSelector('.dsc-reasoning-heading');
+  assert.equal(await page.locator('.dsc-reasoning-reset').count(), 1, 'reset stays an independent action');
+  await page.keyboard.press('Shift+Tab');
+  await page.waitForSelector('.dsc-model-root');
+  await page.locator('.dsc-model-root').getByRole('menuitem', { name: '推理强度' }).click();
+  await page.waitForSelector('.dsc-reasoning-heading');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.dsc-model-root');
+  await page.mouse.click(10, 10);
+  await page.waitForSelector('.dsc-model-root', { state: 'detached' });
+
+  await page.evaluate(() => window.__setSnapshot({ current: null }));
+  await page.locator('.dsc-model-trigger').click();
+  await page.waitForSelector('.dsc-model-panel');
+  assert.equal(await page.locator('.dsc-model-root').count(), 0, 'missing current model opens the model list directly');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.dsc-model-panel', { state: 'detached' });
+
+  await page.evaluate(() => window.__setSnapshot({ current: { provider: 'p', model: 'plain', reasoningEffort: undefined } }));
+  await page.locator('.dsc-model-trigger').click();
+  await page.waitForSelector('.dsc-model-root');
+  assert.equal(await page.locator('.dsc-model-root').getByRole('menuitem', { name: '推理强度' }).count(), 0, 'models without levels have no effort entry');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.dsc-model-root', { state: 'detached' });
+
+  await page.evaluate(() => window.__setSnapshot({ pending: true }));
+  await page.locator('.dsc-model-trigger').click();
+  await page.waitForSelector('.dsc-model-root');
+  await page.locator('.dsc-model-root').getByRole('menuitem', { name: '推理强度' }).click();
+  await page.waitForSelector('.dsc-reasoning-heading');
+  await page.locator('.dsc-reasoning-heading').dispatchEvent('click');
+  assert.equal(await page.locator('.dsc-model-panel').count(), 0, 'pending effort heading does not switch panes');
+  assert.deepEqual(await page.evaluate(() => window.__selectCalls || []), [], 'pending never submits a selection');
+  assert.deepEqual(errors, [], 'model picker hierarchy fixture has no page errors');
 });
