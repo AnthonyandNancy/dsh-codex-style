@@ -33,6 +33,18 @@ body[data-dsc-codex-body] .dsc-body-turn__label[aria-expanded="true"] svg { tran
 body[data-dsc-codex-body] .dsc-body-turn__divider { height: 1px; background: #ffffff12; margin-top: 9px; }
 /* 没有真实回合头时保留底部状态，避免连接/加载阶段丢失运行提示。 */
 body[data-dsc-codex-body] :is([data-chat-flow], [data-slot="conversation.chat.flow"]):has(.dsc-body-turn[data-dsc-body-running]) > [data-chat-running] { display: none; }
+/* 思考保留插件原有文案与流光：过程组显示“正在思考”，单条思考行显示宿主“思考”标题。
+   只移除插件对宿主正文的遮罩，不再用伪元素替换思考内容。 */
+body[data-dsc-codex-body] [data-process-activity="thinking"]:has(> [data-shimmer]) > [data-shimmer] { display: none; }
+body[data-dsc-codex-body] [data-process-activity="thinking"]:has(> [data-shimmer])::after {
+  content: '正在思考';
+  color: transparent;
+  background: linear-gradient(105deg, var(--dsc-body-running) 42%, var(--dsc-body-shimmer) 50%, var(--dsc-body-running) 58%);
+  background-clip: text;
+  background-size: 250% 100%;
+  animation: dsc-body-thinking 2s linear infinite;
+}
+body[data-dsc-codex-body] [data-chat-flow] [data-variant="think"] [data-disclosure-row] > :first-child { display: none; }
 /* 灰色正文操作行；失败/停止颜色及详情内容沿用宿主。 */
 body[data-dsc-codex-body] [data-process-activity],
 body[data-dsc-codex-body] [data-chat-flow] :is([data-variant="bash"], [data-tool]) { color: var(--dsc-body-muted); }
@@ -90,6 +102,7 @@ body[data-dsc-codex-body] [data-chat-flow] [data-shimmer] > [aria-hidden="true"]
 body[data-dsc-codex-body] [data-chat-flow] [data-shimmer] > [aria-hidden="true"] > span > span { transform: none; animation: none; }
 body[data-dsc-codex-body] [data-process-activity][aria-expanded="true"] > [data-shimmer]:not([data-dsc-body-tool-intro="entering"]) > [aria-hidden="true"] { display: none; }
 @keyframes dsc-body-light { from { mask-position: 130% 0; } to { mask-position: -30% 0; } }
+@keyframes dsc-body-thinking { from { background-position: 130% 0; } to { background-position: -30% 0; } }
 /* 通用披露保持原淡入，命令组和工具详情的展开由正文组件按实际高度执行。 */
 body[data-dsc-codex-body] [data-chat-flow] [data-disclosure-header]:not([data-tool] *) + * { animation: dsc-body-reveal 180ms cubic-bezier(.2,.8,.2,1) both; }
 @keyframes dsc-body-reveal { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: translateY(0); } }
@@ -197,6 +210,7 @@ body[data-dsc-codex-body] .dsc-body-message-fold-toggle:focus-visible {
 }
 @media (prefers-reduced-motion: reduce) {
   body[data-dsc-codex-body] [data-chat-flow] [data-shimmer] > [aria-hidden="true"] { display: none; }
+  body[data-dsc-codex-body] [data-process-activity="thinking"]::after { animation: none !important; color: var(--dsc-body-running) !important; background: none !important; }
   body[data-dsc-codex-body] [data-chat-flow] [data-disclosure-header]:not([data-tool] *) + * { animation: none !important; }
   body[data-dsc-codex-body] .dsc-body-smooth-fade { animation: none !important; }
   body[data-dsc-codex-body] .dsc-body-turn__label svg,

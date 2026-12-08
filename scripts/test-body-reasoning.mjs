@@ -235,17 +235,19 @@ window.ready=true;
   const group = page.locator(groupSelector);
   await group.click();
   await page.waitForFunction(selector => document.querySelector(selector)?.getAttribute('aria-expanded') === 'true', groupSelector);
+  assert.equal(await group.evaluate(node => getComputedStyle(node, '::after').content), '"正在思考"',
+    'running process group keeps the plugin "正在思考" label');
+  assert.equal(await group.evaluate(node => getComputedStyle(node, '::after').animationName), 'dsc-body-thinking',
+    'running process group keeps the plugin thinking shimmer');
   const first = page.locator('[data-chat-node-key="first"] [data-variant="think"]');
   await first.waitFor({ state: 'attached' });
   assert.equal(await first.isVisible(), true, 'running thinking must remain visible after its group opens');
-  const collapsed = await page.evaluate(() => window.measureReasoning(0, 5));
-  assert.ok(await first.locator('span[data-streaming]').count(), 'running reasoning summary shares the streaming attribute');
-  const summary = first.locator('[data-disclosure-row] span[data-streaming]').first();
-  await summary.waitFor({ state: 'visible' });
-  assert.ok((await summary.textContent()).trim().length > 0, 'running reasoning shows its real host summary text');
-  assert.ok(['none', 'normal'].includes(await first.evaluate(node => getComputedStyle(node, '::after').content)),
-    'thinking row does not replace content with a CSS pseudo-element');
   const firstRow = first.locator('[data-disclosure-row]');
+  assert.equal((await firstRow.textContent()).trim(), 'Thinking',
+    'reasoning row keeps the original "思考" title');
+  assert.equal(await firstRow.evaluate(node => getComputedStyle(node.querySelector(':scope > span:first-child')).display), 'none',
+    'reasoning row keeps the plugin title without an extra host icon');
+  const collapsed = await page.evaluate(() => window.measureReasoning(0, 5));
   await firstRow.click();
   assert.equal(await firstRow.getAttribute('aria-expanded'), 'true');
   assert.equal(await first.evaluate(node => node.hasAttribute('data-expanded')), true,

@@ -225,9 +225,9 @@ test('generated body CSS keeps host reasoning content visible', async () => {
   const cssMatch = bundle.match(/\bconst\s+BODY_CSS_TEXT\s*=\s*("(?:\\.|[^"\\])*")\s*;/);
   assert.ok(cssMatch, 'BODY_CSS_TEXT literal must exist');
   const css = JSON.parse(cssMatch[1]);
-  assert.doesNotMatch(css, /content:\s*'正在思考'/);
-  assert.doesNotMatch(css, /@keyframes\s+dsc-body-thinking/);
-  assert.doesNotMatch(css, /\[data-variant="think"\] \[data-disclosure-row\] > :first-child\s*\{\s*display:\s*none/);
+  assert.match(css, /content:\s*'正在思考'/);
+  assert.match(css, /@keyframes\s+dsc-body-thinking/);
+  assert.match(css, /\[data-variant="think"\] \[data-disclosure-row\] > :first-child\s*\{\s*display:\s*none/);
   assert.doesNotMatch(css, /\[data-variant="think"\] \[data-disclosure-row\] > span:last-child > span:first-child > span:not\(:first-child\)\s*\{\s*display:\s*none/);
   assert.match(css, /\[data-variant="think"\]/);
   assert.match(css, /\[data-disclosure-row\]\[data-expandable\]/);
