@@ -342,6 +342,19 @@
   object-fit: cover;
 }
 
+.dsc-iai-history-frame:hover {
+  border-color: var(--dsw-alias-border-l4, rgba(255, 255, 255, .18));
+  background: var(--dsw-alias-interactive-bg-hover-solid, var(--dsw-alias-interactive-bg-hover, rgba(255, 255, 255, .08)));
+}
+
+.dsc-iai-history-frame:active {
+  transform: scale(.985);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dsc-iai-history-frame:active { transform: none; }
+}
+
 .dsc-iai-history-frame:focus-visible,
 .dsc-iai-history-error:focus-visible {
   outline: 2px solid var(--dsw-alias-state-business-primary, #339cff);
@@ -371,6 +384,11 @@
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] :is(.dsc-iai-thumb, .dsc-iai-history-frame) {
   border-color: rgba(0, 0, 0, 0.12);
   background: #f3f3f3;
+}
+
+body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-iai-history-frame:hover {
+  border-color: rgba(0, 0, 0, 0.18);
+  background: #eeeeee;
 }
 
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-iai-remove {
