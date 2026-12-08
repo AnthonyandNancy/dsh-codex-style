@@ -807,6 +807,15 @@ Actual code change scope: only `src/header.css` plus its generated bundle and re
 - **Adjustment:** Restore the four-column left-aligned header grid; make the title row and title cluster real `display:flex` containers with `align-items:center` so the folder mark and title share the same vertical center; update regression assertions from center-track coordinates to left-track coordinates plus vertical alignment; verify icon-center and text-center equality in a browser fixture.
 - **Approval:** Direct user correction: "我要的是标题和icon文本上下居中，并且保持靠左，你现在直接会话居中了".
 
+
+### Adjustment 3: Split title row and action/view row per corrected reference
+
+- **Original plan:** Centering the title group horizontally or treating the whole title row as one vertical group had mixed the header actions into the title cluster.
+- **New finding:** The reference requires row 1 to contain only the folder mark + title; the preset, background-task and subagent actions must sit on row 2 beside the view switch.
+- **Why the plan needs adjustment:** The plan's single-row interpretation could not satisfy the new reference while preserving the action/view group.
+- **Adjustment:** Keep the title row/cluster as `display:contents`, place navigation in row 1 column 2, place actions in row 2 columns 1-2, and reserve row 2 columns 3-4 for the view row. Keep each pack vertically centered.
+- **Approval:** Direct user correction with the new reference screenshot.
+
 ## 7. Execution Log
 
 ### Step 1 Completed
@@ -919,3 +928,26 @@ Verification:
 - `node --test scripts/test-header-tabs.mjs scripts/test-client.mjs scripts/test-theme.mjs`: 39 passed, 0 failed, 2 skipped (later full run with host env reported 303 tests: 302 passed, 1 pre-existing failure, 0 skipped).
 - Browser geometry on the built CSS: leading/mark at x=14, title at x=44, header width 900; icon center and title center vertical delta = 0px; title center is far from the page center, confirming left alignment.
 - `scripts/test-body-work-steps.mjs` fails on the existing animation assertion both on this branch and on clean `b7c7115`; recorded as pre-existing, unrelated to the header change.
+### Correction 2 Completed
+
+Modified:
+- `src/header.css`
+- `scripts/test-theme.mjs`
+- `lib/client.js` (generated)
+- `docs/plans/2026-12-08-session-header-centering-and-selector-typography-implementation-plan.md`
+
+Changes:
+- Title row/cluster are `display:contents`; title navigation stays in row 1 column 2.
+- Action group occupies row 2 columns 1-2; view row occupies row 2 columns 3-4.
+- Narrow-container fallback keeps actions in columns 1-2 and drops the view row to row 3 when stacking.
+- Generated-bundle assertions now lock the two-row structure instead of the earlier one-row flex structure.
+
+Reason:
+- Row 1 must contain only the folder mark + title; preset/task/subagent controls must share row 2 with the view switch.
+
+Verification:
+- RED: new assertions failed against the previous bundle.
+- `npm run build`: passed, client 646958 bytes.
+- `node --test scripts/test-theme.mjs`: 12/12 passed.
+- Browser geometry: icon and title vertical-center delta 0px; action and view-row vertical-center delta 0px; actions left of the view row and title left of actions at 900/1280/1600px.
+- Full suite with host env and bundled Chromium: 303/303 passed, 0 failed, 0 skipped.
