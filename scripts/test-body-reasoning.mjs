@@ -120,7 +120,7 @@ const turnData=new Map();turnData.source=()=>({getSnapshot:()=>null,subscribe:()
 const turn={turn:1,status:'open',start:{time:Date.now()},data:turnData};
 const first={key:'first',kind:'assistant-step',anchorSeq:2,location:{kind:'step',turn},data:{step:1,status:'running',blocks:[{kind:'reasoning',text:'Initial reasoning.'}]}};
 const nodes=source(new Map([['first',first]]));
-const groups=source(new Map([['g',{key:'g',data:{turn:1,closed:false,summary:{running:'thinking',runningDetail:'',counts:[{kind:'thinking',count:1}]}},members:[{kind:'node',key:'first',groupPart:'reasoning'}]}]]));
+const groups=source(new Map([['g',{key:'g',data:{turn:1,closed:false,summary:{running:'thinking',runningDetail:'Initial reasoning.',counts:[{kind:'thinking',count:1}]}},members:[{kind:'node',key:'first',groupPart:'reasoning'}]}]]));
 const spec={turn:1,processStartSeq:1,answerAnchorSeq:null,answerStep:null,inlineReasoning:true};
 const process={turn:1,turnStarted:true,turnClosed:false,hasExternalProcess:true,hasNonReplyProcess:true,hasInterleavedInput:false,spec};
 const usePresentation=selector=>useSource(policy,selector),useStore=selector=>useSource(view,selector);
@@ -235,9 +235,13 @@ window.ready=true;
   const group = page.locator(groupSelector);
   await group.click();
   await page.waitForFunction(selector => document.querySelector(selector)?.getAttribute('aria-expanded') === 'true', groupSelector);
-  assert.equal(await group.evaluate(node => getComputedStyle(node, '::after').content), '"正在思考"',
-    'running process group keeps the plugin "正在思考" label');
-  assert.equal(await group.evaluate(node => getComputedStyle(node, '::after').animationName), 'dsc-body-thinking',
+  const thinkingText = group.locator(':scope > [data-shimmer] > :first-child > :first-child');
+  await thinkingText.waitFor({ state: 'visible' });
+  assert.match((await thinkingText.textContent()).trim(), /Initial reasoning/,
+    'running process group keeps the host DSH reasoning summary');
+  assert.equal(await thinkingText.evaluate(node => getComputedStyle(node, '::before').content), '"正在思考 · "',
+    'running process group prefixes its DSH summary with the plugin label');
+  assert.equal(await thinkingText.evaluate(node => getComputedStyle(node, '::before').animationName), 'dsc-body-thinking',
     'running process group keeps the plugin thinking shimmer');
   const first = page.locator('[data-chat-node-key="first"] [data-variant="think"]');
   await first.waitFor({ state: 'attached' });
@@ -258,6 +262,7 @@ window.ready=true;
   assert.ok(inlineBox && titleBox && inlineBox.y < titleBox.y + titleBox.height && inlineBox.y + inlineBox.height > titleBox.y,
     'inline reasoning summary and the plugin title share a row');
   const collapsed = await page.evaluate(() => window.measureReasoning(0, 5));
+  await thinkingText.waitFor({ state: 'visible' });
   const inlineText = (await summary.textContent()).trim();
   assert.match(inlineText, /^Reasoning \d+$/, 'running DSH reasoning fills the inline row');
   await firstRow.click();

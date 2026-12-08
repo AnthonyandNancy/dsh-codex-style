@@ -33,16 +33,26 @@ body[data-dsc-codex-body] .dsc-body-turn__label[aria-expanded="true"] svg { tran
 body[data-dsc-codex-body] .dsc-body-turn__divider { height: 1px; background: #ffffff12; margin-top: 9px; }
 /* 没有真实回合头时保留底部状态，避免连接/加载阶段丢失运行提示。 */
 body[data-dsc-codex-body] :is([data-chat-flow], [data-slot="conversation.chat.flow"]):has(.dsc-body-turn[data-dsc-body-running]) > [data-chat-running] { display: none; }
-/* 思考保留插件原有文案与流光：过程组显示“正在思考”，单条思考行显示宿主“思考”标题。
-   只移除插件对宿主正文的遮罩，不再用伪元素替换思考内容。 */
-body[data-dsc-codex-body] [data-process-activity="thinking"]:has(> [data-shimmer]) > [data-shimmer] { display: none; }
-body[data-dsc-codex-body] [data-process-activity="thinking"]:has(> [data-shimmer])::after {
-  content: '正在思考';
+/* 思考保留插件原有文案和流光，并把宿主实时思考摘要接到同一行。
+   宿主标题仍负责摘要文本与无障碍内容；插件只在文字前注入“正在思考 · ”。 */
+body[data-dsc-codex-body] [data-process-activity="thinking"]:has(> [data-shimmer]) > [data-shimmer] { position: relative; }
+body[data-dsc-codex-body] [data-process-activity="thinking"]:has(> [data-shimmer]) > [data-shimmer] > :first-child > :first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+}
+body[data-dsc-codex-body] [data-process-activity="thinking"]:has(> [data-shimmer]) > [data-shimmer] > :first-child > :first-child::before {
+  content: '正在思考 · ';
   color: transparent;
   background: linear-gradient(105deg, var(--dsc-body-running) 42%, var(--dsc-body-shimmer) 50%, var(--dsc-body-running) 58%);
   background-clip: text;
   background-size: 250% 100%;
   animation: dsc-body-thinking 2s linear infinite;
+}
+body[data-dsc-codex-body] [data-process-activity="thinking"]:has(> [data-shimmer]) > [data-shimmer] > :first-child > :first-child > :not(:first-child) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 /* 思考行不显示前导图标；过程组和单条思考都只保留原有文案与流光。 */
 body[data-dsc-codex-body] [data-process-activity="thinking"] [data-step-process-icon],
