@@ -91,9 +91,13 @@ const rows = node => all(node, n => n.props.className?.split(' ').includes('dsc-
 const ids = node => rows(node).map(n => n.props.key);
 const byClass = name => node => node.props.className?.split(' ').includes(name);
 const treeProjects = tree => all(tree, byClass('dsc-project-list'))[0];
+const treeScroll = tree => all(tree, byClass('dsc-tree-scroll'))[0];
+const treeSection = (tree, name) => all(tree, n =>
+  n.type === 'section' && n.props['data-dsc-sidebar-section'] === name)[0];
 const treeTools = tree => all(tree, byClass('dsc-tree-tools'))[0];
 const treeActions = tree => all(treeTools(tree), byClass('dsc-tree-actions'))[0];
 const project = (tree, id) => all(treeProjects(tree), n => n.type === 'section' && n.props.key === id)[0];
+const projectIds = tree => all(treeProjects(tree), n => n.type === 'section').map(n => n.props.key);
 const moreButton = (node, scope, text = '展开显示') => all(node, n => n.type === 'button' &&
   n.props['data-dsc-sidebar-more'] === scope && n.children.includes(text))[0];
 const openProject = (tree, id) => {
@@ -215,6 +219,54 @@ test('view options write the host workspace view store', async () => {
   assert.deepEqual(f.view.sessionOrderByAccount.one, ['a', 'p']);
   f.viewActions.setArchivedFilter('only');
   assert.equal(f.view.archivedFilter, 'only');
+});
+
+test('grouped sidebar separates pinned shortcuts from the project section', async () => {
+  const f = await fixture();
+  const tree = f.render();
+  assert.deepEqual(
+    all(treeScroll(tree), node => node?.type === 'section' && node.props['data-dsc-sidebar-section'] !== undefined)
+      .map(node => node.props['data-dsc-sidebar-section']),
+    ['pinned', 'projects', 'recent'],
+    'pinned, projects, and recent are independent top-level sections'
+  );
+  assert.ok(treeSection(tree, 'projects'), 'project section exists');
+  assert.ok(treeSection(tree, 'pinned'), 'pinned section exists');
+  assert.equal(all(treeSection(tree, 'projects'), byClass('dsc-tree-tools')).length, 1,
+    'the toolbar belongs to the project section');
+  assert.equal(all(treeSection(tree, 'projects'), byClass('dsc-project-list')).length, 1,
+    'project rows belong to the project section');
+  assert.equal(all(treeSection(tree, 'pinned'), byClass('dsc-project-list')).length, 0,
+    'pinned section does not contain project rows');
+  assert.deepEqual(ids(treeSection(tree, 'pinned')), ['p']);
+  assert.deepEqual(projectIds(tree), ['one', 'two']);
+});
+
+test('project toolbar stays reachable while the project list is collapsed', async () => {
+  const f = await fixture();
+  let tree = f.render();
+  all(tree, n => n.props.className === 'dsc-projects-toggle')[0].props.onClick();
+  tree = f.render();
+  const projects = treeSection(tree, 'projects');
+  assert.ok(projects, 'project section remains mounted');
+  assert.equal(all(projects, byClass('dsc-projects-toggle'))[0].props['aria-expanded'], false);
+  assert.equal(all(projects, byClass('dsc-project-list')).length, 0);
+  all(projects, byClass('dsc-projects-toggle'))[0].props.onClick();
+  tree = f.render();
+  assert.equal(all(treeSection(tree, 'projects'), byClass('dsc-project-list')).length, 1);
+});
+
+test('flat and search render no project section wrapper', async () => {
+  const f = await fixture();
+  f.view.groupBy = 'flat';
+  let tree = f.render({ view: f.view });
+  assert.equal(treeSection(tree, 'projects'), undefined);
+  assert.equal(treeSection(tree, 'pinned'), undefined);
+  f.view.groupBy = 'workspace';
+  tree = f.render({ view: f.view, query: 'Alpha' });
+  assert.equal(treeSection(tree, 'projects'), undefined);
+  assert.equal(treeSection(tree, 'pinned'), undefined);
+  assert.equal(all(treeScroll(tree), byClass('dsc-section-title'))[0].children[0], '搜索结果');
 });
 
 test('view options sit beside add workspace in every grouping mode', async () => {

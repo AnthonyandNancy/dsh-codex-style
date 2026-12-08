@@ -905,18 +905,22 @@ function makeWorkspaceTree(ctx, completionStore, archiveNotice) {
         onClose: closeWorkspacePicker
       }, { fallback: workspacePickerOpen && h(ErrorLine, { text: '当前宿主未提供目录选择器' }) }),
       h(ErrorLine, { text: message || (catalog.error && errorText(catalog.error)) || (workspaces.error && errorText(workspaces.error)) }),
-      projectHeading,
+      query || flatGrouping ? projectHeading : null,
       h('div', { className: 'dsc-tree-scroll' },
         query ? h(React.Fragment, null, h('div', { className: 'dsc-section-title' }, '搜索结果'), visible.map(s => row(s))) : flatGrouping
           ? h(React.Fragment, null,
             h('div', { className: 'dsc-section-title' }, '全部对话'),
             visible.map(s => row(s, active)))
           : h(React.Fragment, null,
-            pinned.size > 0 && h('section', null, h('div', { className: 'dsc-section-title' }, '置顶'), groups.pins.map(s => row(s))),
-            h(ProjectFold, { open: projectsOpen, className: 'dsc-project-list-fold' }, () => h('div', { className: 'dsc-project-list' },
-              (allProjects ? workspaces.items : workspaces.items.slice(0, PROJECT_LIMIT)).map(projectRow),
-              workspaces.items.length > PROJECT_LIMIT && moreButton('projects', allProjects, () => setAllProjects(value => !value)))),
-            h('section', null,
+            pinned.size > 0 && h('section', { 'data-dsc-sidebar-section': 'pinned' },
+              h('div', { className: 'dsc-section-title' }, '置顶'),
+              groups.pins.map(s => row(s))),
+            h('section', { 'data-dsc-sidebar-section': 'projects' },
+              h('div', { id: 'dsc-sidebar-projects-title' }, projectHeading),
+              h(ProjectFold, { open: projectsOpen, className: 'dsc-project-list-fold' }, () => h('div', { className: 'dsc-project-list' },
+                (allProjects ? workspaces.items : workspaces.items.slice(0, PROJECT_LIMIT)).map(projectRow),
+                workspaces.items.length > PROJECT_LIMIT && moreButton('projects', allProjects, () => setAllProjects(value => !value))))),
+            h('section', { 'data-dsc-sidebar-section': 'recent' },
               h('div', { className: 'dsc-section-title' },
                 h('button', { type: 'button', className: 'dsc-recent-toggle', 'aria-expanded': recentOpen, onClick: () => {
                   hideHover();

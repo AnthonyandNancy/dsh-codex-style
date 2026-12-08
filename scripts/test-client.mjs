@@ -192,6 +192,82 @@ async function moreFixture() {
   return plugin.fixture;
 }
 
+// 轨道图标只来自插件自有资产；更多入口不再借用通用 Icon 的旧路径。
+async function railFixture() {
+  let plugin;
+  const store = value => ({ getSnapshot: () => value, subscribe: () => () => {}, set() {} });
+  const React = {
+    Component: class {}, Fragment: 'fragment',
+    createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }),
+    useState: initial => [typeof initial === 'function' ? initial() : initial, () => {}],
+    useMemo: fn => fn(), useCallback: fn => fn,
+    useRef: current => ({ current }), useEffect() {}, useLayoutEffect() {},
+    useSyncExternalStore: (_, snapshot) => snapshot(), useId: () => 'rail-fixture'
+  };
+  const window = { __ModuleLoader__: { load: definition => {
+    plugin = definition.factory(name => {
+      if (name === 'react') return React;
+      if (name === 'react-dom') return { createPortal: node => node };
+      if (name === '@deepseek-ai/dsh-client-store') return { createSnapshotStore: store };
+      return {};
+    });
+  } }, localStorage: { getItem: () => null }, matchMedia: () => ({ matches: false }) };
+  const document = {
+    body: {}, documentElement: { hasAttribute: () => false },
+    querySelector: () => null, querySelectorAll: () => [],
+    addEventListener() {}, removeEventListener() {}
+  };
+  const bundle = (await readFile(new URL('../lib/client.js', import.meta.url), 'utf8'))
+    .replace('    return module.exports;', 'module.exports.fixture = { makeNavigationRail, PrototypeIcon, PROTOTYPE_ICONS }; return module.exports;');
+  new Script(bundle).runInNewContext({
+    window, document, console: { warn() {}, error() {} }, queueMicrotask,
+    requestAnimationFrame: () => 1, cancelAnimationFrame() {},
+    getComputedStyle: () => ({ position: 'static' }), Element: class {}, Node: class {}
+  });
+  return plugin.fixture;
+}
+
+test('rail uses the plugin Codex artwork for home, tasks, plugins, and more', async () => {
+  const { makeNavigationRail, PrototypeIcon, PROTOTYPE_ICONS } = await railFixture();
+  for (const name of ['home', 'tasks', 'plugins', 'more']) {
+    assert.equal(Object.prototype.hasOwnProperty.call(PROTOTYPE_ICONS, name), true, name + ' artwork exists');
+    const icon = PrototypeIcon({ name });
+    assert.equal(icon.type, 'span');
+    assert.equal(icon.props.className, 'dsc-proto-icon ');
+    assert.match(icon.props.dangerouslySetInnerHTML.__html, /^<svg\b/);
+    assert.match(icon.props.dangerouslySetInnerHTML.__html, /viewBox="0 0 20 20"/);
+  }
+  assert.match(PROTOTYPE_ICONS.home, /dsc-rail__fill-icon/);
+  assert.match(PROTOTYPE_ICONS.tasks, /dsc-rail__fill-icon/);
+  assert.match(PROTOTYPE_ICONS.more, /dsc-rail__fill-icon/);
+  assert.match(PROTOTYPE_ICONS.plugins, /dsc-rail__plugin-icon/);
+  const store = value => ({ getSnapshot: () => value, subscribe: () => () => {}, set() {} });
+  const ctx = {
+    layout: { panelInfo: store({ activePanelId: null }), selectPanel() {} },
+    locale: store('zh'), effect() {},
+    slots: {
+      entriesOfSlot: name => name === 'sidebar.panellist.actions' ? [{ options: { id: 'entry-customization' } }] : [],
+      getVersion: () => 1, subscribe: () => () => {}
+    },
+    sessions: { list: store({ phase: 'ready', ids: [], byId: {} }) },
+    workspaces: { list: store({ items: [], archivedSessionIds: [], pinnedSessionIds: [] }) },
+    uiSession: { sessionStatus: store(new Map()) }
+  };
+  const sidebar = {
+    store: store({ collapsed: false, preview: null }), hide() {}, enter() {}, leave() {}, hold() {},
+    pins: { store: store({ available: false, unpinned: [] }), canPin: () => false, setPinned() {} },
+    pinMenu: { store: store(null), open() {}, close() {} }
+  };
+  const rail = makeNavigationRail(ctx, sidebar)();
+  const items = rail.children[0].children.filter(node => node?.props?.['aria-label']);
+  for (const label of ['首页', '自定义', '更多']) {
+    const item = items.find(node => node.props['aria-label'] === label);
+    assert.ok(item, label + ' rail item exists');
+    assert.equal(item.children[0].props.name, label === '首页' ? 'home' : label === '自定义' ? 'plugins' : 'more');
+    assert.equal(item.children[0].props.size, undefined, label + ' uses the shared prototype icon path');
+  }
+});
+
 test('more entry selects the plugin main panel and derives its category from activePanelId', async () => {
   const fixture = await moreFixture();
   assert.equal(fixture.MORE_PANEL_ID, 'codex-style-more');

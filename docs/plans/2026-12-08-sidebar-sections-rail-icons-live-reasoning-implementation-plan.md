@@ -1014,22 +1014,23 @@ Expected:
 
 ## 4. Changed Files Tracking
 
-Initialize and update this table after each file edit.
+Final actual change set for this implementation:
 
 | File | Action | Reason |
 | ---- | ------ | ------ |
-| `src/client.js` | Modify | Separate pinned/project/recent sections and move project toolbar into the project section |
-| `src/style.css` | Modify | Add section boundary/spacing and fill-icon CSS override |
-| `assets/icons.json` | Modify | Replace/add exact Codex home, tasks, plugins, and more glyphs |
-| `src/chrome.js` | Modify | Route `more` through `PrototypeIcon`; keep rail behavior |
-| `assets/chrome.css` | Modify | Update plugin glyph styling for fill artwork |
-| `src/body.css` | Modify | Remove reasoning summary hiding and “正在思考” pseudo-element |
-| `src/body.js` | Modify | Include reasoning disclosure in expansion observer |
-| `scripts/test-sidebar-recents.mjs` | Modify | Add section-order and ownership regression tests |
-| `scripts/test-client.mjs` | Modify | Add rail artwork contract tests |
-| `scripts/test-theme.mjs` | Modify | Assert generated body CSS no longer hides reasoning |
-| `scripts/test-body-reasoning.mjs` | Modify | Assert real-host summary, expansion, streaming, and reduced-motion behavior |
-| `lib/client.js` | Modify (generated) | Build output for the above source/assets |
+| `src/client.js` | Modify | Render pinned, projects, and recent as independent sections; keep the single project toolbar available in grouped/search/flat modes and keep the project toggle mounted while rows collapse |
+| `src/style.css` | Modify | Add project/recent section separation and a fill-only SVG override scoped to rail fill/plugin glyphs |
+| `assets/icons.json` | Modify | Replace home and tasks with the supplied Codex fill glyphs, preserve the supplied long plugin path, and add the ellipsis glyph |
+| `src/chrome.js` | Modify | Route the `更多` rail item through `PrototypeIcon` instead of the generic `Icon` |
+| `assets/chrome.css` | Modify | Remove the obsolete stroke-width dependency from `.rail__plugin-icon` now that the plugin glyph is fill-based |
+| `src/body.css` | Modify | Remove host reasoning summary hiding, the `正在思考` pseudo-element, its keyframes, and its reduced-motion-only override |
+| `src/body.js` | Modify | Include host reasoning disclosure rows in the existing measured expansion observer and opening-state branch |
+| `scripts/test-sidebar-recents.mjs` | Modify | Add grouped section-order/ownership tests, project toolbar availability while collapsed, and flat/search section-absence assertions; share project/section test helpers |
+| `scripts/test-client.mjs` | Modify | Add rail artwork contract coverage and verify all three tested rail items use the shared prototype icon path |
+| `scripts/test-theme.mjs` | Modify | Assert generated BODY CSS keeps host reasoning visible and no longer contains the hiding/substitution rules |
+| `scripts/test-body-reasoning.mjs` | Modify | Assert real host summary visibility, expanded state, and reduced-motion disclosure behavior in addition to existing streaming/fold checks |
+| `lib/client.js` | Modify (generated) | Regenerated bundle after all source/asset edits; contains section markers, fill glyphs, and reasoning fixes |
+| `docs/plans/2026-12-08-sidebar-sections-rail-icons-live-reasoning-implementation-plan.md` | Modify | Record the preflight adjustment and final actual changed-file tracking plus verification evidence |
 
 Explicitly not changed:
 
@@ -1138,31 +1139,124 @@ npm test
 
 ## Execution Log
 
-Maintain one entry per completed step:
+### Step 1–3 Completed
 
-### Step N Completed
+Changed:
 
-Modified:
+- `scripts/test-sidebar-recents.mjs`
+- `src/client.js`
+- `src/style.css`
 
-- `path/to/file`
+Summary:
 
-Changes:
-
-- Exact behavior or markup changed.
-
-Reason:
-
-- Why the change was required by the plan.
+- Added section helpers and regressions for pinned/projects/recent ownership, project-toolbar availability while collapsed, and flat/search absence.
+- Rendered grouped mode as independent pinned, projects, and recent sections while retaining one project toolbar; search/flat keep the toolbar outside the scroll area.
+- Added section-level spacing only.
 
 Verification:
 
-- Command and observed result.
+- `node --test scripts/test-sidebar-recents.mjs` → 22/22 pass.
+
+### Step 4–7 Completed
+
+Changed:
+
+- `scripts/test-client.mjs`
+- `assets/icons.json`
+- `src/chrome.js`
+- `src/style.css`
+- `assets/chrome.css`
+
+Summary:
+
+- Added rail artwork contract coverage.
+- Replaced home/tasks, preserved the supplied long plugin path, and added the ellipsis glyph.
+- Routed `更多` through `PrototypeIcon`.
+- Applied fill-only styling to both rail fill and plugin classes.
+
+Verification:
+
+- `node --test scripts/test-client.mjs` → 23/23 pass.
+- `npm run build` → 636190-byte client at this stage.
+
+### Step 8–9 Completed
+
+Changed:
+
+- `scripts/test-theme.mjs`
+- `src/body.css`
+
+Summary:
+
+- Added generated-CSS assertions for visible reasoning content.
+- Removed summary hiding, the `正在思考` pseudo-element, its keyframes, and the reduced-motion-only override.
+
+Verification:
+
+- `node --test scripts/test-theme.mjs` → 11/11 pass.
+
+### Step 10–11 Completed
+
+Changed:
+
+- `src/body.js`
+- `scripts/test-body-reasoning.mjs`
+
+Summary:
+
+- Added the reasoning disclosure row to the existing expansion-control selector and opening-state branch.
+- Extended real-host assertions for real summary text, expanded state, and reduced-motion disclosure.
+
+Verification:
+
+- `DSH_ASAR=... node --test scripts/test-body-reasoning.mjs` → 1/1 pass on DSH 0.2.2-rc.5.
+- Source and built-bundle modes both pass.
+
+### Step 12–13 Completed
+
+Changed:
+
+- `lib/client.js` (generated)
+- `docs/plans/2026-12-08-sidebar-sections-rail-icons-live-reasoning-implementation-plan.md`
+
+Summary:
+
+- Regenerated the bundle and verified all required generated markers.
+- Ran the enabled full suite with host and Chrome.
+
+Verification:
+
+- `npm run build` → exit 0, client 635449 bytes, navigation 260 bytes.
+- `node --check lib/client.js && node --check lib/host.js` → pass.
+- Full enabled suite: **291 tests, 291 pass, 0 fail, 0 skipped**.
+- `git diff --check` → exit 0.
 
 ---
 
 ## Plan Adjustments
 
-None at plan creation time.
+### 2026-12-08 · Preflight adjustment
+
+#### Original plan
+
+Step 2 rendered `projectHeading` only inside the project section and omitted it for search and flat modes.
+
+#### New finding
+
+The existing UI uses `projectHeading` for both the “视图选项 / 添加工作区” controls and the search/flat toolbar. Removing it from those branches would remove those controls in search and flat viewing modes. Collapsing the project list must also keep the project toggle mounted so it can be reopened.
+
+#### Adjustment
+
+- Keep the single `projectHeading` mounted outside `.dsc-tree-scroll` only for `query` and `flatGrouping` modes.
+- In grouped mode, render the same single `projectHeading` inside the “projects” section, above the fold.
+- Keep one instance only; never render two copies at once.
+- Keep the project toggle visible while `projectsOpen` is false; only the project rows fold.
+- Keep the user-supplied long plugin path for the plugin icon; do not substitute the sprite’s alternate plugin glyph.
+- Apply the fill styling boundary to both `.dsc-rail__fill-icon` and `.dsc-rail__plugin-icon`.
+
+#### Verification impact
+
+`scripts/test-sidebar-recents.mjs` now asserts the project toolbar remains available for reopen when the project rows are collapsed.
 
 If implementation reveals any of the following, stop and record a Plan Adjustment before continuing:
 

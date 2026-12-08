@@ -109,6 +109,7 @@ body[data-dsh-codex-chrome] [data-dsc-hero-workspace-trigger]:hover, body[data-d
 @media (prefers-reduced-motion: reduce) { .dsc-update-spin, .dsc-update-progress-fill { animation: none !important; transition: none; } }
 .dsc-proto-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; line-height: 1; }
 .dsc-proto-icon svg { display: block; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.dsc-proto-icon svg:is(.dsc-rail__fill-icon, .dsc-rail__plugin-icon) { fill: currentColor; stroke: none; }
 /* 同一内容 portal 到 body：常驻时跟随宿主列，退场与浮卡不受 0px 列裁剪。只动画透明度和位移。 */
 .dsc-sidebar-shell { visibility: hidden; position: fixed; z-index: 20; min-width: 0; min-height: 0; display: flex; opacity: 0; transform: translateX(-24px); pointer-events: none; transition: opacity 180ms ease, transform 240ms var(--cx-ease-out), visibility 0s 240ms; -webkit-app-region: no-drag; }
 .dsc-sidebar-shell[data-open=true] { visibility: visible; opacity: 1; transform: translateX(0); pointer-events: auto; transition: opacity 180ms ease, transform 260ms var(--cx-ease-out), visibility 0s; }
@@ -324,6 +325,9 @@ body[data-dsh-codex-chrome] [data-conversation-content][data-content-phase="hero
 .dsc-ui.dsc-window-sidebar-toggle .dsc-icon-button:hover, .dsc-ui.dsc-window-sidebar-toggle .dsc-icon-button:focus-visible { color: var(--cx-sidebar-text); }
 .dsc-tree-scroll { flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; padding: 0 8px; }
 .dsc-section-title { padding: 12px 8px 6px; font-size: 12px; font-weight: 500; color: var(--cx-sidebar-muted); }
+.dsc-tree-scroll > [data-dsc-sidebar-section] { display: block; min-width: 0; }
+.dsc-tree-scroll > [data-dsc-sidebar-section] + [data-dsc-sidebar-section] { margin-top: 4px; }
+.dsc-tree-scroll > [data-dsc-sidebar-section="projects"] > #dsc-sidebar-projects-title { position: relative; }
 .dsc-thread, .dsc-project { display: flex; align-items: center; height: 30px; border-radius: 7px; position: relative; }
 .dsc-thread:hover:not(.is-active), .dsc-project:hover { background: #ffffff0d; }
 .dsc-thread.is-active { background: var(--cx-sidebar-selected); border-radius: 12px; box-shadow: 0 1px 2px rgb(0 0 0 / 0.08); }
