@@ -206,6 +206,10 @@ test('primary controls, hover icons, and header title ship in the generated bund
 
   // Hover icons follow the title text size instead of a separate fixed size.
   assert.match(css, /\.dsc-thread-action svg\s*\{[^}]*width:\s*1em[^}]*height:\s*1em/);
+  // Large Codex icon surfaces use the 1.25rem-equivalent token; small icons keep their own sizes.
+  assert.match(css, /--cx-icon-lg:\s*20px/);
+  assert.match(css, /\.dsc-icon-button > svg\s*\{[^}]*width:\s*var\(--cx-icon-lg,\s*20px\)[^}]*height:\s*var\(--cx-icon-lg,\s*20px\)/);
+  assert.match(css, /\[data-dsc-extension-glyph\] svg\s*\{[^}]*width:\s*var\(--cx-icon-lg,\s*20px\)[^}]*height:\s*var\(--cx-icon-lg,\s*20px\)/);
 
   // Title row keeps only the folder mark + title; actions and views share row 2.
   assert.match(headerCss, /grid-template-columns:\s*auto\s+minmax\(0,\s*1fr\)\s+120px\s+28px/);
@@ -223,7 +227,7 @@ test('primary controls, hover icons, and header title ship in the generated bund
   assert.match(headerCss, /\[data-dsc-header-title\][^{]*\{[^}]*font-weight:\s*600/);
   assert.match(headerCss, /\[data-dsc-conversation-header\]\s+\[data-conversation-header-leading\]\s*\{[^}]*gap:\s*2px/);
   assert.match(headerCss, /\[data-conversation-header-leading\] \.dsc-workspace-mark\s*\{[^}]*width:\s*22px[^}]*height:\s*22px/);
-  assert.match(headerCss, /\[data-conversation-header-leading\] \.dsc-workspace-mark svg\s*\{[^}]*(?:width:\s*18px|width:\s*var\(--cx-icon-lg,\s*20px\))[^}]*height:/);
+  assert.match(headerCss, /\[data-conversation-header-leading\] \.dsc-workspace-mark svg\s*\{[^}]*width:\s*var\(--cx-icon-lg,\s*20px\)[^}]*height:\s*var\(--cx-icon-lg,\s*20px\)/);
 });
 
 test('turn duration label matches the conversation content font size', async () => {

@@ -147,7 +147,7 @@ body[data-dsh-codex-chrome] [data-dsc-extension-nav] [data-dsc-extension-row][ar
 body[data-dsh-codex-chrome] [data-dsc-extension-nav] [data-dsc-extension-row]:focus-visible { outline: 2px solid var(--cx-focus); outline-offset: -2px; }
 body[data-dsh-codex-chrome] [data-dsc-extension-nav] [data-dsc-extension-label] { display: none; }
 body[data-dsh-codex-chrome] [data-dsc-extension-nav] [data-dsc-extension-glyph] { display: inline-flex; align-items: center; justify-content: center; line-height: 1; }
-body[data-dsh-codex-chrome] [data-dsc-extension-nav] [data-dsc-extension-glyph] svg { display: block; max-width: 20px; max-height: 20px; }
+body[data-dsh-codex-chrome] [data-dsc-extension-nav] [data-dsc-extension-glyph] svg { display: block; width: var(--cx-icon-lg, 20px); height: var(--cx-icon-lg, 20px); }
 .dsc-navigation-error { position: fixed; left: calc(var(--cx-rail-w) + 8px); top: var(--dsh-frame-overlay-top, 20px); z-index: 50; max-width: 320px; }
 .dsc-rail .dsc-rail__item { color: var(--cx-nav-icon); background: transparent; flex: none; padding: 0; }
 .dsc-rail .dsc-rail__item:hover { color: var(--cx-text); background: var(--cx-hover); }
@@ -317,6 +317,7 @@ body[data-dsh-codex-chrome] [data-conversation-content][data-content-phase="hero
 .dsc-search:focus-within { box-shadow: 0 0 0 1px var(--cx-border-l3); }
 .dsc-search input::placeholder { color: var(--cx-sidebar-muted); }
 .dsc-icon-button { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 7px; color: var(--cx-text-2); }
+.dsc-icon-button > svg { width: var(--cx-icon-lg, 20px); height: var(--cx-icon-lg, 20px); }
 .dsc-icon-button:hover { background: var(--cx-active); }
 /* 用户截图灰度：自有侧栏图标常态 #8f8f8f、悬停/键盘聚焦 #b4b4b4；禁用沿用父级透明度。 */
 .dsc-sidebar .dsc-icon-button { color: var(--cx-sidebar-muted); }
