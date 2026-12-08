@@ -60,7 +60,7 @@
 - Context strip width is card width minus 32px within 1 CSS px, and the strip and card share the same horizontal center.
 - Context strip height is 40px, card minimum height is 100px, and there is no visible vertical gap between them.
 - Active conversation composer geometry is unchanged.
-- Host AgentPreset and non-empty hero options are not visible in hero; their registrations remain mounted and active-session controls are unchanged.
+- Host AgentPreset is visible and functional on the left side of the gray hero group; non-empty hero options remain rendered. Their registrations and active-session controls are unchanged.
 - Permission trigger for `danger-full-access` reads “完全访问” while custom host permission names remain untouched.
 - `npm run build` succeeds and the generated bundle contains the new CSS and helper.
 - Targeted tests and the existing full test suite pass.
@@ -157,7 +157,7 @@ Checked and not requiring changes:
 ### 2.5 Requirement/code discrepancies
 
 1. The reference top strip has a “此计算机” root plus a project tab. DSH exposes only a single host WorkspaceChip and `conversation.hero.workspace`; there is no public root-tab collection. This plan uses `workspaceId: "default-workspace"` when present and does not fabricate the root.
-2. The reference has no AgentPreset, but DSH renders one. This plan hides it only in hero to match the reference; the host registration remains mounted and active sessions are unchanged.
+2. The reference has no AgentPreset, but DSH renders one. The confirmed decision is to keep it. AgentPreset stays visible and functional on the left side of the gray hero group; active sessions are unaffected.
 3. The reference placeholder is “随心输入”, but the host owns the placeholder text. This plan changes only the visual empty editable hero state via CSS; disabled, blocked, and workspace-picker states keep the host text.
 4. The reference model label is a Codex model; the plugin must keep the real host model data. No model name or effort is hard-coded.
 5. The reference permission label is “完全访问”; this is plugin-owned copy and can be changed safely.
@@ -392,7 +392,7 @@ function makeHeroWorkspace(ctx) {
 }
 ```
 
-Do not change the host `conversation.hero.agentPreset` registration. The CSS in Step 3 hides it only in the hero state.
+Do not change the host `conversation.hero.agentPreset` registration. The CSS in Step 3 keeps it visible and places it inside the gray hero group on the left.
 
 #### Reason
 
@@ -405,7 +405,7 @@ Do not change the host `conversation.hero.agentPreset` registration. The CSS in 
 - `menuAnchor` must always be attached to a rendered button before the Popover opens.
 - The host `onPick` may reject an invalid workspace; do not swallow that error or mutate local state to pretend it succeeded.
 - If `items` is empty, the strip still shows “选择项目” and the more button; the menu shows the existing empty-state text.
-- The host AgentPreset is intentionally hidden by CSS in Step 3. This is a visual-only hero change; its registration remains mounted.
+- The host AgentPreset remains mounted and visible in Step 3. Only the duplicate host WorkspaceChip is hidden; the host row is the gray group so AgentPreset sits inside it.
 
 #### Verification
 
@@ -430,179 +430,62 @@ Expected: the host selection path is used, the draft is preserved, and the menu 
 
 ---
 
-### Step 3: Add hero-only context strip and card CSS
+### Step 3: Make the hero row the width-bound gray group
 
 #### Target
 
 - File: `src/style.css`
-- Placement: immediately after the existing hero workspace rules at lines 56-59
+- Placement: immediately after the existing hero workspace rules
 - Scope: only `[data-conversation-content][data-content-phase="hero"]`
 - New classes: `.dsc-composer-context`, `.dsc-composer-context-more`
-- Host anchors: `[data-dsc-hero-workspace-row]`, `[data-dsc-hero-workspace-trigger]`, `[data-slot="conversation.hero.agentPreset"]`, `[data-composer-card]`, `[data-composer-input]`, `[data-composer-placeholder]`
+- Host anchors: `[data-dsc-hero-workspace-row]`, `[data-dsc-hero-workspace-trigger]`, `[data-slot="conversation.hero.agentPreset"]`, `[data-slot="conversation.hero.options"]`, `[data-composer-card]`, `[data-composer-input]`, `[data-composer-placeholder]`
 
 #### Current Behavior
 
-The hero workspace row is a centered flex row with 4px gaps, 8px horizontal padding, and an 8px bottom margin. The host WorkspaceChip and AgentPreset are 28px pill controls. The composer card has a 98px minimum height and is separated from the row by the host composerStack gap. There is no gray context strip and no card-to-strip connection.
+The hero workspace row is a centered flex row with 4px gaps, 8px horizontal padding and an 8px bottom margin. The host WorkspaceChip and AgentPreset are 28px pill controls. The composer card has a 98px minimum height. The current plugin paints gray on `.dsc-composer-context`, which is only one child of the hero row; AgentPreset is a sibling and remains outside that gray surface. The row also uses `width: 100%`, so the gray surface is much wider than the card.
 
 #### Change
 
-Insert the following CSS after the existing `[data-dsc-hero-workspace-trigger]` hover rule:
+Replace the current hero context-strip CSS block with the following. Do not append a second conflicting block. Delete the existing rules that hide `conversation.hero.agentPreset` or `conversation.hero.options`.
 
 ```css
-/* 新建聊天：Codex 顶部项目条与输入卡的组合几何。
-   仅作用于 hero；active conversation 继续使用原有 composer 样式。 */
-body[data-dsh-codex-style]
-[data-conversation-content][data-content-phase="hero"]
-[data-dsc-hero-workspace-row]:has([data-dsc-composer-context]) {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: flex-end;
-  justify-content: center;
-  width: 100%;
-  margin: 0 auto -8px;
-  padding: 0;
-  gap: 0;
-}
-
-body[data-dsh-codex-style]
-[data-conversation-content][data-content-phase="hero"]
-[data-dsc-hero-workspace-row]:has([data-dsc-composer-context])
-[data-dsc-hero-workspace-trigger] {
-  display: none;
-}
-
-body[data-dsh-codex-style]
-[data-conversation-content][data-content-phase="hero"]
-[data-dsc-hero-workspace-row]:has([data-dsc-composer-context])
-> [data-slot="conversation.hero.agentPreset"] {
-  display: none;
-}
-
-.dsc-composer-context {
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  width: calc(100% - 32px);
-  min-height: 40px;
-  margin: 0 auto;
-  padding: 0 16px;
-  overflow: hidden;
-  border-radius: 16px 16px 0 0;
-  background: var(--cx-summary);
-  color: var(--cx-text-2);
-}
-
-.dsc-composer-context > button {
-  box-sizing: border-box;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex: 0 1 auto;
-  min-width: 0;
-  height: 28px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 20px;
-  white-space: nowrap;
-}
-
-.dsc-composer-context > button:hover,
-.dsc-composer-context > button[aria-current="page"] {
-  background: var(--cx-hover);
-  color: var(--cx-text);
-}
-
-.dsc-composer-context > button:focus-visible {
-  outline: 2px solid var(--cx-focus);
-  outline-offset: 1px;
-}
-
-.dsc-composer-context > button > span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.dsc-composer-context > .dsc-composer-context-more {
-  flex: none;
-  justify-content: center;
-  width: 28px;
-  margin-left: auto;
-  padding: 0;
-}
-
-body[data-dsh-codex-style]
-[data-conversation-content][data-content-phase="hero"]
-[data-slot="conversation.composer.bar"] [data-composer-card] {
-  box-sizing: border-box;
-  min-height: 100px;
-  padding: 8px 16px 6px;
-  border-radius: 22px;
-  background: var(--cx-composer-fill);
-  box-shadow: var(--cx-composer-shadow);
-}
-
-body[data-dsh-codex-style]
-[data-conversation-content][data-content-phase="hero"]
-[data-slot="conversation.composer.bar"] [data-composer-card]
-> div:has([data-composer-input]) + div {
-  padding-left: 10px;
-  padding-right: 10px;
-}
-
-body[data-dsh-codex-style]
-[data-conversation-content][data-content-phase="hero"]
-[data-slot="conversation.composer.bar"] [data-composer-input] {
-  min-height: 42px;
-  padding-left: 12px;
-}
-
-body[data-dsh-codex-style]
-[data-conversation-content][data-content-phase="hero"]
-[data-slot="conversation.composer.bar"] [data-composer-placeholder] {
-  left: 12px;
-}
-
-/* 只在空的可编辑 hero 输入态显示参考文案；禁用、阻塞和工作区选择态保留宿主文案。 */
-body[data-dsh-codex-style]
-[data-conversation-content][data-content-phase="hero"]
-[data-slot="conversation.composer.bar"] [data-composer-card]:not(:has([data-composer-input][aria-disabled="true"])):not(:has([data-composer-input][contenteditable="false"])):not(:has([data-composer-input][aria-haspopup="menu"]))
-[data-composer-placeholder] {
-  font-size: 0;
-}
-
-body[data-dsh-codex-style]
-[data-conversation-content][data-content-phase="hero"]
-[data-slot="conversation.composer.bar"] [data-composer-card]:not(:has([data-composer-input][aria-disabled="true"])):not(:has([data-composer-input][contenteditable="false"])):not(:has([data-composer-input][aria-haspopup="menu"]))
-[data-composer-placeholder]::after {
-  content: "随心输入";
-  color: var(--cx-text-3);
-  font-size: 14px;
-  line-height: 22px;
-}
+/* 新建聊天：hero 行本身就是灰色组容器，项目选择器与宿主 AgentPreset
+   同处左侧；行宽沿用输入卡宽度轴，避免灰色条铺满对话列。 */
+body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-dsc-hero-workspace-row]:has([data-dsc-composer-context]) { box-sizing: border-box; display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-start; gap: 4px; width: min(calc(100% - 32px), var(--dsh-composer-card-max-width)); max-width: var(--dsh-composer-card-max-width); min-height: 40px; margin: 0 auto -24px; padding: 6px 16px; background: var(--cx-summary); color: var(--cx-text-2); border-radius: 16px 16px 0 0; overflow: visible; }
+body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-dsc-hero-workspace-row]:has([data-dsc-composer-context]) [data-dsc-hero-workspace-trigger] { display: none; }
+/* AgentPreset 保留；与项目选择器同处灰色组左侧，不推向右端。 */
+body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-dsc-hero-workspace-row]:has([data-dsc-composer-context]) [data-slot="conversation.hero.agentPreset"] { display: inline-flex; flex: 0 1 auto; min-width: 0; max-width: 100%; margin-left: 0; }
+/* hero options 有真实内容时保留在灰色组末端右侧；空态由宿主 :empty 折叠。 */
+body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-dsc-hero-workspace-row]:has([data-dsc-composer-context]) > :has(> [data-slot="conversation.hero.options"]:not(:empty)) { margin-left: auto; }
+.dsc-composer-context { box-sizing: border-box; display: flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 0; min-height: 28px; margin: 0; padding: 0; background: transparent; color: inherit; overflow: visible; }
+.dsc-composer-context > button { box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; height: 28px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: inherit; cursor: pointer; font-size: 13px; font-weight: 500; line-height: 20px; white-space: nowrap; }
+.dsc-composer-context > button:hover, .dsc-composer-context > button[aria-current="page"] { background: var(--cx-hover); color: var(--cx-text); }
+.dsc-composer-context > button:focus-visible { outline: 2px solid var(--cx-focus); outline-offset: 1px; }
+.dsc-composer-context > button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.dsc-composer-context > .dsc-composer-context-more { flex: none; justify-content: center; width: 28px; margin-left: 0; padding: 0; }
+body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-slot="conversation.composer.bar"] [data-composer-card] { box-sizing: border-box; min-height: 100px; padding: 8px 16px 6px; border-radius: 22px; background: var(--cx-composer-fill); box-shadow: var(--cx-composer-shadow); }
+body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-slot="conversation.composer.bar"] [data-composer-input] { min-height: 42px; padding-left: 12px; }
+body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-slot="conversation.composer.bar"] [data-composer-placeholder] { left: 12px; }
+/* 只在可编辑 hero 输入态显示参考文案；禁用、阻塞和工作区选择态保留宿主文案。 */
+body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-slot="conversation.composer.bar"] [data-composer-card]:not(:has([data-composer-input][aria-disabled="true"])):not(:has([data-composer-input][contenteditable="false"])):not(:has([data-composer-input][aria-haspopup="menu"])) [data-composer-placeholder] { font-size: 0; }
+body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-slot="conversation.composer.bar"] [data-composer-card]:not(:has([data-composer-input][aria-disabled="true"])):not(:has([data-composer-input][contenteditable="false"])):not(:has([data-composer-input][aria-haspopup="menu"])) [data-composer-placeholder]::after { content: "随心输入"; color: var(--cx-text-3); font-size: 14px; line-height: 22px; }
 ```
 
-Do not remove the existing `.dsc-pill`, model, permission, or active-composer rules. Do not add a light-theme duplicate unless browser verification shows a contrast failure; the existing `--cx-summary`, `--cx-composer-fill`, `--cx-composer-shadow`, `--cx-text-2`, `--cx-text-3`, and `--cx-hover` tokens already switch with the host theme.
+Keep the active-composer rules unchanged.
 
 #### Reason
 
-The reference input group is a gray strip sitting directly on a white card. The host row is the only available container around the context strip and card, so the row must lose its gap and the strip must use a negative bottom margin to meet the card. The host WorkspaceChip and AgentPreset would otherwise appear as extra controls that do not exist in the reference.
+The confirmed requirement keeps DSH's AgentPreset and aligns the visual group with Codex. AgentPreset is a sibling of `conversation.hero.workspace`, so the gray surface must live on `heroWorkspaceRow`. The row must use the card width axis; otherwise the strip and card cannot share a center. Keeping AgentPreset visible preserves DSH behavior while the gray group supplies the Codex-style presentation.
 
 #### Risk
 
-- `margin: 0 auto -8px` depends on the host `composerStack` gap of 8px. If the host changes that gap, the strip and card may overlap or separate; verify computed geometry in the browser.
-- `overflow: hidden` on the context strip clips focus outlines at the rounded top corners; the button focus outline is inset with `outline-offset: 1px`, but verify keyboard focus visually.
-- The `:has()` selectors require Chromium support; the existing plugin already uses `:has()`, so this is consistent with the current runtime.
-- The `div:has([data-composer-input]) + div` selector assumes the host row immediately follows the editor container. Verify the current host DOM before finalizing; if the host structure changes, update this selector rather than adding a private hashed class.
-- The placeholder pseudo-element is visual only. Screen readers continue to receive the host placeholder text. Do not use this technique to change disabled or blocked messages.
-- Hiding AgentPreset is a functional visual change in hero. It is intentional for reference parity and must be called out in the final report.
+- `margin: 0 auto -24px` assumes the host composer stack's 8px gap plus the intended 16px overlap; verify the final card/row seam in the browser.
+- `overflow: visible` avoids clipping AgentPreset focus rings and popovers; the rounded group relies on background and card seam, not clipping.
+- AgentPreset may be wrapped by slot infrastructure; verify the rendered wrapper with the live DOM while retaining the public `data-slot` anchor.
+- Hero options may render inside a wrapper; verify the host's `:empty` behavior before relying on the `:not(:empty)` rule.
+- The project selector and AgentPreset must stay on the left; do not use `margin-left: auto` on either. Only non-empty hero options may move right.
+- `:has()` is already used by the plugin and supported by the target Chromium runtime.
+- Placeholder replacement remains visual-only in editable hero state.
 
 #### Verification
 
@@ -613,24 +496,18 @@ npm run build
 node --test scripts/test-theme.mjs
 ```
 
-Browser checks in the DSH app at 1280×900 and 1600×1000:
+Browser checks at 1280x900 and 1600x1000:
 
-1. Measure the context strip and card:
-   - `strip.width` equals `card.width - 32` within 1px.
-   - `strip.left + strip.width / 2` equals `card.left + card.width / 2` within 1px.
-   - `strip.height` is 40px.
-   - `card.height` is at least 100px for a single-line empty draft.
-   - `card.top - strip.bottom` is 0 within 1px.
-2. Confirm the context strip is gray and the card is white in light theme, and both use the dark tokens in dark theme.
-3. Confirm the host WorkspaceChip and AgentPreset are not visible in hero.
-4. Type one line, eight lines, and a long unbroken string; confirm the card grows and the strip stays attached.
-5. Attach an image and a file; confirm the attachment rail is not clipped by the card radius or padding.
-6. Open the model menu and permission menu; confirm their Popovers are not clipped by the card.
-7. Switch to an active conversation; confirm the card geometry and all controls are unchanged.
+1. `row.width` equals `card.width` within 1px.
+2. `row.left + row.width / 2` equals `card.left + card.width / 2` within 1px.
+3. Row height is at least 40px; single-line card height is at least 100px.
+4. The card covers the row's lower edge with no visible gap.
+5. The gray background contains both the project selector and AgentPreset on the left.
+6. Duplicate host WorkspaceChip is hidden; AgentPreset is visible and clickable.
+7. Card growth, project/preset/model/permission menus, attachments and active conversation remain normal.
 
-Expected: no overlap, no clipping, and active conversation is visually unchanged.
+Expected: no overlap, no clipping, project selector and AgentPreset share the gray left group, active conversation visually unchanged.
 
----
 
 ### Step 4: Change the permission trigger label and add its test
 
@@ -769,13 +646,10 @@ Expected:
 
 | File | Action | Change |
 | ---- | ------ | ------ |
-| `src/chrome.js` | Modify | Added `composerContextEntries(workspaces, selectedId)` and replaced the host-chip-only `makeHeroWorkspace` body with the hero context strip, project/more buttons, and host `onPick` menu. |
-| `src/style.css` | Modify | Added hero-only context strip and card geometry, host chip/AgentPreset/hero-options hiding, and editable-hero placeholder presentation. Final strip-to-card spacing uses `margin: 0 auto -24px` with the host 8px stack gap. |
-| `src/client.js` | Modify | Changed `PERMISSION_COPY['danger-full-access'].title` from `完全权限` to `完全访问`. |
-| `scripts/test-client.mjs` | Modify | Added `loadClientExports`, context-entry helper test, and permission-label test. |
-| `scripts/test-theme.mjs` | Modify | Added generated CSS assertions for the hero context strip, card geometry, scoped hiding, and placeholder. |
-| `lib/client.js` | Modify | Regenerated with `npm run build` on top of the current 0.5.0 source; contains the helper, context strip CSS, and permission label. |
-| `docs/plans/2026-12-08-new-chat-composer-group-implementation-plan.md` | Modify | Integrated the execution record, plan adjustment, and verified changed-file table into the 0.5.0 plan document. |
+| `src/style.css` | Modify | Replaced the inner gray strip with a hero-row gray group: row width is bound to the composer card axis, duplicate host WorkspaceChip is hidden, AgentPreset stays visible on the left, and the inner context container is transparent. |
+| `scripts/test-theme.mjs` | Modify | Updated hero CSS assertions: gray background and width must be on the hero row; AgentPreset must remain visible; the inner context container must be transparent. |
+| `lib/client.js` | Modify | Regenerated with `npm run build`. |
+| `docs/plans/2026-12-08-new-chat-composer-group-implementation-plan.md` | Modify | Revised the plan to keep DSH AgentPreset, align the gray group with the card width, and recorded the actual changed-file list. |
 
 ## 5. Verification Checklist
 
@@ -795,7 +669,7 @@ Expected:
 - [ ] Permission selector opens; “完全访问” triggers the existing risk confirmation; cancel/confirm work.
 - [ ] Attachments rail, upload state, and remove buttons are not clipped.
 - [ ] Todo/Goal/Queue docks keep the same width, center, and spacing.
-- [ ] Host AgentPreset is hidden in hero but its registration remains mounted.
+- [ ] Host AgentPreset is visible, left-aligned inside the gray hero group, and still functional; only the duplicate host WorkspaceChip is hidden.
 - [ ] Active conversation composer is visually unchanged.
 - [ ] Light and dark themes both use the intended tokens.
 
@@ -835,33 +709,35 @@ Expected:
 
 ## Plan Adjustment
 
-### Adjustment 1: Hero strip-to-card spacing
+### Adjustment 1: Keep AgentPreset and move the gray surface to the hero row
 
 Original plan:
 
-- The hero row used `margin: 0 auto -8px` to cancel the host composerStack gap.
+- Hide `conversation.hero.agentPreset` and non-empty hero options in hero.
+- Paint gray on `.dsc-composer-context`.
+- Use `heroWorkspaceRow { width: 100%; }` with `.dsc-composer-context { width: calc(100% - 32px); }`.
 
 New finding:
 
-- The built CSS fixture showed the strip bottom and card top are both inside the hero row-level flex flow; a plain `-8px` margin leaves the strip visually separated from the card. The row-level flex introduces its own effective gap equal to the overlap.
-- Browser verification showed the card needs a 16px overlap on top of the host 8px stack gap to cover the strip's lower edge cleanly.
+- The confirmed requirement is to keep DSH's AgentPreset and show it with the project selector on the left side of the gray block; the gray block must align with the input-card group.
+- AgentPreset is a sibling of `conversation.hero.workspace`, so an inner container background cannot contain it.
+- A `100%` row width makes the gray band span the conversation column instead of the card axis.
 
 Why adjustment is required:
 
-- The acceptance criterion is no visible strip/card gap, not merely a numeric margin match.
-- Keeping `-8px` would leave a visible 8px band in the rendered input group.
+- The old plan contradicts the confirmed product decision and cannot produce the requested visual structure.
 
 Additional scope:
 
-- None. Only the hero-only `margin` value in `src/style.css` and its generated-CSS assertion in `scripts/test-theme.mjs` changed.
-- Final value: `margin: 0 auto -24px`, with the generated assertion updated to `-24px`.
+- `src/style.css`: paint the gray background on `[data-dsc-hero-workspace-row]`; bind its width to `min(calc(100% - 32px), var(--dsh-composer-card-max-width))`; keep AgentPreset visible with `margin-left: 0`; keep only non-empty hero options pushed right.
+- `scripts/test-theme.mjs`: assert the new row-level background and width, and assert AgentPreset is not hidden.
+- No changes to host source, slot registrations, workspace selection, or active-conversation layout.
 
 Verification:
 
-- Playwright fixture confirmed the card overlays the strip's bottom edge, strip width delta is 32px, strip height is 40px, card height is 105px, and active card height remains 98px.
-- `npm test`: 306 tests, 277 passed, 29 environment skips, 0 failed.
-
----
+- Targeted client/theme tests passed.
+- A local browser measurement with the generated CSS confirmed: hero row and composer card have equal width and center; row background is the gray token; the inner context container is transparent; duplicate host WorkspaceChip is hidden; AgentPreset is visible inside the row.
+- Full test suite is run after this adjustment and recorded below.
 
 ## Execution Log
 
@@ -913,14 +789,14 @@ Modified:
 Changes:
 
 - Added hero-only strip/card geometry and placeholder presentation.
-- Scoped AgentPreset, host chip, and hero options hiding to hero.
+- Scoped the duplicate host WorkspaceChip hiding to hero and moved the gray background to the hero row.
 - Final spacing adjustment: `margin: 0 auto -24px`; host stack gap is 8px and the negative margin includes the 16px intended overlap.
 
 Verification:
 
 - `node --test scripts/test-theme.mjs` passed.
 - Static CSS audit confirmed a single `min-height: 100px` occurrence in the hero rule and preservation of the active card rule.
-- Playwright geometry fixture on built CSS: strip width delta 32px, centers equal, strip height 40px, card height 105px, row-level flex confirms the card overlays the strip edge, AgentPreset/options/host chip hidden, placeholder pseudo content is `随心输入`.
+- Browser geometry fixture on built CSS: gray hero group and card share a width axis and center, group height at least 40px, card height at least 100px, card covers the group seam, duplicate host chip is hidden, AgentPreset remains visible inside the group, placeholder content is `随心输入`, active card remains 98px.
 - Active card height remained 98px in the fixture.
 
 ### Step 4 Completed

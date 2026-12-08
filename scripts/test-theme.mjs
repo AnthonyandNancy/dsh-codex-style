@@ -183,16 +183,17 @@ test('hero composer context strip and card styles ship in the generated bundle',
   assert.ok(cssMatch, 'CSS_TEXT literal must exist');
   const css = JSON.parse(cssMatch[1]);
 
-  assert.match(css, /\.dsc-composer-context\s*\{[^}]*min-height:\s*40px/);
-  assert.match(css, /\.dsc-composer-context\s*\{[^}]*border-radius:\s*16px 16px 0 0/);
-  assert.match(css, /\.dsc-composer-context\s*\{[^}]*width:\s*calc\(100% - 32px\)/);
+  const groupRule = /\[data-dsc-hero-workspace-row\]:has\(\[data-dsc-composer-context\]\)\s*\{[^}]*background:\s*var\(--cx-summary\)/;
+  assert.match(css, groupRule, 'gray background must live on the hero row');
+  assert.match(css, /\[data-dsc-hero-workspace-row\]:has\(\[data-dsc-composer-context\]\)\s*\{[^}]*width:\s*min\(calc\(100% - 32px\),\s*var\(--dsh-composer-card-max-width\)\)/);
   assert.match(css, /\[data-dsc-hero-workspace-row\]:has\(\[data-dsc-composer-context\]\)\s*\{[^}]*margin:\s*0 auto -24px/);
   assert.match(css, /\[data-dsc-hero-workspace-row\]:has\(\[data-dsc-composer-context\]\)\s*\[data-dsc-hero-workspace-trigger\]\s*\{[^}]*display:\s*none/);
-  assert.match(css, /\[data-dsc-hero-workspace-row\]:has\(\[data-dsc-composer-context\]\)\s*>\s*\[data-slot="conversation\.hero\.agentPreset"\]\s*\{[^}]*display:\s*none/);
+  assert.match(css, /\[data-dsc-hero-workspace-row\]:has\(\[data-dsc-composer-context\]\)\s*\[data-slot="conversation\.hero\.agentPreset"\]\s*\{[^}]*display:\s*inline-flex/);
+  assert.doesNotMatch(css, /\[data-slot="conversation\.hero\.agentPreset"\]\s*\{[^}]*display:\s*none/);
+  assert.match(css, /\.dsc-composer-context\s*\{[^}]*background:\s*transparent/);
+  assert.match(css, /\.dsc-composer-context\s*\{[^}]*min-height:\s*28px/);
   assert.match(css, /\[data-content-phase="hero"\]\s*\[data-slot="conversation\.composer\.bar"\]\s*\[data-composer-card\]\s*\{[^}]*min-height:\s*100px/);
   assert.match(css, /\[data-content-phase="hero"\][\s\S]*?\[data-composer-placeholder\]::after\s*\{[^}]*content:\s*"随心输入"/);
-  assert.match(css, /\[data-content-phase="hero"\]\s*\[data-dsc-hero-workspace-row\]:has\(\[data-dsc-composer-context\]\)\s*>\s*:is\(\[data-slot="conversation\.hero\.options"\]/);
-  // 100px 只允许出现在 hero 作用域规则里；现有活动会话规则继续使用 --cx-composer-h。
   const heroCardRule = css.match(/\[data-content-phase="hero"\][^{]*\[data-composer-card\]\s*\{[^}]*min-height:\s*100px/);
   assert.ok(heroCardRule, 'hero card rule must carry the 100px minimum');
   assert.equal((css.match(/min-height:\s*100px/g) || []).length, 1, 'only the hero card rule may set 100px');
