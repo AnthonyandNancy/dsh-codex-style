@@ -177,6 +177,27 @@ test('composer width axis and active row styles ship in the generated bundle', a
   assert.match(css, /\[data-goal-bar\]\s*>\s*div\s*\{[^}]*border-radius:\s*16px/);
 });
 
+test('hero composer context strip and card styles ship in the generated bundle', async () => {
+  const bundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
+  const cssMatch = bundle.match(/\bconst\s+CSS_TEXT\s*=\s*("(?:\\.|[^"\\])*")\s*;/);
+  assert.ok(cssMatch, 'CSS_TEXT literal must exist');
+  const css = JSON.parse(cssMatch[1]);
+
+  assert.match(css, /\.dsc-composer-context\s*\{[^}]*min-height:\s*40px/);
+  assert.match(css, /\.dsc-composer-context\s*\{[^}]*border-radius:\s*16px 16px 0 0/);
+  assert.match(css, /\.dsc-composer-context\s*\{[^}]*width:\s*calc\(100% - 32px\)/);
+  assert.match(css, /\[data-dsc-hero-workspace-row\]:has\(\[data-dsc-composer-context\]\)\s*\{[^}]*margin:\s*0 auto -24px/);
+  assert.match(css, /\[data-dsc-hero-workspace-row\]:has\(\[data-dsc-composer-context\]\)\s*\[data-dsc-hero-workspace-trigger\]\s*\{[^}]*display:\s*none/);
+  assert.match(css, /\[data-dsc-hero-workspace-row\]:has\(\[data-dsc-composer-context\]\)\s*>\s*\[data-slot="conversation\.hero\.agentPreset"\]\s*\{[^}]*display:\s*none/);
+  assert.match(css, /\[data-content-phase="hero"\]\s*\[data-slot="conversation\.composer\.bar"\]\s*\[data-composer-card\]\s*\{[^}]*min-height:\s*100px/);
+  assert.match(css, /\[data-content-phase="hero"\][\s\S]*?\[data-composer-placeholder\]::after\s*\{[^}]*content:\s*"随心输入"/);
+  assert.match(css, /\[data-content-phase="hero"\]\s*\[data-dsc-hero-workspace-row\]:has\(\[data-dsc-composer-context\]\)\s*>\s*:is\(\[data-slot="conversation\.hero\.options"\]/);
+  // 100px 只允许出现在 hero 作用域规则里；现有活动会话规则继续使用 --cx-composer-h。
+  const heroCardRule = css.match(/\[data-content-phase="hero"\][^{]*\[data-composer-card\]\s*\{[^}]*min-height:\s*100px/);
+  assert.ok(heroCardRule, 'hero card rule must carry the 100px minimum');
+  assert.equal((css.match(/min-height:\s*100px/g) || []).length, 1, 'only the hero card rule may set 100px');
+});
+
 test('primary controls, hover icons, and header title ship in the generated bundle', async () => {
   const bundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
   const cssMatch = bundle.match(/\bconst\s+CSS_TEXT\s*=\s*("(?:\\.|[^"\\])*")\s*;/);

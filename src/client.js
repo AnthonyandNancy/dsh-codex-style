@@ -1105,7 +1105,7 @@ const PERMISSION_COPY = {
     description: '可在工作区及允许的临时目录内修改文件；扩大访问范围前会请求批准。'
   },
   'danger-full-access': {
-    title: '完全权限',
+    title: '完全访问',
     hostNames: ['Full Access', 'Full access'],
     description: '可访问完整文件系统，且不再逐项请求批准。'
   },

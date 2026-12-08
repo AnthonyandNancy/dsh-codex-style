@@ -58,6 +58,25 @@ body[data-dsh-codex-chrome] [data-dsc-hero-workspace-row] [data-slot="conversati
 body[data-dsh-codex-chrome] [data-dsc-hero-workspace-trigger] { flex: 0 1 auto; min-width: 0; max-width: 100%; min-height: 28px; border-radius: var(--cx-radius-full); corner-shape: round; color: var(--cx-text-2); font-size: 13px; }
 body[data-dsh-codex-chrome] [data-dsc-hero-workspace-trigger]:hover, body[data-dsh-codex-chrome] [data-dsc-hero-workspace-trigger][aria-expanded=true] { background: var(--cx-active); }
 
+/* 新建聊天：Codex 顶部项目条与输入卡组合；只在 hero 生效，会话中的输入卡保持原样。 */
+body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-dsc-hero-workspace-row]:has([data-dsc-composer-context]) { display: flex; flex-wrap: nowrap; align-items: flex-end; justify-content: center; width: 100%; margin: 0 auto -24px; padding: 0; gap: 0; }
+body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-dsc-hero-workspace-row]:has([data-dsc-composer-context]) [data-dsc-hero-workspace-trigger] { display: none; }
+body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-dsc-hero-workspace-row]:has([data-dsc-composer-context]) > [data-slot="conversation.hero.agentPreset"] { display: none; }
+/* hero 行尾的宿主选项与参考图不符；只隐藏 hero，活动会话标题栏的同类入口不受影响。 */
+body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-dsc-hero-workspace-row]:has([data-dsc-composer-context]) > :is([data-slot="conversation.hero.options"], :has(> [data-slot="conversation.hero.options"])) { display: none; }
+.dsc-composer-context { box-sizing: border-box; display: flex; align-items: center; gap: 4px; width: calc(100% - 32px); min-height: 40px; margin: 0 auto; padding: 0 16px; overflow: hidden; border-radius: 16px 16px 0 0; background: var(--cx-summary); color: var(--cx-text-2); }
+.dsc-composer-context > button { box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; height: 28px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: inherit; cursor: pointer; font-size: 13px; font-weight: 500; line-height: 20px; white-space: nowrap; }
+.dsc-composer-context > button:hover, .dsc-composer-context > button[aria-current="page"] { background: var(--cx-hover); color: var(--cx-text); }
+.dsc-composer-context > button:focus-visible { outline: 2px solid var(--cx-focus); outline-offset: 1px; }
+.dsc-composer-context > button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.dsc-composer-context > .dsc-composer-context-more { flex: none; justify-content: center; width: 28px; margin-left: auto; padding: 0; }
+body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-slot="conversation.composer.bar"] [data-composer-card] { box-sizing: border-box; min-height: 100px; padding: 8px 16px 6px; border-radius: 22px; background: var(--cx-composer-fill); box-shadow: var(--cx-composer-shadow); }
+body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-slot="conversation.composer.bar"] [data-composer-input] { min-height: 42px; padding-left: 12px; }
+body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-slot="conversation.composer.bar"] [data-composer-placeholder] { left: 12px; }
+/* 只在可编辑 hero 输入态显示参考文案；禁用、阻塞和工作区选择态保留宿主真实文案。 */
+body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-slot="conversation.composer.bar"] [data-composer-card]:not(:has([data-composer-input][aria-disabled="true"])):not(:has([data-composer-input][contenteditable="false"])):not(:has([data-composer-input][aria-haspopup="menu"])) [data-composer-placeholder] { font-size: 0; }
+body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-slot="conversation.composer.bar"] [data-composer-card]:not(:has([data-composer-input][aria-disabled="true"])):not(:has([data-composer-input][contenteditable="false"])):not(:has([data-composer-input][aria-haspopup="menu"])) [data-composer-placeholder]::after { content: "随心输入"; color: var(--cx-text-3); font-size: 14px; line-height: 22px; }
+
 .dsc-ui { font: 14px/22px var(--cx-font-sans); color: var(--cx-text); box-sizing: border-box; }
 .dsc-ui *, .dsc-ui *::before, .dsc-ui *::after { box-sizing: border-box; }
 .dsc-ui button, .dsc-ui input { font: inherit; color: inherit; }

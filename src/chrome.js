@@ -1220,16 +1220,37 @@ function makeGearLauncher(ctx) {
 function EmptyHero() {
   return h('span', { className: 'dsc-ui dsc-empty-hero-copy' }, h('h1', null, '我们要构建什么？'));
 }
+function composerContextEntries(workspaces, selectedId) {
+  const items = Array.isArray(workspaces?.items) ? workspaces.items : [];
+  const root = items.find(row => row.workspaceId === 'default-workspace');
+  const current = selectedId === undefined ? undefined : items.find(row => row.workspaceId === selectedId);
+  const entries = [];
+  if (root) entries.push({ kind: 'root', workspaceId: root.workspaceId, label: '此计算机' });
+  if (current && current.workspaceId !== root?.workspaceId) {
+    entries.push({
+      kind: 'project',
+      workspaceId: current.workspaceId,
+      label: current.title || current.path || '未命名项目'
+    });
+  }
+  return entries;
+}
 function makeHeroWorkspace(ctx) {
   return function HeroWorkspace({ open, anchorRef, selectedId, onPick, onClose }) {
     const workspaces = useSource(ctx.workspaces.list);
-    const ref = useRef(null);
-    // 宿主提供真实 WorkspaceChip 及所在行；只标记样式，不复制触发器或搬移节点。
-    // 行继续在 composerStack 中自然占位，避免 body 浮层靠坐标/层级遮盖输入区。
+    const items = Array.isArray(workspaces?.items) ? workspaces.items : [];
+    const entries = composerContextEntries(workspaces, selectedId);
+    const contextRef = useRef(null);
+    const menuAnchor = useRef(null);
+    const [menuOpen, setMenuOpen] = useState(false);
+
+    // 输入卡空白处点击也会打开宿主选择器；隐藏宿主 chip 后仍把同一开合状态映射到自有菜单。
+    useEffect(() => { setMenuOpen(!!open); }, [open]);
+
     useLayoutEffect(() => {
       const button = anchorRef?.current;
       const row = button?.parentElement;
-      if (!row || !row.contains(ref.current)) return;
+      if (!row || !row.contains(contextRef.current)) return;
       const marks = [[row, 'data-dsc-hero-workspace-row'], [button, 'data-dsc-hero-workspace-trigger']];
       const previous = marks.map(([node, name]) => node.getAttribute(name));
       marks.forEach(([node, name]) => node.setAttribute(name, ''));
@@ -1238,10 +1259,43 @@ function makeHeroWorkspace(ctx) {
         else node.setAttribute(name, previous[i]);
       });
     }, [anchorRef]);
-    const menu = open && h(Popover, { anchor: anchorRef, label: '选择项目', onClose, width: 280, placement: 'top-start' },
+
+    const closeMenu = () => { setMenuOpen(false); onClose?.(); };
+    const choose = workspaceId => { setMenuOpen(false); onPick?.(workspaceId); };
+    const menu = menuOpen && h(Popover, { anchor: menuAnchor, label: '选择项目', onClose: closeMenu, width: 280, placement: 'top-start' },
       h('div', { className: 'dsc-menu-heading' }, '选择项目'),
-      workspaces.items.map(row => h(Option, { key: row.workspaceId, title: row.title, detail: row.path, icon: 'folder', selected: row.workspaceId === selectedId, onClick: () => onPick(row.workspaceId) })),
-      !workspaces.items.length && h('div', { className: 'dsc-empty' }, '先在左侧添加工作区'));
-    return h(React.Fragment, null, h('span', { ref, 'aria-hidden': true }), menu);
+      items.map(row => h(Option, {
+        key: row.workspaceId,
+        title: row.title || row.path || '未命名项目',
+        detail: row.path,
+        icon: 'folder',
+        selected: row.workspaceId === selectedId,
+        onClick: () => choose(row.workspaceId)
+      })),
+      !items.length && h('div', { className: 'dsc-empty' }, '先在左侧添加项目'));
+
+    return h(React.Fragment, null,
+      h('div', { ref: contextRef, className: 'dsc-composer-context', 'data-dsc-composer-context': '', 'aria-label': '项目' },
+        entries.map(entry => h('button', {
+          key: entry.workspaceId,
+          type: 'button',
+          'aria-current': entry.workspaceId === selectedId ? 'page' : undefined,
+          onClick: () => { if (entry.workspaceId !== selectedId) choose(entry.workspaceId); }
+        },
+          h(Icon, { name: entry.kind === 'root' ? 'monitor' : 'folder', size: 15 }),
+          h('span', null, entry.label))),
+        !entries.length && h('button', { type: 'button', onClick: () => setMenuOpen(true) },
+          h(Icon, { name: 'folder', size: 15 }),
+          h('span', null, '选择项目')),
+        h('button', {
+          ref: menuAnchor,
+          type: 'button',
+          className: 'dsc-composer-context-more',
+          'aria-label': '更多项目',
+          'aria-haspopup': 'menu',
+          'aria-expanded': menuOpen,
+          onClick: () => setMenuOpen(value => !value)
+        }, h(Icon, { name: 'more', size: 15 }))),
+      menu);
   };
 }

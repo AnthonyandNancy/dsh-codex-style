@@ -31,6 +31,23 @@ const modelPickerBrowserSkip = !asarPath || !fs.existsSync(asarPath)
   : !chromium ? 'Playwright unavailable; set DSC_PLAYWRIGHT_PATH'
     : !browserPath ? 'Chromium unavailable; set DSH_BROWSER_EXECUTABLE' : false;
 
+// 只向测试暴露指定顶层函数；模块装载仍需完整 bundle，避免复制产品实现。
+async function loadClientExports(source) {
+  let plugin;
+  const store = value => ({ getSnapshot: () => value, set: next => { value = next; } });
+  const window = { __ModuleLoader__: { load: definition => {
+    plugin = definition.factory(name => {
+      if (name === 'react') return { Component: class {} };
+      if (name === '@deepseek-ai/dsh-client-store') return { createSnapshotStore: store };
+      return {};
+    });
+  } }, localStorage: { getItem: () => null } };
+  const bundle = (await readFile(new URL('../lib/client.js', import.meta.url), 'utf8'))
+    .replace('    return module.exports;', `module.exports.fixture = { ${source} }; return module.exports;`);
+  new Script(bundle).runInNewContext({ window, console: { warn() {}, error() {} } });
+  return plugin.fixture;
+}
+
 // 加载实际发行 bundle；DOM 呈现另用原生前端隔离检查，这里只验证服务生命周期。
 async function modelRegistration() {
   let plugin;
@@ -1221,4 +1238,36 @@ window.ready=true;
   assert.equal(await page.locator('.dsc-model-panel').count(), 0, 'pending heading does not switch panes');
   assert.deepEqual(await page.evaluate(() => window.__selectCalls || []), [], 'pending never submits a selection');
   assert.deepEqual(errors, [], 'model picker boundary fixture has no page errors');
+});
+
+test('composer context entries derive the computer and current project', async () => {
+  const { composerContextEntries } = await loadClientExports('composerContextEntries');
+  const root = { workspaceId: 'default-workspace', title: '默认工作区', path: 'C:/Users' };
+  const project = { workspaceId: 'p1', title: '图标包项目移动端', path: 'D:/code/icon-pack' };
+  const entries = (workspaces, selectedId) => JSON.parse(JSON.stringify(composerContextEntries(workspaces, selectedId)));
+
+  assert.deepEqual(entries({ items: [root, project] }, 'p1'), [
+    { kind: 'root', workspaceId: 'default-workspace', label: '此计算机' },
+    { kind: 'project', workspaceId: 'p1', label: '图标包项目移动端' }
+  ]);
+  assert.deepEqual(entries({ items: [root, project] }, 'default-workspace'), [
+    { kind: 'root', workspaceId: 'default-workspace', label: '此计算机' }
+  ]);
+  assert.deepEqual(entries({ items: [project] }, 'p1'), [
+    { kind: 'project', workspaceId: 'p1', label: '图标包项目移动端' }
+  ]);
+  assert.deepEqual(entries({ items: [root] }, 'missing'), [
+    { kind: 'root', workspaceId: 'default-workspace', label: '此计算机' }
+  ]);
+  assert.deepEqual(entries({ items: [{ workspaceId: 'p2', path: 'D:/code/no-title' }] }, 'p2'), [
+    { kind: 'project', workspaceId: 'p2', label: 'D:/code/no-title' }
+  ]);
+  assert.deepEqual(entries({ items: [] }, 'missing'), []);
+});
+
+test('danger-full-access permission trigger uses the reference label', async () => {
+  const { permissionCopy } = await loadClientExports('permissionCopy');
+  assert.equal(permissionCopy({ value: 'danger-full-access', name: 'Full Access' }).title, '完全访问');
+  assert.equal(permissionCopy({ value: 'danger-full-access', name: 'Full access' }).title, '完全访问');
+  assert.equal(permissionCopy({ value: 'danger-full-access', name: 'Custom Host Name' }).title, 'Custom Host Name');
 });

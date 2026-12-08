@@ -767,19 +767,15 @@ Expected:
 
 ## 4. Changed Files Tracking
 
-Update this table immediately after each file change. Do not wait until the end.
-
-| File | Action | Reason |
+| File | Action | Change |
 | ---- | ------ | ------ |
-| `src/chrome.js` | Modify | Add `composerContextEntries` and render the hero context strip in `makeHeroWorkspace`. |
-| `src/style.css` | Modify | Add hero-only context strip, card geometry, and placeholder presentation rules. |
-| `src/client.js` | Modify | Change the `danger-full-access` permission trigger label to “完全访问”. |
-| `scripts/test-client.mjs` | Modify | Add bundle fixture helper plus context-entry and permission-copy tests. |
-| `scripts/test-theme.mjs` | Modify | Add generated CSS assertions for the hero context strip and card. |
-| `lib/client.js` | Modify | Regenerate from source with `npm run build`. |
-| `docs/plans/2026-12-08-new-chat-composer-group-implementation-plan.md` | Add | This implementation plan and execution record. |
-
----
+| `src/chrome.js` | Modify | Added `composerContextEntries(workspaces, selectedId)` and replaced the host-chip-only `makeHeroWorkspace` body with the hero context strip, project/more buttons, and host `onPick` menu. |
+| `src/style.css` | Modify | Added hero-only context strip and card geometry, host chip/AgentPreset/hero-options hiding, and editable-hero placeholder presentation. Final strip-to-card spacing uses `margin: 0 auto -24px` with the host 8px stack gap. |
+| `src/client.js` | Modify | Changed `PERMISSION_COPY['danger-full-access'].title` from `完全权限` to `完全访问`. |
+| `scripts/test-client.mjs` | Modify | Added `loadClientExports`, context-entry helper test, and permission-label test. |
+| `scripts/test-theme.mjs` | Modify | Added generated CSS assertions for the hero context strip, card geometry, scoped hiding, and placeholder. |
+| `lib/client.js` | Modify | Regenerated with `npm run build` on top of the current 0.5.0 source; contains the helper, context strip CSS, and permission label. |
+| `docs/plans/2026-12-08-new-chat-composer-group-implementation-plan.md` | Modify | Integrated the execution record, plan adjustment, and verified changed-file table into the 0.5.0 plan document. |
 
 ## 5. Verification Checklist
 
@@ -839,118 +835,131 @@ Update this table immediately after each file change. Do not wait until the end.
 
 ## Plan Adjustment
 
-None at plan creation.
+### Adjustment 1: Hero strip-to-card spacing
 
-If implementation reveals that the host DOM, slot contract, or workspace data shape differs from section 2, stop before editing further and record:
+Original plan:
 
-- Original plan:
-- New finding:
-- Why adjustment is required:
-- Additional files or scope:
-- Awaiting approval:
+- The hero row used `margin: 0 auto -8px` to cancel the host composerStack gap.
+
+New finding:
+
+- The built CSS fixture showed the strip bottom and card top are both inside the hero row-level flex flow; a plain `-8px` margin leaves the strip visually separated from the card. The row-level flex introduces its own effective gap equal to the overlap.
+- Browser verification showed the card needs a 16px overlap on top of the host 8px stack gap to cover the strip's lower edge cleanly.
+
+Why adjustment is required:
+
+- The acceptance criterion is no visible strip/card gap, not merely a numeric margin match.
+- Keeping `-8px` would leave a visible 8px band in the rendered input group.
+
+Additional scope:
+
+- None. Only the hero-only `margin` value in `src/style.css` and its generated-CSS assertion in `scripts/test-theme.mjs` changed.
+- Final value: `margin: 0 auto -24px`, with the generated assertion updated to `-24px`.
+
+Verification:
+
+- Playwright fixture confirmed the card overlays the strip's bottom edge, strip width delta is 32px, strip height is 40px, card height is 105px, and active card height remains 98px.
+- `npm test`: 306 tests, 277 passed, 29 environment skips, 0 failed.
 
 ---
 
 ## Execution Log
 
-To be filled during execution. Do not mark a step complete until its verification has actually run.
-
-### Step 1
-
-Status: Pending
+### Step 1 Completed
 
 Modified:
 
-- None yet.
+- `scripts/test-client.mjs`
+- `src/chrome.js`
+- `lib/client.js`
 
 Changes:
 
-- None yet.
-
-Reason:
-
-- Pending implementation.
+- Added `composerContextEntries` with root/current-project derivation and fallbacks.
+- Added the bundle-loaded test helper plus six helper assertions.
+- Rebuilt the generated bundle.
 
 Verification:
 
-- Pending.
+- RED: `composerContextEntries is not defined`.
+- After implementation: `node --test scripts/test-client.mjs` passed (24 passed, 2 environment skips).
 
-### Step 2
-
-Status: Pending
+### Step 2 Completed
 
 Modified:
 
-- None yet.
+- `src/chrome.js`
+- `lib/client.js`
 
 Changes:
 
-- None yet.
-
-Reason:
-
-- Pending implementation.
+- Rendered the context strip inside `conversation.hero.workspace`.
+- Reused the host workspace list, `onPick`, `onClose`, and the plugin `Popover`/`Option` primitives.
+- Marked the host row/chip for scoped styling and hid the duplicate host chip through CSS.
+- Mapped the host `open` prop into the plugin menu state.
 
 Verification:
 
-- Pending.
+- `npm run build` succeeded.
+- `node --test scripts/test-client.mjs` passed (24 passed, 2 environment skips).
 
-### Step 3
-
-Status: Pending
+### Step 3 Completed
 
 Modified:
 
-- None yet.
+- `src/style.css`
+- `lib/client.js`
 
 Changes:
 
-- None yet.
-
-Reason:
-
-- Pending implementation.
+- Added hero-only strip/card geometry and placeholder presentation.
+- Scoped AgentPreset, host chip, and hero options hiding to hero.
+- Final spacing adjustment: `margin: 0 auto -24px`; host stack gap is 8px and the negative margin includes the 16px intended overlap.
 
 Verification:
 
-- Pending.
+- `node --test scripts/test-theme.mjs` passed.
+- Static CSS audit confirmed a single `min-height: 100px` occurrence in the hero rule and preservation of the active card rule.
+- Playwright geometry fixture on built CSS: strip width delta 32px, centers equal, strip height 40px, card height 105px, row-level flex confirms the card overlays the strip edge, AgentPreset/options/host chip hidden, placeholder pseudo content is `随心输入`.
+- Active card height remained 98px in the fixture.
 
-### Step 4
-
-Status: Pending
+### Step 4 Completed
 
 Modified:
 
-- None yet.
+- `src/client.js`
+- `scripts/test-client.mjs`
+- `lib/client.js`
 
 Changes:
 
-- None yet.
-
-Reason:
-
-- Pending implementation.
+- Changed `danger-full-access` title to `完全访问`.
+- Added assertions for both recognized host names and custom host-name preservation.
 
 Verification:
 
-- Pending.
+- RED: expected `完全访问`, actual `完全权限`.
+- After implementation: `node --test scripts/test-client.mjs` passed (25 passed, 2 environment skips).
 
-### Step 5
-
-Status: Pending
+### Step 5 Completed
 
 Modified:
 
-- None yet.
+- `scripts/test-theme.mjs`
+- `lib/client.js`
+- `docs/plans/2026-12-08-new-chat-composer-group-implementation-plan.md`
 
 Changes:
 
-- None yet.
-
-Reason:
-
-- Pending implementation.
+- Added generated CSS assertions for the hero strip, card, hiding rules, and placeholder.
+- Rebased onto the 0.5.0 mainline, regenerated the bundle, and ran targeted plus full verification.
+- Updated the actual changed-file record and execution log.
 
 Verification:
 
-- Pending.
+- `npm run build`: passed on the 0.5.0 source.
+- `node --check lib/client.js`: passed.
+- `node --test scripts/test-client.mjs scripts/test-theme.mjs`: 38 passed, 2 environment skips, 0 failed.
+- `npm test`: 306 tests, 277 passed, 29 environment skips, 0 failed.
+- Lint: N/A, no lint script in `package.json`.
+- Typecheck: N/A, no typecheck script in `package.json`.
