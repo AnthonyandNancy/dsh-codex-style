@@ -152,6 +152,11 @@ html[data-windows-titlebar] .dsc-ia-top {
   box-sizing: border-box;
 }
 
+.dsc-ia-image:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.55);
+  outline-offset: 3px;
+}
+
 /* 评论编号点：30px，蓝色水滴（左下角 3px），缩放时反向补偿保持视觉大小。 */
 .dsc-ia-dots {
   position: absolute;
@@ -973,6 +978,10 @@ body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-ia-image {
   border-color: rgba(0, 0, 0, 0.08);
   background: #fff;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.16);
+}
+
+body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-ia-image:focus-visible {
+  outline-color: #2b68cb;
 }
 
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-ia-nav {
