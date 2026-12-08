@@ -799,6 +799,14 @@ Actual code change scope: only `src/header.css` plus its generated bundle and re
 
 ---
 
+### Adjustment 2: Correct the misinterpreted centering requirement
+
+- **Original implementation:** Step 2 treated "标题和 icon 居中" as horizontal centering of the icon + title group, using a seven-column centered grid.
+- **New finding:** The user clarified that the requirement is **vertical alignment** of the icon and title text, while the header group must remain **left-aligned**. The corrected screenshot shows a left-aligned header at the normal start edge.
+- **Why the plan needs adjustment:** The original success criterion measured horizontal center distance. That criterion encoded the wrong axis; continuing to enforce it would preserve the defect.
+- **Adjustment:** Restore the four-column left-aligned header grid; make the title row and title cluster real `display:flex` containers with `align-items:center` so the folder mark and title share the same vertical center; update regression assertions from center-track coordinates to left-track coordinates plus vertical alignment; verify icon-center and text-center equality in a browser fixture.
+- **Approval:** Direct user correction: "我要的是标题和icon文本上下居中，并且保持靠左，你现在直接会话居中了".
+
 ## 7. Execution Log
 
 ### Step 1 Completed
@@ -887,3 +895,27 @@ Verification:
 - Full suite with `DSH_ASAR` and bundled Playwright Chromium: 292 tests, 292 passed, 0 failed, 0 skipped.
 - The earlier full-suite failure was an environment error (`msedge` executable missing), fixed by selecting the bundled Chromium channel; no product test failed.
 - `npm test` script exists; no lint or typecheck script exists in `package.json`.
+### Correction 1 Completed
+
+Modified:
+- `src/header.css`
+- `scripts/test-theme.mjs`
+- `lib/client.js` (generated)
+- `docs/plans/2026-12-08-session-header-centering-and-selector-typography-implementation-plan.md`
+
+Changes:
+- Restored `grid-template-columns: auto minmax(0, 1fr) 120px 28px`.
+- Restored leading to `1 / 1`, utilities to `1 / 3`, corner to `1 / 4`, and view-switch fallback to `2 / 3 / auto / 5`.
+- Replaced the `display:contents` title row/cluster with explicit flex containers using `align-items:center` and `justify-content:flex-start`.
+- Updated generated-bundle assertions to require the left-aligned grid and the explicit vertical alignment.
+
+Reason:
+- The previous implementation incorrectly centered the header horizontally. The confirmed requirement is vertical alignment of icon and title while keeping the group left-aligned.
+
+Verification:
+- RED: updated assertions failed against the old seven-column bundle.
+- `npm run build`: passed, client 649285 bytes.
+- `node --test scripts/test-header-tabs.mjs scripts/test-theme.mjs`: 16/16 passed.
+- `node --test scripts/test-header-tabs.mjs scripts/test-client.mjs scripts/test-theme.mjs`: 39 passed, 0 failed, 2 skipped (later full run with host env reported 303 tests: 302 passed, 1 pre-existing failure, 0 skipped).
+- Browser geometry on the built CSS: leading/mark at x=14, title at x=44, header width 900; icon center and title center vertical delta = 0px; title center is far from the page center, confirming left alignment.
+- `scripts/test-body-work-steps.mjs` fails on the existing animation assertion both on this branch and on clean `b7c7115`; recorded as pre-existing, unrelated to the header change.
