@@ -204,6 +204,14 @@ test('primary controls, hover icons, and header title ship in the generated bund
   // Hover icons follow the title text size instead of a separate fixed size.
   assert.match(css, /\.dsc-thread-action svg\s*\{[^}]*width:\s*1em[^}]*height:\s*1em/);
 
+  // The folder mark and title occupy adjacent center tracks; the right seats stay fixed.
+  assert.match(headerCss, /grid-template-columns:\s*156px\s+minmax\(0,\s*1fr\)\s+auto\s+auto\s+minmax\(0,\s*1fr\)\s+120px\s+28px/);
+  assert.match(headerCss, /\[data-conversation-header-leading\]\s*\{[^}]*grid-area:\s*1\s*\/\s*3/);
+  assert.match(headerCss, /\[data-dsc-header-navigation\]\s*\{[^}]*grid-area:\s*1\s*\/\s*4/);
+  assert.match(headerCss, /\[data-dsc-header-utilities\]\s*\{[^}]*grid-area:\s*1\s*\/\s*6/);
+  assert.match(headerCss, /\[data-dsc-header-corner\]\s*\{[^}]*grid-area:\s*1\s*\/\s*7/);
+  assert.match(headerCss, /\[data-dsc-view-switch\]\s*\{[^}]*grid-area:\s*2\s*\/\s*1\s*\/\s*auto\s*\/\s*-1/);
+
   // Header title weight, tighter leading gap, and header-scoped mark sizing.
   assert.match(headerCss, /\[data-dsc-header-title\][^{]*\{[^}]*font-weight:\s*600/);
   assert.match(headerCss, /\[data-dsc-conversation-header\]\s+\[data-conversation-header-leading\]\s*\{[^}]*gap:\s*2px/);
