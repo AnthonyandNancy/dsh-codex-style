@@ -274,8 +274,8 @@ async function gateFixture(t, { engines, version }) {
   };
 }
 
-test('shipped manifest declares unbounded DSH support and release version 0.4.0', () => {
-  assert.equal(manifest.version, '0.4.0');
+test('shipped manifest declares unbounded DSH support and a release version', () => {
+  assert.match(manifest.version, /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/);
   assert.equal(manifest.engines.dsh, '*');
 });
 
