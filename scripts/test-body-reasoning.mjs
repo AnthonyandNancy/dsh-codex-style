@@ -245,9 +245,21 @@ window.ready=true;
   const firstRow = first.locator('[data-disclosure-row]');
   assert.equal((await firstRow.textContent()).trim(), 'Thinking',
     'reasoning row keeps the original "思考" title');
-  assert.notEqual(await firstRow.evaluate(node => getComputedStyle(node.querySelector(':scope > span:first-child')).display), 'none',
-    'reasoning row keeps the plugin leading icon');
+  assert.equal(await firstRow.evaluate(node => getComputedStyle(node.querySelector(':scope > span:first-child')).display), 'none',
+    'reasoning row hides the host leading icon');
+  assert.equal(await group.evaluate(node => getComputedStyle(node.querySelector(':scope > span:first-child [data-step-process-icon]')).display), 'none',
+    'thinking process group hides the host leading icon');
+  const summary = first.locator('[data-disclosure-row] > [data-shimmer] > :first-child > [data-streaming]');
+  await summary.waitFor({ state: 'attached' });
+  assert.equal(await summary.evaluate(node => getComputedStyle(node).display), 'flex',
+    'host inline reasoning summary is enabled in the plugin stylesheet');
+  const inlineBox = await summary.boundingBox();
+  const titleBox = await firstRow.locator(':scope > [data-shimmer]').boundingBox();
+  assert.ok(inlineBox && titleBox && inlineBox.y < titleBox.y + titleBox.height && inlineBox.y + inlineBox.height > titleBox.y,
+    'inline reasoning summary and the plugin title share a row');
   const collapsed = await page.evaluate(() => window.measureReasoning(0, 5));
+  const inlineText = (await summary.textContent()).trim();
+  assert.match(inlineText, /^Reasoning \d+$/, 'running DSH reasoning fills the inline row');
   await firstRow.click();
   assert.equal(await firstRow.getAttribute('aria-expanded'), 'true');
   assert.equal(await first.evaluate(node => node.hasAttribute('data-expanded')), true,

@@ -165,14 +165,13 @@ async function presentationFixture(t) {
 
 test('header and body mount before inventory and ignore legacy switches; navigation stays optional', async t => {
   const f = await presentationFixture(t);
-  assert.deepEqual(f.beforeInventory, { header: true, body: true, styles: 2, slots: 2 });
-  assert.equal(f.state().slots, 2, 'turn-process and reasoning body registrations mount with the body');
+  assert.deepEqual(f.beforeInventory, { header: true, body: true, styles: 2, slots: 1 });
   for (const [header, body, navigation] of [[true, true, true], [false, true, true], [true, false, true], [true, true, false], [false, false, false], [true, true, true]]) {
     await f.set(header, body, navigation);
     assert.deepEqual(f.state(), {
       header: true, body: true, navigation, headerStore: true,
       styles: 2 + Number(navigation),
-      slots: 2 + Number(navigation)
+      slots: 1 + Number(navigation)
     }, `header=${header}, body=${body}, navigation=${navigation}`);
   }
   await f.stop(); await f.flush();
@@ -194,7 +193,7 @@ test('inventory errors and stale replies leave core effects mounted and optional
   const old = refresh(), latest = refresh();
   replies[1]({ ok: true, value: { entries: [] } }); await latest;
   replies[0]({ ok: true, value: { entries: ['header', 'body', 'navigation'].map(name => ({ moduleName: '@xinxing1708/dsh-codex-style/' + name, enabled: true, fiberPhase: 'active' })) } }); await old; await f.flush();
-  assert.deepEqual(f.state(), { header: true, body: true, navigation: false, headerStore: true, styles: 2, slots: 2 });
+  assert.deepEqual(f.state(), { header: true, body: true, navigation: false, headerStore: true, styles: 2, slots: 1 });
 });
 
 // 「更多」不再由侧栏局部状态旁路；点击必须切换真实 main 面板。

@@ -52,13 +52,6 @@ function CodexTurnProcess({ node, turnProcess, useSession }) {
     canCollapse && !open && h('style', null, bodyCollapsedReplyCss(node.data.turn, turnProcess.spec.answerStep != null)));
 }
 
-// 宿主 reasoning 行只在展开后渲染正文；插件保留标题/图标/动画时始终把正文接在标题下。
-// 只复用宿主公开的 reasoning body owner 数据，Markdown 仍由宿主 ReasoningContent 负责。
-function CodexReasoningBody({ rawText, text, running, renderFactorySlot }) {
-  return h('div', { className: 'dsc-body-reasoning', 'data-dsc-body-reasoning': '' },
-    renderFactorySlot?.('conversation.chat.reasoning.content', { text, running }) ?? text);
-}
-
 const DSC_BODY_EXPAND_CONTROL = '.dsc-body-turn__label[aria-expanded], [data-process-activity][aria-controls][aria-expanded], [data-sample="bash"][aria-expanded], [data-tool] [data-disclosure-row][aria-expanded], [data-variant="think"] [data-disclosure-row][aria-expanded]';
 
 function dscBodyTurnRows(header) {
@@ -1497,10 +1490,6 @@ function mountCodexBody(ctx) {
   ctx.effect(() => mountBodyExpansion(), 'codex-style: process expansion');
   ctx.effect(() => mountBodyToolEntrance(ctx), 'codex-style: tool title entrance');
   ctx.effect(() => mountBodyMessageFold(), 'codex-style: user message folding');
-  ctx.slots.inject('conversation.chat.reasoning.body', () => {
-    const priorities = ctx.slots.entries('conversation.chat.reasoning.body').map(entry => entry.options.priority ?? 0);
-    return ctx.slots.register({ name: 'conversation.chat.reasoning.body', priority: Math.min(0, ...priorities) - 1 }, CodexReasoningBody);
-  });
   ctx.slots.inject('conversation.chat.node', () => {
     const priorities = ctx.slots.entries('conversation.chat.node').filter(entry => entry.options.key === 'turn-process').map(entry => entry.options.priority ?? 0);
     return ctx.slots.register({ name: 'conversation.chat.node', key: 'turn-process', priority: Math.min(0, ...priorities) - 1 }, CodexTurnProcess);

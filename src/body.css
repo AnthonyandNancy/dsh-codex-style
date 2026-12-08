@@ -44,8 +44,13 @@ body[data-dsc-codex-body] [data-process-activity="thinking"]:has(> [data-shimmer
   background-size: 250% 100%;
   animation: dsc-body-thinking 2s linear infinite;
 }
-/* DSH 思考正文接在插件思考标题下；标题、图标、流光和展开逻辑保持插件原有实现。 */
-body[data-dsc-codex-body] .dsc-body-reasoning { padding: 4px 0 4px 22px; min-width: 0; color: var(--dsc-body-muted); }
+/* 思考行不显示前导图标；过程组和单条思考都只保留原有文案与流光。 */
+body[data-dsc-codex-body] [data-process-activity="thinking"] [data-step-process-icon],
+body[data-dsc-codex-body] [data-chat-flow] [data-variant="think"] [data-disclosure-row] > :first-child { display: none; }
+/* 宿主折叠态已经在“思考”后提供同行摘要；只取消正文的块级换行，展开时仍由正文显示全文。 */
+body[data-dsc-codex-body] [data-chat-flow] [data-variant="think"] [data-disclosure-row] > [data-shimmer] > :first-child { white-space: normal; }
+body[data-dsc-codex-body] [data-chat-flow] [data-variant="think"] [data-disclosure-row] [data-streaming] { display: inline-flex; min-width: 0; max-width: 100%; }
+body[data-dsc-codex-body] [data-chat-flow] [data-variant="think"] [data-disclosure-row] [data-streaming] > span { display: inline; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 灰色正文操作行；失败/停止颜色及详情内容沿用宿主。 */
 body[data-dsc-codex-body] [data-process-activity],
 body[data-dsc-codex-body] [data-chat-flow] :is([data-variant="bash"], [data-tool]) { color: var(--dsc-body-muted); }
