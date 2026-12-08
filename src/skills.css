@@ -89,11 +89,11 @@
 .dsc-skills-dialog-notice { margin-right: auto; color: #fa6665; font-size: 12px; line-height: 18px; }
 .dsc-ui .dsc-skills-try {
   display: inline-flex; align-items: center; gap: 5px; corner-shape: round;
-  padding: 6px 14px; border: 0; border-radius: 999px; background: #dfdfdf; color: #1b1b1b;
+  padding: 6px 14px; border: 0; border-radius: 999px; background: #0D0D0D; color: #fff;
   font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
   transition: background-color 120ms ease;
 }
-.dsc-ui .dsc-skills-try:hover { background: #f0f0f0; }
+.dsc-ui .dsc-skills-try:hover { background: #303030; }
 .dsc-skills-try:disabled { opacity: .6; cursor: default; }
 .dsc-skills-search, .dsc-skills-scope { corner-shape: round; }
 .dsc-skills-preview :is(h1, h2, h3, h4, h5, h6) { font: 600 14px/22px "Segoe UI", "Microsoft YaHei", sans-serif; margin: 12px 0 8px; }
@@ -140,5 +140,5 @@ body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-skills-state-warn
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-skills-dialog { background: #fff; box-shadow: 0 18px 48px #00000026; }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-skills-dialog-desc { color: #505050; }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-skills-preview { background: #f5f5f5; color: #505050; }
-body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-ui .dsc-skills-try { background: #0d0d0d; color: #fff; }
+body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-ui .dsc-skills-try { background: #0D0D0D; color: #fff; }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-ui .dsc-skills-try:hover { background: #303030; }

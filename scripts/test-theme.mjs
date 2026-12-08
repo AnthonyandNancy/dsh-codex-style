@@ -174,6 +174,43 @@ test('composer width axis and active row styles ship in the generated bundle', a
   assert.match(css, /\[data-goal-bar\]\s*>\s*div\s*\{[^}]*border-radius:\s*16px/);
 });
 
+test('primary controls, hover icons, and header title ship in the generated bundle', async () => {
+  const bundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
+  const cssMatch = bundle.match(/\bconst\s+CSS_TEXT\s*=\s*("(?:\\.|[^"\\])*")\s*;/);
+  assert.ok(cssMatch, 'CSS_TEXT literal must exist');
+  const css = JSON.parse(cssMatch[1]);
+  const headerMatch = bundle.match(/\bconst\s+HEADER_CSS_TEXT\s*=\s*("(?:\\.|[^"\\])*")\s*;/);
+  assert.ok(headerMatch, 'HEADER_CSS_TEXT literal must exist');
+  const headerCss = JSON.parse(headerMatch[1]);
+  const imageCssMatch = bundle.match(/\bconst\s+IMAGE_ANNOTATIONS_CSS_TEXT\s*=\s*("(?:\\.|[^"\\])*")\s*;/);
+  assert.ok(imageCssMatch, 'IMAGE_ANNOTATIONS_CSS_TEXT literal must exist');
+  const imageCss = JSON.parse(imageCssMatch[1]);
+  const skillsCssMatch = bundle.match(/\bconst\s+SKILLS_CSS_TEXT\s*=\s*("(?:\\.|[^"\\])*")\s*;/);
+  assert.ok(skillsCssMatch, 'SKILLS_CSS_TEXT literal must exist');
+  const skillsCss = JSON.parse(skillsCssMatch[1]);
+
+  // Host primary buttons and checked switches resolve through brand-primary.
+  assert.equal((bundle.match(/'--dsw-alias-brand-primary':\s*'#0D0D0D'/g) || []).length, 2);
+  assert.doesNotMatch(bundle, /'--dsw-alias-brand-primary':\s*'#(?:0285ff|2b68cb)'/);
+
+  // Plugin primary buttons and the archive checkbox.
+  assert.match(css, /\.dsc-modal__save\s*\{[^}]*background:\s*#0D0D0D/);
+  assert.match(css, /\.dsc-archive-toggle input\s*\{[^}]*accent-color:\s*#0D0D0D/);
+  assert.match(imageCss, /\.dsc-ia-primary\s*\{[^}]*background:\s*#0D0D0D/);
+  assert.match(imageCss, /\.dsc-ia-popup-save\s*\{[^}]*background:\s*#0D0D0D/);
+  assert.match(imageCss, /\.dsc-ia-popup-send\s*\{[^}]*background:\s*#0D0D0D/);
+  assert.match(skillsCss, /\.dsc-ui \.dsc-skills-try\s*\{[^}]*background:\s*#0D0D0D/);
+
+  // Hover icons follow the title text size instead of a separate fixed size.
+  assert.match(css, /\.dsc-thread-action svg\s*\{[^}]*width:\s*1em[^}]*height:\s*1em/);
+
+  // Header title weight, tighter leading gap, and header-scoped mark sizing.
+  assert.match(headerCss, /\[data-dsc-header-title\][^{]*\{[^}]*font-weight:\s*600/);
+  assert.match(headerCss, /\[data-dsc-conversation-header\]\s+\[data-conversation-header-leading\]\s*\{[^}]*gap:\s*2px/);
+  assert.match(headerCss, /\[data-conversation-header-leading\] \.dsc-workspace-mark\s*\{[^}]*width:\s*22px[^}]*height:\s*22px/);
+  assert.match(headerCss, /\[data-conversation-header-leading\] \.dsc-workspace-mark svg\s*\{[^}]*width:\s*18px[^}]*height:\s*18px/);
+});
+
 test('turn duration label matches the conversation content font size', async () => {
   const bundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
   const cssMatch = bundle.match(/\bconst\s+BODY_CSS_TEXT\s*=\s*("(?:\\.|[^"\\])*")\s*;/);

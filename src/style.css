@@ -349,9 +349,9 @@ body[data-dsh-codex-chrome] [data-conversation-content][data-content-phase="hero
 .dsc-thread .dsc-state[data-state=idle] { display: none; }
 .dsc-thread-actions { position: absolute; top: 0; right: 4px; height: 100%; display: flex; align-items: center; gap: 1px; opacity: 0; pointer-events: none; transition: opacity 150ms ease; }
 .dsc-thread:hover .dsc-thread-actions, .dsc-thread:has(:focus-visible) .dsc-thread-actions { opacity: 1; pointer-events: auto; }
-.dsc-ui .dsc-thread-action { display: grid; place-items: center; flex: none; width: 25px; height: 26px; padding: 0; border-radius: 5px; color: var(--cx-sidebar-muted); transition: color 120ms ease; }
+.dsc-ui .dsc-thread-action { display: grid; place-items: center; flex: none; width: 25px; height: 26px; padding: 0; border-radius: 5px; color: var(--cx-sidebar-muted); font-size: 14px; line-height: 1; transition: color 120ms ease; }
 .dsc-ui .dsc-thread-action:hover, .dsc-ui .dsc-thread-action:focus-visible { color: var(--cx-sidebar-text); }
-.dsc-thread-action svg { width: 14px; height: 14px; }
+.dsc-thread-action svg { width: 1em; height: 1em; }
 .dsc-row-tooltip { position: fixed; z-index: 10001; pointer-events: none; padding: 5px 11px; border: 1px solid #ffffff08; border-radius: 13px; color: #dfdfdf; background: #2d2d2d; font-size: 13px; line-height: 18px; white-space: nowrap; box-shadow: 0 2px 5px #0002; opacity: 0; visibility: hidden; transform: translateY(3px); transition: opacity 80ms ease, transform 80ms ease, visibility 0s 80ms; }
 .dsc-row-tooltip[data-open=true] { opacity: 1; visibility: visible; transform: translateY(0); transition: opacity 120ms ease 350ms, transform 120ms ease 350ms, visibility 0s 350ms; }
 .dsc-state { color: var(--cx-sidebar-muted); flex: none; display: flex; align-items: center; }
@@ -379,7 +379,7 @@ body[data-dsh-codex-chrome] [data-conversation-content][data-content-phase="hero
 .dsc-ui .dsc-project-more:focus-visible { outline: 2px solid var(--cx-focus); outline-offset: -2px; }
 .dsc-empty { display: block; color: var(--cx-sidebar-muted); padding: 10px 12px; font-size: 12px; }
 .dsc-archive-toggle { padding: 8px 12px; display: flex; gap: 6px; align-items: center; font-size: 11px; color: var(--cx-sidebar-muted); }
-.dsc-archive-toggle input { accent-color: var(--cx-accent); }
+.dsc-archive-toggle input { accent-color: #0D0D0D; }
 .dsc-thread.is-archived { opacity: .55; }
 .dsc-error { padding: 4px 8px; color: var(--cx-danger); font: 12px/17px var(--cx-font-sans); white-space: normal; max-width: 310px; }
 .dsc-menu { z-index: 10000; padding: 6px; background: var(--cx-popover-fill); border: 1px solid var(--cx-border-l1); border-radius: 14px; box-shadow: 0 12px 36px #0007; overflow: auto; animation: dsc-pop-in 130ms ease both; }
@@ -439,13 +439,13 @@ body[data-dsh-codex-chrome] [data-conversation-content][data-content-phase="hero
 .dsc-modal__remove:hover:not(:disabled) { background: rgba(250,102,101,.22); }
 .dsc-modal__cancel { height: 36px; padding: 0 14px; border-radius: 999px; color: var(--cx-text-2); font-size: 14px; }
 .dsc-modal__cancel:hover:not(:disabled) { background: var(--cx-hover); color: var(--cx-text); }
-.dsc-modal__save { height: 36px; padding: 0 20px; border-radius: 999px; background: #dfdfdf; color: #131313; font-size: 14px; font-weight: 500; }
-.dsc-modal__save:hover:not(:disabled) { background: #fff; }
+.dsc-modal__save { height: 36px; padding: 0 20px; border-radius: 999px; background: #0D0D0D; color: #fff; font-size: 14px; font-weight: 500; }
+.dsc-modal__save:hover:not(:disabled) { background: #303030; }
 .dsc-modal__save:disabled, .dsc-modal__remove:disabled, .dsc-modal__cancel:disabled { opacity: .6; cursor: default; }
 /* 编辑项目底部按钮：优先于 .dsc-ui button 的重置；不改变源文件夹和其他弹窗。 */
 .dsc-modal__panel[aria-labelledby="dsc-edit-workspace-title"] .dsc-modal__actions > button { height: 32px; border-radius: 10px; corner-shape: round; }
-.dsc-modal__panel[aria-labelledby="dsc-edit-workspace-title"] .dsc-modal__save,
-.dsc-modal__panel[aria-labelledby="dsc-edit-workspace-title"] .dsc-modal__save:hover:not(:disabled) { padding: 0 16px; background: #dfdfdf; color: #2b2a2a; }
+.dsc-modal__panel[aria-labelledby="dsc-edit-workspace-title"] .dsc-modal__save { padding: 0 16px; background: #0D0D0D; color: #fff; }
+.dsc-modal__panel[aria-labelledby="dsc-edit-workspace-title"] .dsc-modal__save:hover:not(:disabled) { background: #303030; color: #fff; }
 .dsc-modal__panel[aria-labelledby="dsc-edit-workspace-title"] .dsc-modal__remove { background: #403030; color: #fa6665; }
 .dsc-modal__panel[aria-labelledby="dsc-edit-workspace-title"] .dsc-modal__remove:hover:not(:disabled) { background: #4b3333; color: #fa6665; }
 .dsc-permission, .dsc-model { position: relative; display: inline-flex; align-items: center; min-width: 0; }
@@ -655,7 +655,7 @@ body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-slider:not([aria-
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-slider:not([aria-disabled=true]) .dsc-tick.is-on:hover::after { background: #ffffff73; }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-thumb { box-shadow: 0 0 0 2px var(--cx-reasoning-blue), 0 1px 4px #0002; }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-thumb:hover { box-shadow: 0 0 0 2px var(--cx-reasoning-blue), 0 1px 6px #0003; }
-body[data-dsh-codex-style][data-dsc-color-scheme="light"] :is(.dsc-modal__save, .dsc-modal__panel[aria-labelledby="dsc-edit-workspace-title"] .dsc-modal__save) { background: #0d0d0d; color: #fff; }
+body[data-dsh-codex-style][data-dsc-color-scheme="light"] :is(.dsc-modal__save, .dsc-modal__panel[aria-labelledby="dsc-edit-workspace-title"] .dsc-modal__save) { background: #0D0D0D; color: #fff; }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] :is(.dsc-modal__save:hover:not(:disabled), .dsc-modal__panel[aria-labelledby="dsc-edit-workspace-title"] .dsc-modal__save:hover:not(:disabled)) { background: #303030; color: #fff; }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] :is(.dsc-modal__remove, .dsc-modal__panel[aria-labelledby="dsc-edit-workspace-title"] .dsc-modal__remove) { background: #c9363412; color: #c93634; }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] :is(.dsc-modal__remove:hover:not(:disabled), .dsc-modal__panel[aria-labelledby="dsc-edit-workspace-title"] .dsc-modal__remove:hover:not(:disabled)) { background: #c9363422; }

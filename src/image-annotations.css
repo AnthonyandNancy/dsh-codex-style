@@ -387,8 +387,8 @@ html[data-windows-titlebar] .dsc-ia-top {
   padding: 0 18px;
   border: 0;
   border-radius: 999px;
-  background: #dfdfdf;
-  color: #111;
+  background: #0D0D0D;
+  color: #fff;
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
@@ -396,7 +396,7 @@ html[data-windows-titlebar] .dsc-ia-top {
 }
 
 .dsc-ia-primary:hover {
-  background: #fff;
+  background: #303030;
 }
 
 /* 评论输入弹层：294x44 / 294x120 */
@@ -507,15 +507,15 @@ html[data-windows-titlebar] .dsc-ia-top {
   padding: 0 16px;
   border: 0;
   border-radius: 999px;
-  background: #dfdfdf;
-  color: #111;
+  background: #0D0D0D;
+  color: #fff;
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
 }
 
 .dsc-ia-popup-save:hover {
-  background: #fff;
+  background: #303030;
 }
 
 .dsc-ia-popup-save:disabled {
@@ -533,13 +533,13 @@ html[data-windows-titlebar] .dsc-ia-top {
   padding: 0;
   border: 0;
   border-radius: 50%;
-  background: #dfdfdf;
-  color: #111;
+  background: #0D0D0D;
+  color: #fff;
   cursor: pointer;
 }
 
 .dsc-ia-popup-send:hover {
-  background: #fff;
+  background: #303030;
 }
 
 /* 手绘文字的独立输入框 */
@@ -1007,7 +1007,7 @@ body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-ia-grip { color: 
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-ia-bottom-label { color: #666; }
 
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] :is(.dsc-ia-primary, .dsc-ia-popup-save, .dsc-ia-popup-send) {
-  background: #0d0d0d;
+  background: #0D0D0D;
   color: #fff;
 }
 

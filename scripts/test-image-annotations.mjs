@@ -342,12 +342,12 @@ test('源码可加载、接口齐全且 CSS 覆盖三态关键类', () => {
   assert.ok(!/^\s*export\s/m.test(sourceText), '源码不得使用 ESM export');
 });
 
-test('CSS 回归：浅色按钮显式深色文字，缩放菜单向下展开', () => {
+test('CSS 回归：浅色按钮显式浅色文字，缩放菜单向下展开', () => {
   const globalRule = cssRuleBlock(cssText, '.dsc-ia-root button');
   assert.ok(globalRule, '应有全局按钮基础规则');
   assert.ok(!/\bcolor\s*:/.test(globalRule), '全局按钮规则不得用 color 覆盖浅色按钮的显式文字色');
   for (const selector of ['.dsc-ia-primary', '.dsc-ia-popup-save', '.dsc-ia-popup-send']) {
-    assert.match(cssRuleBlock(cssText, selector), /\bcolor\s*:\s*#111/, selector + ' 必须有显式深色文字');
+    assert.match(cssRuleBlock(cssText, selector), /\bcolor\s*:\s*#fff/, selector + ' 必须有显式浅色文字');
   }
   const zoomMenu = cssRuleBlock(cssText, '.dsc-ia-zoom-menu');
   assert.match(zoomMenu, /top\s*:\s*calc\(100%\s*\+\s*8px\)/, '缩放菜单必须向下展开');

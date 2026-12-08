@@ -1,11 +1,14 @@
 /* 标题/打开方式在上层，模式/智能体/后台任务与视图切换在下层。
    display:contents 只改变排版，原 DOM、原按钮回调及菜单所有权不变。 */
 body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-conversation-header] { display: grid; grid-template-columns: auto minmax(0, 1fr) 120px 28px; align-items: center; gap: 4px 8px; min-height: 44px; padding: 6px 14px; container-type: inline-size; }
-body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-conversation-header] [data-conversation-header-leading] { grid-area: 1 / 1; }
+body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-conversation-header] [data-conversation-header-leading] { grid-area: 1 / 1; gap: 2px; }
+body[data-dsh-codex-style][data-dsc-codex-header] [data-conversation-header-leading] .dsc-workspace-mark { width: 22px; height: 22px; }
+body[data-dsh-codex-style][data-dsc-codex-header] [data-conversation-header-leading] .dsc-workspace-mark svg { width: 18px; height: 18px; }
 /* 当前会话标题灰度：宿主给标题 span 单独设色，需同时命中标题文本与容器；
    祖先面包屑按钮、操作与视图滑块保留宿主颜色。 */
 body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-title],
 body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-title] > span:first-child { color: #dfdfdf; }
+body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-title] > span:first-child { font-weight: 600; }
 body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-title-row] { display: contents; container-type: normal; }
 body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-title-cluster] { display: contents; }
 body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-navigation] { grid-area: 1 / 2; flex-wrap: wrap; min-width: 0; max-width: 100%; }
@@ -53,6 +56,7 @@ body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-view-row] but
 /* 浅色下保留顶部布局、选中滑块与原生操作，只换颜色。 */
 body[data-dsh-codex-style][data-dsc-color-scheme="light"][data-dsc-codex-header] [data-dsc-header-title],
 body[data-dsh-codex-style][data-dsc-color-scheme="light"][data-dsc-codex-header] [data-dsc-header-title] > span:first-child { color: #303030; }
+body[data-dsh-codex-style][data-dsc-color-scheme="light"][data-dsc-codex-header] [data-dsc-header-title] > span:first-child { font-weight: 600; }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"][data-dsc-codex-header] [data-dsc-view-switch] { border-color: #dedede; background: #f3f3f3; }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"][data-dsc-codex-header] [data-dsc-view-switch]::before { background: #fff; box-shadow: 0 1px 3px #00000014; }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"][data-dsc-codex-header] [data-dsc-view-switch] > [role="tab"] { color: #898989; }
