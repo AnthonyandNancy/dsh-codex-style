@@ -9,7 +9,7 @@ body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-conversation-header]
 body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-conversation-header] [data-dsc-header-title-row] { grid-area: 1 / 2; display: contents; }
 body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-conversation-header] [data-dsc-header-title-cluster] { display: contents; }
 body[data-dsh-codex-style][data-dsc-codex-header] [data-conversation-header-leading] .dsc-workspace-mark { width: 22px; height: 22px; }
-body[data-dsh-codex-style][data-dsc-codex-header] [data-conversation-header-leading] .dsc-workspace-mark svg { width: var(--cx-icon-lg, 20px); height: var(--cx-icon-lg, 20px); }
+body[data-dsh-codex-style][data-dsc-codex-header] [data-conversation-header-leading] .dsc-workspace-mark svg { display: block; width: var(--cx-icon-lg, 20px); height: var(--cx-icon-lg, 20px); transform: translateY(-1px); }
 /* 当前会话标题灰度：宿主给标题 span 单独设色，需同时命中标题文本与容器；
    祖先面包屑按钮、操作与视图滑块保留宿主颜色。 */
 body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-title],
@@ -19,6 +19,9 @@ body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-navigation] {
 body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-navigation] > span,
 body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-navigation] > span > :is(span, button) { max-width: 100%; }
 body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-actions] { grid-area: 2 / 1 / auto / 3; flex-wrap: wrap; min-width: 0; max-width: 100%; gap: 4px 8px; }
+body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-actions] { font-size: 14px; line-height: 20px; }
+body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-actions] button,
+body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-actions] [data-slot] > * { font-size: 14px; line-height: 20px; }
 body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-actions] > :not([data-slot]),
 body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-actions] > [data-slot] > * { flex: none; max-width: 100%; }
 body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-actions] button { white-space: nowrap; }
@@ -31,13 +34,13 @@ body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-corner] { gri
 /* 宿主按 (行宽 - 48) / 120 估算可见视图数。行宽由脚本写入可用空间，
    不再固定 288px；胶囊随可见标签自然收窄/加宽，白色滑块用实测几何定位。
    行本身保持透明且不接收点击，只有胶囊和更多按钮可交互。 */
-body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-view-row] { grid-area: 2 / 3 / auto / 5; justify-self: end; display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-end; gap: 6px; width: var(--dsc-view-row-width, 100%); max-width: 100%; min-width: 0; margin: 0; padding: 0; pointer-events: none; }
+body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-view-row] { grid-area: 2 / 3 / auto / 5; justify-self: end; display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-end; gap: 6px; width: var(--dsc-view-row-width, 100%); max-width: none; min-width: 0; margin: 0; padding: 0; pointer-events: none; }
 body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-views-own-row] [data-dsc-header-view-row] { grid-area: 3 / 1 / auto / -1; width: 100%; }
 body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-view-row] > * { pointer-events: auto; }
 body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-view-row] [data-dsc-view-switch] { order: 0; flex: 0 1 auto; width: auto; max-width: var(--dsc-view-max-width, 100%); margin: 0; }
-body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-view-switch] { grid-area: 2 / 3 / auto / 5; justify-self: end; box-sizing: border-box; display: flex; flex: 0 1 auto; flex-wrap: nowrap; align-items: stretch; gap: 0; width: auto; max-width: var(--dsc-view-max-width, 100%); height: 28px; min-height: 28px; min-width: 0; margin: 0; padding: 3px; border: 1px solid #484848; border-radius: 999px; corner-shape: round; background: #181818; position: relative; isolation: isolate; -webkit-app-region: no-drag; }
-body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-view-switch]::before { content: ''; position: absolute; z-index: 0; top: 3px; bottom: 3px; left: 0; width: var(--dsc-view-width, 0px); border-radius: 999px; corner-shape: round; background: #dfdfdf; opacity: var(--dsc-view-active, 1); transform: translateX(var(--dsc-view-left, 3px)); pointer-events: none; transition: transform 180ms var(--cx-ease-out), opacity 120ms ease; }
-body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-view-switch] > [role="tab"] { box-sizing: border-box; flex: 0 1 auto; min-width: 0; max-width: 100%; min-height: 0; height: 20px; margin: 0; padding: 0 8px; border: 0; border-radius: 999px; corner-shape: round; color: #aaa; background: transparent; font: 500 12px/20px var(--cx-font-sans); text-align: center; white-space: nowrap; position: relative; z-index: 1; transition: color 150ms ease; }
+body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-view-switch] { grid-area: 2 / 3 / auto / 5; justify-self: end; box-sizing: border-box; display: flex; flex: 0 1 auto; flex-wrap: nowrap; align-items: stretch; gap: 0; width: auto; max-width: var(--dsc-view-max-width, 100%); height: 28px; min-height: 28px; min-width: 0; margin: 0; padding: 4px; border: 0; border-radius: 999px; corner-shape: round; background: #181818; box-shadow: 0 1px 3px #00000040; position: relative; isolation: isolate; -webkit-app-region: no-drag; }
+body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-view-switch]::before { content: ''; position: absolute; z-index: 0; top: 4px; bottom: 4px; left: 0; width: var(--dsc-view-width, 0px); border-radius: 999px; corner-shape: round; background: #dfdfdf; opacity: var(--dsc-view-active, 1); transform: translateX(var(--dsc-view-left, 3px)); pointer-events: none; transition: transform 180ms var(--cx-ease-out), opacity 120ms ease; }
+body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-view-switch] > [role="tab"] { box-sizing: border-box; flex: 0 1 auto; min-width: 0; max-width: 100%; min-height: 0; height: 20px; margin: 0; padding: 0 8px; border: 0; border-radius: 999px; corner-shape: round; color: #aaa; background: transparent; font: 500 14px/20px var(--cx-font-sans); text-align: center; white-space: nowrap; position: relative; z-index: 1; transition: color 150ms ease; }
 body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-view-switch] > [role="tab"] > span { display: block; max-width: 88px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-view-switch] > [role="tab"]::after { display: none; }
 body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-view-switch] > [role="tab"] + [role="tab"]::before { content: ''; position: absolute; left: 0; top: 6px; bottom: 6px; width: 1px; background: #555; pointer-events: none; }
@@ -61,7 +64,7 @@ body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-view-row] but
 body[data-dsh-codex-style][data-dsc-color-scheme="light"][data-dsc-codex-header] [data-dsc-header-title],
 body[data-dsh-codex-style][data-dsc-color-scheme="light"][data-dsc-codex-header] [data-dsc-header-title] > span:first-child { color: #303030; }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"][data-dsc-codex-header] [data-dsc-header-title] > span:first-child { font-weight: 600; }
-body[data-dsh-codex-style][data-dsc-color-scheme="light"][data-dsc-codex-header] [data-dsc-view-switch] { border-color: #dedede; background: #f3f3f3; }
+body[data-dsh-codex-style][data-dsc-color-scheme="light"][data-dsc-codex-header] [data-dsc-view-switch] { background: #f3f3f3; box-shadow: 0 1px 3px #00000014; }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"][data-dsc-codex-header] [data-dsc-view-switch]::before { background: #fff; box-shadow: 0 1px 3px #00000014; }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"][data-dsc-codex-header] [data-dsc-view-switch] > [role="tab"] { color: #898989; }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"][data-dsc-codex-header] [data-dsc-view-switch] > [role="tab"] + [role="tab"]::before { background: #d4d4d4; }

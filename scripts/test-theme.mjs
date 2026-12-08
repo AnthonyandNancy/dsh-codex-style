@@ -250,6 +250,28 @@ test('primary controls, hover icons, and header title ship in the generated bund
   assert.match(headerCss, /\[data-dsc-conversation-header\]\s+\[data-conversation-header-leading\]\s*\{[^}]*gap:\s*2px/);
   assert.match(headerCss, /\[data-conversation-header-leading\] \.dsc-workspace-mark\s*\{[^}]*width:\s*22px[^}]*height:\s*22px/);
   assert.match(headerCss, /\[data-conversation-header-leading\] \.dsc-workspace-mark svg\s*\{[^}]*width:\s*var\(--cx-icon-lg,\s*20px\)[^}]*height:\s*var\(--cx-icon-lg,\s*20px\)/);
+
+  // Row-two actions and view tabs share the module's 14px baseline.
+  assert.match(headerCss, /\[data-dsc-header-actions\][^{]*\{[^}]*font-size:\s*14px/);
+  assert.match(headerCss, /\[data-dsc-view-switch\] > \[role="tab"\]\s*\{[^}]*font:\s*500 14px\/20px/);
+
+  // The view row receives the presenter's measured width instead of the narrow grid track.
+  assert.match(headerCss, /\[data-dsc-header-view-row\]\s*\{[^}]*max-width:\s*none/);
+  assert.doesNotMatch(
+    headerCss,
+    /\[data-dsc-header-view-row\]\s*\{[^}]*max-width:\s*100%/,
+  );
+
+  // Capsule has no border, keeps a shadow, and preserves a 28px/20px geometry.
+  assert.match(headerCss, /\[data-dsc-view-switch\]\s*\{[^}]*border:\s*0[^}]*box-shadow:/);
+  assert.match(headerCss, /\[data-dsc-view-switch\]\s*\{[^}]*height:\s*28px[^}]*padding:\s*4px/);
+  assert.match(headerCss, /\[data-dsc-view-switch\] > \[role="tab"\]\s*\{[^}]*height:\s*20px/);
+
+  // The folder glyph gets a header-scoped optical adjustment; its box stays 22px/20px.
+  assert.match(
+    headerCss,
+    /\[data-conversation-header-leading\] \.dsc-workspace-mark svg\s*\{[^}]*transform:\s*translateY\(-1px\)/,
+  );
 });
 
 test('turn duration label matches the conversation content font size', async () => {
