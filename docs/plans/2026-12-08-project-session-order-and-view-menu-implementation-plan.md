@@ -1202,3 +1202,120 @@ No TBD/TODO placeholders, no “write tests for the above” without code, and e
 ### Residual issues to resolve during Coding
 
 - None known at approval time. Any newly discovered scope change must pause implementation and add a Plan Adjustment before proceeding.
+
+---
+
+## Execution Log
+
+### Step 1 Completed
+
+Modified:
+
+- `scripts/test-sidebar-recents.mjs`
+
+Changes:
+
+- Added deterministic `settle`, recorded `onSessionOrder` / `onActiveOrders`, and added regressions for updated-mode drag, complete membership persistence, append, manual reconciliation, pinned partitions, and manual-mode baseline reporting.
+
+Verification:
+
+- Before production changes: 27 tests, 21 pass / 6 fail for the expected missing behaviors.
+- After implementation: 27/27 pass.
+
+### Step 4 Completed
+
+Modified:
+
+- `src/client.js`
+
+Changes:
+
+- Added `bottom-end` and `right-start` placement branches.
+- Made menu containment accept DOM nodes or refs.
+- Added `panelRef` to the positioning effect dependencies.
+
+Verification:
+
+- `node --check src/client.js`.
+- Focused client/theme suites remained green.
+
+### Step 3 Completed
+
+Modified:
+
+- `src/chrome.js`
+
+Changes:
+
+- Kept the root view menu mounted while a child is open.
+- Anchored child menus to their root rows and added two-way `extraRoots`.
+- Added scoped view-menu classes, stable active-order reporting, and manual ordering seeded from the reported active orders.
+
+Verification:
+
+- `node --check src/chrome.js`.
+- `node --test scripts/test-client.mjs`: 23/23 pass.
+
+### Step 2 Completed
+
+Modified:
+
+- `src/client.js`
+- `src/chrome.js`
+
+Changes:
+
+- Added complete-membership auto/manual ordering.
+- Added project-scoped drag handlers, pinned-partition validation, complete drop-order calculation, host write, and view-store write-back.
+- Added complete-order reporting and chrome wiring for manual-mode initialization.
+
+Verification:
+
+- `node --test scripts/test-sidebar-recents.mjs`: 27/27 pass.
+
+### Step 5 Completed
+
+Modified:
+
+- `src/style.css`
+
+Changes:
+
+- Added scoped view-menu radius and child-card padding; kept the shared menu radius at 14px.
+
+Verification:
+
+- `npm run build`.
+
+### Step 6 Completed
+
+Modified:
+
+- `scripts/test-theme.mjs`
+
+Changes:
+
+- Added generated-CSS assertions for the scoped radius, child padding, and unchanged shared radius.
+
+Verification:
+
+- `node --test scripts/test-theme.mjs`: 12/12 pass.
+
+### Step 7 Completed
+
+Modified:
+
+- `lib/client.js`
+- `docs/plans/2026-12-08-project-session-order-and-view-menu-implementation-plan.md`
+
+Changes:
+
+- Rebuilt the generated bundle and updated actual changed-file tracking.
+
+Verification:
+
+- `node --check src/client.js && node --check src/chrome.js`.
+- Focused suites: 62/62 pass.
+- `npm test`: 301 tests, 274 pass / 27 skipped / 0 fail.
+- Host-enabled suite with `DSH_ASAR`, Playwright, and `DSC_BROWSER_CHANNEL=chromium`: 303/303 pass, 0 skipped.
+- Merged to `main` at `26b2006`; merged `main` reran 62 focused checks and 301 full checks successfully, plus the 303-test host-enabled suite.
