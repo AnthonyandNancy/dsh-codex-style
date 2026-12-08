@@ -1200,6 +1200,283 @@ function mountBodyToolEntrance(ctx) {
   };
 }
 
+const DSC_BODY_MESSAGE_FOLD = 'data-dsc-body-message-fold';
+const DSC_BODY_MESSAGE_FOLD_TOGGLE = 'dsc-body-message-fold-toggle';
+const DSC_BODY_MESSAGE_ROW = '[data-chat-flow-kind="user"], [data-submission-echo]';
+const DSC_BODY_MESSAGE_BUBBLE = '[data-message-bubble]';
+const DSC_BODY_MESSAGE_FOLD_FALLBACK = { cap: 320, fade: 40 };
+const DSC_BODY_MESSAGE_FOLD_TEXT = { more: '展开全文', less: '收起' };
+
+// 长用户消息折叠：宿主拥有行、气泡和消息动作，插件只写自己的折叠标记并在气泡后放一个按钮。
+// 结构变化按行定向处理，气泡尺寸和行宽由 ResizeObserver 复核，避免助手流式增长触发全量扫描。
+function mountBodyMessageFold() {
+  if (typeof MutationObserver !== 'function' || typeof ResizeObserver !== 'function' ||
+    typeof requestAnimationFrame !== 'function') return () => {};
+  const choices = new WeakMap();
+  const decided = new WeakMap();
+  const under = new WeakMap();
+  const owners = new WeakMap();
+  const rowBubbles = new WeakMap();
+  const watchedBubbles = new Set();
+  const rowWidths = new Map();
+  const touched = new Set();
+  let frame = 0;
+  let sweep = true;
+  let disposed = false;
+
+  const messageRowOf = node => {
+    const element = node instanceof Element ? node : node?.parentElement;
+    if (!element) return null;
+    return element.matches(DSC_BODY_MESSAGE_ROW) ? element : element.closest(DSC_BODY_MESSAGE_ROW);
+  };
+
+  function schedule() {
+    if (disposed || frame) return;
+    frame = requestAnimationFrame(run);
+  }
+
+  function dropToggle(bubble) {
+    const toggle = under.get(bubble);
+    if (!toggle) return;
+    under.delete(bubble);
+    owners.delete(toggle);
+    toggle.remove();
+  }
+
+  function release(bubble) {
+    watchedBubbles.delete(bubble);
+    touched.delete(bubble);
+    sizes.unobserve(bubble);
+    decided.delete(bubble);
+    bubble.removeAttribute(DSC_BODY_MESSAGE_FOLD);
+    dropToggle(bubble);
+  }
+
+  function watchBubble(bubble) {
+    if (watchedBubbles.has(bubble)) return;
+    watchedBubbles.add(bubble);
+    sizes.observe(bubble);
+  }
+
+  function watchRow(row) {
+    if (rowWidths.has(row)) return;
+    rowWidths.set(row, undefined);
+    sizes.observe(row);
+  }
+
+  function unwatchRow(row) {
+    sizes.unobserve(row);
+    rowWidths.delete(row);
+    const bubble = rowBubbles.get(row);
+    rowBubbles.delete(row);
+    if (bubble) release(bubble);
+  }
+
+  function bubbleOf(row) {
+    const held = rowBubbles.get(row);
+    if (held?.isConnected && held.closest(DSC_BODY_MESSAGE_ROW) === row) return held;
+    if (held) release(held);
+    const bubble = row.querySelector(DSC_BODY_MESSAGE_BUBBLE);
+    if (!bubble) return null;
+    rowBubbles.set(row, bubble);
+    watchRow(row);
+    watchBubble(bubble);
+    return bubble;
+  }
+
+  function decide(bubble) {
+    const known = decided.get(bubble);
+    if (known !== undefined) return known;
+    watchBubble(bubble);
+    const style = getComputedStyle(bubble);
+    const cap = Number.parseFloat(style.getPropertyValue('--dsc-body-message-fold-cap')) ||
+      DSC_BODY_MESSAGE_FOLD_FALLBACK.cap;
+    const fade = Number.parseFloat(style.getPropertyValue('--dsc-body-message-fold-fade')) ||
+      DSC_BODY_MESSAGE_FOLD_FALLBACK.fade;
+    const tall = bubble.scrollHeight >= cap + fade;
+    decided.set(bubble, tall);
+    return tall;
+  }
+
+  function buildToggle(bubble) {
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = DSC_BODY_MESSAGE_FOLD_TOGGLE;
+    owners.set(toggle, bubble);
+    under.set(bubble, toggle);
+    bubble.after(toggle);
+    return toggle;
+  }
+
+  function writeToggle(toggle, text) {
+    if (toggle.textContent !== text) toggle.textContent = text;
+    if (toggle.getAttribute('aria-label') !== text) toggle.setAttribute('aria-label', text);
+  }
+
+  function apply(bubble, tall = decided.get(bubble) === true) {
+    const collapsed = tall && choices.get(bubble) !== 'expanded';
+    if (collapsed) {
+      if (bubble.getAttribute(DSC_BODY_MESSAGE_FOLD) !== 'collapsed') {
+        bubble.setAttribute(DSC_BODY_MESSAGE_FOLD, 'collapsed');
+      }
+    } else {
+      bubble.removeAttribute(DSC_BODY_MESSAGE_FOLD);
+    }
+    if (!tall) {
+      dropToggle(bubble);
+      return;
+    }
+    let toggle = under.get(bubble);
+    if (!toggle?.isConnected) {
+      if (toggle) {
+        owners.delete(toggle);
+        under.delete(bubble);
+      }
+      toggle = buildToggle(bubble);
+    }
+    writeToggle(toggle, collapsed ? DSC_BODY_MESSAGE_FOLD_TEXT.more : DSC_BODY_MESSAGE_FOLD_TEXT.less);
+  }
+
+  function settleRow(row) {
+    if (!row.isConnected) return;
+    const bubble = bubbleOf(row);
+    if (!bubble) return;
+    watchRow(row);
+    apply(bubble, decide(bubble));
+  }
+
+  function scanAll() {
+    const liveRows = new Set(document.querySelectorAll(DSC_BODY_MESSAGE_ROW));
+    for (const row of liveRows) settleRow(row);
+    for (const row of [...rowWidths.keys()]) if (!liveRows.has(row)) unwatchRow(row);
+    for (const bubble of [...watchedBubbles]) if (!bubble.isConnected) release(bubble);
+  }
+
+  function run() {
+    frame = 0;
+    if (disposed) return;
+    if (sweep) {
+      sweep = false;
+      scanAll();
+    } else {
+      for (const bubble of touched) {
+        if (bubble.isConnected) apply(bubble, decide(bubble));
+      }
+    }
+    touched.clear();
+  }
+
+  function markRow(row) {
+    const bubble = bubbleOf(row);
+    if (!bubble) return;
+    decided.delete(bubble);
+    touched.add(bubble);
+    schedule();
+  }
+
+  const sizes = new ResizeObserver(entries => {
+    if (disposed) return;
+    let dirty = false;
+    for (const entry of entries) {
+      const target = entry.target;
+      if (rowWidths.has(target)) {
+        const width = entry.contentRect.width;
+        const previous = rowWidths.get(target);
+        rowWidths.set(target, width);
+        if (previous !== undefined && width !== previous) {
+          const bubble = bubbleOf(target);
+          if (bubble) {
+            decided.delete(bubble);
+            touched.add(bubble);
+            dirty = true;
+          }
+        }
+        continue;
+      }
+      if (!watchedBubbles.has(target)) continue;
+      decided.delete(target);
+      if (target.isConnected) {
+        touched.add(target);
+        dirty = true;
+      }
+    }
+    if (dirty) schedule();
+  });
+
+  const observer = new MutationObserver(records => {
+    if (disposed) return;
+    let structural = false;
+    for (const record of records) {
+      const row = messageRowOf(record.target);
+      if (row) {
+        if (bubbleOf(row)) markRow(row);
+        else structural = true;
+        continue;
+      }
+      if (record.type === 'attributes') {
+        structural = true;
+        continue;
+      }
+      if (record.type !== 'childList') continue;
+      for (const node of [...record.addedNodes, ...record.removedNodes]) {
+        if (!(node instanceof Element)) continue;
+        if (node.matches(DSC_BODY_MESSAGE_ROW) || node.querySelector(DSC_BODY_MESSAGE_ROW)) {
+          structural = true;
+          break;
+        }
+      }
+    }
+    if (structural) sweep = true;
+    if (structural || touched.size) schedule();
+  });
+
+  function onPress(event) {
+    if (!(event.target instanceof Element)) return;
+    const toggle = event.target.closest('.' + DSC_BODY_MESSAGE_FOLD_TOGGLE);
+    if (!toggle || !owners.has(toggle)) return;
+    const bubble = owners.get(toggle);
+    if (!bubble) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const expanded = choices.get(bubble) === 'expanded';
+    choices.set(bubble, expanded ? 'collapsed' : 'expanded');
+    decided.delete(bubble);
+    apply(bubble, decide(bubble));
+  }
+
+  function onResize() {
+    sweep = true;
+    schedule();
+  }
+
+  document.addEventListener('click', onPress, true);
+  window.addEventListener('resize', onResize);
+  observer.observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['data-chat-flow-kind', 'data-submission-echo', 'data-message-bubble']
+  });
+  scanAll();
+
+  return () => {
+    disposed = true;
+    if (frame) cancelAnimationFrame(frame);
+    frame = 0;
+    observer.disconnect();
+    sizes.disconnect();
+    document.removeEventListener('click', onPress, true);
+    window.removeEventListener('resize', onResize);
+    for (const bubble of [...watchedBubbles]) {
+      bubble.removeAttribute(DSC_BODY_MESSAGE_FOLD);
+      dropToggle(bubble);
+    }
+    watchedBubbles.clear();
+    touched.clear();
+    rowWidths.clear();
+  };
+}
+
 function mountCodexBody(ctx) {
   ctx.effect(() => {
     document.body.setAttribute('data-dsc-codex-body', '');
@@ -1212,6 +1489,7 @@ function mountCodexBody(ctx) {
   ctx.effect(() => mountBodySmoothing(), 'codex-style: streaming text smoothing');
   ctx.effect(() => mountBodyExpansion(), 'codex-style: process expansion');
   ctx.effect(() => mountBodyToolEntrance(ctx), 'codex-style: tool title entrance');
+  ctx.effect(() => mountBodyMessageFold(), 'codex-style: user message folding');
   ctx.slots.inject('conversation.chat.node', () => {
     const priorities = ctx.slots.entries('conversation.chat.node').filter(entry => entry.options.key === 'turn-process').map(entry => entry.options.priority ?? 0);
     return ctx.slots.register({ name: 'conversation.chat.node', key: 'turn-process', priority: Math.min(0, ...priorities) - 1 }, CodexTurnProcess);

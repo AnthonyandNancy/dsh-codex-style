@@ -5,6 +5,8 @@ body[data-dsc-codex-body] {
   --dsc-body-running: #6b6b6b;
   --dsc-body-shimmer: #fcfcfc;
   --dsc-body-turn: #7f7f7f;
+  --dsc-body-message-fold-cap: 320px;
+  --dsc-body-message-fold-fade: 40px;
 }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"][data-dsc-codex-body] {
   --dsc-body-muted: #898989;
@@ -169,6 +171,36 @@ body[data-dsc-codex-body] .dsc-body-edge {
   background: none;
   -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 14px);
   mask-image: linear-gradient(90deg, transparent 0, #000 14px);
+}
+/* 读者自己发出的长消息：只限制气泡自身高度，气泡后的按钮负责恢复全文。 */
+body[data-dsc-codex-body] [data-dsc-body-message-fold="collapsed"] {
+  box-sizing: border-box;
+  max-height: var(--dsc-body-message-fold-cap);
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - var(--dsc-body-message-fold-fade)), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - var(--dsc-body-message-fold-fade)), transparent 100%);
+}
+/* 折叠按钮属于正文插件而不是宿主消息控件；背景、字色和焦点环沿用宿主 token。 */
+body[data-dsc-codex-body] .dsc-body-message-fold-toggle {
+  display: block;
+  margin: 2px 0 0 auto;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, var(--dsc-body-muted));
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  cursor: pointer;
+}
+body[data-dsc-codex-body] .dsc-body-message-fold-toggle:hover {
+  background: var(--dsw-alias-interactive-bg-hover, #ffffff12);
+  color: var(--dsw-alias-label-primary, var(--dsc-body-shimmer));
+}
+body[data-dsc-codex-body] .dsc-body-message-fold-toggle:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary, #0285ff);
+  outline-offset: 2px;
 }
 @media (prefers-reduced-motion: reduce) {
   body[data-dsc-codex-body] [data-chat-flow] [data-shimmer] > [aria-hidden="true"] { display: none; }
