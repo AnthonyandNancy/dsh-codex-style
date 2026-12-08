@@ -19,7 +19,7 @@
 - Preserve existing project membership semantics: a Session may appear in more than one project; only the active project account is reordered.
 - Keep root menus below the trigger and align their trailing edge to the trigger; child page menus open from the parent item's inline-end side, matching the supplied references.
 - `lib/client.js` is generated. Edit `src/*`, then run `npm run build`; never hand-edit the generated file.
-- Preserve line endings per file: `src/client.js`, `src/chrome.js`, `src/style.css`, and `scripts/test-sidebar-recents.mjs` are LF; `scripts/test-theme.mjs` is CRLF.
+- Preserve line endings per file: `src/client.js`, `src/chrome.js`, `src/style.css`, `scripts/test-sidebar-recents.mjs`, and `scripts/test-theme.mjs` are LF.
 - Follow the existing style: `h()` factories, Chinese behavior comments, plugin-owned `dsc-*` classes, and host `aria-*` anchors.
 - Do not commit, tag, publish, or push; implementation ends with a verified working tree and report.
 - No version bump, changelog rewrite, README change, npm publish, or release packaging.
@@ -147,7 +147,7 @@ Checked and not requiring changes:
 
 ### 2.4 Requirement/code discrepancies to preserve explicitly
 
-- The user's text says “本插件是在左侧”; the supplied figure 5 shows the desired child menu opening to the right of the parent menu. This plan treats the text as a description of the current defect and implements the reference direction: root menu remains below with trailing-edge alignment, child menus open inline-end.
+- The user's text says “本插件是在左侧”; the supplied figure 5 shows the desired child menu opening to the right of the parent menu. This plan treats the text as a description of the current defect and implements the reference direction: root menu remains below with trailing-edge alignment, child menus open inline-end. If the operator intended “keep opening left,” that is a requirement conflict and must be resolved before Step 3 rather than changed silently.
 - Native DSH permits drag in both order modes and switches to manual after a successful drag. The current plugin restricts dragging to manual mode; this plan follows native behavior because the confirmed requirement says project Sessions should be draggable “跟原来 dsh 一样”.
 - Native DSH reconciles manual order from the complete account membership, not only currently rendered rows. The plugin currently ranks only visible/rendered rows; this plan fixes that mismatch without changing requirement semantics.
 
@@ -172,7 +172,7 @@ Checked and not requiring changes:
 
 #### Change
 
-Add a deterministic settle helper immediately after the imports:
+This is the red-test step: add these regressions before changing production code. Add a deterministic settle helper immediately after the imports:
 
 ```js
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -208,9 +208,10 @@ Extend the fixture's records and make `setSessionOrder` behave like the host act
   };
 ```
 
-Add the default callback that the tree will receive:
+Add the default callback that the tree will receive. This mirrors the production seam: `WorkspaceTree` calls the synchronous order writer only after the host membership write resolves.
 
 ```js
+  const activeOrders = [];
   const onSessionOrder = (accountKey, order, initialOrders = {}) => {
     sessionOrders.push([
       accountKey,
@@ -219,6 +220,11 @@ Add the default callback that the tree will receive:
     ]);
     viewActions.setSessionOrder(accountKey, order, initialOrders);
   };
+  const onActiveOrders = orders => {
+    activeOrders.push(Object.fromEntries(
+      Object.entries(orders).map(([key, order]) => [key, [...order]])
+    ));
+  };
 ```
 
 Render with that callback unless a test overrides it:
@@ -226,13 +232,14 @@ Render with that callback unless a test overrides it:
 ```js
   const Tree = plugin.fixture.makeWorkspaceTree(ctx, completions, { show() {} });
   return {
-    catalog, workspaces, opened, status, completions, inserted, sessionInserted, sessionOrders,
+    catalog, workspaces, opened, status, completions, inserted, sessionInserted,
+    sessionOrders, activeOrders,
     view, viewActions,
-    render: props => { cursor = 0; return Tree({ onSessionOrder, ...(props || {}) }); }
+    render: props => { cursor = 0; return Tree({ onSessionOrder, onActiveOrders, ...(props || {}) }); }
   };
 ```
 
-Replace the existing `dragging a session calls insertSessionBefore with the workspace and anchor` test with this regression:
+Replace the existing `dragging a session calls insertSessionBefore with the workspace and anchor` test with this regression. The test names the new tree prop `onSessionOrder` before it exists; that is intentional red coverage for Step 2.
 
 ```js
 test('dragging a session in updated mode switches to manual and persists the complete order', async () => {
@@ -270,6 +277,18 @@ test('dragging a session in updated mode switches to manual and persists the com
   assert.deepEqual(f.view.sessionOrderByAccount.one, ['p', 'a'], 'other account orders survive');
   assert.deepEqual(f.view.sessionOrderByAccount.two, ['a', 'b']);
   assert.deepEqual(f.sessionOrders, [['two', ['a', 'b'], ['one', 'two']]]);
+});
+```
+
+Add a regression proving the complete active order is reported for the manual-mode baseline:
+
+```js
+test('renders complete per-project orders for manual-mode initialization', async () => {
+  const f = await fixture();
+  f.render({ view: f.view });
+  const latest = f.activeOrders.at(-1);
+  assert.deepEqual(latest.one, ['p', 'a', 'archived'], 'complete membership includes hidden archives');
+  assert.deepEqual(latest.two, ['b', 'a']);
 });
 ```
 
@@ -416,6 +435,7 @@ These tests make the user-visible ordering, the store write, the complete-member
 - The VM React fixture flattens children and does not run effects; assert props directly and use `settle()` after the async host call.
 - The default project `one` has two visible ordinary rows (`p` is pinned, `a` is ordinary, `archived` is hidden), so cross-partition behavior is tested there. Reordering uses project `two` (`b`, `a`), where both rows share the ordinary partition.
 - The fixture's `workspaces` input replaces the default data completely; the seven-member test must supply `archivedSessionIds` and `pinnedSessionIds` explicitly.
+- `f.view.archivedFilter = 'show'` only bypasses the tree's view-store archive filter; the fixture's separate `showArchived` state stays false, and the derived `archivedFilter` prefers the view value, so the archived row is visible for the reconciliation test.
 - These tests intentionally fail before Step 2; do not treat expected red tests as an implementation failure.
 
 #### Verification
@@ -477,16 +497,19 @@ function sortProjectMembers(members, savedOrder, pinnedOrder, archived, updatedA
     ordered.push(session);
     included.add(id);
   }
-  const append = filter => {
-    for (const session of members.filter(session =>
-      !included.has(session.sessionId) && filter(session))) {
+  const append = (filter, compare) => {
+    const next = members.filter(session =>
+      !included.has(session.sessionId) && filter(session));
+    if (compare) next.sort(compare);
+    for (const session of next) {
       ordered.push(session);
       included.add(session.sessionId);
     }
   };
-  append(session => !archived.has(session.sessionId) && pinnedOrder.has(session.sessionId));
-  append(session => !archived.has(session.sessionId));
-  append(session => archived.has(session.sessionId));
+  append(session => !archived.has(session.sessionId) && pinnedOrder.has(session.sessionId),
+    (a, b) => pinnedOrder.get(a.sessionId) - pinnedOrder.get(b.sessionId));
+  append(session => !archived.has(session.sessionId), (a, b) => updatedAtOf(b) - updatedAtOf(a));
+  append(session => archived.has(session.sessionId), (a, b) => updatedAtOf(b) - updatedAtOf(a));
   return ordered;
 }
 
@@ -505,7 +528,7 @@ function sessionDropOrder(order, sourceId, targetId, half) {
 }
 ```
 
-`sortProjectMembers` intentionally appends in three passes. For the manual path, this preserves the native rule: saved members keep their relative order; new pinned members lead; new ordinary members follow by recency; new archived members trail. The `members.filter` order is the catalog/list order already established upstream, so no second sort key is introduced.
+`sortProjectMembers` intentionally appends in three passes. For the manual path, this preserves the native rule: saved members keep their relative order; new pinned members lead in global pin order; new ordinary members follow by recency; new archived members trail by recency. `projectMembers` preserves the host account's membership order as the base for deterministic ties.
 
 Remove the existing `sessionDropTarget` helper; it is replaced by `sessionDropOrder`. Do not change `projectDropTarget`.
 
@@ -639,13 +662,27 @@ Update the project-child call site to pass the owning workspace explicitly:
 
 Leave all other `row(...)` call sites unchanged. This preserves the confirmed scope: only rows inside a project folder are reorderable.
 
-Add `onSessionOrder` to the tree props:
+Add `onSessionOrder` and `onActiveOrders` to the tree props:
 
 ```js
   return function WorkspaceTree({
     query = '', tools = true, active = true, onNavigate, renderFactorySlot, useRemoteAccess, view,
-    viewAnchor, viewMenuOpen = false, onToggleViewMenu, onSessionOrder
+    viewAnchor, viewMenuOpen = false, onToggleViewMenu, onSessionOrder, onActiveOrders
   }) {
+```
+
+Report the complete active orders to chrome so “手动排序” can seed the host store from the last visible order:
+
+```js
+    useEffect(() => {
+      if (typeof onActiveOrders !== 'function') return;
+      onActiveOrders(Object.fromEntries(
+        [...activeProjectOrders].map(([workspaceId, rows]) => [
+          workspaceId,
+          rows.map(row => row.sessionId)
+        ])
+      ));
+    }, [activeProjectOrders, onActiveOrders]);
 ```
 
 In `src/chrome.js`, pass the store write callback into the tree. Add it to the existing `Tree` props:
@@ -663,7 +700,8 @@ In `src/chrome.js`, pass the store write callback into the tree. Add it to the e
           viewMenuOpen: viewMenu !== null,
           onToggleViewMenu: () => setViewMenu(viewMenu === null ? 'root' : null),
           onSessionOrder: (workspaceId, order, initialOrders) =>
-            view.actions.setSessionOrder(workspaceId, order, initialOrders)
+            view.actions.setSessionOrder(workspaceId, order, initialOrders),
+          onActiveOrders: orders => setActiveOrders(orders)
         }) : category === 'more' ? ...
 ```
 
@@ -678,11 +716,12 @@ One complete active order now drives rendering and drop anchors. The tree persis
 - `insertSessionBefore` may reject; the existing `run()` reports it and the view-store write is skipped, preventing UI/account divergence.
 - `complete[complete.indexOf(drag.sessionId) + 1]` is `undefined` at the end, which is the host append contract; the append test locks this path.
 - `activeProjectOrders` contains complete membership, including hidden archived rows. The `visibleIds` filter keeps rendering behavior unchanged.
-- `sortProjectMembers` preserves the upstream member order for each append partition. Do not add a second tie-break sort without updating the tests and native comparison.
+- `sortProjectMembers` must sort each append partition (pinned by global pin order, ordinary and archived by recency) before appending. Do not rely on the host account's current order for newly recorded members.
 - A Session in multiple projects is reordered only in the account passed to `insertSessionBefore`; it may still appear in another project at that project's position.
 - Removing drag from recent/flat/search is intentional scope containment. If a later requirement wants flat-list reordering, that needs a separate account and plan.
 - Do not nest `run()`: the tree calls `onSessionOrder` only after `await insertSessionBefore(...)` succeeds inside its own `run()`. The chrome callback writes the synchronous store action without invoking `applyView`/`run` again, so there is one owner for error reporting and no swallowed persistence failure.
-- If `view` is unexpectedly absent, drag stays disabled because `onSessionOrder` cannot exist; do not render a draggable row whose result would be discarded.
+- If `onSessionOrder` is unexpectedly absent, drag stays disabled; do not render a draggable row whose result would be discarded.
+- The project child call site must pass `w.workspaceId`; leaving `row(s, active && projectsOpen && open)` unchanged would keep drag disabled and the tests would fail.
 
 #### Verification
 
@@ -713,13 +752,19 @@ Expected: all sidebar tests pass, including updated-mode drag, append, complete-
 
 #### Change
 
-Add refs beside the existing `viewAnchor` declaration:
+Add refs and chrome state beside the existing `viewAnchor`/`viewMenu` declarations. The root row refs become the child menu anchors; the panel refs keep each portal in the other portal's outside-click/focus boundary:
 
 ```js
     const viewRootPanel = useRef(null);
     const viewChildPanel = useRef(null);
     const viewOrganizeAnchor = useRef(null);
     const viewOrderAnchor = useRef(null);
+```
+
+Add the baseline state next to the existing `viewMenu` state:
+
+```js
+    const [activeOrders, setActiveOrders] = useState({});
 ```
 
 Replace the `viewMenuPanel` IIFE with this structure:
@@ -763,7 +808,7 @@ Replace the `viewMenuPanel` IIFE with this structure:
           label: '整理侧边栏',
           width: 260,
           placement: 'right-start',
-          className: 'dsc-view-menu',
+          className: 'dsc-view-menu dsc-view-menu--child',
           panelRef: viewChildPanel,
           extraRoots: [viewRootPanel]
         },
@@ -775,12 +820,12 @@ Replace the `viewMenuPanel` IIFE with this structure:
           label: '聊天排序方式',
           width: 260,
           placement: 'right-start',
-          className: 'dsc-view-menu',
+          className: 'dsc-view-menu dsc-view-menu--child',
           panelRef: viewChildPanel,
           extraRoots: [viewRootPanel]
         },
           h(Option, { title: '最近更新', icon: 'chevron', selected: viewState?.orderBy === 'updated', onClick: () => { closeView(); applyView(() => view.actions.setOrderBy('updated', {})); } }),
-          h(Option, { title: '手动排序', icon: 'chevron', selected: viewState?.orderBy === 'manual', onClick: () => { closeView(); applyView(() => view.actions.setOrderBy('manual', {})); } }));
+          h(Option, { title: '手动排序', icon: 'chevron', selected: viewState?.orderBy === 'manual', onClick: () => { closeView(); applyView(() => view.actions.setOrderBy('manual', activeOrders)); } }));
       return h(React.Fragment, null, root, child);
     })();
 ```
@@ -789,7 +834,7 @@ Do not change `viewAnchor`, `viewMenu`, `closeView`, `applyView`, store actions,
 
 #### Reason
 
-This preserves the current one-state menu model while giving root and child cards independent geometry. `extraRoots` keeps both cards inside the outside-click boundary so interacting with one card does not dismiss the other. The child follows the actual root row, not the toolbar trigger.
+This preserves the current one-state menu model while giving root and child cards independent geometry. `extraRoots` keeps both cards inside the outside-click boundary so interacting with one card does not dismiss the other. The child follows the actual root row, not the toolbar trigger; the root card stays mounted to preserve that anchor and match the reference layout.
 
 #### Risk
 
@@ -798,10 +843,18 @@ This preserves the current one-state menu model while giving root and child card
 - Child `aria-expanded` is carried by the root row; keep the root card mounted while a child is open.
 - The child anchor row must exist in the same render as the child. If it is null, `Popover` stays hidden rather than falling back to the trigger.
 - The root menu's width, labels, and selected options remain unchanged.
+- Root and child use separate portal roots. Without two-way `extraRoots`, clicking the root while the child is open will trigger the child's document-level outside-click handler. Keep `extraRoots` on both sides.
 
 #### Verification
 
-Node tests do not render `SidebarChrome` directly; run `node --test scripts/test-client.mjs`, then execute the browser checklist for root/child geometry.
+Node tests do not render `SidebarChrome` directly; run `node --test scripts/test-client.mjs`, then execute the browser checklist for root/child geometry. Before the browser pass, run `npm run build` so `lib/client.js` contains these chrome changes.
+
+Root/child geometry acceptance:
+
+- Root card's trailing edge is within 1 CSS px of the view-options trigger's trailing edge.
+- Child card's inline-start edge is 4–6 CSS px from the root card's inline-end edge.
+- Child card's top edge is aligned to the clicked row's top edge unless clamped by the viewport.
+- At a narrow window where the child cannot fit inline-end, it flips to the inline-start side and remains fully visible.
 
 ---
 
@@ -812,8 +865,7 @@ Node tests do not render `SidebarChrome` directly; run `node --test scripts/test
 - File: `src/client.js`
 - Function `isInsideMenuTarget`
 - Component `Popover`: placement branches, effect dependencies, and ref-aware outside-click bounds
-- File: `src/chrome.js`
-- Component `Popover`: ref-aware extras consumed by the root/child view menus
+- Downstream consumers: root/child view menus in `src/chrome.js` (wired in Step 3)
 
 #### Current Behavior
 
@@ -895,23 +947,27 @@ Run the sidebar and theme tests. In Chromium, open the menu at narrow and wide s
 
 - File: `src/style.css`
 - Rule: `.dsc-menu` near line 389
-- New scoped rule: `.dsc-menu.dsc-view-menu`
+- New scoped classes: `.dsc-menu.dsc-view-menu`, `.dsc-menu.dsc-view-menu--child`
 
 #### Current Behavior
 
 - All `.dsc-menu` cards use `border-radius: 14px`.
 - The view menu has no dedicated class, so changing the shared radius would affect unrelated menus.
+- The reference also shows a roomier child card than the current 260px-wide option list; width alone is already supplied by `Popover`, so only the card surface needs a scoped rule.
 
 #### Change
 
-Leave the shared rule unchanged and add this rule immediately after it:
+Leave the shared rule unchanged and add these rules immediately after it:
 
 ```css
 /* 视图选项沿用宿主原生大圆角；会话、模型、权限等菜单保持原有 14px。 */
 .dsc-menu.dsc-view-menu { border-radius: var(--dsw-radius-lg, 16px); }
+.dsc-menu.dsc-view-menu--child { padding: 6px; }
 ```
 
-Do not change `.dsc-view-option`, hover colors, shadows, padding, or typography in this step.
+In `src/chrome.js`, pass `className: 'dsc-view-menu dsc-view-menu--child'` on both child `Popover`s (Step 3). The root menu keeps `className: 'dsc-view-menu'`.
+
+Do not change `.dsc-view-option`, hover colors, shadows, or typography in this step.
 
 #### Reason
 
@@ -938,15 +994,16 @@ Run `node --test scripts/test-theme.mjs`. Browser computed style check: `.dsc-vi
 
 #### Current Behavior
 
-- The test asserts `.dsc-view-option` exists but does not lock the view-menu radius or reject a global `.dsc-menu` radius change.
+- The test asserts `.dsc-view-option` exists but does not lock the view-menu radius, the child card padding, or the unchanged shared radius.
 
 #### Change
 
 Add these assertions after the existing `.dsc-view-option` assertion:
 
 ```js
-  assert.match(css, /\.dsc-menu\.dsc-view-menu\s*\{[^}]*border-radius:\s*var\(--dsw-radius-lg,\s*16px\)/);
-  assert.doesNotMatch(css, /\.dsc-menu\s*\{[^}]*border-radius:\s*16px/);
+  assert.match(css, /\.dsc-menu\.dsc-view-menu\s*\{[^}]*border-radius:\s*var\(--dsw-radius-lg/);
+  assert.match(css, /\.dsc-menu\.dsc-view-menu--child\s*\{[^}]*padding:\s*6px/);
+  assert.match(css, /\.dsc-menu\s*\{[^}]*border-radius:\s*14px/);
 ```
 
 #### Reason
@@ -955,8 +1012,9 @@ The tests freeze the scoped-radius decision and prevent a future global menu res
 
 #### Risk
 
-- `scripts/test-theme.mjs` is CRLF; preserve the existing line endings.
-- The CSS is JSON-stringified in the bundle, so parse `CSS_TEXT` before matching, as the existing test already does.
+- All target source and test files are LF; preserve that convention when editing.
+- The CSS is JSON-stringified in the bundle, so JSON-parse `CSS_TEXT` before matching; a raw JSON string contains escaped newlines and cannot be matched with this CSS pattern.
+- Match only the stable prefix `var(--dsw-radius-lg`; the fallback text may be tokenized differently by later edits while the shared `14px` rule remains the regression guard.
 
 #### Verification
 
@@ -970,6 +1028,7 @@ Run `node --test scripts/test-theme.mjs`; expected pass.
 
 - Files: `src/client.js`, `src/chrome.js`, `src/style.css`
 - Generated artifact: `lib/client.js`
+- Focused tests: `scripts/test-sidebar-recents.mjs`, `scripts/test-theme.mjs`, `scripts/test-client.mjs`
 - Full suite: `npm test`
 
 #### Current Behavior
@@ -1016,9 +1075,9 @@ All Node tests pass; generated artifact contains the new code; browser checklist
 | `docs/plans/2026-12-08-project-session-order-and-view-menu-implementation-plan.md` | Add | Formal execution plan for the confirmed sorting and menu defects |
 | `src/client.js` | Modify | Complete project order reconciliation, drag write-back, and Popover placement modes |
 | `src/chrome.js` | Modify | Root/child view-menu placement and scoped class |
-| `src/style.css` | Modify | Scoped native radius for the view menu |
+| `src/style.css` | Modify | Scoped native radius and child-card padding for the view menu |
 | `scripts/test-sidebar-recents.mjs` | Modify | Drag/store/completeness/pinned regression coverage |
-| `scripts/test-theme.mjs` | Modify | Generated CSS assertion for scoped menu radius |
+| `scripts/test-theme.mjs` | Modify | Generated CSS assertions for scoped menu radius, child padding, and unchanged shared radius |
 | `lib/client.js` | Modify | Build output regenerated via `npm run build` |
 
 Any file not listed above requires a Plan Adjustment and approval before editing.
@@ -1032,14 +1091,17 @@ Any file not listed above requires a Plan Adjustment and approval before editing
 - [ ] Under “最近更新”, a project Session row has `draggable=true`.
 - [ ] Dragging a Session emits exactly one `insertSessionBefore` call with the correct workspace, source, and anchor.
 - [ ] Successful drop changes `orderBy` to `manual` and writes a complete `sessionOrderByAccount[workspaceId]`.
+- [ ] Dragging a row in the pinned partition only targets pinned rows; ordinary drags only target ordinary rows.
 - [ ] A second project’s saved order remains unchanged.
 - [ ] Remount/reload preserves the new manual order.
+- [ ] Switching to “最近更新” discards the manual order and recency takes over, matching the native host behavior.
 
 ### Related flow
 
 - [ ] “手动排序” renders the reconciled saved order.
-- [ ] Switching to “最近更新” clears the saved-order view and restores recency ordering.
-- [ ] Switching back to “手动排序” restores the saved order.
+- [ ] Switching to “最近更新” clears `sessionOrderByAccount` and restores recency ordering.
+- [ ] Switching to “手动排序” invokes `setOrderBy('manual', initialOrders)` with the current complete active orders, so the last visible order becomes the manual baseline.
+- [ ] The chrome `setOrderBy('manual', ...)` click handler passes `activeOrders`, not `{}`; `scripts/test-sidebar-recents.mjs` asserts the complete report and browser QA confirms the seeded manual order.
 - [ ] Project row drag still calls `insertBefore` once and never calls `insertSessionBefore`.
 - [ ] Session drag does not trigger the project hover card, project menu, or project drag.
 - [ ] Pin, archive, search, flat grouping, pagination, hover cards, and row status remain unchanged.
@@ -1077,19 +1139,40 @@ Any file not listed above requires a Plan Adjustment and approval before editing
 
 - [ ] No lint script exists in `package.json`; record that explicitly in the final report.
 - [ ] Manually verify no unused helper, duplicate declaration, or forbidden globals.
+- [ ] Check that `sortProjectMembers`, `sessionDropOrder`, `onSessionOrder`, `bottom-end`, and `right-start` each have real call sites after implementation.
+- [ ] Check that `.dsc-menu.dsc-view-menu` and `.dsc-menu.dsc-view-menu--child` are emitted in the built CSS and not duplicated.
 
 ### Typecheck
 
 - [ ] No standalone typecheck script exists in `package.json`; the bundle is plain JavaScript and is validated by `node --check`-style VM execution in the tests.
 - [ ] `npm test` successfully parses both source-built bundles.
+- [ ] Run `node --check src/client.js && node --check src/chrome.js` to catch syntax errors in the edited source files before building.
 
 ### Browser / real host
 
 - [ ] Light and dark schemes: view menu radius, fill, border, shadow, hover, and check mark match the references.
 - [ ] 1280×900 and a narrow sidebar: root menu trailing edge tracks the trigger; child menu sits inline-end.
+- [ ] Child card's inline-start edge is 4–6 CSS px from the root card, with its top edge on the clicked row (or viewport-clamped).
 - [ ] Right screen edge: child menu flips left and remains fully visible.
 - [ ] Reload: manual order survives; project membership order changes are reflected after the host response.
 - [ ] No console errors or unhandled Promise rejections during drag/drop or menu open/close.
+- [ ] `npm run build` completes before any browser/manual geometry pass; otherwise the inspected artifact is stale.
+
+---
+
+## Execution Order
+
+1. Step 1: add/adjust the sidebar regression tests first.
+2. Step 4: add placement modes and ref-aware menu containment dependencies.
+3. Step 3: implement the root/child view-menu structure against the new placement API.
+4. Step 2: implement complete project ordering and project-scoped drag persistence, including the chrome order-write callback.
+5. Step 5: add the scoped native radius and child-card padding.
+6. Step 6: lock the generated CSS surface.
+7. Step 7: rebuild, run focused tests, run the full suite, then perform browser QA.
+
+Step ordering note: the section numbering is thematic, not chronological. This order applies the shared `Popover` contract before its menu consumers and keeps the ordering implementation independent of the menu work.
+
+Steps 3–4 must land together before the menu is exercised in a browser; the child `Popover` intentionally depends on the new placement modes and ref-aware containment.
 
 ---
 
@@ -1107,12 +1190,15 @@ No TBD/TODO placeholders, no “write tests for the above” without code, and e
 
 ### Type/identifier consistency
 
-- `projectSessionOrder(members, savedOrder, pinnedOrder, archived, updatedAtOf)` is introduced once and consumed by `projectOrders`.
+- `sortProjectMembers(members, savedOrder, pinnedOrder, archived, updatedAtOf, manual)` is introduced once and consumed by `activeProjectOrders`.
 - `sessionDropOrder(order, sourceId, targetId, half)` returns an array or `null`; callers compare with `null` and map `sessionId`.
 - `setSessionOrder(accountKey, order, initialOrders)` matches the host store action shape already used by the fixture.
 - `insertSessionBefore(workspaceId, sessionId, beforeSessionId?)` matches the host service contract.
+- `onSessionOrder(workspaceId, order, initialOrders)` is the tree-to-chrome persistence seam; drag is gated on its presence.
+- `setOrderBy('manual', initialOrders)` receives `activeOrders`, the tree's complete-order report. The chrome line must no longer pass `{}`.
 - Placement names `bottom-end` and `right-start` are used consistently in `Popover` and `viewMenuPanel`.
 - Scoped class is `dsc-view-menu` in JS and CSS; tests match the same spelling.
+- `isInsideMenuTarget(target, primary, extras)` accepts nodes or `{ current }` refs; existing node-only call sites remain valid.
 
 ### Residual issues to resolve during Coding
 
