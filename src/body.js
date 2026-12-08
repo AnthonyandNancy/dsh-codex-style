@@ -53,6 +53,11 @@ function CodexTurnProcess({ node, turnProcess, useSession }) {
 }
 
 const DSC_BODY_EXPAND_CONTROL = '.dsc-body-turn__label[aria-expanded], [data-process-activity][aria-controls][aria-expanded], [data-sample="bash"][aria-expanded], [data-tool] [data-disclosure-row][aria-expanded], [data-variant="think"] [data-disclosure-row][aria-expanded]';
+const DSC_BODY_THINKING_HOST = '[data-process-activity="thinking"]';
+const DSC_BODY_THINKING_HEADER = `${DSC_BODY_THINKING_HOST}:has(> [data-shimmer])`;
+const DSC_BODY_THINKING_TEXT = ':scope > [data-shimmer] > :first-child > :first-child';
+const DSC_BODY_THINKING_DETAIL = 'data-dsc-body-thinking-detail';
+const DSC_BODY_THINKING_LABEL = '正在思考';
 
 function dscBodyTurnRows(header) {
   const turn = header.closest('[data-chat-flow-kind="turn-process"][data-chat-turn]');
@@ -1017,6 +1022,77 @@ function dscBodyGroupCall(ctx, session, groupKey) {
     title, fullTitle: title && detail ? title + t('message.turnProcess.separator') + detail : title };
 }
 
+// 宿主把运行中思考组的标题和实时摘要渲染在同一个文本节点里。这里只把摘要
+// 拆到插件属性上，交给样式显示“正在思考 + 摘要”；原文本保留给无障碍回退。
+// data-shimmer 只存在于运行中的 TextShimmer，完成后的组不会命中。
+function mountBodyThinkingHeader(ctx) {
+  if (typeof MutationObserver !== 'function') return () => {};
+  const decorated = new Set();
+  const priorLabel = new WeakMap();
+  const separator = () => ctx.get('locale')?.bind('chat')?.('message.turnProcess.separator') || ' · ';
+  const decorate = header => {
+    if (!header.isConnected || !header.matches(DSC_BODY_THINKING_HEADER)) return;
+    const text = header.querySelector(DSC_BODY_THINKING_TEXT);
+    if (!text) return;
+    if (!decorated.has(header)) {
+      decorated.add(header);
+      priorLabel.set(header, header.getAttribute('aria-label'));
+    }
+    const raw = text.textContent ?? '';
+    const mark = separator();
+    const at = raw.indexOf(mark);
+    const detail = at === -1 ? '' : raw.slice(at + mark.length);
+    const attribute = detail === '' ? '' : ' ' + detail;
+    const label = detail === '' ? DSC_BODY_THINKING_LABEL : DSC_BODY_THINKING_LABEL + ' ' + detail;
+    if (text.getAttribute(DSC_BODY_THINKING_DETAIL) !== attribute) text.setAttribute(DSC_BODY_THINKING_DETAIL, attribute);
+    if (header.getAttribute('aria-label') !== label) header.setAttribute('aria-label', label);
+  };
+  const forget = header => {
+    if (!decorated.delete(header)) return;
+    header.querySelector(`[${DSC_BODY_THINKING_DETAIL}]`)?.removeAttribute(DSC_BODY_THINKING_DETAIL);
+    const previous = priorLabel.get(header);
+    if (previous === null) header.removeAttribute('aria-label');
+    else header.setAttribute('aria-label', previous);
+    priorLabel.delete(header);
+  };
+  const hostOf = node => {
+    const element = node instanceof Element ? node : node?.parentElement;
+    return element?.closest?.(DSC_BODY_THINKING_HOST) ?? null;
+  };
+  const scan = root => {
+    for (const header of root.querySelectorAll?.(DSC_BODY_THINKING_HEADER) ?? []) decorate(header);
+  };
+  scan(document);
+  const observer = new MutationObserver(records => {
+    const candidates = new Set();
+    for (const record of records) {
+      const header = hostOf(record.target);
+      if (header) candidates.add(header);
+      for (const node of record.addedNodes ?? []) {
+        if (!(node instanceof Element)) continue;
+        const owner = node.closest?.(DSC_BODY_THINKING_HOST);
+        if (owner) candidates.add(owner);
+        for (const inner of node.querySelectorAll?.(DSC_BODY_THINKING_HOST) ?? []) candidates.add(inner);
+      }
+    }
+    for (const header of candidates) {
+      if (header.isConnected && header.matches(DSC_BODY_THINKING_HEADER)) decorate(header);
+      else forget(header);
+    }
+  });
+  observer.observe(document.body, {
+    childList: true,
+    subtree: true,
+    characterData: true,
+    attributes: true,
+    attributeFilter: ['data-process-activity', 'data-shimmer']
+  });
+  return () => {
+    observer.disconnect();
+    for (const header of [...decorated]) forget(header);
+  };
+}
+
 function mountBodyToolEntrance(ctx) {
   if (typeof MutationObserver !== 'function') return () => {};
   const flows = new WeakMap();
@@ -1488,6 +1564,7 @@ function mountCodexBody(ctx) {
   }, 'codex-style: body stylesheet');
   ctx.effect(() => mountBodySmoothing(), 'codex-style: streaming text smoothing');
   ctx.effect(() => mountBodyExpansion(), 'codex-style: process expansion');
+  ctx.effect(() => mountBodyThinkingHeader(ctx), 'codex-style: thinking header summary');
   ctx.effect(() => mountBodyToolEntrance(ctx), 'codex-style: tool title entrance');
   ctx.effect(() => mountBodyMessageFold(), 'codex-style: user message folding');
   ctx.slots.inject('conversation.chat.node', () => {
