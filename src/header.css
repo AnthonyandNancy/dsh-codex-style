@@ -1,11 +1,13 @@
 /* 标题/打开方式在上层，模式/智能体/后台任务与视图切换在下层。
    display:contents 只改变排版，原 DOM、原按钮回调及菜单所有权不变。 */
-/* The folder mark and title form one left-aligned group; the right seats stay fixed.
-   The explicit inline flex + center alignment keeps the icon and text on the same vertical axis. */
+/* Row 1 holds only the folder mark + title; row 2 holds the preset/task/agent actions
+   beside the view switch. The explicit flex rows keep both packs vertically centered. */
 body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-conversation-header] { display: grid; grid-template-columns: auto minmax(0, 1fr) 120px 28px; align-items: center; gap: 4px 8px; min-height: 44px; padding: 6px 14px; container-type: inline-size; }
 body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-conversation-header] [data-conversation-header-leading] { grid-area: 1 / 1; display: flex; align-items: center; justify-content: flex-start; min-width: 0; gap: 2px; }
-body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-conversation-header] [data-dsc-header-title-row] { grid-area: 1 / 2; display: flex; align-items: center; justify-content: flex-start; min-width: 0; }
-body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-conversation-header] [data-dsc-header-title-cluster] { display: flex; align-items: center; flex: 1; min-width: 0; }
+/* Let the title cluster's children participate in the header grid: crumbs stay in row 1,
+   while the preset/task/agent actions join the view switch in row 2. */
+body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-conversation-header] [data-dsc-header-title-row] { grid-area: 1 / 2; display: contents; }
+body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-conversation-header] [data-dsc-header-title-cluster] { display: contents; }
 body[data-dsh-codex-style][data-dsc-codex-header] [data-conversation-header-leading] .dsc-workspace-mark { width: 22px; height: 22px; }
 body[data-dsh-codex-style][data-dsc-codex-header] [data-conversation-header-leading] .dsc-workspace-mark svg { width: 18px; height: 18px; }
 /* 当前会话标题灰度：宿主给标题 span 单独设色，需同时命中标题文本与容器；
@@ -29,7 +31,7 @@ body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-corner] { gri
 /* 宿主按 (行宽 - 48) / 120 估算可见视图数。行宽由脚本写入可用空间，
    不再固定 288px；胶囊随可见标签自然收窄/加宽，白色滑块用实测几何定位。
    行本身保持透明且不接收点击，只有胶囊和更多按钮可交互。 */
-body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-view-row] { grid-area: 2 / 1 / auto / -1; justify-self: end; display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-end; gap: 6px; width: var(--dsc-view-row-width, 100%); max-width: 100%; min-width: 0; margin: 0; padding: 0; pointer-events: none; }
+body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-view-row] { grid-area: 2 / 3 / auto / 5; justify-self: end; display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-end; gap: 6px; width: var(--dsc-view-row-width, 100%); max-width: 100%; min-width: 0; margin: 0; padding: 0; pointer-events: none; }
 body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-views-own-row] [data-dsc-header-view-row] { grid-area: 3 / 1 / auto / -1; width: 100%; }
 body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-view-row] > * { pointer-events: auto; }
 body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-view-row] [data-dsc-view-switch] { order: 0; flex: 0 1 auto; width: auto; max-width: var(--dsc-view-max-width, 100%); margin: 0; }
@@ -48,7 +50,7 @@ body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-view-row] but
 body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-view-row] button[aria-haspopup="menu"] > svg { visibility: hidden; }
 body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-view-row] button[aria-haspopup="menu"]::before { content: ''; position: absolute; width: 14px; height: 14px; left: 5px; top: 7px; background: currentColor; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2'%3E%3Crect x='1.5' y='1.5' width='5' height='5' rx='1'/%3E%3Crect x='9.5' y='1.5' width='5' height='5' rx='1'/%3E%3Crect x='1.5' y='9.5' width='5' height='5' rx='1'/%3E%3Crect x='9.5' y='9.5' width='5' height='5' rx='1'/%3E%3C/svg%3E") center / contain no-repeat; pointer-events: none; }
 @container (max-width: 640px) {
-  body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-actions] { grid-column: 1 / -1; }
+  body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-actions] { grid-column: 1 / 3; }
   body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-view-row] { grid-area: 3 / 1 / auto / -1; width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) {

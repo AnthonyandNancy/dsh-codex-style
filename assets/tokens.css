@@ -91,6 +91,11 @@
   --cx-leading-md: 24px;
   --cx-leading-lg: 28px;
 
+  /* ---- 图标尺寸 ---- */
+  --cx-icon-sm: 16px;
+  --cx-icon-md: 18px;
+  --cx-icon-lg: 20px; /* 对齐 Codex --control-icon-size-lg: 1.25rem */
+
   /* ---- 字重 ---- */
   --cx-weight-regular: 400;
   --cx-weight-medium: 500;

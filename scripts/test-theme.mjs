@@ -207,14 +207,17 @@ test('primary controls, hover icons, and header title ship in the generated bund
   // Hover icons follow the title text size instead of a separate fixed size.
   assert.match(css, /\.dsc-thread-action svg\s*\{[^}]*width:\s*1em[^}]*height:\s*1em/);
 
-  // The folder mark and title stay left-aligned on one vertically centered row.
+  // Title row keeps only the folder mark + title; actions and views share row 2.
   assert.match(headerCss, /grid-template-columns:\s*auto\s+minmax\(0,\s*1fr\)\s+120px\s+28px/);
-  assert.match(headerCss, /\[data-dsc-header-title-row\]\s*\{[^}]*display:\s*flex[^}]*align-items:\s*center/);
-  assert.match(headerCss, /\[data-dsc-header-title-cluster\]\s*\{[^}]*display:\s*flex[^}]*align-items:\s*center/);
-  assert.match(headerCss, /\[data-conversation-header-leading\]\s*\{[^}]*grid-area:\s*1\s*\/\s*1/);
+  assert.match(headerCss, /\[data-dsc-header-title-row\]\s*\{[^}]*display:\s*contents/);
+  assert.match(headerCss, /\[data-dsc-header-title-cluster\]\s*\{[^}]*display:\s*contents/);
+  assert.match(headerCss, /\[data-conversation-header-leading\]\s*\{[^}]*grid-area:\s*1\s*\/\s*1[^}]*align-items:\s*center/);
+  assert.match(headerCss, /\[data-dsc-header-navigation\]\s*\{[^}]*display:\s*flex[^}]*align-items:\s*center/);
   assert.match(headerCss, /\[data-dsc-header-utilities\]\s*\{[^}]*grid-area:\s*1\s*\/\s*3/);
   assert.match(headerCss, /\[data-dsc-header-corner\]\s*\{[^}]*grid-area:\s*1\s*\/\s*4/);
-  assert.match(headerCss, /\[data-dsc-view-switch\]\s*\{[^}]*grid-area:\s*2\s*\/\s*3\s*\/\s*auto\s*\/\s*5/);
+  assert.match(headerCss, /\[data-dsc-header-actions\]\s*\{[^}]*grid-area:\s*2\s*\/\s*1\s*\/\s*auto\s*\/\s*3/);
+  assert.match(headerCss, /\[data-dsc-header-view-row\]\s*\{[^}]*grid-area:\s*2\s*\/\s*3\s*\/\s*auto\s*\/\s*5/);
+  assert.match(headerCss, /\[data-dsc-header-view-row\]\s*\{[^}]*justify-content:\s*flex-end/);
 
   // Header title weight, tighter leading gap, and header-scoped mark sizing.
   assert.match(headerCss, /\[data-dsc-header-title\][^{]*\{[^}]*font-weight:\s*600/);
