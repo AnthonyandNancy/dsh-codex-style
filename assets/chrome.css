@@ -26,7 +26,7 @@
 .rail__item:hover { background: var(--cx-hover); color: var(--cx-text); }
 .rail__item--active { background: var(--cx-active); color: var(--cx-text); }
 /* 插头先以浅灰 #efefef 统一描边，再整体降低透明度，避免相交线段叠色发亮。 */
-.rail__plugin-icon { color: #efefef; opacity: .5; stroke-width: 1.5; transition: opacity var(--cx-dur-fast) var(--cx-ease); }
+.rail__plugin-icon { color: #efefef; opacity: .5; transition: opacity var(--cx-dur-fast) var(--cx-ease); }
 .rail__item:hover .rail__plugin-icon,
 .rail__item--active .rail__plugin-icon { opacity: 1; color: #fcfcfc; }
 .rail__item::after {

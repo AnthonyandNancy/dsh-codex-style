@@ -52,7 +52,7 @@ function CodexTurnProcess({ node, turnProcess, useSession }) {
     canCollapse && !open && h('style', null, bodyCollapsedReplyCss(node.data.turn, turnProcess.spec.answerStep != null)));
 }
 
-const DSC_BODY_EXPAND_CONTROL = '.dsc-body-turn__label[aria-expanded], [data-process-activity][aria-controls][aria-expanded], [data-sample="bash"][aria-expanded], [data-tool] [data-disclosure-row][aria-expanded]';
+const DSC_BODY_EXPAND_CONTROL = '.dsc-body-turn__label[aria-expanded], [data-process-activity][aria-controls][aria-expanded], [data-sample="bash"][aria-expanded], [data-tool] [data-disclosure-row][aria-expanded], [data-variant="think"] [data-disclosure-row][aria-expanded]';
 
 function dscBodyTurnRows(header) {
   const turn = header.closest('[data-chat-flow-kind="turn-process"][data-chat-turn]');
@@ -145,7 +145,7 @@ function mountBodyExpansion() {
     if (event.type === 'keydown' && (control.tagName === 'BUTTON' || event.repeat || !['Enter', ' '].includes(event.key))) return;
     const opening = control.getAttribute('aria-expanded') === 'false';
     let prior;
-    if (opening && control.matches('.dsc-body-turn__label, [data-process-activity]')) {
+    if (opening && control.matches('.dsc-body-turn__label, [data-process-activity], [data-variant="think"] [data-disclosure-row]')) {
       prior = new Map();
       for (const element of dscBodyExpansionTargets(control)) {
         if (element.dataset.chatMotion === 'collapse') {

@@ -240,9 +240,16 @@ window.ready=true;
   assert.equal(await first.isVisible(), true, 'running thinking must remain visible after its group opens');
   const collapsed = await page.evaluate(() => window.measureReasoning(0, 5));
   assert.ok(await first.locator('span[data-streaming]').count(), 'running reasoning summary shares the streaming attribute');
+  const summary = first.locator('[data-disclosure-row] span[data-streaming]').first();
+  await summary.waitFor({ state: 'visible' });
+  assert.ok((await summary.textContent()).trim().length > 0, 'running reasoning shows its real host summary text');
+  assert.ok(['none', 'normal'].includes(await first.evaluate(node => getComputedStyle(node, '::after').content)),
+    'thinking row does not replace content with a CSS pseudo-element');
   const firstRow = first.locator('[data-disclosure-row]');
   await firstRow.click();
   assert.equal(await firstRow.getAttribute('aria-expanded'), 'true');
+  assert.equal(await first.evaluate(node => node.hasAttribute('data-expanded')), true,
+    'host reasoning row exposes its expanded state');
   const body = first.locator('[data-fixture-reasoning-body]');
   await body.waitFor({ state: 'visible' });
   const expanded = await page.evaluate(() => window.measureReasoning(5, 10));
@@ -432,6 +439,11 @@ window.ready=true;
   await page.evaluate(() => fixture.tool('fresh','generic','running',3));
   await page.locator(`[data-chat-call-id="fresh"] ${entrance}`).waitFor();
   await page.emulateMedia({ reducedMotion: 'reduce' });
+  const reducedReasoning = page.locator('[data-chat-node-key="first"] [data-disclosure-row]');
+  if (await reducedReasoning.count()) {
+    if (await reducedReasoning.getAttribute('aria-expanded') !== 'true') await reducedReasoning.click();
+    await page.locator('[data-chat-node-key="first"] [data-fixture-reasoning-body]').waitFor({ state: 'visible' });
+  }
   await page.evaluate(() => fixture.tool('reduced','generic','running',4));
   const reduced = page.locator('[data-chat-call-id="reduced"] [data-shimmer]');
   await reduced.waitFor();

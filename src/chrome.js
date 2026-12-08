@@ -299,7 +299,7 @@ function makeNavigationRail(ctx, sidebar) {
         if (hasMore && pinRow && e.key === 'F10' && e.shiftKey && openSidebarPinContext(e, sidebar, pinRow, e.currentTarget)) return;
         if (e.key === 'Escape') { sidebar.hide(); e.preventDefault(); }
       }, onClick: action
-    }, icon === 'more' ? h(Icon, { name: 'more', size: 20 }) : h(PrototypeIcon, { name: icon }));
+    }, h(PrototypeIcon, { name: icon }));
     return createPortal(h(React.Fragment, null,
       h('nav', { className: 'dsc-ui dsc-rail dsc-independent-rail', 'aria-label': '主导航' },
         item('home', '首页', 'home', () => pick(null)),
