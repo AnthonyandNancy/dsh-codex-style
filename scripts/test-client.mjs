@@ -1015,7 +1015,7 @@ function openModelPickerAsar(filename) {
   };
 }
 
-test('model picker opens root and unifies effort heading with model selection', { skip: modelPickerBrowserSkip }, async t => {
+test('model picker keeps original effort popup and widens heading hit area', { skip: modelPickerBrowserSkip }, async t => {
   const asar = openModelPickerAsar(asarPath);
   let host, hostCss, vendorCss, indexCss, vendorJs, vendorName;
   try {
@@ -1041,8 +1041,8 @@ test('model picker opens root and unifies effort heading with model selection', 
   const cssLineEnd = bundle.indexOf(';', cssStart);
   assert.ok(cssLineEnd > cssStart, 'generated CSS_TEXT literal must terminate');
   assert.ok(bundle.slice(cssStart, cssLineEnd).length > 100, 'generated CSS_TEXT must not be empty');
-  assert.ok(bundle.includes('.dsc-model-root { padding: 8px; }'), 'generated CSS must include root menu styles');
-  assert.ok(bundle.includes('.dsc-reasoning-heading:hover'), 'generated CSS must include unified heading hover');
+  assert.ok(!bundle.includes('.dsc-model-root'), 'generated CSS must not include a root menu');
+  assert.ok(bundle.includes('.dsc-reasoning-heading { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 0 20px 10px; text-align: center; }'), 'generated CSS must keep the original heading style');
   const html = `<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/host.css"><link rel="stylesheet" href="/vendor.css"></head><body data-dsh-codex-style="fixture" style="margin:0;background:#181818;color:#eee;font:14px/24px 'Segoe UI',sans-serif"><div id="fixture" style="padding:120px 24px"></div><script type="module">
 import '/host.js';
 window.loaded={};
@@ -1052,7 +1052,7 @@ const React=fixtureModules.react,h=React.createElement,P=loaded['@xinxing1708/ds
 const style=document.createElement('style');style.textContent=P.CSS_TEXT;document.head.append(style);
 const snapshot={current:{provider:'p',model:'m',reasoningEffort:'max'},groups:[{id:'p',name:'Provider',models:[{id:'m',name:'Test Model',reasoning:{defaultEffort:'medium',efforts:[{id:'low',name:'Low'},{id:'high',name:'High'},{id:'max',name:'Max'}]}},{id:'other',name:'Other Model',reasoning:{defaultEffort:'medium',efforts:[{id:'low',name:'Low'},{id:'max',name:'Max'}]}}]}],failures:[],status:'ready',pending:false,error:null};
 const store={value:snapshot,listeners:new Set(),getSnapshot(){return this.value},subscribe(fn){this.listeners.add(fn);return()=>this.listeners.delete(fn)},set(next){this.value=next;for(const fn of this.listeners)fn()}};
-const directory={store,load:async()=>{},select:async selection=>{window.__selectCalls=(window.__selectCalls||[]).concat([selection]);return {ok:true,value:undefined}}};
+const directory={store,load:async()=>{},select:async selection=>{window.__selectCalls=(window.__selectCalls||[]).concat([selection]);store.set({...store.getSnapshot(),current:selection});return {ok:true,value:undefined}}};
 const ctx={sessions:{subagentAddress:()=>undefined}};
 const ModelPicker=P.makeModelPicker(ctx);
 fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture')).render(h(ModelPicker,{sessionId:'s',locked:false,directory}));
@@ -1088,33 +1088,31 @@ window.ready=true;
     throw new Error(`model picker fixture did not boot: ${error.message}; page errors: ${errors.join(' | ') || 'none'}; console errors: ${consoleErrors.join(' | ') || 'none'}; failed requests: ${failedRequests.join(' | ') || 'none'}`);
   }
   await page.locator('.dsc-model-trigger').click();
-  await page.waitForSelector('.dsc-model-root');
-  assert.equal(await page.locator('.dsc-model-root').getByRole('menuitem', { name: '模型' }).count(), 1, 'root exposes model entry');
-  assert.equal(await page.locator('.dsc-model-root').getByRole('menuitem', { name: '推理强度' }).count(), 1, 'root exposes effort entry');
-  await page.locator('.dsc-model-root').getByRole('menuitem', { name: '推理强度' }).click();
   await page.waitForSelector('.dsc-reasoning-heading');
-  assert.equal(await page.locator('.dsc-reasoning-heading').evaluate(node => node.tagName), 'BUTTON', 'heading is one clickable control');
-  assert.match(await page.locator('.dsc-reasoning-heading').textContent(), /Max.*Test Model/s, 'heading contains both current effort and model name');
-  assert.equal(await page.locator('.dsc-reasoning-reset').count(), 1, 'reset remains a separate control');
+  assert.equal(await page.locator('.dsc-model-root').count(), 0, 'no intermediate root menu');
+  assert.equal(await page.locator('.dsc-reasoning-heading').evaluate(node => node.tagName), 'DIV', 'original heading container is preserved');
+  assert.match(await page.locator('.dsc-reasoning-heading').textContent(), /Max.*Test Model/s, 'heading contains both effort and model name');
+  assert.equal(await page.locator('.dsc-reasoning-reset').count(), 1, 'reset remains independent');
   await page.locator('.dsc-reasoning-heading strong', { hasText: 'Max' }).click();
   await page.waitForSelector('.dsc-model-panel');
-  assert.equal(await page.evaluate(() => (window.__selectCalls || []).length), 0, 'clicking Max only navigates and does not submit');
-  await page.keyboard.press('Escape');
-  await page.waitForSelector('.dsc-model-root');
-  await page.locator('.dsc-model-root').getByRole('menuitem', { name: '推理强度' }).click();
-  await page.waitForSelector('.dsc-reasoning-heading');
-  await page.locator('.dsc-reasoning-reset').click();
-  await page.waitForFunction(() => window.__selectCalls?.length === 1);
-  assert.deepEqual(await page.evaluate(() => window.__selectCalls[0]), { provider: 'p', model: 'm', reasoningEffort: 'medium' });
-  await page.locator('.dsc-reasoning-heading').click();
-  await page.waitForSelector('.dsc-model-panel');
+  assert.equal(await page.locator('.dsc-model-root').count(), 0, 'model list opens directly');
+  assert.equal(await page.evaluate(() => (window.__selectCalls || []).length), 0, 'clicking Max only navigates');
   await page.getByRole('menuitemradio', { name: /Other Model/ }).click();
+  await page.waitForFunction(() => window.__selectCalls?.length === 1);
+  assert.deepEqual(await page.evaluate(() => window.__selectCalls[0]), { provider: 'p', model: 'other', reasoningEffort: 'medium' });
+  await page.waitForSelector('.dsc-reasoning-heading');
+  await page.locator('.dsc-reasoning-heading strong').click();
+  await page.waitForSelector('.dsc-model-panel');
+  await page.getByRole('menuitemradio', { name: /Test Model/ }).click();
   await page.waitForFunction(() => window.__selectCalls?.length === 2);
-  assert.deepEqual(await page.evaluate(() => window.__selectCalls[1]), { provider: 'p', model: 'other', reasoningEffort: 'medium' });
+  assert.deepEqual(await page.evaluate(() => window.__selectCalls[1]), { provider: 'p', model: 'm', reasoningEffort: 'medium' });
+  await page.waitForSelector('.dsc-reasoning-heading');
+  await page.locator('.dsc-reasoning-model').click();
+  await page.waitForSelector('.dsc-model-panel');
   assert.deepEqual(errors, [], 'model picker browser fixture has no page errors');
 });
 
-test('model picker handles root hierarchy, missing current model and pending state', { skip: modelPickerBrowserSkip }, async t => {
+test('model picker keeps original missing-model and pending behavior', { skip: modelPickerBrowserSkip }, async t => {
   const asar = openModelPickerAsar(asarPath);
   let host, hostCss, vendorCss, vendorJs, vendorName;
   try {
@@ -1149,7 +1147,7 @@ const React=fixtureModules.react,h=React.createElement,P=loaded['@xinxing1708/ds
 const style=document.createElement('style');style.textContent=P.CSS_TEXT;document.head.append(style);
 const snapshot={current:{provider:'p',model:'m',reasoningEffort:'max'},groups:[{id:'p',name:'Provider',models:[{id:'m',name:'Test Model',reasoning:{defaultEffort:'medium',efforts:[{id:'low',name:'Low'},{id:'high',name:'High'},{id:'max',name:'Max'}]}},{id:'plain',name:'Plain Model'}]}],failures:[],status:'ready',pending:false,error:null};
 const store={value:snapshot,listeners:new Set(),getSnapshot(){return this.value},subscribe(fn){this.listeners.add(fn);return()=>this.listeners.delete(fn)},set(next){this.value=next;for(const fn of this.listeners)fn()}};
-const directory={store,load:async()=>{},select:async selection=>{window.__selectCalls=(window.__selectCalls||[]).concat([selection]);return {ok:true,value:undefined}}};
+const directory={store,load:async()=>{},select:async selection=>{window.__selectCalls=(window.__selectCalls||[]).concat([selection]);store.set({...store.getSnapshot(),current:selection});return {ok:true,value:undefined}}};
 const ctx={sessions:{subagentAddress:()=>undefined}};
 const ModelPicker=P.makeModelPicker(ctx);
 fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture')).render(h(ModelPicker,{sessionId:'s',locked:false,directory}));
@@ -1181,45 +1179,31 @@ window.ready=true;
   await page.setViewportSize({ width: 420, height: 640 });
   await page.evaluate(() => document.body.setAttribute('data-dsc-color-scheme', 'light'));
   await page.locator('.dsc-model-trigger').click();
-  await page.waitForSelector('.dsc-model-root');
-  assert.equal(await page.locator('.dsc-model-root').evaluate(node => node.getBoundingClientRect().right <= window.innerWidth), true, 'root stays inside a narrow viewport');
-  await page.locator('.dsc-model-root').getByRole('menuitem', { name: '模型' }).click();
-  await page.waitForSelector('.dsc-model-panel');
-  await page.keyboard.press('Escape');
-  await page.waitForSelector('.dsc-model-root');
-  await page.locator('.dsc-model-root').getByRole('menuitem', { name: '推理强度' }).click();
   await page.waitForSelector('.dsc-reasoning-heading');
+  assert.equal(await page.locator('.dsc-reasoning-heading').evaluate(node => node.getBoundingClientRect().right <= window.innerWidth), true, 'effort popup stays inside a narrow viewport');
   assert.equal(await page.locator('.dsc-reasoning-reset').count(), 1, 'reset stays an independent action');
-  await page.keyboard.press('Shift+Tab');
-  await page.waitForSelector('.dsc-model-root');
-  await page.locator('.dsc-model-root').getByRole('menuitem', { name: '推理强度' }).click();
-  await page.waitForSelector('.dsc-reasoning-heading');
-  await page.keyboard.press('Escape');
-  await page.waitForSelector('.dsc-model-root');
   await page.mouse.click(10, 10);
-  await page.waitForSelector('.dsc-model-root', { state: 'detached' });
+  await page.waitForSelector('.dsc-reasoning-heading', { state: 'detached' });
 
   await page.evaluate(() => window.__setSnapshot({ current: null }));
   await page.locator('.dsc-model-trigger').click();
   await page.waitForSelector('.dsc-model-panel');
-  assert.equal(await page.locator('.dsc-model-root').count(), 0, 'missing current model opens the model list directly');
+  assert.equal(await page.locator('.dsc-reasoning-heading').count(), 0, 'missing current model opens the model list directly');
   await page.keyboard.press('Escape');
   await page.waitForSelector('.dsc-model-panel', { state: 'detached' });
 
   await page.evaluate(() => window.__setSnapshot({ current: { provider: 'p', model: 'plain', reasoningEffort: undefined } }));
   await page.locator('.dsc-model-trigger').click();
-  await page.waitForSelector('.dsc-model-root');
-  assert.equal(await page.locator('.dsc-model-root').getByRole('menuitem', { name: '推理强度' }).count(), 0, 'models without levels have no effort entry');
+  await page.waitForSelector('.dsc-model-panel');
+  assert.equal(await page.locator('.dsc-reasoning-heading').count(), 0, 'models without levels open the model list');
   await page.keyboard.press('Escape');
-  await page.waitForSelector('.dsc-model-root', { state: 'detached' });
+  await page.waitForSelector('.dsc-model-panel', { state: 'detached' });
 
   await page.evaluate(() => window.__setSnapshot({ pending: true }));
   await page.locator('.dsc-model-trigger').click();
-  await page.waitForSelector('.dsc-model-root');
-  await page.locator('.dsc-model-root').getByRole('menuitem', { name: '推理强度' }).click();
   await page.waitForSelector('.dsc-reasoning-heading');
-  await page.locator('.dsc-reasoning-heading').dispatchEvent('click');
-  assert.equal(await page.locator('.dsc-model-panel').count(), 0, 'pending effort heading does not switch panes');
+  await page.locator('.dsc-reasoning-heading strong').dispatchEvent('click');
+  assert.equal(await page.locator('.dsc-model-panel').count(), 0, 'pending heading does not switch panes');
   assert.deepEqual(await page.evaluate(() => window.__selectCalls || []), [], 'pending never submits a selection');
-  assert.deepEqual(errors, [], 'model picker hierarchy fixture has no page errors');
+  assert.deepEqual(errors, [], 'model picker boundary fixture has no page errors');
 });
