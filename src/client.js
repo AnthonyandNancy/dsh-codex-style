@@ -36,11 +36,12 @@ const paths = {
 function Icon({ name, size = 16, ...props }) {
   return h('svg', { viewBox: '0 0 16 16', width: size, height: size, fill: 'none', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, ...props }, h('path', { d: paths[name] || paths.chat }));
 }
+const PLUGIN_SUPPORT_URL = 'https://github.com/AnthonyandNancy/dsh-codex-style';
 function PluginSupportSection({ subject }) {
   if (subject?.kind !== 'bundle' || subject.pkg?.name !== PLUGIN_PACKAGE) return null;
   return h('aside', { className: 'dsc-plugin-support', 'aria-label': '支持插件开发' },
     h('p', null, '如果您认为插件使用体验不错，可以到github点一颗star支持我'),
-    h('a', { href: 'https://github.com/AnthonyandNancy/dsh-codex-style', target: '_blank', rel: 'noopener noreferrer' },
+    h('a', { href: PLUGIN_SUPPORT_URL, target: '_blank', rel: 'noopener noreferrer' },
       'GitHub · DSH-Codex-Style（作者：anthony）', h(Icon, { name: 'arrowUpRight', size: 14 })));
 }
 function registerArchiveSettings(ctx, archiveFallback) {
@@ -455,16 +456,42 @@ function menuFocusItems(primary, extras) {
   return items;
 }
 
+// 齿轮菜单可随窗口缩小换边；其余 Popover 调用保持原定位。
+function fitSideMenuPosition({ box, side, width, height, vw, vh, placement, gap, anchorGap }) {
+  const inset = 8, right = vw - inset, bottom = vh - inset;
+  const w = Math.min(width, right - inset);
+  if (w <= 0 || bottom - inset < 40) return null; // 至少容纳一行和面板内距。
+  const leftClamp = target => Math.max(inset, Math.min(right - w, target));
+  const after = side.right + gap, before = side.left - gap - w;
+  const fitsAfter = after >= inset && after + w <= right;
+  const fitsBefore = before >= inset && before + w <= right;
+  const sideLeft = fitsAfter ? after : fitsBefore ? before : null;
+  if (placement === 'right-start') {
+    const maxHeight = bottom - inset;
+    const left = sideLeft ?? leftClamp(side.right - w);
+    const top = Math.max(inset, Math.min(box.top, bottom - Math.min(height, maxHeight)));
+    return { position: 'fixed', left, top, width: w, maxHeight };
+  }
+  const end = Math.max(inset, Math.min(bottom, sideLeft === null ? box.top - anchorGap : box.bottom - 2));
+  const maxHeight = end - inset;
+  if (maxHeight < 40) return null;
+  const left = sideLeft ?? leftClamp(box.left);
+  return { position: 'fixed', left, top: end - Math.min(height, maxHeight), width: w, maxHeight };
+}
+
 // 所有浮层位于自己的 portal 根；只读取 anchor 与自己的 DOM，不查宿主私有选择器。
 // placement: 'top' 为默认（上方优先、右缘对齐），'top-start' 为左缘对齐，
 // 'top-center' 在锚点上方居中，并按可用高度换边；'bottom-start' 左缘对齐。
-// 'right' 用于行尾菜单；'right-start' 可与父面板横向对齐。
-function Popover({ anchor, point, onClose, onEscape = onClose, deferEscape, label, width = 300, children, className = '', autoFocus = true, initialFocus, role = 'menu', placement = 'top', anchorGap = 9, extraRoots = [], panelRef, gap, sideAlignRef, localKeys = false, keyboardMode = 'menu', fitAnchorViewport = false, pinned = false, anchorRevision, avoidElement, id }) {
+// 'right' 用于行尾菜单；'right-start' 可与父面板横向对齐；'right-end' 为齿轮底对齐。
+function Popover({ anchor, point, onClose, onEscape = onClose, deferEscape, label, width = 300, children, className = '', autoFocus = true, initialFocus, role = 'menu', placement = 'top', anchorGap = 9, extraRoots = [], pointerRoots = [], panelRef, gap, sideAlignRef, localKeys = false, keyboardMode = 'menu', fitAnchorViewport = false, onUnfit = onClose, pinned = false, anchorRevision, avoidElement, id }) {
   const localRef = useRef(null);
   const ref = panelRef || localRef;
   const extras = useRef(extraRoots);
   extras.current = extraRoots;
+  const pointerExtras = useRef(pointerRoots);
+  pointerExtras.current = pointerRoots;
   const intrinsic = width === 'max-content';
+  const fitSideMenu = fitAnchorViewport && typeof width === 'number' && (placement === 'right-end' || placement === 'right-start');
   const [position, setPosition] = useState({ visibility: 'hidden' });
   useLayoutEffect(() => {
     const hide = () => setPosition(previous => previous.visibility === 'hidden' && previous.position === 'fixed'
@@ -479,6 +506,20 @@ function Popover({ anchor, point, onClose, onEscape = onClose, deferEscape, labe
       if (!anchor.current) return;
       const box = anchor.current.getBoundingClientRect();
       const panel = ref.current;
+      if (fitSideMenu) {
+        const next = fitSideMenuPosition({
+          box, side: sideAlignRef?.current?.getBoundingClientRect() ?? box,
+          width, height: panel.scrollHeight + panel.offsetHeight - panel.clientHeight,
+          vw: window.innerWidth, vh: window.innerHeight, placement, gap: gap ?? 4, anchorGap
+        });
+        if (!next) {
+          onUnfit();
+          return;
+        }
+        setPosition(previous => previous.visibility !== 'hidden' && previous.left === next.left &&
+          previous.top === next.top && previous.width === next.width && previous.maxHeight === next.maxHeight ? previous : next);
+        return;
+      }
       const size = panel.getBoundingClientRect();
       if (placement === 'top-center') {
         const inset = 12;
@@ -612,16 +653,20 @@ function Popover({ anchor, point, onClose, onEscape = onClose, deferEscape, labe
     window.addEventListener('resize', place);
     window.addEventListener('scroll', place, true);
     return () => { observer.disconnect(); movement?.disconnect(); window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); };
-  }, [anchor, point, width, placement, anchorGap, panelRef, gap, sideAlignRef, fitAnchorViewport, pinned, anchorRevision, avoidElement, fitAnchorViewport && !pinned ? onClose : null]);
+  }, [anchor, point, width, placement, anchorGap, panelRef, gap, sideAlignRef, fitAnchorViewport, fitSideMenu, fitSideMenu ? onUnfit : null, pinned, anchorRevision, avoidElement, fitAnchorViewport && !pinned ? onClose : null]);
   useEffect(() => {
     // 首次定位前菜单 visibility:hidden；等位置就绪再聚焦，冷启动从输入卡打开也能用 Escape。
     if (!autoFocus || position.visibility === 'hidden') return;
     const target = initialFocus ? initialFocus(ref.current) : keyboardMode === 'dialog' ? ref.current : ref.current?.querySelector('input, [aria-checked="true"], button, [role="slider"]');
-    target?.focus({ preventScroll: true });
-  }, [autoFocus, position.visibility, keyboardMode, initialFocus]);
+    target?.focus({ preventScroll: !fitSideMenu });
+  }, [autoFocus, position.visibility, keyboardMode, initialFocus, fitSideMenu]);
   useEffect(() => {
     if (pinned) return;
-    const pointer = e => { if (!isInsideMenuTarget(e.target, ref.current, extras.current) && !anchor.current?.contains(e.target)) onClose(); };
+    const pointer = e => {
+      if (!isInsideMenuTarget(e.target, ref.current, extras.current) &&
+        !isInsideMenuTarget(e.target, null, pointerExtras.current) &&
+        !anchor.current?.contains(e.target)) onClose();
+    };
     const key = e => {
       if (localKeys && e.defaultPrevented) return;
       const focusExtras = localKeys ? [] : extras.current;
@@ -665,7 +710,9 @@ function Popover({ anchor, point, onClose, onEscape = onClose, deferEscape, labe
       if (localKeys) document.removeEventListener('keydown', anchorEscape, true);
     };
   }, [anchor, onClose, onEscape, deferEscape, autoFocus, localKeys, keyboardMode, pinned]);
-  const style = placement === 'top-center' ? {
+  const style = fitSideMenu ? {
+    position: 'fixed', boxSizing: 'border-box', width: `min(${width}px, max(0px, 100vw - 16px))`, ...position
+  } : placement === 'top-center' ? {
     position: 'fixed', width: `min(${width}px, max(0px, 100vw - 24px))`, ...position
   } : intrinsic ? {
     position: 'fixed', boxSizing: 'border-box', width: 'max-content',

@@ -231,7 +231,13 @@ test('owned overlays keep independent menu, editor, dialog, tooltip and notice e
   assert.match(css, /\.dsc-reasoning-pop\s*\{[^}]*padding:\s*8px\s+11px\s*;/);
   assert.match(css, /\.dsc-permission-menu\s*\{[^}]*padding:\s*4px/);
   assert.doesNotMatch(css, /\.dsc-permission-menu\s*\{[^}]*(?:box-shadow|border-radius):/);
-  assert.match(css, /\.dsc-account-row > img, \.dsc-account-avatar\s*\{[^}]*width:\s*28px[^}]*height:\s*28px/);
+  assert.doesNotMatch(css, /\.dsc-account-(?:row|avatar)\b/);
+  assert.match(css, /\.dsc-menu\.dsc-app-menu\s*\{[^}]*padding:\s*6px[^}]*background:\s*var\(--cx-popover-fill\)/);
+  assert.match(css, /\.dsc-app-menu__identity\s*\{[^}]*height:\s*28px/);
+  assert.match(css, /\.dsc-menu\.dsc-app-menu \.dsc-app-menu__row\s*\{[^}]*height:\s*28px/);
+  assert.match(css, /\.dsc-app-menu__glyph svg\s*\{[^}]*width:\s*16px[^}]*height:\s*16px/);
+  assert.match(css, /\.dsc-app-menu__chevron svg\s*\{[^}]*width:\s*12px[^}]*height:\s*12px/);
+  assert.match(css, /\.dsc-menu\s*\{[^}]*box-shadow:\s*var\(--cx-elevation-menu\)/);
   assert.match(css, /\.dsc-modal__panel\s*\{[^}]*box-shadow:[^}]*var\(--cx-shadow-2xl\)/);
   assert.match(css, /\.dsc-ui\.dsc-permission-dialog\s*\{[^}]*max-height:[^}]*box-shadow:[^}]*var\(--cx-shadow-2xl\)/);
   assert.match(skills, /\.dsc-skills-dialog\s*\{[^}]*box-shadow:[^}]*var\(--cx-shadow-2xl,/);
