@@ -225,6 +225,135 @@ test('Todo registers a single same-id dock override and leaves Goal and Queue al
   assert.deepEqual([...entries], original);
 });
 
+test('composer context derives occupancy from provider projections', async () => {
+  const { derive, Ring } = await loadClientExports(
+    'derive: typeof deriveComposerOccupancy === "function" ? deriveComposerOccupancy : null, Ring: typeof ComposerContextRing === "function" ? ComposerContextRing : null');
+  assert.equal(typeof derive, 'function', 'bundle must provide context occupancy');
+  let pressure;
+  assert.equal(derive(pressure), null);
+  pressure = { projectedTokens: 145000, pressureTokens: 110000, contextWindow: 258000 };
+  const reading = derive(pressure);
+  assert.deepEqual({ ...reading }, { used: 145000, capacity: 258000, percent: 56 });
+  const ring = Ring({ percent: reading.percent });
+  assert.equal(ring.type, 'svg');
+  assert.equal(ring.props['aria-hidden'], true);
+  assert.equal(ring.props.children[1].props.strokeDashoffset, 44);
+  assert.ok(!Ring({ percent: null }).props.children[1], 'unavailable reading has no fill');
+  assert.equal(derive({ pressureTokens: 0, contextWindow: 128000 }).percent, 0);
+  assert.equal(derive({ projectedTokens: 0, pressureTokens: 11, contextWindow: 12 }).percent, 0);
+  assert.equal(derive({ pressureTokens: 20, contextWindow: 20 }).percent, 100);
+  assert.deepEqual({ ...derive({ pressureTokens: 21, contextWindow: 20 }) }, { used: 21, capacity: 20, percent: 100 });
+  for (pressure of [undefined, { pressureTokens: 10 }, { contextWindow: 100 },
+    { projectedTokens: NaN, contextWindow: 100 }, { pressureTokens: -1, contextWindow: 100 },
+    { pressureTokens: 10, contextWindow: 0 }, { pressureTokens: 10, contextWindow: Infinity }]) {
+    assert.equal(derive(pressure), null);
+  }
+});
+
+test('composer context registers a session right entry', async t => {
+  const { apply, mount } = await loadClientExports(
+    'apply, mount: typeof mountComposerContext === "function" ? mountComposerContext : null');
+  const injections = [];
+  apply({ inject: (dependencies, callback) => injections.push({ dependencies, callback }), effect() {}, slots: { inject() {} } });
+  const registration = injections.find(row => row.callback === mount);
+  assert.ok(registration, 'main client must install the context entry without a model directory');
+  assert.deepEqual(Array.from(registration.dependencies), ['slots', 'locale']);
+
+  const ctx = new Context();
+  t.after(() => ctx.fiber.dispose());
+  const right = 'conversation.input.right', stats = 'codex-style.composer-context.stats';
+  const original = { options: { name: right, id: 'unrelated' } };
+  const entries = new Set([original]), dictionaries = new Map();
+  class Slots extends Service {
+    constructor(scope) { super(scope, 'slots'); }
+    inject(name, setup) {
+      if (name === stats) return () => {};
+      assert.equal(name, right);
+      return this.ctx.effect(setup);
+    }
+    register(options, component) {
+      const entry = { options, component };
+      entries.add(entry);
+      return () => entries.delete(entry);
+    }
+  }
+  await ctx.plugin(Slots).await();
+  ctx.provide('locale', { register(ns, messages) {
+    dictionaries.set(ns, messages);
+    return () => dictionaries.delete(ns);
+  } });
+  const presentation = ctx.inject(registration.dependencies, registration.callback);
+  await presentation.await();
+  const [first, entry] = entries;
+  assert.equal(entries.size, 2);
+  assert.equal(first, original);
+  const { children, ...options } = entry.options;
+  assert.deepEqual(options, { name: right, id: 'codex-style:composer-context', order: 1000, locale: 'codexStyleComposerContext' });
+  assert.deepEqual(Object.keys(children), [stats]);
+  assert.deepEqual({ ...children[stats] }, { kind: 'list', scope: 'session' });
+  assert.equal(entry.component({}), null);
+  assert.equal(entry.component({ sessionId: 'fixture', useProjection() {} }).props.key, 'fixture');
+  const { en, zh } = dictionaries.get(options.locale);
+  assert.equal(zh['context.title'], '背景信息窗口');
+  assert.equal(en['context.title'], 'Context window');
+  assert.deepEqual(Object.keys(en).sort(), Object.keys(zh).sort());
+  for (const [language, dictionary] of Object.entries({ en, zh })) {
+    assert.deepEqual({ ...dictionary }, JSON.parse(await readFile(new URL('../locale/composer-context/' + language + '.json', import.meta.url), 'utf8')));
+  }
+  await presentation.dispose();
+  assert.deepEqual([...entries], [original]);
+  assert.equal(dictionaries.size, 0);
+});
+
+test('composer context preserves native registration faces', async () => {
+  const { bind } = await loadClientExports(
+    'bind: typeof bindComposerContextStats === "function" ? bindComposerContextStats : null');
+  assert.equal(typeof bind, 'function', 'bundle must bind the context detail registrations');
+  const dock = 'conversation.composer.dock', details = 'codex-style.composer-context.stats';
+  const chat = '@deepseek-ai/dsh-client-ui-chat';
+  const inject = () => assert.fail('plugin must let the renderer evaluate the native inject');
+  const activity = { options: { id: 'activity', order: 0 }, registrant: chat, locale: 'chat', inject, component: { $$typeof: Symbol.for('react.memo') } };
+  const usage = { ...activity, options: { id: 'usage', order: 1 }, component: { $$typeof: Symbol.for('react.memo') } };
+  let winners = [], publish, current;
+  const detailEntries = new Set();
+  const slots = {
+    inject(name, setup) { assert.equal(name, details); return setup(); },
+    subscribe(name, fn) { assert.equal(name, dock); publish = fn; return () => { publish = undefined; }; },
+    entriesOfSlot(name) { assert.equal(name, dock); return winners; },
+    register(options, component) {
+      const entry = { options, component };
+      detailEntries.add(entry);
+      return () => detailEntries.delete(entry);
+    }
+  };
+  const dispose = bind({ slots }, { set: value => { current = value; } }, chat);
+  assert.equal(current, null, 'delayed native registration stays fail-open');
+  const update = (...entries) => { winners = entries; publish(); };
+  update(activity, usage);
+  assert.deepEqual(Array.from(current), [activity, usage]);
+  for (const [index, { options, component }] of [...detailEntries].entries()) {
+    const original = [activity, usage][index];
+    assert.deepEqual({ ...options }, { name: details, ...original.options, inject, locale: 'chat' });
+    assert.equal(component, original.component);
+  }
+  const first = [...detailEntries];
+  update(activity, { options: { id: 'extra' } }, usage);
+  assert.deepEqual([...detailEntries], first, 'an unrelated sibling does not churn the detail registrations');
+  update({ ...activity, registrant: 'override' }, usage);
+  assert.equal(current, null, 'do not bypass a third-party winner');
+  assert.equal(detailEntries.size, 0);
+  update(activity, { ...usage, inject: () => ({}) });
+  assert.equal(current, null, 'a changed native contract does not hide statistics');
+  const remounted = { ...activity };
+  update(remounted, usage);
+  assert.deepEqual(Array.from(current), [remounted, usage]);
+  assert.equal(detailEntries.size, 2);
+  dispose();
+  assert.equal(current, null);
+  assert.equal(detailEntries.size, 0);
+  assert.equal(publish, undefined);
+});
+
 // 加载实际发行 bundle；DOM 呈现另用原生前端隔离检查，这里只验证服务生命周期。
 async function modelRegistration() {
   let plugin;
@@ -1553,6 +1682,291 @@ function openModelPickerAsar(filename) {
     close: () => fs.closeSync(fd)
   };
 }
+
+// 基线和新入口都挂真实 InputBar/Chat/SlotRegistry；会话与设置走隔离的内存快照。
+async function bootComposerContextFixture() {
+  const modules = window.fixtureModules, loaded = new Map();
+  window.__ModuleLoader__ = { load: ({ id, factory }) => {
+    loaded.set(id, factory(Object.assign(name => {
+      if (loaded.has(name)) return loaded.get(name);
+      if (!(name in modules)) throw Error('Missing ' + name);
+      return modules[name];
+    }, { asset: name => '/assets/' + name })));
+  } };
+  await import('/renderer.js');
+  await import('/conversation.js');
+  await import('/chat.js');
+  await import('/plugin.js');
+  const pick = name => loaded.get('@deepseek-ai/dsh-client-ui-' + name);
+  const P = loaded.get('@xinxing1708/dsh-codex-style').fixture;
+  const style = document.createElement('style');
+  // Step 3 tests ownership before Step 4 gives this panel its scoped stacking order.
+  style.textContent = P.CSS_TEXT + '\n.dsc-menu.dsc-composer-context-details{z-index:1099}';
+  document.head.append(style);
+  const { Context } = modules['@deepseek-ai/cordis'];
+  const R = modules.react, h = R.createElement;
+  const { createSnapshotStore: source } = modules['@deepseek-ai/dsh-client-store'];
+  const ctx = new Context(), noop = () => {};
+  await ctx.plugin({ apply: pick('renderer').apply }).await();
+  const dictionaries = new Map(), locale = source({ revision: 0, active: 'en' });
+  const t = ns => (key, params) => {
+    const dictionary = dictionaries.get(ns);
+    const lang = locale.getSnapshot().active;
+    return (dictionary?.[lang]?.[key] ?? dictionary?.en?.[key] ?? key)
+      .replace(/\{(\w+)\}/g, (_, name) => String(params?.[name] ?? ''));
+  };
+  const localeFace = Object.assign({
+    bind: t, getSnapshot: locale.getSnapshot, subscribe: locale.subscribe,
+    register(ns, dictionary) {
+      dictionaries.set(ns, dictionary);
+      return () => dictionaries.delete(ns);
+    }
+  });
+  ctx.slots.installLocale(localeFace);
+  ctx.reflect.provide('locale', localeFace);
+  const registry = { register: noop, registerFallback: noop };
+  ctx.reflect.provide('uiConversation', { events: registry, views: registry, groups: registry });
+  ctx.reflect.provide('uiSession', { provide: noop });
+  const config = source({ value: { performanceUsage: 'detailed' } });
+  ctx.reflect.provide('configForms', { get: () => config });
+  ctx.reflect.provide('connection', { state: source({}) });
+
+  const draft = source({ draft: '', attachmentIds: [], queue: [], phase: 'plain' });
+  const chat = source({ legacy: { nodes: [] } });
+  const sample = { projectedTokens: 145000, pressureTokens: 110000, contextWindow: 258000 };
+  const usage = { requests: 3, uncachedInputTokens: 100, cacheReadTokens: 500, cacheWriteTokens: 100, outputTokens: 140 };
+  const projections = {
+    contextPressure: source(sample), contextBreakdown: source({ systemTokens: 1000, toolsTokens: 2000, messageTokens: 142000 }),
+    sessionStats: source({ turns: 2, steps: 5, llmMs: 3200, toolMs: 123, ttftSteps: 4, ttftMs: 250, decodeMs: 1000, decodeTokens: 20 }),
+    tokenUsage: source(usage)
+  };
+  const empty = source(undefined), none = source({}), idle = source(false), two = source(false);
+  function binding(id) {
+    return {
+      key: id, ctx: {}, props: { sessionId: id, useAccess: () => true },
+      hooks: {
+        session: source({ promptError: null, running: false, openState: 'closed', pendingSubmissions: [], subagent: null, removed: false }),
+        chat, input: id === undefined ? empty : draft, notices: empty, busyEnter: source('steer'),
+        stopShortcut: source([]), fileUploads: none, lexicon: none, menuLauncher: idle
+      },
+      keyedHooks: { projection: key => (id === undefined ? empty : projections[key] ?? empty) }
+    };
+  }
+  const current = source(binding('fixture'));
+  ctx.slots.installScope('session', { current, bindingSource: () => current, renderArea: (_binding, props) => props.children });
+  const list = { kind: 'list', scope: 'session' }, single = { kind: 'single', scope: 'session' };
+  const bar = 'conversation.composer.bar', dock = 'conversation.composer.dock';
+  ctx.slots.register({ name: 'root', children: { [bar]: { kind: 'single', scope: 'session-maybe' } } },
+    function FixtureRoot({ renderSlot }) {
+      const showTwo = R.useSyncExternalStore(two.subscribe, two.getSnapshot);
+      return h(R.Fragment, null,
+        h('div', { id: 'composer-one', style: { position: 'absolute', left: 20, right: 20, bottom: 30 } }, renderSlot(bar, {})),
+        showTwo && h('div', { id: 'composer-two', style: { position: 'absolute', left: 20, right: 20, top: 110 } }, renderSlot(bar, {})));
+    });
+  ctx.slots.register({ name: bar, children: {
+    'conversation.input.attachments': { kind: 'single', scope: 'session-maybe' },
+    'conversation.input.overlay': list, 'conversation.input.permission': single,
+    'conversation.input.plan': single, 'conversation.input.left': list, 'conversation.input.right': list,
+    'conversation.input.model': single, 'conversation.input.activity': single, [dock]: list
+  }, inject: () => ({
+    t: t('conversation'), inputActions: { pruneAttachments: noop }, keyboard: { editor: null, bindFilePicker: () => noop },
+    registerFileIntake: () => noop, variant: 'composer'
+  }) }, pick('conversation').fixture.InputBar);
+  ctx.slots.register({ name: 'conversation.input.model' }, () => h('button', { type: 'button', 'data-fixture-model': '' }, 'Fixture Model'));
+  ctx.slots.register({ name: 'conversation.input.activity' }, function FixtureActivity({ onActiveChange }) {
+    const [active, setActive] = R.useState(false);
+    return h('button', { type: 'button', 'data-fixture-activity': '', onClick: () => {
+      setActive(!active); onActiveChange(!active);
+    } }, 'Activity');
+  });
+  const native = ctx.plugin({
+    name: '@deepseek-ai/dsh-client-ui-chat', inject: ['slots', 'uiConversation', 'uiSession', 'locale', 'configForms', 'connection'],
+    apply: pick('chat').apply
+  });
+  await native.await();
+  ctx.uiRenderer.mount(document.getElementById('app'));
+  let plugin, extra, shadow;
+  window.fixture = {
+    async mount() {
+      plugin = ctx.plugin({ name: 'fixture-context-ring', inject: ['slots', 'locale'], apply: P.mountComposerContext });
+      await plugin.await();
+    },
+    unmount: () => plugin.dispose(),
+    setProjection: (key, value) => projections[key].set(value),
+    setMode: performanceUsage => config.set({ value: { performanceUsage } }),
+    setLanguage: active => locale.set({ active, revision: locale.getSnapshot().revision + 1 }),
+    setSession: id => current.set(binding(id)), setTwo: value => two.set(value),
+    extra(enabled) {
+      if (!enabled) return extra?.();
+      extra = ctx.slots.register({ name: dock, id: 'foreign' }, () => h('span', { 'data-fixture-foreign': '' }, 'Other dock contribution'));
+    },
+    shadow(enabled) {
+      if (!enabled) return shadow?.();
+      shadow = ctx.slots.register({ name: dock, id: 'usage', priority: -1 }, () => h('span', { 'data-fixture-shadow': '' }, 'Other usage'));
+    }
+  };
+}
+
+async function composerContextBrowser(t) {
+  const asar = openModelPickerAsar(asarPath);
+  const prefix = 'dsh/node_modules/@deepseek-ai/';
+  const assets = prefix + 'dsh-web-frontend/dist/assets/';
+  const asset = pattern => [...asar.files.keys()].find(key => key.startsWith(assets) && pattern.test(path.basename(key)));
+  const routes = new Map();
+  const route = (name, content, type = 'text/javascript') => routes.set(name, [type, content]);
+  try {
+    let host = asar.read(asset(/^index-.*\.js$/)).toString('utf8');
+    const boot = host.match(/(?:const|let|var)\s+([$\w]+)=globalThis\.dshDesktopBoot/);
+    const table = host.match(/function ([$\w]+)\(\)\{return\{react:/);
+    assert.ok(boot && table, 'host module table must be discoverable');
+    host = host.slice(0, boot.index) + '\nwindow.fixtureModules=' + table[1] + '();';
+    const vendor = asset(/^vendor-.*\.js$/);
+    route('/host.js', host);
+    route('/' + path.basename(vendor), asar.read(vendor));
+    route('/host.css', asar.read(asset(/^index-.*\.css$/)), 'text/css');
+    route('/vendor.css', asar.read(asset(/^vendor-.*\.css$/)), 'text/css');
+    for (const name of ['renderer', 'conversation', 'chat']) {
+      let body = asar.read(prefix + 'dsh-client-ui-' + name + '/lib/client.js').toString('utf8');
+      if (name === 'conversation') {
+        const marker = 'return module.exports}});';
+        assert.ok(body.includes(marker), 'fixture must expose the real InputBar');
+        body = body.replace(marker, 'module.exports.fixture={InputBar};' + marker);
+      }
+      route('/' + name + '.js', body);
+    }
+  } finally { asar.close(); }
+  route('/plugin.js', (await readFile(new URL('../lib/client.js', import.meta.url), 'utf8'))
+    // The dock guard is wired in the next step; exercise the UI in a known compatible fixture.
+    .replace('const compatible = false;', 'const compatible = true;')
+    .replace('    return module.exports;', 'module.exports.fixture = { mountComposerContext: typeof mountComposerContext === "function" ? mountComposerContext : null, CSS_TEXT }; return module.exports;'));
+  route('/seat.js', "import '/host.js';\nawait (" + bootComposerContextFixture.toString() + ')();');
+  route('/', '<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/vendor.css"><link rel="stylesheet" href="/host.css"></head><body data-dsh-codex-style="fixture" data-dsc-color-scheme="light"><main id="app"></main><button type="button" id="outside" style="position:fixed;top:5px;left:5px">Outside</button><script type="module" src="/seat.js"></script></body></html>', 'text/html');
+  const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 890, height: 750 }, timezoneId: 'Asia/Singapore', hasTouch: true });
+  page.setDefaultTimeout(12000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route('**/*', request => {
+    const item = routes.get(new URL(request.request().url()).pathname);
+    return item ? request.fulfill({ contentType: item[0], body: item[1] }) : request.abort();
+  });
+  await page.goto('http://composer-context.fixture/');
+  try { await page.waitForFunction(() => Boolean(window.fixture)); }
+  catch (error) { throw new Error('Host fixture did not load: ' + errors.join(' | '), { cause: error }); }
+  return { page, errors };
+}
+
+test('composer context preview and drilldown keep their owners', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await composerContextBrowser(t);
+  const dock = page.locator('[data-composer-dock]');
+  const activity = '[data-composer-stat="activity"]', usage = '[data-composer-stat="usage"]';
+  await dock.locator(activity).waitFor({ state: 'attached' });
+  const original = await dock.locator('[data-composer-stat]').allTextContents();
+  assert.equal(original.length, 2, 'native statistics loaded before the replacement');
+  await page.evaluate(() => window.fixture.mount());
+
+  const ring = page.locator('[data-dsc-composer-context-trigger]');
+  const preview = page.locator('.dsc-composer-context-preview');
+  const details = page.getByRole('dialog', { name: 'Context window', exact: true });
+  const focusIs = selector => page.waitForFunction(value => document.activeElement?.matches(value), selector);
+  await ring.waitFor({ state: 'visible', timeout: 3000 });
+  assert.equal(await ring.evaluate(button => button.closest('[data-slot]').nextElementSibling.dataset.slot), 'conversation.input.model');
+
+  await ring.hover();
+  await preview.waitFor();
+  assert.equal(await preview.getAttribute('role'), 'tooltip');
+  assert.equal(await ring.getAttribute('aria-describedby'), await preview.getAttribute('id'));
+  assert.deepEqual(await preview.locator('[data-dsc-context-line]').allTextContents(), [
+    'Context window', '56% used', '~145K / 258K tokens'
+  ]);
+  assert.ok(!(await preview.evaluate(el => el.hasAttribute('tabindex'))), 'preview does not take focus');
+  const previewBox = await preview.boundingBox(), ringBox = await ring.boundingBox();
+  assert.ok(previewBox.y + previewBox.height <= ringBox.y, 'preview opens above in the default viewport');
+  assert.ok(Math.abs(previewBox.x + previewBox.width / 2 - ringBox.x - ringBox.width / 2) < 2, 'preview is centered on the ring');
+  await page.mouse.move(previewBox.x + previewBox.width / 2, previewBox.y + previewBox.height / 2, { steps: 4 });
+  assert.ok(await preview.isVisible(), 'pointer can cross the gap into the preview');
+  await page.locator('#outside').hover();
+  await preview.waitFor({ state: 'detached' });
+
+  await ring.focus();
+  await preview.waitFor();
+  await page.keyboard.press('Escape');
+  await preview.waitFor({ state: 'detached' });
+  await focusIs('[data-dsc-composer-context-trigger]');
+  assert.equal(await ring.getAttribute('aria-describedby'), null);
+  await page.keyboard.press('Space');
+  await details.waitFor();
+  assert.equal(await details.getAttribute('aria-modal'), null);
+  assert.equal(await ring.getAttribute('aria-controls'), await details.getAttribute('id'));
+  await focusIs('.dsc-composer-context-details');
+  assert.deepEqual(await details.locator('[data-composer-stat]').allTextContents(), original);
+  assert.deepEqual(await details.locator('dl dt').allTextContents(), ['System prompts', 'Tool definitions', 'Conversation messages']);
+  assert.deepEqual(await details.locator('dl dd').allTextContents(), ['~1K', '~2K', '~142K']);
+
+  const statButton = details.locator(usage).getByRole('button');
+  await statButton.click();
+  const child = page.getByRole('dialog', { name: 'Token usage' });
+  await child.waitFor();
+  assert.equal(await child.evaluate(el => el.style.positionAnchor),
+    await details.locator(usage).evaluate(el => el.style.anchorName));
+  assert.match(await child.textContent(), /71%/);
+  await child.locator('[data-session-stats-usage]').click();
+  assert.ok(await details.isVisible(), 'clicking a native child portal stays inside');
+  await child.evaluate(el => { el.tabIndex = -1; el.focus(); });
+  await page.keyboard.press('Escape');
+  await child.waitFor({ state: 'detached' });
+  assert.ok(await details.isVisible(), 'first Escape closes only the native child');
+  await focusIs('.dsc-composer-context-details ' + usage + ' button');
+  await page.keyboard.press('Escape');
+  await details.waitFor({ state: 'detached' });
+  await focusIs('[data-dsc-composer-context-trigger]');
+  assert.equal(await preview.count(), 0, 'focus restoration must not reopen the preview');
+
+  await ring.tap();
+  await details.waitFor();
+  const statsText = root => root.locator('[data-composer-stat]').allTextContents();
+  await page.evaluate(() => window.fixture.setMode('compact'));
+  await details.locator(usage).getByRole('button').waitFor({ state: 'detached' });
+  assert.deepEqual(await statsText(details), await statsText(dock));
+  assert.match((await statsText(details))[1], /71%/);
+
+  await page.evaluate(() => {
+    window.fixture.setMode('detailed');
+    window.fixture.setProjection('tokenUsage', { requests: 3, uncachedInputTokens: 1, cacheReadTokens: 999, cacheWriteTokens: 0, outputTokens: 2 });
+    window.fixture.setProjection('sessionStats', { turns: 2, steps: 5, llmMs: 0, toolMs: 0, ttftSteps: 0, ttftMs: 0, decodeMs: 0, decodeTokens: 0 });
+  });
+  await details.locator(usage).getByRole('button', { name: /99\.9%/ }).waitFor();
+  assert.deepEqual(await statsText(details), await statsText(dock));
+  assert.equal(await details.locator(activity).getByRole('button').count(), 0, 'no timings keeps the native static activity reading');
+  await page.evaluate(() => window.fixture.setProjection('tokenUsage', { requests: 1, uncachedInputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 2 }));
+  await page.waitForFunction(sel => document.querySelector('.dsc-composer-context-details ' + sel + ' button')?.textContent.trim() === '2 tok', usage);
+  assert.deepEqual(await statsText(details), await statsText(dock));
+
+  await page.evaluate(() => {
+    window.fixture.setProjection('contextPressure', undefined);
+    window.fixture.setProjection('contextBreakdown', undefined);
+  });
+  await details.getByText('Usage unavailable').waitFor();
+  assert.equal(await details.locator('[data-dsc-context-line]').count(), 2);
+  assert.equal(await details.locator('dl').count(), 0);
+  assert.equal(await ring.locator('circle').count(), 1);
+  await page.evaluate(() => window.fixture.setProjection('contextPressure', { pressureTokens: 0, contextWindow: 128000 }));
+  await details.getByText('0% used', { exact: true }).waitFor();
+  assert.equal(await ring.locator('circle').count(), 1);
+
+  await page.locator('#outside').click();
+  await details.waitFor({ state: 'detached' });
+  await focusIs('#outside');
+  await ring.press('Enter');
+  await details.waitFor();
+  await page.evaluate(() => window.fixture.setSession('another'));
+  await details.waitFor({ state: 'detached' });
+  assert.ok(await ring.isVisible());
+  await page.evaluate(() => window.fixture.setSession(undefined));
+  await ring.waitFor({ state: 'detached' });
+  assert.deepEqual(errors, []);
+});
 
 test('model picker keeps original effort popup and widens heading hit area', { skip: modelPickerBrowserSkip }, async t => {
   const asar = openModelPickerAsar(asarPath);
