@@ -77,15 +77,21 @@ body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-queue-doc
 body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-dsc-queue-dock] {
   --dsc-queue-inset: 14px;
   --dsc-queue-tuck: 2px;
+  --dsc-queue-radius: 16px;
   box-sizing: border-box; flex: none; min-inline-size: 0;
   inline-size: max(0px, calc(100% - 2 * var(--dsh-composer-side-clearance, 0px) - 2 * var(--dsc-queue-inset)));
   max-inline-size: max(0px, calc(var(--dsh-composer-card-max-width) - 2 * var(--dsc-queue-inset)));
   margin: 0 auto calc(0px - var(--dsh-composer-stack-gap, 6px) - var(--dsc-queue-tuck));
   padding-block: 1px;
-  border-radius: var(--cx-dock-radius) var(--cx-dock-radius) 0 0;
+  border-radius: var(--dsc-queue-radius) var(--dsc-queue-radius) 0 0;
   background: var(--cx-dock-surface); color: var(--cx-text-2);
   box-shadow: inset 0 0 0 0.5px var(--cx-dock-stroke);
   font: 13px/20px var(--cx-font-sans);
+}
+/* 补偿输入卡投影叠加的灰阶；不改变输入卡。 */
+body[data-dsh-codex-style][data-dsc-color-scheme="light"] [data-slot="conversation.input.dock"] [data-dsc-queue-dock] {
+  background-color: #fff;
+  box-shadow: inset 0 0 0 1px #f0f0f0;
 }
 /* Chrome 的现有 stack 已设 gap: 0；只保留重叠量。 */
 body[data-dsh-codex-style][data-dsh-codex-chrome] [data-slot="conversation.input.dock"] [data-dsc-queue-dock] {
@@ -101,7 +107,7 @@ body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-dsc-queue
   min-inline-size: 0; min-block-size: var(--cx-dock-row-h); padding: 2px 10px;
 }
 body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-dsc-queue-dock] .dsc-queue-header {
-  inline-size: 100%; border: 0; border-radius: var(--cx-dock-radius) var(--cx-dock-radius) 0 0;
+  inline-size: 100%; border: 0; border-radius: var(--dsc-queue-radius) var(--dsc-queue-radius) 0 0;
   background: transparent; color: inherit; text-align: start; font: inherit;
 }
 body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-dsc-queue-dock] .dsc-queue-lead {

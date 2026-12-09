@@ -1,7 +1,7 @@
 # Implementation Plan
 
 - **主题：** 将输入框上方的排队消息条还原为图二的 Codex 桌面样式
-- **状态：** 已实施；构建与自动回归通过。已登录桌面和原版深色同尺度验收仍待补做。
+- **状态：** 初版已合入；Step 5 已实施，定向回归和隔离浅色桌面取样通过。全量回归仍有一项正文折叠失败，日常登录态和原版深色同尺度对照待验。
 - **调查基线：** `codex/codex-design-five-fixes` @ `e3c6e67`；DSH `0.2.2-rc.5`；路径相对于内层 Git 仓库。
 - **执行方式：** 批准后按 Superpowers `executing-plans` 与 `test-driven-development` 顺序执行。先验证失败，再写最小实现并验证通过。
 - **技术栈：** 现有 React/Cordis、DSH session slot、CSS、Node.js ≥20、`node:test` 和现有 Playwright/Chromium 夹具。
@@ -226,9 +226,63 @@ git status --short
 
 定向及全量测试记录退出码、通过数和跳过项；`git diff --check HEAD` 无错误。文件清单匹配 `Changed Files Tracking`。无法验证的手验项目列为实际剩余风险。
 
+### Step 5 — 校准队列条的浅色表面与上圆角（已实施）
+
+**目标与范围：** 只调整 Codex 队列条 `[data-dsc-queue-dock]` 的浅色底色、描边和上圆角。浅色截图取样目标为底色 `#fdfdfd`、顶部描边 `#eeeeee`，CSS 色值按已批准的 Plan Adjustment 补偿输入卡投影；两种主题的上圆角由 `12px` 改为 `16px`，下角保持 `0`。深色底色和描边、原生回退、Todo / Goal / Forge、输入卡、队列动作与几何均保持不变。
+
+**计划文件：** 修改 `scripts/test-client.mjs`、`src/style.css`，由构建更新 `lib/client.js`。`scripts/test-theme.mjs` 和 `scripts/test-icon-assets.mjs` 只运行不修改；不改共享 `assets/tokens.css`。
+
+- [x] **准备。** 执行时核对当前分支和工作树状态，从 `codex/codex-design-five-fixes` 当时的 `HEAD` 建独立工作树，不带入未提交的版本或发布改动。按锁文件安装依赖（`npm ci --no-audit --no-fund`）。
+- [x] **先红。** 在现有 `Codex queue stays aligned to the current composer in both layouts and themes` 用例中，扩展 `boxes()` 返回的计算样式。保留既有几何、按钮和菜单断言，将原 `current.fill` 断言替换为下面的表面断言；多条队列的 `Codex queue presentation follows host projection and unload` 用例在 `await count.waitFor()` 后断言折叠按钮的两个上角同为 `16px`。先用未改样式的 bundle 运行这两个用例，应因底色、描边或圆角不匹配而失败，不接受浏览器缺失或跳过。
+
+```js
+// boxes() 中，用该返回值替换现有返回值。
+const style = getComputedStyle(dock);
+return { dock: rect(dock), card: rect(card), fill: style.backgroundColor,
+  stroke: style.boxShadow, radii: [style.borderTopLeftRadius, style.borderTopRightRadius,
+    style.borderBottomRightRadius, style.borderBottomLeftRadius] };
+
+// 在原断言处：
+assert.equal(current.fill, color === 'light' ? 'rgb(255, 255, 255)' : 'rgb(38, 38, 38)');
+assert.equal(current.stroke, color === 'light' ? 'rgb(240, 240, 240) 0px 0px 0px 1px inset'
+  : 'rgba(255, 255, 255, 0.09) 0px 0px 0px 0.5px inset');
+assert.deepEqual(current.radii, ['16px', '16px', '0px', '0px']);
+
+// 多条队列用例中：
+assert.deepEqual(await count.evaluate(el => {
+  const style = getComputedStyle(el);
+  return [style.borderTopLeftRadius, style.borderTopRightRadius];
+}), ['16px', '16px']);
+```
+
+```bash
+export DSH_ASAR="D:/Program Files/DeepSeekHarness/resources/app.asar"
+node --test --test-name-pattern='Codex queue (stays aligned|presentation follows)' scripts/test-client.mjs
+```
+
+- [x] **最小改动。** 在 `src/style.css` 的 `[data-dsc-queue-dock]` 基础规则中新增 `--dsc-queue-radius: 16px;`，将该规则和队列折叠标题的上圆角改为 `border-radius: var(--dsc-queue-radius) var(--dsc-queue-radius) 0 0;`。只给浅色队列外壳加以下覆盖；用内描边避免改变盒尺寸，不替换深色或原生回退规则。
+
+```css
+body[data-dsh-codex-style][data-dsc-color-scheme="light"] [data-slot="conversation.input.dock"] [data-dsc-queue-dock] {
+  background-color: #fff;
+  box-shadow: inset 0 0 0 1px #f0f0f0;
+}
+```
+
+- [x] **验收。** 重新构建后跑以下定向回归，不跳过宿主浏览器用例。保持 900px / 380px、浅深色、Chrome 开关 8 种组合中可见高约 `32px`、两侧各内收 `14px`、下沿重叠约 `2px`；多条折叠标题悬停/聚焦时也沿用新圆角。浅色复拍时，在与图二相同缩放、DPI、输入卡宽度下采样无文字的底色与直线段边缘，并对照左上角轮廓；夹具结果和桌面实测分别记账。完成后报告 `Step 5 Completed`，在执行记录写明实际结果，并按本次变化单独更新变更表一次，不把原四步的变更或其他未提交内容计入。
+
+```bash
+export DSH_ASAR="D:/Program Files/DeepSeekHarness/resources/app.asar"
+npm run build
+node --test --test-name-pattern='Codex queue|Todo registers' scripts/test-client.mjs
+node --test scripts/test-theme.mjs scripts/test-icon-assets.mjs
+git diff --check HEAD
+git status --short
+```
+
 ## 4. Changed Files Tracking
 
-执行结束后依据相对 HEAD 的 diff 与未跟踪文件清单更新；只列本次实际变更。
+下表为原四步实际变更记录；Step 5 的实际变更单列于后。
 
 | File | Action | Change |
 | ---- | ------ | ------ |
@@ -242,6 +296,15 @@ git status --short
 | `src/client.js` | Modify | 在主客户端注入独立队列覆盖。 |
 | `src/queue.js` | Add | 复用宿主会话注入，提供 Codex 队列行、操作菜单和原生回退。 |
 | `src/style.css` | Modify | 增加队列与菜单专属样式，保留原生回退规则。 |
+
+### Step 5 实际变更（相对 `a6aba44`）
+
+| File | Action | Change |
+| ---- | ------ | ------ |
+| `docs/plans/2026-12-09-codex-queued-message-dock-implementation-plan.md` | Modify | 记录批准的投影补偿、实测与回归结果。 |
+| `lib/client.js` | Modify | 重新构建，打包队列样式；无其他产物改动。 |
+| `scripts/test-client.mjs` | Modify | 增加队列底色、描边及折叠标题圆角的浏览器断言。 |
+| `src/style.css` | Modify | 仅调整队列上圆角及浅色底色和内描边。 |
 
 ## 5. Verification Checklist
 
@@ -257,7 +320,19 @@ git status --short
 
 ## Plan Adjustment
 
-当前无调整。需要调整时，记录**原计划、新发现、调整原因、新增修改范围**，等待用户批准后再继续。
+### 2026-12-09：浅色底色、描边与上圆角（用户已确认）
+
+- **原计划：** Step 3 对齐了行高、内收和接缝，Codex 队列外壳仍复用共享 dock 的底色、描边和 `12px` 圆角。
+- **新发现：** 对同一位置取色，图一队列底色约 `#f8f8f8`、直线边缘约 `#e1e1e1`；图二约 `#fdfdfd` 和 `#eeeeee`。原版附着轨道上角使用 `--radius-2xl`，默认 `1rem`（通常 `16px`）。取样值是截图观测值，不把截图像素直接当作 CSS 像素。
+- **调整原因：** 共享样式造成队列视觉偏深、上角偏紧；用队列局部规则贴近图二，避免影响其它 dock 和输入卡。
+- **批准范围：** 新增 Step 5；未增加代码文件或依赖。初次修订只改计划；Step 5 的实施及测试结果见下方执行记录。原四步执行记录保留。
+
+### 2026-12-09：输入卡投影下的实测校准（用户已确认）
+
+- **原计划：** 队列浅色 CSS 底色设为 `#fdfdfd`、内描边设为 `#eeeeee`；上角 `16px`，保留输入卡样式和布局。
+- **新发现：** 在 736 CSS px 卡宽、DPR 1 的宿主夹具中，截图读到 `#fbfbfb` / `#ececec`。仅在夹具内临时关闭输入卡投影的对照组读到 `#fdfdfd` / `#eeeeee`，与计算样式一致。
+- **调整理由：** 图二取样值是合成像素；先复拍原生桌面，不把夹具差值直接写进产品。日常桌面仍运行旧包，验收不覆盖其安装、登录状态或配置；优先在隔离的同版本桌面使用本地合成模型和测试会话，隔离结果不代替日常登录态验收。
+- **批准范围：** 若同尺度复拍确认描边仍偏深，仅校准浅色队列自身的颜色及对应断言；输入卡投影、上圆角、深色、原生回退及其他 dock 都不变。不增加产品或测试文件，不改无关失败用例。
 
 ## Execution Log
 
@@ -293,3 +368,13 @@ git status --short
 - **待验收：** 夹具使用真实宿主 bundle、renderer 和原语，但会话及 RPC 为测试数据，输入框为替身。真实桌面主流程、停止后保留队列、空草稿 Cmd/Ctrl+Enter 批量引导、实际引导入正文及不重复回显、Todo / Goal / Forge / 摘要同时挂载、系统中文输入法和原版深色同 DPI 对照仍待验证。这些项目不因自动回归通过而视为完成。
 
 与 Mini Plan 的实现范围和功能边界一致；无新增依赖或超范围文件。自动验证通过，保留实机验收缺口。
+
+### Step 5 Completed
+
+- **基线与范围：** `worktrees/queued-dock-surface`，分支 `codex/queued-dock-surface`，基于执行时 `codex/codex-design-five-fixes@a6aba44`。仅改本节变更表的 4 个文件，未提交、未合并，日常桌面包不变。
+- **变更：** 队列及多条折叠标题的上角 `12px → 16px`，下角不变；浅色 CSS 用 `#fff` 底色及 `1px #f0f0f0` 内描边抵消输入卡投影。未改变输入卡、深色配色、原生回退、其他 dock 或队列逻辑。
+- **定向验证：** 基线队列/Todo 7/7，主题/图标 31/31。新增两个用例断言先因旧圆角、底色失败；补偿值的断言也先失败。最终构建后队列/Todo 7/7、主题/图标 31/31，均无跳过。900px / 380px、浅深色、Chrome 开关八种组合的可见高度 32px、双侧内收各 14px、下沿重叠 2px 不变。夹具还验证了折叠标题悬停和键盘聚焦。
+- **桌面取色：** DSH 0.2.2-rc.5 隔离 profile，本地模拟模型，实际运行态队列。100% 缩放、DPR 1、卡宽 736 CSS px。保留输入卡投影：原值复拍 `#f8f8f8` / `#e1e1e1`，第一版 `#fbfbfb` / `#ececec`，最终取样 `#fdfdfd` / `#eeeeee`，与图二对应底色、顶部直边取样一致。上圆角计算值 16px，截图顶部直线段起点由左边 +10px 改为 +13px，图二同法测为 +14px。不声明逐像素一致。本机证据：`%TEMP%/queue-dock-desktop.nXdXk3/final-composer.png`。
+- **全量验证：** 按 `npm test` 的 21 个文件串行执行。补偿前 452 通过、2 个归档用例超时、0 跳过；归档定向复跑 2/2，最终全量中两项通过。最终全量 453 通过、1 失败、0 跳过；正文 `work steps distinguish whole-turn and local group folding` 的局部展开动画断言在定向复跑也失败。该用例读取未改动的正文源码，不加载队列 bundle；未改正文或该用例。
+- **构建与检查：** `npm run build` 通过，客户端 840125 bytes，导航等其余构建产物不变。JS 语法和 `git diff --check HEAD` 通过；无独立 lint/typecheck。
+- **待验收：** 隔离桌面复拍不代替日常登录态、系统中文输入法、真实模型下的引导到正文及原版深色同 DPI 对照。已确认的补偿未扩大 Mini Plan 的组件与文件边界。
