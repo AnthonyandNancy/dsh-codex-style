@@ -35,8 +35,14 @@ const localPaths = new Set([...sources.client.matchAll(/^  ([a-zA-Z]+): '/gm)].m
 test('icon manifest has unique keys and parses', () => {
   const rawKeys = [...raw.matchAll(/^\s*"([^"]+)"\s*:/gm)].map(match => match[1]);
   assert.equal(new Set(rawKeys).size, rawKeys.length, 'duplicate JSON property names');
-  assert.equal(rawKeys.length, 25);
+  assert.equal(rawKeys.length, 26);
   assert.deepEqual(Object.keys(icons).sort(), rawKeys.sort());
+  assert.deepEqual(rawKeys, [
+    ...Object.keys(SITE_VIEWBOX),
+    'home', 'tasks', 'plugins', 'settings', 'newChat', 'more',
+    'siteSessionSummary', 'todoPending', 'todoInProgress', 'todoCompleted',
+    'siteArchiveDialogClose'
+  ].sort());
 });
 
 test('sprite-backed site icons keep their source grid and fill mode', () => {
@@ -61,6 +67,17 @@ test('summary uses a local two-dot glyph on the 12px reference grid', () => {
   assert.equal([...svg.matchAll(/<circle\b/g)].length, 2);
   assert.equal([...svg.matchAll(/<rect\b/g)].length, 2);
   assert.match(sources.summary, /PrototypeIcon, \{ name: 'siteSessionSummary'/);
+});
+
+test('archive confirmation uses a local cross glyph on the 21px grid', () => {
+  const svg = icons.siteArchiveDialogClose;
+  assert.ok(svg, 'archive confirmation close asset missing');
+  assert.match(svg, /viewBox="0 0 21 21"/);
+  assert.match(svg, /fill="currentColor"/);
+  assert.match(svg, /aria-hidden="true"/);
+  assert.doesNotMatch(svg, /\bstroke=/);
+  assert.equal([...svg.matchAll(/<rect\b/g)].length, 2);
+  assert.match(sources.client, /PrototypeIcon, \{ name: 'siteArchiveDialogClose'/);
 });
 
 test('site icons preserve fill rules where the source has holes', () => {

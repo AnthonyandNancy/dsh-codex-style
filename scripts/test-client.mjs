@@ -2034,7 +2034,7 @@ async function archiveSettingsBrowser(t) {
   } finally { asar.close(); }
   const bundle = (await readFile(new URL('../lib/client.js', import.meta.url), 'utf8')).replace(
     '    return module.exports;',
-    'module.exports.fixture = { registerArchiveSettings, makeSidebarChrome, createSidebarPresentation, CSS_TEXT }; return module.exports;'
+    'module.exports.fixture = { registerArchiveSettings, makeSidebarChrome, createSidebarPresentation, createArchiveFlow, createArchiveNotice, CSS_TEXT }; return module.exports;'
   );
   const html = `<!doctype html><html lang="zh"><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/host.css"><link rel="stylesheet" href="/vendor.css"></head>
 <body data-dsh-codex-style="fixture" data-dsc-color-scheme="light"><main id="fixture"></main><script type="module">
@@ -2042,7 +2042,7 @@ import '/host.js';
 let plugin;
 window.__ModuleLoader__={load:d=>plugin=d.factory(Object.assign(id=>{if(!(id in fixtureModules))throw Error('Missing '+id);return fixtureModules[id];},{asset:x=>'/fixture-asset/'+x}))};
 await import('/plugin.js');
-const {registerArchiveSettings,makeSidebarChrome,createSidebarPresentation,CSS_TEXT}=plugin.fixture;
+const {registerArchiveSettings,makeSidebarChrome,createSidebarPresentation,createArchiveFlow,createArchiveNotice,CSS_TEXT}=plugin.fixture;
 const React=fixtureModules.react,h=React.createElement;
 const {Switch}=fixtureModules['@deepseek-ai/dsh-client-ui-primitives'];
 const {createSnapshotStore}=fixtureModules['@deepseek-ai/dsh-client-store'];
@@ -2097,7 +2097,9 @@ const sidebar=createSidebarPresentation(),archiveFallback=createSnapshotStore(un
 sidebar.pins={store:createSnapshotStore({available:false,unpinned:[]})};
 const releaseConfig=registerArchiveSettings(ctx,archiveFallback);
 const Settings=slots.entriesOfSlot(config).find(entry=>entry.options.key===key).component;
-const Sidebar=makeSidebarChrome(ctx,sidebar,{show(){}},archiveFallback);
+const notice=createArchiveNotice(id=>ctx.uiWorkspace.unarchiveSession(id));
+const archive=createArchiveFlow(ctx,notice);
+const Sidebar=makeSidebarChrome(ctx,sidebar,archive,archiveFallback);
 function Fixture(){
   const [detail,setDetail]=React.useState(true);
   window.showArchiveDetail=setDetail;
@@ -2111,7 +2113,7 @@ function Fixture(){
       h('section',{'aria-label':'包含的组件'},h(Switch,{label:'现有组件',checked:true,onChange(){}})))));
 }
 const root=fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture'));
-window.unmountArchiveFixture=()=>{root.unmount();window.dropArchiveView();releaseConfig();releaseOverride();releaseRoot();sidebar.dispose()};
+window.unmountArchiveFixture=()=>{root.unmount();window.dropArchiveView();releaseConfig();releaseOverride();releaseRoot();archive.dispose();notice.dispose();sidebar.dispose()};
 root.render(h(Fixture));
 </script></body></html>`;
   routes.set('/fixture/', ['text/html', html]);
@@ -2848,7 +2850,7 @@ test('Option distinguishes commands from both boolean selection states', async (
   }
 });
 
-async function workspaceOverlayFixture(t) {
+async function workspaceOverlayFixture(t, { showArchiveSettings = false } = {}) {
   const asar = openModelPickerAsar(asarPath);
   const routes = new Map();
   try {
@@ -2870,7 +2872,7 @@ async function workspaceOverlayFixture(t) {
   } finally { asar.close(); }
 
   const bundle = (await readFile(new URL('../lib/client.js', import.meta.url), 'utf8'))
-    .replace('    return module.exports;', 'module.exports.fixture = { makeWorkspaceTree, CSS_TEXT }; return module.exports;');
+    .replace('    return module.exports;', 'module.exports.fixture = { makeWorkspaceTree, CSS_TEXT, createArchiveFlow, createArchiveNotice, ArchiveNotice, ArchiveConfirmation, ArchiveSettingsSection, useWorkspaceView, useArchiveVisibility }; return module.exports;');
   routes.set('/plugin.js', ['text/javascript', bundle]);
   routes.set('/', ['text/html', `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/host.css"><link rel="stylesheet" href="/vendor.css"></head><body data-dsh-codex-style="fixture" data-dsc-color-scheme="light" style="margin:0"><div id="fixture" style="width:min(320px, 100vw); margin-top:40px"></div><script type="module">
 import '/host.js';
@@ -2878,7 +2880,7 @@ let plugin;
 window.__ModuleLoader__={load:d=>{plugin=d.factory(Object.assign(id=>{if(!(id in fixtureModules))throw Error('Missing '+id);return fixtureModules[id];},{asset:x=>'/fixture-asset/'+x}));}};
 await import('/plugin.js');
 const React=fixtureModules.react,h=React.createElement;
-const {makeWorkspaceTree,CSS_TEXT}=plugin.fixture;
+const {makeWorkspaceTree,CSS_TEXT,createArchiveFlow,createArchiveNotice,ArchiveNotice,ArchiveConfirmation,ArchiveSettingsSection,useWorkspaceView,useArchiveVisibility}=plugin.fixture;
 const style=document.createElement('style');style.textContent=CSS_TEXT;document.head.append(style);
 const store=value=>{
   const listeners=new Set();
@@ -2891,12 +2893,18 @@ const catalog=store({phase:'ready',ids:['s1','s2'],byId:{
   s1:{id:'s1',title:'会话摘要 Alpha',updatedAt:100,retainedBy:{mainView:1}},
   s2:{id:'s2',title:'会话摘要 Beta',updatedAt:200}
 }});
-const calls=window.calls={reveal:[],order:[],delete:[],rename:[]};
+const calls=window.calls={reveal:[],order:[],delete:[],rename:[],archive:[],unarchive:[]};
 const workspaces=store({phase:'ready',items:[a,b],archivedSessionIds:[],pinnedSessionIds:[]});
 const pendingDeletes=[];
+const archiveFallback=store(undefined);
+const view=store({archivedFilter:'default'});
+const nativeView={locale:'workspace',children:{'sidebar.workspaces.directoryFlow':{}},store:{create:()=>({
+  ...view,actions:{setArchivedFilter:archivedFilter=>view.set({archivedFilter})}
+})}};
 const ctx={
+  slots:{entries:name=>name==='sidebar.workspaces'?[nativeView]:[],subscribe:()=>()=>{},getVersion:()=>0},
   sessions:{list:catalog},uiSession:{sessionStatus:store(new Map([['s1',{pendingInteraction:true}]]))},
-  layout:{panelInfo:store({activePanelId:null})},uiWorkspace:{},
+  layout:{panelInfo:store({activePanelId:null})},locale:store({active:'zh'}),
   workspaces:{list:workspaces,insertBefore:async (...args)=>calls.order.push(args),
     rename:async (...args)=>calls.rename.push(args),
     delete:id=>{
@@ -2912,11 +2920,57 @@ const ctx={
     }},
   remote:{session:{openWorkspacePath:async args=>{calls.reveal.push(args);return {ok:true};}}}
 };
-const WorkspaceTree=makeWorkspaceTree(ctx,store(new Set()),{show(){}});
+let archiveActivity=[{kind:'subagent',items:[{id:'child'}]}], deferRefusal=false, releaseRefusal;
+const pendingArchives=[];
+const archiveFromElsewhere=id=>{
+  const snapshot=workspaces.getSnapshot();
+  workspaces.set({...snapshot,archivedSessionIds:[...new Set([...snapshot.archivedSessionIds,id])]});
+};
+ctx.uiWorkspace={
+  async archiveSession(id,options){
+    calls.archive.push([id,options?.stopActivity===true]);
+    const activity=archiveActivity;
+    if (!options?.stopActivity && activity.length){
+      if (deferRefusal){
+        deferRefusal=false;
+        await new Promise(resolve=>{releaseRefusal=resolve;});
+      }
+      throw Object.assign(new Error('workspace session archive failed'),{
+        rpcError:{code:'workspace/session-active',details:{sessionId:id,activity}}
+      });
+    }
+    if (options?.stopActivity) await new Promise((resolve,reject)=>pendingArchives.push({resolve,reject}));
+    archiveFromElsewhere(id);
+  },
+  async unarchiveSession(id){
+    calls.unarchive.push(id);
+    const snapshot=workspaces.getSnapshot();
+    workspaces.set({...snapshot,archivedSessionIds:snapshot.archivedSessionIds.filter(value=>value!==id)});
+  }
+};
+const notice=createArchiveNotice(id=>ctx.uiWorkspace.unarchiveSession(id));
+const archive=createArchiveFlow(ctx,notice);
+const WorkspaceTree=makeWorkspaceTree(ctx,store(new Set()),archive);
+function FixtureTree({active}){
+  const {mode:archivedFilter}=useArchiveVisibility(useWorkspaceView(ctx),archiveFallback);
+  return h(WorkspaceTree,{active,archivedFilter});
+}
 const root=fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture'));
 window.overlayFixture={ctx, a, b, finishDelete:result=>pendingDeletes.shift()(result), rejectDelete:message=>pendingDeletes.shift()(null,message),
   updateWorkspaceItems:items=>workspaces.set({...workspaces.getSnapshot(),items}),
-  render:active=>root.render(h(WorkspaceTree,{active})), unmount:()=>root.unmount()};
+  setArchiveActivity:activity=>{archiveActivity=activity;}, archiveFromElsewhere,
+  deferArchiveRefusal:()=>{deferRefusal=true;}, releaseArchiveRefusal:()=>{releaseRefusal();releaseRefusal=undefined;},
+  archivePending:()=>archive.confirmation.getSnapshot()?.sessionId, resetArchive:archive.reset,
+  finishArchive:()=>pendingArchives.shift().resolve(),
+  failArchive:()=>pendingArchives.shift().reject(new Error('carrier disconnected')),
+  render:(active,showTree=true)=>root.render(h(React.Fragment,null,
+    h('div',{className:'dsc-window-sidebar-toggle'},h('button',{type:'button'},'切换侧栏')),
+    showTree && h(FixtureTree,{active}),
+    ${showArchiveSettings} && h('article',{style:{position:'absolute',inset:'32px 24px auto 380px'}},h(ArchiveSettingsSection,{ctx,archiveFallback})),
+    h(ArchiveNotice,{notice}),
+    h(ArchiveConfirmation,{archive,locale:ctx.locale,workspaces}))),
+  unmountTree:()=>overlayFixture.render(true,false),
+  unmount:()=>{archive.dispose();notice.dispose();root.unmount();}};
 overlayFixture.render(true);
 </script></body></html>`]);
 
@@ -2941,6 +2995,287 @@ overlayFixture.render(true);
   t.after(() => assert.deepEqual(errors, []));
   return { page, project, trigger, menu, open };
 }
+
+function archiveRow(page, title = '会话摘要 Alpha') {
+  return page.locator('.dsc-thread').filter({ hasText: title }).last();
+}
+async function clickArchive(row) {
+  await row.hover();
+  await row.getByRole('button', { name: '归档聊天', exact: true }).click();
+}
+const activeArchiveDialog = page => page.getByRole('dialog', { name: '停止并归档此聊天？', exact: true });
+const archiveCalls = page => page.evaluate(() => calls.archive);
+
+test('archive dialog: a held Enter from the row is not consent', { skip: modelPickerBrowserSkip }, async t => {
+  const { page } = await workspaceOverlayFixture(t);
+  const row = archiveRow(page);
+  await row.hover();
+  const trigger = row.getByRole('button', { name: '归档聊天', exact: true });
+  await trigger.focus();
+  assert.equal(await trigger.evaluate(node => node === document.activeElement), true);
+  await page.keyboard.down('Enter');
+  assert.deepEqual(await archiveCalls(page), [['s1', false]]);
+  await page.waitForFunction(() => overlayFixture.archivePending() === 's1');
+  const dialog = activeArchiveDialog(page);
+  await dialog.waitFor();
+  await page.waitForFunction(() => document.activeElement?.hasAttribute('data-archive-confirm-button'));
+  await page.keyboard.down('Enter'); // Repeat while the opener's key is still held.
+  assert.deepEqual(await archiveCalls(page), [['s1', false]]);
+  await page.keyboard.up('Enter');
+  await page.keyboard.down('Enter'); // Fresh press on the focused confirm button.
+  await dialog.waitFor({ state: 'detached' });
+  assert.equal(await row.isVisible(), true, 'only the host can remove the row');
+  assert.equal(await page.getByText('已归档', { exact: true }).count(), 0);
+  await page.keyboard.down('Enter'); // Repeat after focus leaves the dialog.
+  await page.keyboard.up('Enter');
+  assert.deepEqual(await archiveCalls(page), [['s1', false], ['s1', true]]);
+  await page.evaluate(() => overlayFixture.finishArchive());
+  await row.waitFor({ state: 'detached' });
+  await page.getByText('已归档', { exact: true }).waitFor();
+  await page.getByRole('button', { name: '撤销', exact: true }).click();
+  await row.waitFor();
+  assert.deepEqual(await page.evaluate(() => calls.unarchive), ['s1']);
+});
+
+test('archive dialog: cancel does not forward the held Enter to an archived row', { skip: modelPickerBrowserSkip }, async t => {
+  const { page } = await workspaceOverlayFixture(t, { showArchiveSettings: true });
+  const toggle = page.getByRole('switch', { name: '显示已归档对话', exact: true });
+  await toggle.click();
+  assert.equal(await toggle.getAttribute('aria-checked'), 'true');
+  const row = archiveRow(page, '会话摘要 Beta');
+  await row.hover();
+  const trigger = row.getByRole('button', { name: '归档聊天', exact: true });
+  await trigger.focus();
+  assert.equal(await trigger.evaluate(node => node === document.activeElement), true);
+  await page.keyboard.down('Enter');
+  const dialog = activeArchiveDialog(page);
+  await dialog.waitFor();
+  assert.deepEqual(await archiveCalls(page), [['s2', false]]);
+
+  await page.evaluate(() => overlayFixture.archiveFromElsewhere('s2'));
+  const archivedRow = page.locator('.dsc-thread.is-archived').filter({ hasText: '会话摘要 Beta' }).last();
+  await archivedRow.waitFor();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+  assert.equal(await archivedRow.evaluate(node => node.contains(document.activeElement)), true);
+  assert.deepEqual(await page.evaluate(() => calls.unarchive), []);
+
+  // The opener's Enter has not been released, even though Escape closed the dialog.
+  await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+  assert.deepEqual(await page.evaluate(() => calls.unarchive), [], 'cancel must not pass the repeat to the restore action');
+  assert.deepEqual(await page.evaluate(() => overlayFixture.ctx.workspaces.list.getSnapshot().archivedSessionIds), ['s2']);
+
+  // A new, intentional press can still restore the archived conversation.
+  await page.keyboard.press('Enter');
+  await archivedRow.waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => calls.unarchive), ['s2']);
+  assert.deepEqual(await archiveCalls(page), [['s2', false]]);
+});
+
+for (const afterRefusal of ['close removal', 'already archived', 'reset', 'dispose']) {
+  test('archive dialog: a late refusal behind project removal — ' + afterRefusal, { skip: modelPickerBrowserSkip }, async t => {
+    const { page, open, menu } = await workspaceOverlayFixture(t);
+    const removal = page.getByRole('dialog', { name: '移除项目', exact: true });
+    const dialog = activeArchiveDialog(page);
+    await page.evaluate(() => overlayFixture.deferArchiveRefusal());
+    await clickArchive(archiveRow(page));
+    assert.deepEqual(await archiveCalls(page), [['s1', false]]);
+    await open('项目 A');
+    await menu.getByRole('menuitem', { name: '移除项目', exact: true }).click();
+    await removal.waitFor();
+    await page.evaluate(() => overlayFixture.releaseArchiveRefusal());
+    await page.waitForFunction(() => overlayFixture.archivePending() === 's1');
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await dialog.count(), 0, 'the existing modal must not be covered');
+    await page.keyboard.press('Tab');
+    assert.equal(await removal.evaluate(node => node.contains(document.activeElement)), true);
+    if (afterRefusal === 'already archived') await page.evaluate(() => overlayFixture.archiveFromElsewhere('s1'));
+    if (afterRefusal === 'reset') await page.evaluate(() => overlayFixture.resetArchive());
+    if (afterRefusal === 'dispose') await page.evaluate(() => overlayFixture.unmount());
+    else await page.keyboard.press('Escape');
+    await removal.waitFor({ state: 'detached' });
+    if (afterRefusal === 'close removal') {
+      await dialog.waitFor();
+      assert.equal(await dialog.getByRole('button', { name: '停止并归档', exact: true })
+        .evaluate(node => node === document.activeElement), true);
+      await page.keyboard.press('Escape');
+      await dialog.waitFor({ state: 'detached' });
+    } else {
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.equal(await dialog.count(), 0);
+      assert.equal(await page.evaluate(() => overlayFixture.archivePending()), undefined);
+    }
+    assert.deepEqual(await archiveCalls(page), [['s1', false]]);
+  });
+}
+
+test('archive dialog: cancellation, focus wrapping and menu or sidebar focus return', { skip: modelPickerBrowserSkip }, async t => {
+  const { page } = await workspaceOverlayFixture(t);
+  const row = archiveRow(page);
+  const main = row.locator('.dsc-thread-main');
+  const dialog = activeArchiveDialog(page);
+  const close = dialog.getByRole('button', { name: '关闭对话框', exact: true });
+  const cancel = dialog.getByRole('button', { name: '取消', exact: true });
+  const submit = dialog.getByRole('button', { name: '停止并归档', exact: true });
+  const menu = page.getByRole('menu', { name: '对话菜单', exact: true });
+  const isFocused = async locator => assert.equal(await locator.evaluate(node => node === document.activeElement), true);
+  for (const entry of ['right click', 'Shift+F10']) {
+    if (entry === 'right click') await main.click({ button: 'right' });
+    else await main.press(entry);
+    await menu.getByRole('menuitem', { name: '归档', exact: true }).click();
+    await menu.waitFor({ state: 'detached' });
+    await dialog.waitFor();
+    await isFocused(submit);
+    await page.keyboard.press('Tab');
+    await isFocused(close);
+    await page.keyboard.press('Tab');
+    await isFocused(cancel);
+    await page.keyboard.press('Shift+Tab');
+    await isFocused(close);
+    await page.keyboard.press('Shift+Tab');
+    await isFocused(submit);
+    if (entry === 'right click') await cancel.click();
+    else await close.click();
+    await dialog.waitFor({ state: 'detached' });
+    await isFocused(main);
+  }
+
+  await clickArchive(row);
+  await dialog.waitFor();
+  await page.locator('.dsc-archive-confirm__mask').click({ position: { x: 6, y: 6 } });
+  await dialog.waitFor({ state: 'detached' });
+  await clickArchive(row);
+  await dialog.waitFor();
+  await page.evaluate(() => overlayFixture.unmountTree());
+  await row.waitFor({ state: 'detached' });
+  await close.click();
+  await dialog.waitFor({ state: 'detached' });
+  await isFocused(page.getByRole('button', { name: '切换侧栏', exact: true }));
+  assert.deepEqual(await archiveCalls(page), Array.from({ length: 4 }, () => ['s1', false]));
+  assert.equal(await page.getByText('已归档', { exact: true }).count(), 0);
+});
+
+test('archive dialog: retry failure is visible without replacing the prior idle archive Undo', { skip: modelPickerBrowserSkip }, async t => {
+  const { page } = await workspaceOverlayFixture(t);
+  const beta = archiveRow(page, '会话摘要 Beta');
+  await page.evaluate(() => overlayFixture.setArchiveActivity([]));
+  await clickArchive(beta);
+  await beta.waitFor({ state: 'detached' });
+  assert.equal(await activeArchiveDialog(page).count(), 0);
+  const notice = page.locator('.dsc-archive-notice');
+  await notice.waitFor();
+  await page.evaluate(() => overlayFixture.setArchiveActivity([{ kind: 'turn' }]));
+  await clickArchive(archiveRow(page));
+  const dialog = activeArchiveDialog(page);
+  await dialog.getByRole('button', { name: '停止并归档', exact: true }).click();
+  await dialog.waitFor({ state: 'detached' });
+  await page.evaluate(() => overlayFixture.failArchive());
+  const toast = page.getByRole('alert').filter({ hasText: '未能确认归档结果。请检查会话的归档状态。' });
+  await toast.waitFor();
+  assert.deepEqual(await archiveCalls(page), [['s2', false], ['s1', false], ['s1', true]]);
+  const successBox = await notice.boundingBox();
+  const errorBox = await toast.boundingBox();
+  assert.ok(errorBox.y >= successBox.y + successBox.height, 'error feedback must not cover the previous Undo');
+  await notice.getByRole('button', { name: '撤销', exact: true }).click();
+  await beta.waitFor();
+  assert.deepEqual(await page.evaluate(() => calls.unarchive), ['s2']);
+  await clickArchive(archiveRow(page));
+  await dialog.waitFor();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+  assert.deepEqual(await archiveCalls(page), [['s2', false], ['s1', false], ['s1', true], ['s1', false]]);
+});
+
+test('archive dialog: compact geometry, themes and wrapping in a short and narrow viewport', { skip: modelPickerBrowserSkip }, async t => {
+  const { page } = await workspaceOverlayFixture(t);
+  const dialog = activeArchiveDialog(page);
+  await clickArchive(archiveRow(page));
+  await dialog.waitFor();
+  assert.match(await dialog.locator('p').textContent(), /停止所有正在进行的工作.*自定义 → 插件 → DSH Codex Style → 设置.*显示已归档对话.*取消归档/);
+  const geometry = await dialog.evaluate(panel => {
+    const style = getComputedStyle(panel);
+    const title = getComputedStyle(panel.querySelector('h2'));
+    const body = getComputedStyle(panel.querySelector('p'));
+    const [cancel, submit] = panel.querySelector('.dsc-archive-confirm__actions').children;
+    const glyph = panel.querySelector('.dsc-archive-confirm__close svg');
+    const rect = panel.getBoundingClientRect();
+    return {
+      width: rect.width, center: [rect.x + rect.width / 2, rect.y + rect.height / 2],
+      radius: style.borderRadius, pad: style.padding, blur: style.backdropFilter,
+      surface: style.backgroundColor, animation: style.animationName, edge: style.boxShadow,
+      title: [title.fontSize, title.lineHeight], text: [body.fontSize, body.marginTop],
+      gap: submit.getBoundingClientRect().x - cancel.getBoundingClientRect().right,
+      ink: getComputedStyle(submit).color, fill: getComputedStyle(submit).backgroundColor,
+      mask: getComputedStyle(panel.previousElementSibling).backgroundColor,
+      close: [glyph.getAttribute('viewBox'), glyph.getBoundingClientRect().width, getComputedStyle(glyph).stroke]
+    };
+  });
+  assert.deepEqual(geometry.center, [450, 320]);
+  assert.equal(geometry.width, 420);
+  assert.equal(geometry.radius, '16px');
+  assert.equal(geometry.pad, '20px');
+  assert.equal(geometry.blur, 'blur(24px)');
+  assert.match(geometry.surface, /(?:\/ 0\.9|, 0\.9)\)/);
+  assert.match(geometry.edge, /0\.5px/);
+  assert.equal(geometry.animation, 'none');
+  assert.deepEqual(geometry.title, ['18px', '28px']);
+  assert.deepEqual(geometry.text, ['14px', '4px']);
+  assert.equal(geometry.gap, 12);
+  assert.equal(geometry.ink, 'rgb(224, 46, 42)');
+  assert.equal(geometry.fill, 'rgba(250, 66, 62, 0.16)');
+  assert.equal(geometry.mask, 'rgba(0, 0, 0, 0.133)');
+  assert.deepEqual(geometry.close, ['0 0 21 21', 14, 'none']);
+  await page.evaluate(() => { document.body.dataset.dscColorScheme = 'dark'; });
+  const submit = dialog.getByRole('button', { name: '停止并归档', exact: true });
+  assert.equal(await submit.evaluate(node => getComputedStyle(node).color), 'rgb(255, 103, 100)');
+  assert.notEqual(await dialog.evaluate(node => getComputedStyle(node).backgroundColor), geometry.surface);
+  await submit.hover();
+  assert.equal(await submit.evaluate(node => getComputedStyle(node).backgroundColor), 'rgba(250, 66, 62, 0.204)');
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+
+  const taskName = '<b>LongScheduledTask</b>'.repeat(12);
+  await page.evaluate(label => {
+    overlayFixture.ctx.locale.set({ active: 'en' });
+    overlayFixture.setArchiveActivity([{ kind: 'schedule', items: [{ id: 'one', label }] }]);
+  }, taskName);
+  await clickArchive(archiveRow(page));
+  const schedule = page.getByRole('dialog', { name: 'Archive chat and remove scheduled task?', exact: true });
+  await schedule.waitFor();
+  assert.equal(await schedule.locator('strong').textContent(), taskName);
+  assert.equal(await schedule.locator('strong b').count(), 0);
+  assert.match(await schedule.locator('p').textContent(), /stop future runs/);
+  await page.setViewportSize({ width: 278, height: 135 });
+  const narrow = await schedule.boundingBox();
+  assert.ok(narrow.x >= 0 && narrow.y >= 0 && narrow.x + narrow.width <= 278 && narrow.y + narrow.height <= 135);
+  assert.ok(narrow.width <= 278 * 0.92 + 0.5 && narrow.height <= 135 * 0.92 + 0.5);
+  assert.equal(await schedule.evaluate(node => node.scrollWidth <= node.clientWidth), true);
+  assert.equal(await schedule.evaluate(node => node.scrollHeight > node.clientHeight), true);
+  await schedule.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await schedule.waitFor({ state: 'detached' });
+  await page.setViewportSize({ width: 900, height: 640 });
+  await page.evaluate(() => {
+    overlayFixture.ctx.locale.set({ active: 'zh-CN' });
+    overlayFixture.setArchiveActivity([
+      { kind: 'job', items: [{ id: 'job' }] },
+      { kind: 'schedule', items: [{ id: 'a', label: '第一项' }, { id: 'b', label: '第二项' }] }
+    ]);
+  });
+  await clickArchive(archiveRow(page));
+  await dialog.waitFor();
+  assert.match(await dialog.locator('p').textContent(), /停止正在进行的工作并移除关联的定时任务.*自定义 → 插件 → DSH Codex Style → 设置.*显示已归档对话/);
+  assert.equal(await dialog.locator('strong').count(), 0, 'multiple tasks must not be described as one named task');
+  await page.evaluate(() => overlayFixture.ctx.locale.set({ active: 'en' }));
+  const english = page.locator('.dsc-archive-confirm__panel');
+  await english.getByRole('heading', { name: 'Stop and archive this chat?', exact: true }).waitFor();
+  assert.ok((await english.locator('p').textContent()).includes(
+    'Customize (自定义) → Plugins → DSH Codex Style → Settings (设置), turn on Show archived conversations (显示已归档对话), then unarchive it from the sidebar.'
+  ));
+  await page.keyboard.press('Escape');
+  await english.waitFor({ state: 'detached' });
+  assert.deepEqual(await archiveCalls(page), [['s1', false], ['s1', false], ['s1', false]]);
+});
 
 test('project commands use menuitem semantics and forward the specific path and valid order', { skip: modelPickerBrowserSkip }, async t => {
   const { page, trigger, menu, open } = await workspaceOverlayFixture(t);

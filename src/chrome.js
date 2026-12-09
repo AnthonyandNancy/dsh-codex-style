@@ -367,11 +367,11 @@ function useArchiveVisibility({ ready, store, snapshot }, archiveFallback) {
   return { mode, write };
 }
 
-function makeSidebarChrome(ctx, sidebar, archiveNotice, archiveFallback) {
+function makeSidebarChrome(ctx, sidebar, archive, archiveFallback) {
   const completions = createSessionCompletionTracker(ctx);
   ctx.effect(() => completions.start(), 'codex-style: unread session completions');
   ctx.effect(() => registerMorePage(ctx), 'codex-style: more page');
-  const Tree = makeWorkspaceTree(ctx, completions.store, archiveNotice);
+  const Tree = makeWorkspaceTree(ctx, completions.store, archive);
   return function SidebarChrome({ renderFactorySlot, useRemoteAccess } = {}) {
     const { panel, pluginRows, taskRows, moreRows, category: selectedCategory, hasMore } = useNavigationDirectory(ctx, sidebar);
     const { collapsed, preview } = useSource(sidebar.store);

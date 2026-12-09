@@ -215,6 +215,57 @@ body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"
 @keyframes dsc-archive-notice-in { from { opacity: 0; transform: translate(-50%, -6px); } to { opacity: 1; transform: translate(-50%, 0); } }
 @keyframes dsc-archive-notice-out { from { opacity: 1; transform: translate(-50%, 0); } to { opacity: 0; transform: translate(-50%, -6px); } }
 @media (prefers-reduced-motion: reduce) { .dsc-ui.dsc-archive-notice, .dsc-ui.dsc-archive-notice[data-phase=leaving] { animation: none; } }
+/* Codex 单会话归档确认；不改变共享模态和通知。 */
+body[data-dsh-codex-style] .dsc-archive-confirm {
+  --dsc-archive-danger-ink: #ff6764;
+  --dsc-archive-danger-fill: rgb(250 66 62 / 16%);
+  --dsc-archive-danger-hover: rgb(250 66 62 / 20.5%);
+  position: fixed; inset: 0; z-index: 11000; display: grid; place-items: center;
+  -webkit-app-region: no-drag;
+}
+body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-archive-confirm {
+  --dsc-archive-danger-ink: #e02e2a;
+}
+body[data-dsh-codex-style] .dsc-archive-confirm__mask { position: absolute; inset: 0; background: #0002; }
+body[data-dsh-codex-style] .dsc-archive-confirm__panel {
+  position: relative; box-sizing: border-box; width: min(420px, 92vw); max-height: 92dvh;
+  padding: 20px; border: 0; border-radius: 16px; overflow: auto;
+  color: var(--cx-text); background: var(--cx-popover-fill);
+  background: color-mix(in srgb, var(--cx-popover-fill) 90%, transparent);
+  backdrop-filter: blur(24px); box-shadow: 0 0 0 .5px var(--cx-overlay-edge), var(--cx-shadow-lg);
+}
+body[data-dsh-codex-style] .dsc-archive-confirm__panel h2 {
+  margin: 0 24px 0 0; font-size: 18px; line-height: 28px; letter-spacing: normal; font-weight: 600;
+}
+body[data-dsh-codex-style] .dsc-archive-confirm__panel p {
+  margin: 4px 0 0; font-size: 14px; line-height: 21px; overflow-wrap: anywhere;
+  color: var(--cx-text-2); color: color-mix(in srgb, var(--cx-text) 70%, transparent);
+}
+body[data-dsh-codex-style] .dsc-archive-confirm__panel strong { font-weight: 600; color: var(--cx-text); }
+body[data-dsh-codex-style] .dsc-archive-confirm__actions {
+  display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 12px; margin-top: 8px;
+}
+body[data-dsh-codex-style] .dsc-archive-confirm__actions > button {
+  min-height: 32px; padding: 6px 16px; border: 1px solid transparent;
+  border-radius: 999px; font-size: 14px; line-height: 18px; font-weight: 500;
+}
+body[data-dsh-codex-style] .dsc-archive-confirm__close {
+  position: absolute; inset-block-start: 16px; inset-inline-end: 16px;
+  display: grid; place-items: center; width: 22px; height: 22px; padding: 4px; border-radius: 4px;
+}
+body[data-dsh-codex-style] .dsc-archive-confirm__close .dsc-proto-icon,
+body[data-dsh-codex-style] .dsc-archive-confirm__close svg { display: block; width: 14px; height: 14px; }
+body[data-dsh-codex-style] .dsc-archive-confirm__cancel { color: var(--cx-text-3); }
+body[data-dsh-codex-style] .dsc-archive-confirm :is(.dsc-archive-confirm__cancel, .dsc-archive-confirm__close):hover {
+  background: var(--cx-hover);
+}
+body[data-dsh-codex-style] .dsc-archive-confirm__submit {
+  color: var(--dsc-archive-danger-ink); background: var(--dsc-archive-danger-fill);
+}
+body[data-dsh-codex-style] .dsc-archive-confirm__submit:hover { background: var(--dsc-archive-danger-hover); }
+body[data-dsh-codex-style] .dsc-archive-confirm button:focus-visible { outline-color: var(--cx-focus); }
+body[data-dsh-codex-style]:has(.dsc-archive-notice)
+  [role="alert"]:has([data-dsc-archive-confirm-failure]) { top: auto; bottom: 24px; }
 .dsc-ui.dsc-update-panel { padding: 14px; }
 .dsc-update-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .dsc-ui .dsc-update-close { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border-radius: 6px; color: var(--cx-text-2); }
