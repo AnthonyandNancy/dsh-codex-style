@@ -27,7 +27,7 @@ body[data-dsh-codex-style][data-dsc-color-scheme="light"] [data-dsc-todo-popover
 .dsc-todo-list:focus-visible { outline: 2px solid var(--cx-focus); outline-offset: -2px; }
 .dsc-todo-list li { display: flex; align-items: flex-start; gap: 8px; min-width: 0; flex: none; }
 .dsc-todo-text { min-width: 0; white-space: normal; overflow-wrap: anywhere; text-decoration: none; }
-.dsc-todo-glyph { width: 16px; height: 16px; margin-top: 1px; flex: none; }
+.dsc-todo-glyph { width: 16px; height: 16px; margin-top: 1px; flex: none; overflow: hidden; }
 .dsc-todo-glyph svg { width: 16px; height: 16px; stroke-width: 1.05; }
 .dsc-todo-list li[data-status="completed"] { color: color-mix(in srgb, var(--dsc-todo-popover-text) 80%, transparent); }
 .dsc-todo-list li[data-status="in_progress"] .dsc-todo-glyph svg { animation: dsc-todo-spin 2s linear infinite; }
