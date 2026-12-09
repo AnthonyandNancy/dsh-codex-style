@@ -927,7 +927,8 @@ function makeCollapsedNewChat(ctx) {
     const marker = useRef(null);
     const sessions = useSource(ctx.sessions.list);
     const workspaces = useSource(ctx.workspaces.list);
-    useConversationHeaderChrome(marker, useSource(headerPresentation));
+    const headerEnabled = useSource(headerPresentation);
+    useConversationHeaderChrome(marker, headerEnabled);
     const workspace = useMemo(() => pickSessionWorkspace(sessions, workspaces), [sessions, workspaces]);
     const name = workspace ? workspace.title || workspace.path || '' : '';
     const anchor = useRef(null);
@@ -943,7 +944,9 @@ function makeCollapsedNewChat(ctx) {
       name && h('span', {
         ref: anchor, className: 'dsc-workspace-mark', tabIndex: 0, 'aria-label': name,
         onPointerEnter: showTip, onPointerLeave: hideTip, onFocus: showTip, onBlur: hideTip
-      }, h(Icon, { name: 'folder' })),
+      }, headerEnabled
+        ? h(PrototypeIcon, { name: 'siteFolder', className: 'dsc-site-icon' })
+        : h(Icon, { name: 'folder' })),
       h('div', { className: 'dsc-collapsed-new-chat' },
         h('button', { type: 'button', className: 'dsc-icon-button', title: '新建对话', 'aria-label': '新建对话', onClick: () => ctx.uiWorkspace.startSession() }, h(PrototypeIcon, { name: 'siteNewChat', className: 'dsc-site-icon' }))),
       tip && createPortal(h('div', { className: 'dsc-ui dsc-workspace-tooltip', role: 'tooltip', style: { left: tip.left, top: tip.top - 6 } }, name), document.body));
