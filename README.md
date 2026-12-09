@@ -34,11 +34,11 @@
 
 ## 安装
 
-在 DSH「自定义 → 插件 → 添加插件」中输入 `@xinxing1708/dsh-codex-style`；也可从 [发行页面](https://github.com/xinxing1708/DSH-Codex-Style/releases) 下载 Windows ZIP，退出 DSH 后运行 `install.cmd`（需要 Node.js 20+），完成后重新启动 DSH。
+在 DSH「自定义 → 插件 → 添加插件」中输入 `@xinxing1708/dsh-codex-style`；也可从 [原仓库的历史发行页面](https://github.com/xinxing1708/DSH-Codex-Style/releases) 下载已发布的 Windows ZIP，退出 DSH 后运行 `install.cmd`（需要 Node.js 20+），完成后重新启动 DSH。
 
 兼容声明使用 `engines.dsh: "*"`，手动安装器也允许所有有效 DSH 版本号，包括预发布版。推荐版本是测试基线，不是强制门禁；本版不新增外观设置页。手动安装仍需要 Node.js 20+。npm 发布包和本地安装包都需要摘要独立入口 `lib/session-summary.js` 及 `locale/session-summary/` 下的中英文文案。
 
-插件版本更新改用 DSH 原生插件市场/插件页；当前 `link:` 安装不显示宿主原生版本区，日常 profile 不迁移，由用户后续按市场「换用线上版本」流程处理。源码构建运行 `npm run build`，版本变更见 [更新记录](CHANGELOG.md)。
+插件版本更新改用 DSH 原生插件市场/插件页；当前 `link:` 安装不显示宿主原生版本区，日常 profile 不迁移，由用户后续按市场「换用线上版本」流程处理。从 [GitHub 仓库](https://github.com/AnthonyandNancy/dsh-codex-style) 获取源码后，运行 `npm run build` 构建，版本变更见 [更新记录](CHANGELOG.md)。
 
 检测到 DSH Desktop 社区版时，`install.cmd` 会说明它不是 DeepSeek 官方版、效果可能一般；找到有效 runtime 后可在提示后继续安装，不因版本号超出范围而拒绝。安装记录仅保存宿主路径和版本等环境信息，用于区分实际运行的官方版与社区版。社区版中主插件每次激活会在右下角提醒一次，6 秒后自动消失；官方版不提醒，子组件开关不单独提醒。社区版的完整界面兼容性尚未实机验证。
 

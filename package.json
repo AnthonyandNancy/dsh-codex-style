@@ -68,11 +68,11 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/xinxing1708/DSH-Codex-Style.git"
+    "url": "git+https://github.com/AnthonyandNancy/dsh-codex-style.git"
   },
-  "homepage": "https://github.com/xinxing1708/DSH-Codex-Style#readme",
+  "homepage": "https://github.com/AnthonyandNancy/dsh-codex-style#readme",
   "bugs": {
-    "url": "https://github.com/xinxing1708/DSH-Codex-Style/issues"
+    "url": "https://github.com/AnthonyandNancy/dsh-codex-style/issues"
   },
   "engines": {
     "node": ">=20",

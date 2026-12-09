@@ -49,14 +49,14 @@ async function loadClientExports(source, globals = {}, modules = {}) {
   return plugin.fixture;
 }
 
-test('plugin support credits anthony without changing its repository link', async () => {
+test('plugin support credits anthony and links to the current repository', async () => {
   const { PluginSupportSection } = await loadClientExports('PluginSupportSection');
   const pkg = { name: '@xinxing1708/dsh-codex-style' };
   const section = PluginSupportSection({ subject: { kind: 'bundle', pkg } });
   assert.equal(section.type, 'aside');
   const link = section.props.children.find(child => child.type === 'a');
   assert.ok(link);
-  assert.equal(link.props.href, 'https://github.com/xinxing1708/DSH-Codex-Style');
+  assert.equal(link.props.href, 'https://github.com/AnthonyandNancy/dsh-codex-style');
   assert.equal(link.props.target, '_blank');
   assert.equal(link.props.rel, 'noopener noreferrer');
   assert.equal(PluginSupportSection({
