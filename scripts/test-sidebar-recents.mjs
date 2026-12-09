@@ -20,9 +20,9 @@ async function fixture(input) {
     useSyncExternalStore: (_, snapshot) => snapshot(), useId: () => 'fixture'
   };
   const bundle = (await readFile(process.env.DSH_RECENTS_BUNDLE || new URL('../lib/client.js', import.meta.url), 'utf8'))
-    .replace('    return module.exports;', 'module.exports.fixture = { makeWorkspaceTree }; return module.exports;');
+    .replace('    return module.exports;', 'module.exports.fixture = { makeWorkspaceTree, createArchiveNotice, createArchiveFlow }; return module.exports;');
   new Script(bundle).runInNewContext({ window: { __ModuleLoader__: { load: definition => {
-    plugin = definition.factory(name => name === 'react' ? React : name === '@deepseek-ai/dsh-client-store' ? { createSnapshotStore: store } : {});
+    plugin = definition.factory(name => name === 'react' ? React : name === '@deepseek-ai/dsh-client-store' ? { createSnapshotStore: store } : name === '@deepseek-ai/dsh-client-ui-primitives' ? input?.archivePrimitives ?? { useModalLayer() {}, Toast() {} } : {});
   } } }, __DSH_DIRECTORY_PICKER__: input?.desktop, clearTimeout, setTimeout, console });
   const sessions = input?.sessions ?? [
     { id: 'a', title: 'Alpha', updatedAt: 100, retainedBy: { mainView: 1 } },
@@ -96,8 +96,12 @@ async function fixture(input) {
       Object.entries(orders).map(([key, order]) => [key, [...order]])
     ));
   };
-  const Tree = plugin.fixture.makeWorkspaceTree(ctx, completions, { show() {} });
+  const { makeWorkspaceTree, createArchiveNotice, createArchiveFlow } = plugin.fixture;
+  const notice = createArchiveNotice(id => ctx.uiWorkspace.unarchiveSession(id));
+  const archive = createArchiveFlow(ctx, notice);
+  const Tree = makeWorkspaceTree(ctx, completions, archive);
   return {
+    archive, notice,
     catalog, workspaces, opened, status, completions, inserted, sessionInserted,
     sessionOrders, activeOrders, view, viewActions,
     render: props => { cursor = 0; return Tree({ onSessionOrder, onActiveOrders, ...(props || {}) }); }
@@ -132,6 +136,242 @@ const openProject = (tree, id) => {
 };
 const recent = tree => all(tree, byClass('dsc-recent-list'))[0];
 const addButton = tree => all(tree, node => node.props.title === '添加工作区')[0];
+
+const archiveRefusal = (id, activity = [{ kind: 'subagent', items: [{ id: 'child' }] }]) =>
+  Object.assign(new Error('workspace session archive failed'), {
+    name: 'WorkspaceArchiveError',
+    rpcError: { code: 'workspace/session-active', details: { sessionId: id, activity } }
+  });
+const archiveButton = (tree, id, label = '归档聊天') => all(
+  rows(tree).find(n => n.props.key === id), n => n.props.label === label
+)[0];
+const archiveErrors = tree =>
+  all(tree, n => n.type?.name === 'ErrorLine').map(n => n.props.text).filter(Boolean);
+
+test('archive: active subagent without a spinner waits for consent', async () => {
+  const calls = [];
+  const f = await fixture({ uiWorkspace: { async archiveSession(...args) {
+    calls.push(args);
+    throw archiveRefusal('a');
+  } } });
+  await archiveButton(f.render(), 'a').props.onClick();
+  await settle();
+  assert.deepEqual(calls, [['a']]);
+  assert.deepEqual(archiveErrors(f.render()), [], 'active refusal must not reach sidebar error');
+  assert.equal(f.archive.confirmation.getSnapshot().sessionId, 'a');
+  assert.equal(f.archive.confirmation.getSnapshot().activity[0].kind, 'subagent');
+  assert.equal(f.notice.store.getSnapshot(), null);
+});
+
+test('archive: consent closes before exactly one retry; undo uses the same id', async () => {
+  const calls = [], restored = [];
+  let resolveRetry;
+  const f = await fixture({ uiWorkspace: {
+    archiveSession(id, options) {
+      calls.push([id, options?.stopActivity === true]);
+      if (!options) return Promise.reject(archiveRefusal(id));
+      assert.equal(f.archive.confirmation.getSnapshot(), null);
+      return new Promise(resolve => { resolveRetry = resolve; });
+    },
+    async unarchiveSession(id) { restored.push(id); }
+  } });
+  await archiveButton(f.render(), 'a').props.onClick();
+  const request = f.archive.confirmation.getSnapshot();
+  await f.archive.request('b', []);
+  assert.equal(f.archive.confirmation.getSnapshot(), request);
+  const submitted = f.archive.confirm(request);
+  await f.archive.confirm(request);
+  assert.deepEqual(calls, [['a', false], ['a', true]]);
+  assert.equal(f.notice.store.getSnapshot(), null);
+  resolveRetry();
+  await submitted;
+  const item = f.notice.store.getSnapshot();
+  assert.equal(item.sessionId, 'a');
+  await f.notice.undo(item.id);
+  assert.deepEqual(restored, ['a']);
+});
+
+for (const result of [undefined, { ok: true }]) {
+  test('archive: quiet success needs no consent (' + (result ? 'legacy' : 'void') + ')', async () => {
+    const calls = [], restored = [];
+    const f = await fixture({ uiWorkspace: {
+      async archiveSession(...args) {
+        calls.push(args);
+        const ws = f.workspaces.getSnapshot();
+        f.workspaces.set({ ...ws, archivedSessionIds: [...ws.archivedSessionIds, args[0]] });
+        return result;
+      },
+      async unarchiveSession(id) {
+        restored.push(id);
+        const ws = f.workspaces.getSnapshot();
+        f.workspaces.set({ ...ws, archivedSessionIds: ws.archivedSessionIds.filter(value => value !== id) });
+      }
+    } });
+    await archiveButton(f.render(), 'a').props.onClick();
+    assert.deepEqual(calls, [['a']]);
+    assert.equal(f.archive.confirmation.getSnapshot(), null);
+    assert.equal(f.archive.failure.getSnapshot(), null);
+    assert.equal(ids(f.render()).includes('a'), false);
+    const notice = f.notice.store.getSnapshot();
+    assert.equal(notice.sessionId, 'a');
+    await f.notice.undo(notice.id);
+    assert.deepEqual(restored, ['a']);
+    assert.equal(ids(f.render()).includes('a'), true);
+  });
+}
+
+for (const kind of ['turn', 'subagent', 'job', 'schedule', 'extension']) {
+  test('archive: cancel legacy ' + kind + ' refusal without retry', async () => {
+    const calls = [], activity = [{ kind }];
+    const f = await fixture({ uiWorkspace: { async archiveSession(...args) {
+      calls.push(args);
+      return { ok: false, error: archiveRefusal('a', activity).rpcError };
+    } } });
+    await archiveButton(f.render(), 'a').props.onClick();
+    const request = f.archive.confirmation.getSnapshot();
+    assert.equal(request.sessionId, 'a');
+    assert.deepEqual(request.activity, activity);
+    f.archive.cancel(request);
+    await f.archive.confirm(request);
+    assert.deepEqual(calls, [['a']]);
+    assert.equal(f.archive.confirmation.getSnapshot(), null);
+    assert.equal(f.archive.failure.getSnapshot(), null);
+    assert.equal(f.notice.store.getSnapshot(), null);
+  });
+}
+
+const archiveFailures = [
+  ['wrong id', () => { throw archiveRefusal('b'); }, /无法确认此会话/],
+  ['missing activity', () => { throw { code: 'workspace/session-active', details: { sessionId: 'a' } }; }, /无法确认此会话/],
+  ['empty activity', () => { throw archiveRefusal('a', []); }, /无法确认此会话/],
+  ['invalid activity', () => { throw archiveRefusal('a', [null]); }, /无法确认此会话/],
+  ['text only', () => { throw new Error('workspace/session-active in plain text'); }, /in plain text/],
+  ['old host primitives', () => { throw archiveRefusal('a'); }, /当前宿主不支持/, {}],
+  ['missing session', () => { throw Object.assign(new Error('session not found'), { code: 'session/not-found' }); }, /session not found/],
+  ['permission failure', () => ({ ok: false, error: new Error('access denied') }), /access denied/],
+  ['network failure', () => { throw new Error('transport disconnected'); }, /transport disconnected/],
+  ['missing legacy error', () => ({ ok: false }), /归档失败/]
+];
+for (const [name, respond, errorText, archivePrimitives] of archiveFailures) {
+  test('archive: no consent or retry for ' + name, async () => {
+    const calls = [];
+    const f = await fixture({ archivePrimitives, uiWorkspace: { async archiveSession(...args) {
+      calls.push(args);
+      return respond();
+    } } });
+    await archiveButton(f.render(), 'a').props.onClick();
+    assert.match(archiveErrors(f.render())[0], errorText);
+    assert.deepEqual(calls, [['a']]);
+    assert.equal(f.archive.confirmation.getSnapshot(), null);
+    assert.equal(f.archive.failure.getSnapshot(), null);
+    assert.equal(f.notice.store.getSnapshot(), null);
+  });
+}
+
+test('archive: keyboard context entry keeps the original row and uses the same confirmation', async () => {
+  const calls = [], target = { getBoundingClientRect: () => ({ left: 0, bottom: 24 }) };
+  const f = await fixture({ uiWorkspace: { async archiveSession(...args) {
+    calls.push(args);
+    throw archiveRefusal(args[0]);
+  } } });
+  const row = rows(f.render()).find(node => node.props.key === 'b');
+  row.props.onKeyDown({
+    key: 'F10', shiftKey: true, currentTarget: { querySelector: () => target },
+    preventDefault() {}, stopPropagation() {}
+  });
+  const menu = all(f.render(), node => node.props.label === '对话菜单')[0];
+  await all(menu, node => node.props.title === '归档')[0].props.onClick();
+  await settle();
+  assert.equal(all(f.render(), node => node.props.label === '对话菜单').length, 0);
+  assert.deepEqual(calls, [['b']]);
+  const pending = f.archive.confirmation.getSnapshot();
+  assert.equal(pending.sessionId, 'b');
+  assert.equal(pending.focusTargets[0], target);
+  assert.equal(f.notice.store.getSnapshot(), null);
+});
+
+for (const retry of ['reject', 'legacy active refusal']) {
+  test('archive: confirmation failure does not replace the previous undo (' + retry + ')', async () => {
+    const calls = [];
+    const f = await fixture({ uiWorkspace: { async archiveSession(...args) {
+      calls.push([args[0], args[1]?.stopActivity]);
+      if (!args[1] || retry === 'reject') throw archiveRefusal(args[0]);
+      return { ok: false, error: archiveRefusal(args[0]).rpcError };
+    } } });
+    f.notice.show('previous');
+    const previous = f.notice.store.getSnapshot();
+    await archiveButton(f.render(), 'a').props.onClick();
+    const request = f.archive.confirmation.getSnapshot();
+    await f.archive.confirm(request);
+    assert.deepEqual(calls, [['a', undefined], ['a', true]]);
+    assert.equal(f.archive.confirmation.getSnapshot(), null);
+    assert.equal(f.archive.failure.getSnapshot()?.id, request.id);
+    assert.equal(f.notice.store.getSnapshot(), previous);
+    f.archive.clearFailure(request.id + 1);
+    assert.equal(f.archive.failure.getSnapshot()?.id, request.id);
+    f.archive.clearFailure(request.id);
+    assert.equal(f.archive.failure.getSnapshot(), null);
+  });
+}
+
+for (const state of ['work finished', 'new work', 'already archived']) {
+  test('archive: confirmation uses the host snapshot when ' + state, async () => {
+    const calls = [];
+    const f = await fixture({ uiWorkspace: { async archiveSession(id, ...options) {
+      calls.push([id, options[0]?.stopActivity]);
+      if (!options.length) throw archiveRefusal(id);
+    } } });
+    f.status.set(new Map([['a', { running: true }]]));
+    await archiveButton(f.render(), 'a').props.onClick();
+    const request = f.archive.confirmation.getSnapshot();
+    if (state === 'work finished') f.status.set(new Map());
+    if (state === 'new work') f.status.set(new Map([['a', { pendingInteraction: true }]]));
+    if (state === 'already archived') {
+      const ws = f.workspaces.getSnapshot();
+      f.workspaces.set({ ...ws, archivedSessionIds: [...ws.archivedSessionIds, 'a'] });
+    }
+    await f.archive.confirm(request);
+    assert.deepEqual(calls, state === 'already archived' ? [['a', undefined]] : [['a', undefined], ['a', true]]);
+    assert.equal(f.archive.confirmation.getSnapshot(), null);
+    assert.equal(f.archive.failure.getSnapshot(), null);
+    assert.equal(f.notice.store.getSnapshot()?.sessionId, state === 'already archived' ? undefined : 'a');
+  });
+}
+
+for (const stage of ['request', 'retry']) {
+  for (const action of ['reset', 'dispose']) {
+    for (const late of ['resolve', 'reject']) {
+      test('archive: ' + action + ' discards late ' + stage + ' ' + late, async () => {
+        const calls = [];
+        let reply;
+        const f = await fixture({ uiWorkspace: { async archiveSession(id, options) {
+          calls.push([id, options?.stopActivity === true]);
+          if (id === 'b') throw archiveRefusal(id);
+          if (stage === 'retry' && !options) throw archiveRefusal(id);
+          return new Promise((resolve, reject) => { reply = () => late === 'resolve' ? resolve() : reject(archiveRefusal(id)); });
+        } } });
+        let pending = archiveButton(f.render(), 'a').props.onClick();
+        if (stage === 'retry') {
+          await pending;
+          pending = f.archive.confirm(f.archive.confirmation.getSnapshot());
+        }
+        f.archive[action]();
+        await f.archive.request('b', []);
+        const latest = f.archive.confirmation.getSnapshot();
+        assert.equal(latest?.sessionId, action === 'reset' ? 'b' : undefined);
+        reply();
+        await pending;
+        await settle();
+        assert.deepEqual(calls, [
+          ['a', false], ...(stage === 'retry' ? [['a', true]] : []), ...(action === 'reset' ? [['b', false]] : [])
+        ]);
+        assert.equal(f.archive.confirmation.getSnapshot(), latest);
+        assert.equal(f.archive.failure.getSnapshot(), null);
+        assert.equal(f.notice.store.getSnapshot(), null);
+      });
+    }
+  }
+}
 
 test('workspace add uses the NEXT bridge once and opens the created workspace', async () => {
   let selectDirectory;

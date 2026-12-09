@@ -338,11 +338,11 @@ function workspaceViewStore(ctx) {
   }
 }
 
-function makeSidebarChrome(ctx, sidebar, archiveNotice) {
+function makeSidebarChrome(ctx, sidebar, archive) {
   const completions = createSessionCompletionTracker(ctx);
   ctx.effect(() => completions.start(), 'codex-style: unread session completions');
   ctx.effect(() => registerMorePage(ctx), 'codex-style: more page');
-  const Tree = makeWorkspaceTree(ctx, completions.store, archiveNotice);
+  const Tree = makeWorkspaceTree(ctx, completions.store, archive);
   const view = workspaceViewStore(ctx);
   return function SidebarChrome({ renderFactorySlot, useRemoteAccess } = {}) {
     const { panel, pluginRows, taskRows, moreRows, category: selectedCategory, hasMore } = useNavigationDirectory(ctx, sidebar);

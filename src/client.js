@@ -1,6 +1,6 @@
 const React = require('react');
 const { createPortal } = require('react-dom');
-const { Button, IconRefreshOutlineRegular, IconAgentPresetOutlineRegular, IconGlobeOutlineRegular } = require('@deepseek-ai/dsh-client-ui-primitives');
+const { Button, Toast, useModalLayer, IconRefreshOutlineRegular, IconAgentPresetOutlineRegular, IconGlobeOutlineRegular } = require('@deepseek-ai/dsh-client-ui-primitives');
 const { createSnapshotStore } = require('@deepseek-ai/dsh-client-store');
 const h = React.createElement;
 const { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, useSyncExternalStore, useId } = React;
@@ -146,6 +146,253 @@ function ArchiveNotice({ notice }) {
       error && h('span', { className: 'dsc-archive-notice-error' }, '撤销失败：' + error)),
     h('button', { type: 'button', className: 'dsc-archive-notice-undo', disabled: pending, onClick: () => notice.undo(id) }, '撤销'),
     h('button', { type: 'button', className: 'dsc-archive-notice-close', 'aria-label': '关闭归档提示', onClick: () => notice.close(id) }, h(Icon, { name: 'close', size: 14 }))), document.body);
+}
+function createArchiveFlow(ctx, notice) {
+  const confirmation = createSnapshotStore(null);
+  const failure = createSnapshotStore(null);
+  let current = null, generation = 0, sequence = 0, disposed = false, releaseEnter;
+  const isArchived = id => ctx.workspaces.list.getSnapshot().archivedSessionIds?.includes(id);
+  const canConfirm = typeof useModalLayer === 'function' && typeof Toast === 'function';
+  const sameGeneration = request => !disposed && request.generation === generation;
+  const isPending = request => request != null && current === request && confirmation.getSnapshot() === request;
+  const reset = () => {
+    generation += 1;
+    current = null;
+    releaseEnter?.();
+    confirmation.set(null);
+    failure.set(null);
+  };
+  const dispose = () => { disposed = true; reset(); };
+  const clearFailure = id => { if (failure.getSnapshot()?.id === id) failure.set(null); };
+  const checkResult = result => {
+    if (result?.ok === false) throw result.error || new Error('归档失败');
+  };
+  const request = async (sessionId, focusTargets) => {
+    if (disposed || current || isArchived(sessionId)) return;
+    const checking = { id: ++sequence, generation, sessionId, focusTargets };
+    current = checking;
+    try {
+      checkResult(await ctx.uiWorkspace.archiveSession(sessionId));
+    } catch (error) {
+      if (current !== checking) return;
+      const refusal = error?.rpcError ?? error;
+      if (refusal?.code !== 'workspace/session-active') {
+        current = null;
+        throw error;
+      }
+      const details = refusal.details;
+      const activity = details?.activity;
+      if (details?.sessionId !== sessionId || !Array.isArray(activity) || !activity.length
+        || !Array.from(activity).every(entry => typeof entry?.kind === 'string' && entry.kind.trim())) {
+        current = null;
+        throw new Error('无法确认此会话的归档状态，请重试。');
+      }
+      if (!canConfirm) {
+        current = null;
+        throw new Error('当前宿主不支持停止并归档确认。');
+      }
+      if (isArchived(sessionId)) { current = null; return; }
+      current = { ...checking, activity };
+      confirmation.set(current);
+      return;
+    }
+    if (current !== checking) return;
+    current = null;
+    notice.show(sessionId);
+  };
+  const cancel = pending => {
+    if (!isPending(pending)) return;
+    current = null;
+    confirmation.set(null);
+  };
+  const confirm = async pending => {
+    if (!isPending(pending)) return;
+    confirmation.set(null); // 同步关闭；current 仍持有原 ID，直到 RPC 完成。
+    const { sessionId } = pending;
+    try {
+      if (isArchived(sessionId)) return;
+      checkResult(await ctx.uiWorkspace.archiveSession(sessionId, { stopActivity: true }));
+      if (current === pending) notice.show(sessionId);
+    } catch {
+      if (current === pending) failure.set({ id: pending.id });
+    } finally {
+      if (current === pending) current = null;
+    }
+  };
+  // 仅为打开的归档框发生的 Enter，吞掉同一次按压的后续重复；
+  // 弹窗关闭后回焦也不得把这次重复落到侧栏或恢复动作。
+  const holdEnter = view => {
+    if (!view || releaseEnter) return;
+    const unhold = () => {
+      view.removeEventListener('keydown', onDown, true);
+      view.removeEventListener('keyup', onUp, true);
+      view.removeEventListener('blur', unhold);
+      releaseEnter = undefined;
+    };
+    const onDown = event => {
+      if (event.key !== 'Enter') return;
+      if (!event.repeat) { unhold(); return; }
+      event.preventDefault(); event.stopPropagation();
+    };
+    const onUp = event => { if (event.key === 'Enter') unhold(); };
+    releaseEnter = unhold;
+    view.addEventListener('keydown', onDown, true);
+    view.addEventListener('keyup', onUp, true);
+    view.addEventListener('blur', unhold);
+  };
+  return { confirmation, failure, request, isPending, cancel, confirm,
+    isArchived, sameGeneration, clearFailure, holdEnter, reset, dispose };
+}
+function archiveConfirmCopy(activity, language) {
+  const zh = /^zh(?:-|$)/i.test(language);
+  const schedules = activity.filter(entry => entry.kind === 'schedule');
+  const running = activity.some(entry => entry.kind !== 'schedule');
+  const scheduleOnly = schedules.length > 0 && !running;
+  const items = schedules.flatMap(entry => Array.isArray(entry.items) ? entry.items : []);
+  const label = schedules.length === 1 && items.length === 1 && typeof items[0]?.label === 'string'
+    ? items[0].label.trim() : '';
+  const name = label ? h('strong', { key: 'task' }, label) : null;
+  const restore = zh
+    ? '你可以稍后在侧栏开启「显示已归档对话」，再取消归档。'
+    : 'To restore the chat later, show archived chats in the sidebar and unarchive it.';
+  const description = schedules.length === 0
+    ? [zh ? '归档会停止所有正在进行的工作。' + restore : 'Archiving will stop any ongoing work. ' + restore]
+    : scheduleOnly
+      ? (zh
+        ? (name
+          ? ['此聊天有一项已开启的定时任务 ', name, '。将该聊天归档也会将其移除并停止后续运行。']
+          : ['此聊天有已开启的定时任务。归档此聊天也会将其移除并停止后续运行。'])
+        : (name
+          ? ['This chat has an active scheduled task, ', name, '. Archiving the chat will also remove it and stop future runs.']
+          : ['This chat has active scheduled work. Archiving the chat will remove it and stop future runs.']))
+      : (zh
+        ? (name
+          ? ['归档会停止正在进行的工作，并移除已安排的任务 ', name, '，使其今后不再运行。' + restore]
+          : ['归档会停止正在进行的工作并移除关联的定时任务，使其日后不再运行。' + restore])
+        : (name
+          ? ['Archiving will stop ongoing work and remove the scheduled task, ', name, ', preventing future runs. ' + restore]
+          : ['Archiving will stop ongoing work and remove the associated scheduled tasks, preventing future runs. ' + restore]));
+  return {
+    description,
+    title: zh
+      ? (scheduleOnly ? '归档聊天并移除已安排的任务？' : '停止并归档此聊天？')
+      : (scheduleOnly
+        ? (items.length === 1 ? 'Archive chat and remove scheduled task?' : 'Archive chat and remove scheduled tasks?')
+        : 'Stop and archive this chat?'),
+    action: zh ? (scheduleOnly ? '归档并移除' : '停止并归档') : (scheduleOnly ? 'Archive and remove' : 'Stop and archive'),
+    cancel: zh ? '取消' : 'Cancel',
+    close: zh ? '关闭对话框' : 'Close dialog'
+  };
+}
+function archiveFocusAvailable(node) {
+  return node?.isConnected && !node.disabled
+    && !node.closest('[inert], [hidden], [aria-hidden="true"]') && node.getClientRects().length > 0
+    && node.ownerDocument.defaultView.getComputedStyle(node).visibility === 'visible';
+}
+function restoreArchiveFocus(doc, archive, request) {
+  if (!doc || !archive.sameGeneration(request) || archive.confirmation.getSnapshot()
+    || Array.from(doc.querySelectorAll('[role="dialog"][aria-modal="true"]')).some(archiveFocusAvailable)) return null;
+  for (const target of [...(request.focusTargets || []), doc.querySelector('.dsc-window-sidebar-toggle button')]) {
+    if (!archiveFocusAvailable(target)) continue;
+    target.focus({ preventScroll: true });
+    if (doc.activeElement === target) return target;
+  }
+  return null;
+}
+function ArchiveConfirmDialog({ archive, request, language }) {
+  const id = useId(), panel = useRef(null), closing = useRef(false), returned = useRef(null);
+  const copy = archiveConfirmCopy(request.activity, language);
+  const cancel = useCallback(() => {
+    if (!archive.isPending(request)) return;
+    // The opener's Enter may still be held when focus returns to the sidebar.
+    archive.holdEnter(panel.current?.ownerDocument.defaultView);
+    closing.current = true;
+    archive.cancel(request);
+  }, [archive, request]);
+  useModalLayer(panel, true, cancel);
+  useLayoutEffect(() => {
+    const doc = panel.current?.ownerDocument;
+    return () => {
+      if (closing.current) queueMicrotask(() => { returned.current = restoreArchiveFocus(doc, archive, request); });
+    };
+  }, [archive, request]);
+  const submit = event => {
+    event.preventDefault();
+    if (!archive.isPending(request)) return;
+    closing.current = true;
+    const doc = panel.current?.ownerDocument;
+    archive.confirm(request).then(() => {
+      doc?.defaultView?.requestAnimationFrame(() => {
+        if (returned.current && !archiveFocusAvailable(returned.current) && doc.activeElement === doc.body) {
+          restoreArchiveFocus(doc, archive, request);
+        }
+      });
+    });
+  };
+  const captureEnter = event => {
+    if (event.key !== 'Enter') return;
+    if (event.repeat || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
+      event.preventDefault(); event.stopPropagation(); return;
+    }
+    if (!event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+      archive.holdEnter(event.currentTarget.ownerDocument.defaultView);
+    }
+  };
+  return createPortal(h('div', { className: 'dsc-ui dsc-archive-confirm' },
+    h('div', { className: 'dsc-archive-confirm__mask', 'aria-hidden': true, onClick: cancel }),
+    h('form', { ref: panel, className: 'dsc-archive-confirm__panel', role: 'dialog', 'aria-modal': true,
+      'aria-labelledby': id + '-title', 'aria-describedby': id + '-description', tabIndex: -1,
+      onSubmit: submit, onKeyDownCapture: captureEnter },
+      h('button', { className: 'dsc-archive-confirm__close', type: 'button', 'aria-label': copy.close, onClick: cancel },
+        h(PrototypeIcon, { name: 'siteArchiveDialogClose', className: 'dsc-site-icon' })),
+      h('h2', { id: id + '-title' }, copy.title),
+      h('p', { id: id + '-description' }, ...copy.description),
+      h('div', { className: 'dsc-archive-confirm__actions' },
+        h('button', { className: 'dsc-archive-confirm__cancel', type: 'button', onClick: cancel }, copy.cancel),
+        h('button', { className: 'dsc-archive-confirm__submit', type: 'submit',
+          'data-modal-autofocus': '', 'data-archive-confirm-button': '' }, copy.action)))), document.body);
+}
+function ArchiveConfirmation({ archive, locale, workspaces }) {
+  const request = useSource(archive.confirmation);
+  const [visibleId, setVisibleId] = useState(null);
+  useLayoutEffect(() => {
+    if (!request) { setVisibleId(null); return undefined; }
+    const tryShow = () => {
+      if (!archive.isPending(request)) return true;
+      if (archive.isArchived(request.sessionId)) {
+        archive.cancel(request);
+        return true;
+      }
+      const blocked = Array.from(document.querySelectorAll('[role="dialog"][aria-modal="true"]'))
+        .some(archiveFocusAvailable);
+      if (blocked) return false;
+      setVisibleId(request.id);
+      return true;
+    };
+    if (tryShow()) return undefined;
+    const observer = new MutationObserver(() => { if (tryShow()) stop(); });
+    let unsubscribe;
+    const stop = () => { observer.disconnect(); unsubscribe?.(); unsubscribe = undefined; };
+    unsubscribe = workspaces.subscribe(() => {
+      if (archive.isPending(request) && archive.isArchived(request.sessionId)) {
+        archive.cancel(request);
+        stop();
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true,
+      attributeFilter: ['role', 'aria-modal', 'hidden', 'inert', 'aria-hidden', 'class', 'style'] });
+    return stop;
+  }, [archive, request, workspaces]);
+  const error = useSource(archive.failure);
+  const language = useSource(locale).active;
+  const failureText = /^zh(?:-|$)/i.test(language)
+    ? '未能确认归档结果。请检查会话的归档状态。'
+    : 'Could not confirm the archive result. Check whether the chat was archived.';
+  return h(React.Fragment, null,
+    request?.id === visibleId && h(ArchiveConfirmDialog, { key: request.id, archive, request, language }),
+    error && h(Toast, { key: error.id, text: failureText,
+      icon: h(Icon, { name: 'shield', 'data-dsc-archive-confirm-failure': '' }),
+      onDone: () => archive.clearFailure(error.id) }));
 }
 function errorText(error) { return error?.message || String(error); }
 function ErrorLine({ text }) { return text ? h('div', { className: 'dsc-error', role: 'alert' }, text) : null; }
@@ -640,7 +887,7 @@ function ThreadAction({ label, active, onIntent, onClick, className = '', presse
     h('button', { ref: anchor, type: 'button', className: 'dsc-thread-action ' + className, 'aria-label': label, 'aria-pressed': pressed,
       onPointerEnter: () => { onIntent(); setHovered(true); }, onPointerLeave: () => setHovered(false),
       onFocus: e => { if (e.currentTarget.matches(':focus-visible')) { onIntent(); setFocused(true); } }, onBlur: () => setFocused(false),
-      onClick: () => { close(); onIntent(); onClick(); } }, children),
+      onClick: event => { close(); onIntent(); onClick(event); } }, children),
     h(RowTooltip, { anchor, open: active && (hovered || focused), label, onClose: close }));
 }
 
@@ -788,7 +1035,7 @@ function sessionDropOrder(order, sourceId, targetId, half) {
   return next;
 }
 
-function makeWorkspaceTree(ctx, completionStore, archiveNotice) {
+function makeWorkspaceTree(ctx, completionStore, archive) {
   // 浮动侧栏隐藏会卸载确认视图，不会撤回宿主请求；两个入口共用尚未完成的请求。
   const pendingRemovals = new Map();
   const removalActions = workspaceId => ({
@@ -967,15 +1214,11 @@ function makeWorkspaceTree(ctx, completionStore, archiveNotice) {
       if (result?.ok === false) throw result.error;
     };
     const togglePin = s => run(() => pinned.has(s.sessionId) ? ctx.uiWorkspace.unpinSession(s.sessionId) : ctx.uiWorkspace.pinSession(s.sessionId));
-    // 归档成功才提示；取消归档仍走原动作且不提示。失败沿用 run/ErrorLine，不把失败当成功。
-    const toggleArchive = s => {
+    const toggleArchive = (s, trigger) => {
       hideHover();
       if (archived.has(s.sessionId)) return run(() => ctx.uiWorkspace.unarchiveSession(s.sessionId));
-      return run(async () => {
-        const result = await ctx.uiWorkspace.archiveSession(s.sessionId);
-        if (result?.ok === false) throw result.error || new Error('归档失败');
-        archiveNotice.show(s.sessionId);
-      });
+      const rowButton = trigger?.closest?.('.dsc-thread')?.querySelector('.dsc-thread-main');
+      return run(() => archive.request(s.sessionId, [trigger, rowButton]));
     };
     // 继续使用原来的菜单与动作，只把入口改为整行右键（含 Shift+F10 / 菜单键）。
     const openThreadMenu = (event, s) => {
@@ -1072,7 +1315,7 @@ function makeWorkspaceTree(ctx, completionStore, archiveNotice) {
             : completed ? h('span', { className: 'dsc-thread-completion', role: 'img', 'aria-label': '对话已完成，未读', title: '对话已完成，未读' }) : h('small', { className: 'dsc-thread-time' }, activity)),
         h('div', { className: 'dsc-thread-actions' },
           h(ThreadAction, { label: pinned.has(s.sessionId) ? '取消置顶聊天' : '置顶聊天', className: 'dsc-pin-action', pressed: pinned.has(s.sessionId), active: actionsActive, onIntent: hideHover, onClick: () => togglePin(s) }, h(PinMark, { filled: pinned.has(s.sessionId) })),
-          h(ThreadAction, { label: archived.has(s.sessionId) ? '取消归档聊天' : '归档聊天', active: actionsActive, onIntent: hideHover, onClick: () => toggleArchive(s) }, h(PrototypeIcon, { name: 'siteArchive', className: 'dsc-site-icon' }))));
+          h(ThreadAction, { label: archived.has(s.sessionId) ? '取消归档聊天' : '归档聊天', active: actionsActive, onIntent: hideHover, onClick: event => toggleArchive(s, event?.currentTarget) }, h(PrototypeIcon, { name: 'siteArchive', className: 'dsc-site-icon' }))));
     };
     const openWorkspace = async workspaceId => {
       await ctx.uiWorkspace.openWorkspace(workspaceId);
@@ -1233,7 +1476,7 @@ function makeWorkspaceTree(ctx, completionStore, archiveNotice) {
         h(Option, { title: '重命名', icon: 'pencil', onClick: () => { const target = menu; setMenu(null); hideHover(); setRenaming(target); } }),
         h(Option, { title: pinned.has(menu.sessionId) ? '取消置顶' : '置顶', icon: 'pin', onClick: () => { const target = menu; setMenu(null); togglePin(target); } }),
         h(Option, { title: '分叉对话', icon: 'chat', onClick: () => { const target = menu; setMenu(null); run(() => ctx.uiWorkspace.forkSession(target.sessionId)); } }),
-        h(Option, { title: archived.has(menu.sessionId) ? '取消归档' : '归档', icon: 'archive', onClick: () => { const target = menu; setMenu(null); toggleArchive(target); } })),
+        h(Option, { title: archived.has(menu.sessionId) ? '取消归档' : '归档', icon: 'archive', onClick: () => { const target = menu, trigger = menuAnchor.current; setMenu(null); toggleArchive(target, trigger); } })),
       projectMenu && h(Popover, { anchor: projectAnchor, onClose: () => setProjectMenu(null), label: '项目菜单', width: 'max-content', placement: 'bottom-start', className: 'dsc-command-menu' },
         h(Option, { title: '编辑', icon: 'pencil', onClick: () => { setProjectMenu(null); editWorkspace(projectMenu); } }),
         projectMenu.path && h(Option, { title: '在文件资源管理器中显示', icon: 'folderOpen', onClick: () => { setProjectMenu(null); revealWorkspace(projectMenu); } }),
@@ -1710,9 +1953,18 @@ function apply(ctx) {
     scope.effect(() => () => sidebar.dispose(), 'codex-style: sidebar presentation');
     // 归档提示状态由插件持有并独立注册到 shell.overlay：侧栏子树卸载仍可见，随插件 scope 卸载清理。
     const archiveNotice = createArchiveNotice(sessionId => scope.uiWorkspace.unarchiveSession(sessionId));
+    const archive = createArchiveFlow(scope, archiveNotice);
+    scope.effect(() => {
+      const off = scope.on('connection/reset', archive.reset);
+      return () => { off(); archive.dispose(); };
+    }, 'codex-style: archive request');
     scope.effect(() => () => archiveNotice.dispose(), 'codex-style: archive notice');
     scope.slots.inject('shell.overlay', () => scope.slots.register({ name: 'shell.overlay', id: 'codex-style:archive-notice' }, () => h(ArchiveNotice, { notice: archiveNotice })));
-    register(scope, 'sidebar.workspaces', makeSidebarChrome(scope, sidebar, archiveNotice));
+    scope.slots.inject('shell.overlay', () => scope.slots.register(
+      { name: 'shell.overlay', id: 'codex-style:archive-confirmation' },
+      () => h(ArchiveConfirmation, { archive, locale: scope.locale, workspaces: scope.workspaces.list })
+    ));
+    register(scope, 'sidebar.workspaces', makeSidebarChrome(scope, sidebar, archive));
     scope.slots.inject('shell.overlay', () => scope.slots.register({ name: 'shell.overlay', id: 'codex-style:shell' }, makeShellChrome(scope, sidebar)));
     register(scope, 'conversation.header.leading', makeCollapsedNewChat(scope));
   });
