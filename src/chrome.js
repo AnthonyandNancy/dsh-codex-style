@@ -240,6 +240,7 @@ function createSidebarPresentation() {
   const store = createSnapshotStore({ collapsed: true, preview: null });
   let opening;
   let closing;
+  let commandMenuOpen = false;
   const cancel = () => { clearTimeout(opening); clearTimeout(closing); };
   const hide = () => { cancel(); if (store.getSnapshot().preview !== null) store.set({ ...store.getSnapshot(), preview: null }); };
   const show = category => {
@@ -248,6 +249,12 @@ function createSidebarPresentation() {
   };
   return {
     store, hide, show, hold: cancel, dispose: cancel,
+    setCommandMenuOpen(open) {
+      if (commandMenuOpen === open) return false;
+      commandMenuOpen = open;
+      if (open) cancel();
+      return true;
+    },
     setCollapsed(collapsed) {
       if (store.getSnapshot().collapsed === collapsed) return;
       cancel();
@@ -260,7 +267,8 @@ function createSidebarPresentation() {
     },
     leave() {
       cancel();
-      closing = setTimeout(hide, 140);
+      // 轨道与浮卡共享延迟收起，打开的命令菜单同时阻止这两个入口。
+      if (!commandMenuOpen) closing = setTimeout(hide, 140);
     }
   };
 }
@@ -383,10 +391,18 @@ function makeSidebarChrome(ctx, sidebar, archive, archiveFallback, notifications
     const [searchOpen, setSearchOpen] = useState(false);
     const [notificationOpen, setNotificationOpen] = useState(false);
     const inbox = useSource(notifications?.store ?? EMPTY_WORKSPACE_VIEW_SOURCE);
+    const canReadNotificationHistory = useRemoteAccess?.('session/events') !== false;
     const unreadCount = inbox?.items.filter(item => !item.read).length ?? 0;
     const notificationAnchor = useRef(null);
     const notificationPanel = useRef(null);
+    const notificationArchive = useRef(null);
+    const notificationWorkspaceRequests = useRef(new Set());
     const closeNotifications = useCallback(() => setNotificationOpen(false), []);
+    const handoffNotificationArchive = useCallback(request => {
+      notificationArchive.current = request;
+      sidebar.hold();
+      closeNotifications();
+    }, [closeNotifications]);
     const [query, setQuery] = useState('');
     const [error, setError] = useState('');
     const [geometry, setGeometry] = useState(null);
@@ -394,7 +410,6 @@ function makeSidebarChrome(ctx, sidebar, archive, archiveFallback, notifications
     const insidePointer = useRef(null);
     const insideFocus = useRef(null);
     const shellElement = useRef(null);
-    const commandMenuOpen = useRef(false);
     const lastWidth = useRef(DEFAULT_SIDEBAR_WIDTH);
     const lastSection = useRef('home');
     const section = sidebarSectionOf(selectedCategory, lastSection, hasMore);
@@ -450,36 +465,43 @@ function makeSidebarChrome(ctx, sidebar, archive, archiveFallback, notifications
     useLayoutEffect(() => { if (inboxOpen) sidebar.hold(); }, [inboxOpen]);
     useEffect(() => { if (!shown || category !== 'home') closeNotifications(); }, [shown, category, closeNotifications]);
     useEffect(closeNotifications, [selectedCategory, closeNotifications]);
+    const ownsNotificationArchive = useCallback(
+      () => notificationArchive.current && archive.isPending(notificationArchive.current), [archive]);
     const onCommandMenuOpenChange = useCallback(open => {
-      if (commandMenuOpen.current === open) return;
-      commandMenuOpen.current = open;
-      if (open) { sidebar.hold(); return; }
+      if (!sidebar.setCommandMenuOpen(open) || open) return;
+      // 命令菜单释放后，仍挂载的视图或通知浮层继续保活。
+      if (viewRootPanel.current || notificationPanel.current || ownsNotificationArchive()) return;
       const shell = shellElement.current;
       const { collapsed, preview } = sidebar.store.getSnapshot();
       const focus = document.activeElement;
       // React 的焦点捕获也涵盖菜单交接的编辑/移除对话框。
       if (collapsed && preview && shell && !shell.matches(':hover') &&
           !shell.contains(focus) && insideFocus.current !== focus) sidebar.leave();
-    }, [sidebar]);
-    const leaveShell = () => { if (!viewMenuOpen && !inboxOpen && !commandMenuOpen.current) sidebar.leave(); };
+    }, [sidebar, ownsNotificationArchive]);
+    const leaveShell = () => {
+      if (!viewMenuOpen && !inboxOpen && !ownsNotificationArchive()) sidebar.leave();
+    };
     useEffect(() => {
       const floating = collapsed && Boolean(preview);
       if (!floating && !inboxOpen) return;
       const outside = e => {
+        if (ownsNotificationArchive()) return;
         if (viewMenuOpen && isInsideMenuTarget(e.target, viewRootPanel, [viewChildPanel, viewAnchor])) return;
         if (inboxOpen && isInsideMenuTarget(e.target, notificationPanel, [notificationAnchor])) return;
         // React 的 capture 会沿 portal 祖先传播，项目菜单/详情卡也属于侧栏。
         if (insidePointer.current !== e && !e.target.closest?.('[data-dsc-preview-trigger]')) sidebar.hide();
       };
       const blur = () => { closeNotifications(); if (floating) sidebar.hide(); };
-      const escape = e => { if (e.key === 'Escape' && !e.defaultPrevented) { sidebar.hide(); e.preventDefault(); } };
+      const escape = e => {
+        if (e.key === 'Escape' && !e.defaultPrevented && !ownsNotificationArchive()) { sidebar.hide(); e.preventDefault(); }
+      };
       if (floating) {
         document.addEventListener('pointerdown', outside);
         document.addEventListener('keydown', escape);
       }
       window.addEventListener('blur', blur);
       return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape); window.removeEventListener('blur', blur); };
-    }, [collapsed, preview, viewMenuOpen, inboxOpen, closeNotifications]);
+    }, [collapsed, preview, viewMenuOpen, inboxOpen, closeNotifications, ownsNotificationArchive]);
     const run = async action => { setError(''); try { await action(); } catch (e) { setError(errorText(e)); } };
     const pick = id => run(() => { ctx.layout.selectPanel(id); sidebar.hide(); });
     const moreAction = action => run(() => {
@@ -628,7 +650,9 @@ function makeSidebarChrome(ctx, sidebar, archive, archiveFallback, notifications
     return h(React.Fragment, null, h('span', { ref: marker, 'aria-hidden': true }), createPortal(shell, document.body), viewMenuPanel,
       inboxOpen && h(NotificationPanel, {
         ctx, source: notifications, snapshot: inbox, anchor: notificationAnchor, panelRef: notificationPanel,
-        id: SIDEBAR_NOTIFICATION_PANEL_ID, onClose: closeNotifications, anchorRevision: geometry
+        id: SIDEBAR_NOTIFICATION_PANEL_ID, onClose: closeNotifications, anchorRevision: geometry,
+        canReadHistory: canReadNotificationHistory, archive, onArchiveConfirm: handoffNotificationArchive,
+        workspaceRequests: notificationWorkspaceRequests.current
       }));
   };
 }

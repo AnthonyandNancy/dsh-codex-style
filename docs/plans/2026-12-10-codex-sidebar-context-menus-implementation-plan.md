@@ -379,7 +379,13 @@ node --test scripts/test-icon-assets.mjs scripts/test-theme.mjs
 
 | File | Action | Reason |
 | ---- | ------ | ------ |
-| `docs/plans/2026-12-10-codex-sidebar-context-menus-implementation-plan.md` | Add | v1 创建执行计划；v2 在同一文档并入「复制」二级面板的能力、交互和验收。该文件相对仓库仍为新增；本轮无源码改动。 |
+| `docs/plans/2026-12-10-codex-sidebar-context-menus-implementation-plan.md` | Add | 记录已批准的计划、调整、实际文件和验证结果。 |
+| `lib/client.js` | Modify | 从集成后的源码和 0.5.6 清单重新生成，不手改。 |
+| `scripts/test-client.mjs` | Modify | 覆盖三个菜单、原生分派、权限与过期状态、焦点、浮卡保活和布局。 |
+| `scripts/test-sidebar-recents.mjs` | Modify | 按已批准调整补齐键盘归档夹具的事件、DOM 和回焦契约。 |
+| `src/chrome.js` | Modify | 浮动侧栏和导航轨道尊重命令菜单的保活，并保留通知归档交接。 |
+| `src/client.js` | Modify | 实现会话、复制和项目菜单，使用宿主动作并核对实时目标与权限。 |
+| `src/style.css` | Modify | 限定三个侧栏菜单的紧凑行、图标、右列、分隔和面板材质。 |
 
 ## 5. Verification Checklist
 
@@ -390,9 +396,9 @@ node --test scripts/test-icon-assets.mjs scripts/test-theme.mjs
 - [ ] **边界：** 单项目、无路径、长标题、无宿主能力、权限撤回、原生禁用、RPC 或解析失败、迟到结果、目录重新排序、锚点断开、同一 ID 多触发源、连续切换、连接重置和卸载。
 - [ ] **交互：** 鼠标／Shift+F10／菜单键、方向键、Home／End、Escape、外点、焦点回到实际触发器、确认流接管焦点、菜单字母只在相应主层打开并获得焦点时生效；复制跨间隙、ArrowRight 进入、ArrowLeft／Escape 逐层返回、Tab 和外点退出、浮动侧栏两层 portal 的指针／焦点交接。
 - [ ] **视觉：** Windows 明／暗、同缩放和背景下对照图二／四及复制补图的锚点、轮廓、圆角、单行／左右列、图标、分隔线、边线／阴影／材质、悬停和焦点态；核对复制箭头、子层间距、边缘翻转和窄窗滚动。长标签及靠四角时无非预期裁切。未取得运行时对照的条件单列。
-- [ ] **Build：** `npm run build`；退出码 0，结果保持基线版本，`lib/client.js` 来自构建，计划外产物无内容变化。
-- [ ] **Test：** `npm test`；记录总数、失败、跳过。保证两菜单目标浏览器用例不因环境配置跳过，执行 Step 2–6 各定向命令确认回归。
-- [ ] **Lint：** 仓库无独立命令，不添加工具链；执行 `git diff --check`，并对 `src/client.js`、`src/chrome.js`、`scripts/test-client.mjs` 执行 `node --check <file>`；只报告空白及语法检查结果。
+- [x] **Build：** `npm run build`；退出码 0，结果保持基线版本，`lib/client.js` 来自构建，计划外产物无内容变化。
+- [x] **Test：** `npm test`；记录总数、失败、跳过。保证两菜单目标浏览器用例不因环境配置跳过，执行 Step 2–6 各定向命令确认回归。
+- [x] **Lint：** 仓库无独立命令，不添加工具链；执行 `git diff --check`，并对 `src/client.js`、`src/chrome.js`、`scripts/test-client.mjs` 执行 `node --check <file>`；只报告空白及语法检查结果。
 - [ ] **Typecheck：** 仓库无独立命令，不记「通过」。核对角色和参数契约（target、action ID、path、endpoint、回调与返回值），用宿主夹具验证运行行为。
 - [ ] **范围检查：** `git status --short --branch`、`git diff --stat`、`git diff --name-status`，比对执行前基线、本文变更表及 Plan Adjustment；未暂存／覆盖用户原有改动。
 
@@ -473,3 +479,20 @@ node --test scripts/test-icon-assets.mjs scripts/test-theme.mjs
 - **Changes:** 校准三个面板的 24px 行、16px 图标、14px／20px 文字、右列和分隔线；保留项目内容测宽、复制 4px 间隔及两种材质分支。
 - **Reason:** 对齐单行动作布局，不改变其他浮层；隔离短窗口夹紧及入场动画对锚点的影响。
 - **Verification:** 几何红测 3 项失败；构建后 Step 6 浏览器定向 5 通过，`node --test scripts/test-icon-assets.mjs scripts/test-theme.mjs` 32 通过，均无失败、跳过。Windows 同缩放实机未比对，保留宽度、间距和材质的现有值。
+
+### Step 7 — 合并候选验收
+
+- **Modified:** 本文及第 4 节列出的实际文件；通知模板和摘要相关文件与 `7510308` 相同。
+- **Changes:** 在隔离工作树解决浮卡保活合并冲突并重生成客户端。补回归覆盖从导航轨道离开、通知归档等待和取消、空菜单键盘操作和隐藏触发器回焦、项目路径和 cwd 同批撤回又恢复、旧版 reveal 被原生能力取代、重命名提交时的权限和连接重验。
+- **Verification:** Windows、Node `24.19.0`、DSH `0.2.2-rc.5` ASAR、Playwright、本机 Chrome（`DSC_BROWSER_CHANNEL=chrome`）。以下候选检查均退出 0：
+
+  | 命令 | 结果 |
+  | --- | --- |
+  | `npm run build` | `0.5.6`，客户端 942182 字节；仅 `lib/client.js` 有生成产物内容差异。 |
+  | `npm test` | 523 通过，0 失败，0 跳过。 |
+  | `node --test --test-name-pattern='sidebar thread menu\|archive dialog:\|sidebar copy submenu\|settings launcher: brings the help row\|sidebar project menu\|project commands use menuitem\|project removal\|reopening removal\|intrinsic project Popover\|sidebar command access keys\|floating sidebar.*(command menu\|notification inbox)\|sidebar notifications.*floating sidebar\|sidebar notifications hands active archive\|pending hover is canceled\|thread context menu keeps\|project and thread hover cards\|thread rename (uses compact geometry\|rechecks)' scripts/test-client.mjs` | 38 通过，0 失败，0 跳过。 |
+  | `node --test scripts/test-icon-assets.mjs scripts/test-theme.mjs scripts/test-sidebar-pins.mjs scripts/test-sidebar-recents.mjs` | 102 通过，0 失败，0 跳过。 |
+  | `git diff --check main --`；对 `src/client.js`、`src/chrome.js`、`scripts/test-client.mjs`、`scripts/test-sidebar-recents.mjs`、`lib/client.js` 分别运行 `node --check` | 空白与语法检查通过；无独立 lint 或 typecheck 脚本。 |
+
+- **范围:** 候选相对 `7510308` 仅第 4 节七个路径有差异。主工作区以原 `0.5.7` 清单重建和回归的结果在 Step 7 交付报告中单列。
+- **未实测:** Windows Codex 与 DSH 同 DPI、应用缩放、语言、主题、背景下的逐项对照；真实剪贴板粘贴和宿主反馈；系统文件管理器打开。浏览器夹具验证菜单布局、状态与宿主分派，不作为逐像素或系统动作验收。

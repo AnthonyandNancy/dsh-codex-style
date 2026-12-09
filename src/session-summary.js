@@ -168,7 +168,7 @@ function selectSummarySubagents(sessionId, sessionsSnapshot, statuses) {
       : timing?.lastTurnCompleted === true && !timing.active ? 'completed' : 'unknownStatus';
     rows.set(id, {
       id, mode, status,
-      title: [summary?.displayTitle, entry.label, entry.name, id].find(summaryText),
+      title: [entry.name, entry.label, id].find(summaryText),
       navigable: mode !== 'external' && summary?.formatStatus !== 'migration-required' &&
         projection?.state !== 'migration-required' && projection?.state !== 'error'
     });
