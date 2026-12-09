@@ -52,7 +52,7 @@ function readArchive(filename) {
     close() { fs.closeSync(fd); }
   };
 }
-test('work steps distinguish whole-turn and local group folding', { skip }, async t => {
+async function workStepsFixture(t) {
 const asar = readArchive(archive), base = 'dsh/node_modules/@deepseek-ai/';
 t.after(() => asar.close());
 const assetsPrefix = base + 'dsh-web-frontend/dist/assets/';
@@ -69,25 +69,35 @@ function expose(src, names) {
   assert.ok(src.includes(end), 'missing plugin module ending');
   return src.replace(end, `module.exports.fixture={${names}};${end}`);
 }
-const chat=expose(asar.read(base+'dsh-client-ui-chat/lib/client.js'),'ChatFlow,ChatGroupSeat,ReasoningRow,AssistantNodeView,ContextMessageNodeView,RunningStatus,TurnProcessNodeView,useDisclosure,useFlowHidden,useMotionHidden,createFlowMotion,TurnGroups');
-const tool=expose(asar.read(base+'dsh-client-ui-tool/lib/client.js'),'ToolRow,BashRow');
+const chat=expose(asar.read(base+'dsh-client-ui-chat/lib/client.js'),'ChatFlow,ChatGroupSeat,ReasoningRow,AssistantNodeView,ContextMessageNodeView,RunningStatus,TurnProcessNodeView,useDisclosure,useFlowHidden,useMotionHidden,createFlowMotion,TurnGroups,TurnTriggerNodeView,messageDefinition,zh,en,SystemPromptNodeView,CommandNodeView,RetryNodeView,CompactionNodeView,TurnErrorNodeView,TurnMaxTokensNodeView,ManualCompactionNodeView,PartialArguments');
+const tool=expose(asar.read(base+'dsh-client-ui-tool/lib/client.js'),'ToolRow,BashRow,ToolCallTree');
+const questions=expose(asar.read(base+'dsh-client-ui-user-questions/lib/client.js'),'QuestionReplyView');
+const workflow=expose(asar.read(base+'dsh-client-ui-workflow-run/lib/client.js'),'WorkflowRunPanel');
 const renderer=asar.read(base+'dsh-client-ui-renderer/lib/client.js');
 const bodySource=fs.readFileSync(path.join(root,'src/body.js'),'utf8'),bodyCss=fs.readFileSync(path.join(root,'src/body.css'),'utf8');
 const bundlePath=process.env.DSH_BODY_BUNDLE || path.join(root,'lib/client.js');
 const plugin=process.env.FOLD_BUNDLE ? expose(fs.readFileSync(bundlePath),'CodexTurnProcess,mountCodexBody,CSS_TEXT,bodyDuration') : `window.__ModuleLoader__.load({id:'@anthony/dsh-codex-style',factory:require=>{const React=require('react'),h=React.createElement,{useState,useEffect,useLayoutEffect,useRef,useMemo,useCallback}=React;const BODY_CSS_TEXT=${JSON.stringify(bodyCss)},CSS_TEXT='';${bodySource};return {fixture:{CodexTurnProcess,mountCodexBody,CSS_TEXT,bodyDuration}};}});`;
 const vendorName=path.basename(vendorJs);
-const routes={'/host.js':['text/javascript',host],['/'+vendorName]:['text/javascript',asar.read(vendorJs)],'/host.css':['text/css',asar.read(indexCss)],'/vendor.css':['text/css',asar.read(vendorCss)],'/chat.js':['text/javascript',chat],'/tool.js':['text/javascript',tool],'/renderer.js':['text/javascript',renderer],'/plugin.js':['text/javascript',plugin]};
+const routes={'/host.js':['text/javascript',host],['/'+vendorName]:['text/javascript',asar.read(vendorJs)],'/host.css':['text/css',asar.read(indexCss)],'/vendor.css':['text/css',asar.read(vendorCss)],'/chat.js':['text/javascript',chat],'/tool.js':['text/javascript',tool],'/questions.js':['text/javascript',questions],'/workflow.js':['text/javascript',workflow],'/renderer.js':['text/javascript',renderer],'/plugin.js':['text/javascript',plugin]};
 const hostVersion=JSON.parse(asar.read(base+'dsh-client-ui-chat/package.json').toString('utf8')).version;
 const html=`<!doctype html><html lang="zh-CN" data-ds-dark-theme><head><meta charset="utf-8"><title>正文效果隔离检查</title><link rel="stylesheet" href="/vendor.css"><link rel="stylesheet" href="/host.css"></head><body data-dsh-codex-style="fixture" style="margin:0;background:#181818;color:#eee;font:14px/24px 'Segoe UI',sans-serif"><main id="fixture" style="width:740px;margin:48px auto"></main><script type="module">
 import '/host.js';window.loaded={};window.__ModuleLoader__={load:d=>loaded[d.id]=d.factory(Object.assign(id=>{if(!(id in fixtureModules))throw Error('Missing '+id);return fixtureModules[id];},{asset:x=>'/fixture-asset/'+x}))};
-await import('/chat.js');await import('/tool.js');await import('/renderer.js');await import('/plugin.js');
+await import('/chat.js');await import('/tool.js');await import('/questions.js');await import('/workflow.js');await import('/renderer.js');await import('/plugin.js');
 const React=fixtureModules.react,h=React.createElement,C=loaded['@deepseek-ai/dsh-client-ui-chat'].fixture,T=loaded['@deepseek-ai/dsh-client-ui-tool'].fixture,P=loaded['@anthony/dsh-codex-style'].fixture;
 window.nativeGroupingClass=C.TurnGroups;const style=document.createElement('style');style.textContent=P.CSS_TEXT;document.head.appendChild(style);
 const {Context}=fixtureModules['@deepseek-ai/cordis'];const ctx=new Context();window.ctx=ctx;
 new loaded['@deepseek-ai/dsh-client-ui-renderer'].SlotRegistry(ctx);
 ctx.slots.register({name:'root',children:{'conversation.chat.node':{kind:'keyed',scope:'root'}}},()=>null);
 ctx.slots.register({name:'conversation.chat.node',key:'turn-process'},C.TurnProcessNodeView);
+ctx.slots.register({name:'conversation.chat.node',key:'turn-trigger'},C.TurnTriggerNodeView);
 ctx.slots.register({name:'conversation.chat.node',key:'assistant-step',children:{'conversation.chat.reasoning.body':{kind:'single',scope:'root'}}},C.AssistantNodeView);
+const adjacentViews={
+ 'system-prompt':C.SystemPromptNodeView, command:C.CommandNodeView, 'model-retry':C.RetryNodeView,
+ compaction:C.CompactionNodeView, 'manual-compaction':C.ManualCompactionNodeView,
+ 'turn-error':C.TurnErrorNodeView, 'turn-max-tokens':C.TurnMaxTokensNodeView,
+ 'question-reply':loaded['@deepseek-ai/dsh-client-ui-user-questions'].fixture.QuestionReplyView,
+ 'workflow-run':loaded['@deepseek-ai/dsh-client-ui-workflow-run'].fixture.WorkflowRunPanel
+};
 const originalSpec=ctx.slots.spec('conversation.chat.reasoning.body');
 const events=new Map();window.inventory={enabled:false,phase:null};window.requests=0;window.pending=[];window.hold=false;
 ctx.provide('remote',{pluginInventory:{list:()=>{requests++;return hold?new Promise(resolve=>pending.push(resolve)):Promise.resolve({ok:true,value:{entries:[{moduleName:'@anthony/dsh-codex-style/body',enabled:inventory.enabled,fiberPhase:inventory.phase}]}});}},$on:(name,fn)=>{events.set(name,fn);return()=>events.delete(name);}});
@@ -115,6 +125,39 @@ const make=()=>{const state=turnState.getSnapshot(),closed=state.status==='close
 window.finish=reason=>{turnState.set({status:'closed',reason});make();};window.restart=()=>{turnState.set({status:'open',reason:null});make();};make();
 const dict={'message.contextInjection':'上下文注入','tool.title.bash':'运行命令','message.think':'思考过程','message.stepProcess.done.thinking':'已完成分析','chat.deepDiving':'深度求索中','chat.deepDivingFor':'深度求索中 {duration}','message.turnProcess.took':'已处理 ','message.turnProcess.worked':'已处理','message.stopped':'已停止','message.turnProcess.failed':'出错','message.stepProcess.edit':'正在编辑','message.stepProcess.done.edit':'编辑了文件','message.stepProcess.done.commands':'运行了命令','message.stepProcess.sharedPrefix':'','message.stepProcess.joinTwo':'{first}{second}','row.running':'运行中','message.turnProcess.separator':' · ','row.input':'输入','row.output':'输出','runDuration.minute':'{count}分钟','runDuration.second':'{count}秒'};
 const t=(key,args={})=>Object.entries(args).reduce((s,[k,v])=>s.replaceAll('{'+k+'}',v),dict[key]||key);
+let noticeLanguage='zh', nextNotice=0;
+const fixtureEntries=source([{kind:'node',key:'head'},{kind:'group',key:'g'},{kind:'node',key:'a1',groupPart:'response'},{kind:'group',key:'g2'},{kind:'node',key:'a2',groupPart:'response'}]);
+window.showNotice=({source,content,time,waking,theme='dark',language='zh'})=>{
+ noticeLanguage=language;
+ document.documentElement.toggleAttribute('data-ds-dark-theme',theme==='dark');
+ document.body.dataset.dscColorScheme=theme;
+ const id='input-'+ ++nextNotice, location={kind:'turn',turn:model.getSnapshot().turn};
+ const event={type:'user/message',surfaceOp:'append',seq:1,time,data:{id,source,content}};
+ const definition=C.messageDefinition, matched=definition.match(event);
+ if(matched?.id!==id||matched.role!=='start')throw Error('Notice was not matched by the native definition');
+ const start={...matched,event,location}, context={id,key:id,start,matches:[start]};
+ const reader={previous:key=>key==='inbox-next-turn'
+   ? {state:{claimSeq:0,currentClaimed:new Set(waking?[id]:[])}}
+   : undefined};
+ const node=definition.buildViewNode({...context,state:definition.start(context,start,reader)});
+ chat.set({nodes:new Map([[id,node]]),navigation:{items:()=>[]}});
+ fixtureEntries.set([{kind:'node',key:id}]);
+ return node.kind;
+};
+const inspectorNode=source(null);
+window.addAdjacentCards=items=>{
+ const before=[...chat.getSnapshot().nodes.values()];
+ const location={kind:'turn',turn:model.getSnapshot().turn};
+ const seal=block=>({...block,args:C.PartialArguments.fromText(block.call.argsRaw),subCalls:block.subCalls.map(seal)});
+ const nodes=items.map(({key,kind,data},i)=>({
+  key,kind,data:kind==='tool-call'?{root:seal(data.root)}:data,location,anchorSeq:i+2
+ }));
+ const originalTool=nodes.find(node=>node.key==='fixture-diff');
+ inspectorNode.set({...originalTool,data:{root:{...originalTool.data.root,callId:'inspector-diff',subCalls:[]}}});
+ chat.set({nodes:new Map([...before,...nodes].map(node=>[node.key,node])),navigation:{items:()=>[]}});
+ fixtureEntries.set([...fixtureEntries.getSnapshot(),...nodes.map(({key})=>({kind:'node',key}))]);
+};
+const translateNotice=(key,args={})=>Object.entries(args).reduce((s,[k,v])=>s.replaceAll('{'+k+'}',v),C[noticeLanguage][key]||key);
 const usePresentation=selector=>useSource(policy,selector),useStore=selector=>useSource(view,selector),useChat=selector=>useSource(chat,selector),useSession=selector=>useSource(session,selector);
 const useChatNode=(key,selector=x=>x)=>useSource(chat,s=>selector(s.nodes.get(key)));
 const useChatNodeBottom=()=>false,useChatNodeProcess=()=>useSource(model,m=>m.process),useChatGroup=(key,selector=x=>x)=>useSource(groups,s=>selector(s.get(key)));
@@ -122,8 +165,16 @@ const motion=C.createFlowMotion(()=>null,()=>{}),useGroupAction=(hidden,reveal)=
 function useGroupHeaderAction(ref,hidden){C.useMotionHidden(ref,hidden,motion);}
 const actions={setTurnProcessOpen:(turn,answerStep,open)=>{calls.push({type:'turn',open});view.set({turnProcesses:[{turn,answerStep,collapsed:!open}]});}};
 const renderSlot=(name,owner,opts)=>{
+ const outlet=child=>h('div',{'data-slot':name,style:{display:'contents'}},child);
+ if(name==='conversation.chat.commandview'||name==='tool.call.toolview')return outlet(opts.fallback);
  if(name==='conversation.chat.node'){
   if(opts.entryKey==='turn-process'){const e=ctx.slots.entriesOfSlot(name).find(e=>e.options.key==='turn-process');return h(e.component,{...owner,t,useSession});}
+  if(opts.entryKey==='turn-trigger'){const e=ctx.slots.entriesOfSlot(name).find(e=>e.options.key==='turn-trigger');return h(e.component,{...owner,t:translateNotice});}
+  if(Object.hasOwn(adjacentViews,opts.entryKey))return outlet(h(adjacentViews[opts.entryKey],{
+   ...owner,t:translateNotice,renderSlot,sessionId:'fixture',useSessions:select=>select({byId:{}}),
+   useSessionStatus:select=>select({}),openSession:()=>{}
+  }));
+  if(opts.entryKey==='tool-call'&&owner.node.data.root)return h(FixtureToolTree,{node:owner.node});
   if(opts.entryKey==='context')return h(C.ContextMessageNodeView,{...owner,t});
   if(opts.entryKey==='assistant-step')return h(C.AssistantNodeView,{...owner,useContextMenu:()=>({getTriggerProps:()=>({})}),resolveFilePath:x=>x,useTurnData:()=>null,useDisclosure:C.useDisclosure,useGroupAction,usePresentation,renderSlot,t});
   if(opts.entryKey==='tool-call' && owner.node.key==='t3')return h(T.BashRow,{toolName:'bash',block:{kind:'result',callId:'fixture-shell',call:{name:'bash',argsRaw:JSON.stringify({command:'node scripts/build.mjs'})},args:{text:()=>undefined},content:[{type:'text',text:'Built successfully\\nExit code: 0'}],isError:false},sessionId:'fixture',useSessions:selector=>selector({byId:{fixture:{cwd:'D:/fixture'}}}),useDisclosure:C.useDisclosure,t,inspect:()=>calls.push({type:'inspect'})});
@@ -132,8 +183,17 @@ const renderSlot=(name,owner,opts)=>{
  if(name==='conversation.chat.reasoning.body')return h('div',null,owner.text);
  return null;
 };
-function Root(){React.useSyncExternalStore(fn=>ctx.slots.subscribe('conversation.chat.node',fn),()=>ctx.slots.getVersion('conversation.chat.node'));return h(React.Fragment,null,h('div',{style:{background:'#222',padding:'14px 18px',borderRadius:20,margin:'0 0 32px 150px'}},'为正文添加可独立开关的 Codex 效果。'),h('div',{'data-chat-flow':'','data-chat-motion':''},h('div',{'data-slot':'conversation.chat.flow',style:{display:'contents'}},h(C.ChatFlow,{entries:[{kind:'node',key:'head'},{kind:'group',key:'g'},{kind:'node',key:'a1',groupPart:'response'},{kind:'group',key:'g2'},{kind:'node',key:'a2',groupPart:'response'}],pendingInputs:[],lastInputTurn:1,deferCollapse:false,useConnectionState:()=> 'connected',useSession,useChat,useChatNode,useChatNodeBottom,useChatNodeProcess,useChatGroup,usePresentation,useStore,actions,renderSlot,renderFactorySlot:()=>null,t,useGroupAction,useGroupHeaderAction,cwd:'D:/fixture',openFile:path=>calls.push({type:'file',path}),loadImage:()=>{},fileMentions:()=>null}))));}
-window.root=fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture'));root.render(h(Root));
+function FixtureToolTree({node}){return h(T.ToolCallTree,{
+ node,t,renderSlot,useDisclosure:C.useDisclosure,useHostInfo:select=>select({}),sessionId:'fixture',
+ useContextMenu:()=>({getTriggerProps:()=>({})}),resolveFilePath:path=>path,cwd:'D:/fixture',
+ openFile:path=>calls.push({type:'file',path}),inspectCall:callId=>calls.push({type:'inspect',callId})
+});}
+function FixtureInspector(){
+ const node=useSource(inspectorNode);
+ return node===null?null:h('aside',{id:'fixture-inspector'},h(FixtureToolTree,{node}));
+}
+function Root(){React.useSyncExternalStore(fn=>ctx.slots.subscribe('conversation.chat.node',fn),()=>ctx.slots.getVersion('conversation.chat.node'));return h(React.Fragment,null,h('div',{style:{background:'#222',padding:'14px 18px',borderRadius:20,margin:'0 0 32px 150px'}},'为正文添加可独立开关的 Codex 效果。'),h('div',{'data-chat-flow':'','data-chat-motion':''},h('div',{'data-slot':'conversation.chat.flow',style:{display:'contents'}},h(C.ChatFlow,{entries:useSource(fixtureEntries),pendingInputs:[],lastInputTurn:1,deferCollapse:false,useConnectionState:()=> 'connected',useSession,useChat,useChatNode,useChatNodeBottom,useChatNodeProcess,useChatGroup,usePresentation,useStore,actions,renderSlot,renderFactorySlot:()=>null,t,useGroupAction,useGroupHeaderAction,cwd:'D:/fixture',openFile:path=>calls.push({type:'file',path}),loadImage:()=>{},fileMentions:()=>null}))));}
+window.root=fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture'));root.render(h(React.Fragment,null,h(Root),h(FixtureInspector)));
 window.inspectState=()=>({attrs:document.body.hasAttribute('data-dsc-codex-body'),styles:document.querySelectorAll('style[data-dsc-codex-body]').length,childOwnerPreserved:ctx.slots.spec('conversation.chat.reasoning.body')===originalSpec,entries:ctx.slots.entries('conversation.chat.node').map(e=>({key:e.options.key,priority:e.options.priority,keys:Object.keys(e)})),listeners:events.size});
 window.mode=mode=>policy.set({...policy.getSnapshot(),stepGrouping:mode});window.replies=value=>policy.set({...policy.getSnapshot(),foldedReplies:value});window.setNoAnswer=value=>{window.noAnswer=value;make();};window.setInterleaved=value=>{window.interleaved=value;make();};window.ready=true;
 </script></body></html>`;
@@ -141,17 +201,29 @@ window.mode=mode=>policy.set({...policy.getSnapshot(),stepGrouping:mode});window
 
 const browser=await chromium.launch({executablePath:browserPath,headless:true,args:['--no-proxy-server']});
 t.after(() => browser.close());
-const page=await browser.newPage({viewport:{width:1050,height:950},deviceScaleFactor:1.5}),errors=[];
+const page=await browser.newPage({viewport:{width:1050,height:950},deviceScaleFactor:1.5,timezoneId:'Asia/Singapore'}),errors=[];
 page.setDefaultTimeout(4000);
 page.on('pageerror',error=>errors.push(error.message));
 routes['/']=['text/html',html];
 await page.route('**/*',route=>{const found=routes[new URL(route.request().url()).pathname];return found?route.fulfill({contentType:found[0],body:found[1]}):route.fulfill({status:404,body:''});});
+await page.goto('http://turn-fold.fixture/');
+try { await page.waitForFunction(()=>window.ready); }
+catch (error) { throw new Error('Body fixture did not load: '+errors.join(' | '),{cause:error}); }
+assert.deepEqual(errors,[]);
+return {page,errors,hostVersion};
+}
+
+test('work steps distinguish whole-turn and local group folding', { skip }, async t => {
+const {page,errors,hostVersion}=await workStepsFixture(t);
 const checks=[];
 const screenshot=async name=>{if(process.env.DSH_BODY_SCREENSHOT_DIR){fs.mkdirSync(process.env.DSH_BODY_SCREENSHOT_DIR,{recursive:true});await page.locator('#fixture').screenshot({path:path.join(process.env.DSH_BODY_SCREENSHOT_DIR,name)});}};
 const expansionId = 'dsc-body-expand';
+// Expansion is scheduled on requestAnimationFrame, not inside the click handler.
 async function verifyExpansion(target, label) {
-  const frames = await target.evaluate((el, id) => {
-    const animation = el.getAnimations().find(animation => animation.id === id);
+  const frames = await target.evaluate(async (el, id) => {
+    const current = () => el.getAnimations().find(animation => animation.id === id);
+    if (!current()) await new Promise(resolve => requestAnimationFrame(resolve));
+    const animation = current();
     if (!animation) return null;
     const duration = animation.effect.getComputedTiming().activeDuration;
     const at = fraction => {
@@ -176,7 +248,7 @@ async function verifySettled(target, middleHeight, label) {
   assert.equal(final.opacity, 1, `${label} is fully visible after cleanup`);
 }
 const hasExpansion = target => target.evaluate((el,id) => el.getAnimations().some(animation => animation.id === id), expansionId);
-  await page.goto('http://turn-fold.fixture/');await page.waitForFunction(()=>window.ready);await page.waitForTimeout(200);
+  await page.waitForTimeout(200);
   if(errors.length) throw Error(errors.join(' | '));
   const grouping=await page.evaluate(()=>{
     const order=['head','context','a1','t2','a2'],turn={turn:1,status:'closed'},location={kind:'step',turn};
@@ -260,9 +332,15 @@ const hasExpansion = target => target.evaluate((el,id) => el.getAnimations().som
   await commandGroup.click();
   await commandBody.waitFor({state:'hidden'});
   await commandGroup.click();
-  assert.equal(await hasExpansion(commandBody),true,'rapid toggle starts during expansion');
+  // mountBodyExpansion starts the animation on the next frame, not in the click handler.
+  assert.equal(await commandBody.evaluate(async (el,id)=>{
+    await new Promise(resolve=>requestAnimationFrame(resolve));
+    return el.getAnimations().some(animation=>animation.id===id);
+  },expansionId),true,'rapid toggle starts during expansion');
   await commandGroup.click();
   await commandGroup.click();
+  // Cross the reopen frame before testing for animation absence.
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve())));
   await verifySettled(commandBody, 0, 'rapid reopen');
   assert.equal(await commandGroup.getAttribute('aria-expanded'),'true');
   await commandGroup.click();
@@ -295,4 +373,261 @@ const hasExpansion = target => target.evaluate((el,id) => el.getAnimations().som
   checks.push('running, stopped, and failed turns retain existing open semantics');
   assert.deepEqual(errors,[]);
   t.diagnostic(JSON.stringify({hostVersion,source:process.env.FOLD_BUNDLE?'bundle':'source',checks}));
+});
+
+test('native conversation cards: turn triggers preserve notice attribution and disclosure', { skip }, async t => {
+  const {page,errors}=await workStepsFixture(t);
+  const main=page.locator('#fixture');
+  const card=page.locator('[data-chat-flow-kind="turn-trigger"] [data-turn-trigger]');
+  const header=card.locator(':scope > button[aria-expanded]');
+  const body=card.locator(':scope > div[id]');
+  const time=Date.now()-60000;
+  const content=[{type:'text',text:'原生通知的第一段。\n\n'+('正文不会被替换。\n').repeat(30)+'原生通知的最后一段。'}];
+  const show=(source,waking=true,options={})=>page.evaluate(
+    args=>window.showNotice(args), {source,waking,content,time,...options});
+  const heading=header.locator(':scope > span:not([aria-hidden])');
+  const metrics=()=>header.evaluate(el=>{
+    const {minHeight,columnGap}=getComputedStyle(el);
+    const [,title,time,chevron]=el.children;
+    return {minHeight,columnGap,titleThenChevronThenTime:
+      title.getBoundingClientRect().right<=chevron.getBoundingClientRect().left &&
+      chevron.getBoundingClientRect().right<=time.getBoundingClientRect().left};
+  });
+
+  const job={kind:'tool-jobs',form:'notice',summary:'Task settled'};
+  const goal={kind:'goal',goalId:'fixture-goal',revision:1,round:2};
+  for(const [source,name,theme,language] of [
+    [job,'后台任务状态更新','dark','zh'],[goal,'继续执行目标','light','zh'],
+    [job,'Background task updated','light','en'],[goal,'Continuing goal','dark','en']
+  ]){
+    assert.equal(await show(source,true,{theme,language}),'turn-trigger');
+    await header.waitFor();
+    assert.equal(await header.count(),1);
+    assert.equal(await heading.textContent(),name);
+    assert.equal(await header.locator('time').getAttribute('datetime'),new Date(time).toISOString());
+    assert.equal(await header.getAttribute('aria-expanded'),'false');
+    const id=await header.getAttribute('aria-controls');
+    await header.focus();
+    await header.press('Enter');
+    assert.equal(await header.getAttribute('aria-expanded'),'true');
+    assert.equal(await body.getAttribute('id'),id);
+    assert.equal(await body.locator('[data-context-text]').textContent(),content[0].text);
+    assert.deepEqual(await body.locator('[data-context-text]').evaluate(el=>{
+      const scroll=el.parentElement;
+      return [getComputedStyle(scroll).maxHeight, scroll.scrollHeight>scroll.clientHeight];
+    }),['240px',true]);
+    await header.press('Space');
+    await body.waitFor({state:'detached'});
+    assert.equal(await header.getAttribute('aria-expanded'),'false');
+    assert.equal(await header.evaluate(el=>el===document.activeElement),true);
+    await header.click();
+    assert.equal(await header.getAttribute('aria-expanded'),'true');
+    assert.deepEqual(await metrics(),{minHeight:'36px',columnGap:'6px',titleThenChevronThenTime:true});
+    await page.mouse.move(0,0);
+    await page.waitForFunction(()=>getComputedStyle(document.querySelector('[data-turn-trigger]')).backgroundColor==='rgba(0, 0, 0, 0)');
+  }
+
+  for(const [source,name] of [
+    [{kind:'schedule'},'自动化任务'],[{kind:'webhook',provider:'github'},'收到 GitHub 事件'],
+    [{kind:'webhook',provider:'generic'},'收到外部事件'],[{kind:'unknown-fixture'},'收到执行请求']
+  ]){
+    assert.equal(await show(source),'turn-trigger');
+    assert.equal(await heading.textContent(),name);
+  }
+
+  await page.setViewportSize({width:304,height:620});
+  await main.evaluate(el=>{
+    el.style.width='100%';
+    el.style.setProperty('--dsh-content-font-size','21px');
+    el.style.setProperty('--dsh-content-font-delta','7px');
+  });
+  assert.equal(await show(job,true,{language:'en'}),'turn-trigger');
+  assert.equal((await metrics()).minHeight,'43px');
+  assert.ok(await main.evaluate(el=>el.scrollWidth<=el.clientWidth));
+  await header.focus();
+  await header.press('Enter');
+  assert.ok(await main.evaluate(el=>el.scrollWidth<=el.clientWidth),'open body does not overflow narrow chat');
+  await page.evaluate(()=>window.stopWatch());
+  await page.waitForFunction(()=>!document.body.hasAttribute('data-dsc-codex-body'));
+  assert.equal((await metrics()).columnGap,'10px','native styling returns when the feature is unloaded');
+  assert.equal(await header.getAttribute('aria-expanded'),'true','unloading preserves native disclosure');
+  await header.press('Space');
+  await body.waitFor({state:'detached'});
+
+  for(const source of [job,goal]){
+    assert.equal(await show(source,false),'context');
+    await page.locator('[data-chat-flow-kind="context"] [data-disclosure-row]').waitFor();
+    assert.equal(await card.count(),0);
+  }
+  assert.equal(await show({kind:'retry'},false,{content:[]}),'turn-trigger');
+  const compact=page.locator('[data-chat-flow-kind="turn-trigger"] [data-generation-continuation]');
+  assert.equal(await compact.textContent(),'已请求继续生成');
+  assert.equal(await card.count(),0);
+  assert.deepEqual(errors,[]);
+});
+
+test('native conversation cards: adjacent disclosures and typed tool output stay scoped', { skip }, async t => {
+  const {page,errors}=await workStepsFixture(t);
+  const tokens=fs.readFileSync(path.join(root,'assets/tokens.css'),'utf8').replace(':root','body[data-dsh-codex-style]');
+  await page.addStyleTag({content:tokens});
+  // Distinct host colors make inheritance and semantic status colors observable.
+  await page.addStyleTag({content:`#fixture {
+    --dsw-alias-label-secondary: #627182;
+    --dsw-alias-label-tertiary: #617263;
+    --dsw-alias-state-error-primary: #cb263c;
+    --dsw-alias-state-warn-primary: #916300;
+  }`});
+  const time=Date.now()-60000;
+  const promptText=('System fixture instructions and their original line breaks.\n').repeat(26).trimEnd();
+  const contextText='An injected completion is not a turn trigger.\nKeep this original text.';
+  const kind=await page.evaluate(({time,text})=>window.showNotice({
+    source:{kind:'tool-jobs',form:'notice',summary:'A job settled'},
+    content:[{type:'text',text}],time,waking:false,language:'en'
+  }),{time,text:contextText});
+  assert.equal(kind,'context');
+  const file='D:/fixture/test.txt';
+  const bashOutput=('fixture terminal output '+ 'long command output '.repeat(18)+'\n').repeat(12);
+  const result=(callId,name,args,text,meta={},extra={})=>({
+    kind:'result',callId,call:{name,argsRaw:JSON.stringify(args)},
+    content:[{type:'text',text}],meta,isError:false,subCalls:[],...extra
+  });
+  const bash=result('fixture-shell-child','bash',{command:'echo fixture',description:'Print fixture output'},bashOutput,{},{
+    parentCallId:'fixture-diff'
+  });
+  const diff=result('fixture-diff','edit',{file_path:file,old_string:'Before',new_string:'After'},'Edited',
+    {path:file,diffs:[{path:file,oldText:'Before',newText:'After'}]},{subCalls:[bash]});
+  const read=result('fixture-read','read',{file_path:file},'<path>'+file+'</path>\n<type>file</type>\n<content>\nRead result\n</content>',
+    {path:file,offset:1,totalLines:1,lines:[{number:1,text:'Read result'}]});
+  const search=result('fixture-search','grep',{pattern:'result'},'Search result',
+    {shape:'matches',files:[{path:file,matches:[{lineNumber:1,line:'Read result'}]}],total:1,truncated:false});
+  const web=result('fixture-web','web_search',{queries:['fixture']},'Web result',
+    {answer:'Web result',sources:[],truncated:false});
+  const compaction={summary:'Compacted fixture summary',shadowedItemCount:3,shadowedTokenCount:120};
+  const command={name:'/fixture',outcome:{kind:'done',text:'Command first line\nCommand second line'}};
+  await page.evaluate(items=>window.addAdjacentCards(items),[
+    {key:'system',kind:'system-prompt',data:{text:promptText}},
+    ...[diff,read,search,web].map(root=>({key:root.callId,kind:'tool-call',data:{root}})),
+    {key:'command',kind:'command',data:command},
+    {key:'automatic',kind:'compaction',data:compaction},
+    {key:'manual',kind:'manual-compaction',data:{command:{...command,name:'/compact'},compaction}},
+    {key:'manual-fallback',kind:'manual-compaction',data:{command:{...command,name:'/compact'},compaction:null}},
+    {key:'retry',kind:'model-retry',data:{current:{time,retry:1,maxRetries:3,mode:'normal',
+      retryState:'cancelled',delayMs:1000,failure:{message:'Fixture retry reason'}}}},
+    {key:'error',kind:'turn-error',data:{message:'Fixture turn failure',code:'FIXTURE_FAILURE'}},
+    {key:'max-tokens',kind:'turn-max-tokens',data:{}},
+    {key:'reply',kind:'question-reply',data:{time,callId:'question',outcome:'answered',questions:[],answers:[],text:'Fixture reply'}},
+    {key:'workflow',kind:'workflow-run',data:{name:'Fixture workflow',status:'running',phases:[]}}
+  ]);
+  const context=page.locator('[data-chat-flow-kind="context"]');
+  try { await context.locator('[data-disclosure-row]').waitFor(); }
+  catch(error) { throw new Error('Adjacent cards did not render: '+errors.join(' | '),{cause:error}); }
+  await context.locator('[data-disclosure-row]').press('Enter');
+  assert.equal(await context.locator('[data-context-text]').textContent(),contextText);
+  const system=page.locator('[data-chat-flow-kind="system-prompt"]');
+  await system.locator('[data-disclosure-row]').click();
+  const prompt=system.locator('[data-system-prompt-body]');
+  assert.equal(await prompt.count(),1);
+  assert.equal(await prompt.locator('[data-context-text]').textContent(),promptText);
+  assert.ok(await prompt.evaluate(el=>el.scrollHeight>el.clientHeight),'long system prompt keeps its scrollport');
+
+  const call=id=>page.locator('[data-chat-flow-kind="tool-call"] [data-chat-call-id="'+id+'"]');
+  const cards=[];
+  for(const [id,name,marker] of [
+    ['fixture-diff','edit','diff'],['fixture-shell-child','bash','terminal'],
+    ['fixture-read','read','read'],['fixture-search','grep','search'],['fixture-web','web_search','web']
+  ]){
+    const row=call(id).locator('[data-tool="'+name+'"]');
+    await row.locator('[data-disclosure-row]').click();
+    const output=row.locator('[data-'+marker+']');
+    await output.waitFor();
+    assert.equal(await output.count(),1,marker+' is a real typed output');
+    cards.push(output);
+  }
+  assert.ok(await page.locator('[data-chat-call-id="fixture-diff"] [data-subcalls] [data-chat-call-id="fixture-shell-child"]').count());
+  const inspector=page.locator('#fixture-inspector');
+  await inspector.locator('[data-disclosure-row]').click();
+  const outside=inspector.locator('[data-diff]');
+  await outside.waitFor();
+  const style=target=>target.evaluate(el=>{
+    const {borderRadius,backgroundColor}=getComputedStyle(el);
+    return {borderRadius,backgroundColor};
+  });
+  const inspectorStyle=await style(outside);
+  const getScroll=target=>target.evaluate(el=>[el,...el.querySelectorAll('*')].flatMap(node=>{
+    const {overflowX,overflowY,maxHeight,whiteSpace}=getComputedStyle(node);
+    return [overflowX,overflowY].some(v=>v==='auto'||v==='scroll')?[[overflowX,overflowY,maxHeight,whiteSpace]]:[];
+  }));
+  const scrollBefore=await Promise.all(cards.map(getScroll));
+  assert.ok(scrollBefore[1].length&&scrollBefore[2].length,'terminal and read widgets own scrolling');
+  const diffCall=call('fixture-diff').locator('[data-tool="edit"]');
+  await diffCall.hover();
+  await diffCall.getByRole('button',{name:'row.inspect',exact:true}).click();
+  assert.deepEqual(await page.evaluate(()=>calls.at(-1)),{type:'inspect',callId:'fixture-diff'});
+
+  assert.deepEqual(await prompt.evaluate(el=>{
+    const {maxHeight,borderRadius}=getComputedStyle(el);
+    return {maxHeight,borderRadius};
+  }),{maxHeight:'141px',borderRadius:'12px'});
+  for(const output of cards) assert.equal((await style(output)).borderRadius,'12px');
+  const commandCard=page.locator('[data-chat-flow-kind="command"] [data-slot="conversation.chat.commandview"] [data-variant="others"][data-state]');
+  assert.equal(await commandCard.count(),1);
+  await commandCard.locator('[data-disclosure-row]').press('Enter');
+  assert.match(await commandCard.locator('pre').textContent(),/Command second line/);
+  const locallyColored=target=>target.evaluate(el=>{
+    const ref=document.createElement('span');
+    ref.style.color='var(--cx-text-2)';
+    el.append(ref);
+    try { return getComputedStyle(el).color===getComputedStyle(ref).color; }
+    finally { ref.remove(); }
+  });
+  for(const selector of [
+    '[data-workflow-run][data-run-status="running"]','[data-question-reply][data-reply-outcome="answered"]'
+  ]){
+    const card=page.locator(selector);
+    assert.equal(await card.count(),1,selector);
+    assert.equal(await locallyColored(card),true,selector+' applies the local text token');
+  }
+  const errorStatus=page.locator('[data-chat-flow-kind="turn-error"]').getByRole('status');
+  const limitStatus=page.locator('[data-chat-flow-kind="turn-max-tokens"]').getByRole('status');
+  const errorCopy=errorStatus.getByText('Fixture turn failure',{exact:true});
+  const limitCopy=limitStatus.getByText(/^The reply was cut off;/);
+  const color=target=>target.evaluate(el=>getComputedStyle(el).color);
+  for(const copy of [errorCopy,limitCopy]){
+    assert.equal(await copy.isVisible(),true);
+    assert.equal(await locallyColored(copy),true,'the visible status explanation uses the Codex secondary color');
+  }
+  const semanticColors=async()=>await Promise.all([
+    color(errorStatus.getByText('This turn failed',{exact:true})),
+    color(limitStatus.getByText('Output token limit reached',{exact:true})),
+    color(errorStatus.getByText('FIXTURE_FAILURE',{exact:true}))
+  ]);
+  assert.deepEqual(await semanticColors(),['rgb(203, 38, 60)','rgb(145, 99, 0)','rgb(97, 114, 99)']);
+  await page.evaluate(()=>document.body.removeAttribute('data-dsh-codex-style'));
+  for(const copy of [errorCopy,limitCopy]) assert.equal(await color(copy),'rgb(98, 113, 130)','body-only mode keeps the host color');
+  assert.deepEqual(await semanticColors(),['rgb(203, 38, 60)','rgb(145, 99, 0)','rgb(97, 114, 99)']);
+  await page.evaluate(()=>document.body.setAttribute('data-dsh-codex-style','fixture'));
+  const minHeight=target=>target.evaluate(el=>getComputedStyle(el).minHeight);
+  assert.equal(await minHeight(system.locator('[data-disclosure-row]')),'36px');
+  assert.equal(await minHeight(context.locator('[data-disclosure-row]')),'36px');
+  const retry=page.locator('[data-chat-flow-kind="model-retry"] > [data-slot="conversation.chat.node"] > details > summary');
+  assert.equal(await minHeight(retry),'36px');
+  await retry.press('Enter');
+  assert.match(await retry.locator('..').textContent(),/Fixture retry reason/);
+  const compact=page.locator('[data-chat-flow-kind="compaction"], [data-chat-flow-kind="manual-compaction"]').locator('button:has([data-compaction-icon="context"])');
+  assert.equal(await compact.count(),2,'unstructured /compact keeps the command fallback');
+  for(const marker of await compact.all()){
+    assert.equal(await minHeight(marker),'36px');
+    await marker.click();
+    assert.equal(await marker.getAttribute('aria-expanded'),'true');
+  }
+  const fallback=page.locator('[data-chat-node-key="manual-fallback"] [data-disclosure-row]');
+  await fallback.press('Enter');
+  assert.match(await fallback.locator('../..').textContent(),/Command second line/);
+
+  await page.evaluate(()=>window.stopWatch());
+  await page.waitForFunction(()=>!document.body.hasAttribute('data-dsc-codex-body'));
+  assert.deepEqual(await style(outside),inspectorStyle,'right-hand diff does not consume the conversation styling');
+  assert.deepEqual(await Promise.all(cards.map(getScroll)),scrollBefore,'typed outputs retain native overflow and wrap');
+  assert.equal(await prompt.locator('[data-context-text]').textContent(),promptText,'unmount retains native content and state');
+  assert.deepEqual(errors,[]);
 });

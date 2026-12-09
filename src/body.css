@@ -20,6 +20,68 @@ body[data-dsc-codex-body] [data-chat-flow] {
   --dsc-body-pencil: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m2 14 1.5-5.1L10.9 1.5a1.6 1.6 0 0 1 2.3 0l1.1 1.1a1.6 1.6 0 0 1 0 2.3L6.9 12.3 2 14Zm7.8-11.4 3.4 3.4M3.5 8.9l3.4 3.4' fill='none' stroke='black' stroke-width='1.15' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   --dsc-body-terminal: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='1.5' y='1.5' width='13' height='13' rx='2.2' fill='none' stroke='black' stroke-width='1.15'/%3E%3Cpath d='m4.4 5.2 2.2 2.3-2.2 2.3m4.1.2h2.8' fill='none' stroke='black' stroke-width='1.15' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
+/* 轮次触发沿用宿主披露、时间与原始正文，只对齐线程披露行外观。 */
+body[data-dsc-codex-body] [data-chat-flow-kind="turn-trigger"] [data-turn-trigger] {
+  background: transparent;
+  border: 0;
+  border-bottom: 0.5px solid var(--cx-border-l2, var(--dsw-alias-border-l1));
+  border-radius: 0;
+}
+body[data-dsc-codex-body] [data-chat-flow-kind="turn-trigger"] [data-turn-trigger] > button[aria-expanded] {
+  min-height: calc(36px + var(--dsh-content-font-delta, 0px));
+  gap: 6px;
+  padding: 4px 0;
+  color: var(--cx-text-2, var(--dsw-alias-label-secondary));
+}
+body[data-dsc-codex-body] [data-chat-flow-kind="turn-trigger"] [data-turn-trigger] > button[aria-expanded] > span[aria-hidden] {
+  flex: none;
+  width: 16px;
+  justify-content: center;
+}
+body[data-dsc-codex-body] [data-chat-flow-kind="turn-trigger"] [data-turn-trigger] > button[aria-expanded] > span:not([aria-hidden]) {
+  flex: 0 1 auto;
+}
+body[data-dsc-codex-body] [data-chat-flow-kind="turn-trigger"] [data-turn-trigger] > button[aria-expanded] > svg { order: 1; }
+body[data-dsc-codex-body] [data-chat-flow-kind="turn-trigger"] [data-turn-trigger] > button[aria-expanded] > time { order: 2; margin-inline-start: auto; }
+body[data-dsc-codex-body] [data-chat-flow-kind="turn-trigger"] [data-turn-trigger] > button[aria-expanded] + div[id] {
+  padding-inline-start: 22px;
+}
+@media (hover: hover) {
+  body[data-dsc-codex-body] [data-chat-flow-kind="turn-trigger"] [data-turn-trigger] > button[aria-expanded]:hover {
+    background: var(--cx-hover, var(--dsw-alias-interactive-bg-hover));
+  }
+}
+body[data-dsc-codex-body] [data-chat-flow-kind="turn-trigger"] [data-turn-trigger] > button[aria-expanded]:focus-visible {
+  outline: 2px solid var(--cx-focus, var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)));
+  outline-offset: -2px;
+}
+/* 只覆盖已确认的正文披露与工具输出，保留各组件的滚动和状态。 */
+body[data-dsc-codex-body] :is([data-chat-flow-kind="context"], [data-chat-flow-kind="system-prompt"]) [data-disclosure-row] {
+  min-height: calc(36px + var(--dsh-content-font-delta, 0px));
+  color: var(--cx-text-2, var(--dsw-alias-label-secondary));
+}
+body[data-dsc-codex-body] :is([data-chat-flow-kind="context"], [data-chat-flow-kind="system-prompt"]) :is([data-context-injection-body], [data-system-prompt-body]) {
+  background: var(--cx-hover, var(--dsw-alias-markdown-code-block));
+  border-radius: var(--cx-radius-xl, 12px);
+}
+body[data-dsc-codex-body] [data-chat-flow-kind="tool-call"] [data-chat-call-id] :is([data-terminal], [data-diff], [data-read], [data-search], [data-web]) {
+  background: var(--cx-surface, var(--dsw-alias-markdown-code-block));
+  border-radius: var(--cx-radius-xl, 12px);
+}
+body[data-dsc-codex-body][data-dsh-codex-style] [data-chat-flow-kind="command"] [data-slot="conversation.chat.commandview"] [data-variant="others"][data-state] {
+  --dsw-alias-label-secondary: var(--cx-text-2);
+}
+body[data-dsc-codex-body] [data-chat-flow-kind="model-retry"] > [data-slot="conversation.chat.node"] > details > summary,
+body[data-dsc-codex-body] :is([data-chat-flow-kind="compaction"], [data-chat-flow-kind="manual-compaction"]) button:has([data-compaction-icon="context"]) {
+  min-height: calc(36px + var(--dsh-content-font-delta, 0px));
+}
+body[data-dsc-codex-body] [data-workflow-run][data-run-status],
+body[data-dsc-codex-body] [data-question-reply][data-reply-outcome] {
+  color: var(--cx-text-2, var(--dsw-alias-label-secondary));
+}
+body[data-dsc-codex-body][data-dsh-codex-style] :is([data-chat-flow-kind="turn-error"], [data-chat-flow-kind="turn-max-tokens"]) > [data-slot="conversation.chat.node"] > [role="status"] {
+  --dsw-alias-label-secondary: var(--cx-text-2);
+}
 /* 下方正文已由宿主保留 16px 间隔，回合头不再额外叠加下边距。 */
 body[data-dsc-codex-body] .dsc-body-turn { margin: 12px 0 0; color: var(--dsc-body-turn); font-size: var(--dsh-content-font-size, 14px); line-height: 22px; }
 body[data-dsc-codex-body] .dsc-body-turn__status { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; border: 0; overflow: hidden; white-space: nowrap; clip-path: inset(50%); }

@@ -26,6 +26,55 @@ body[data-dsh-codex-style] [data-slot="conversation.chat.turnTail"] [data-presen
   border: 1px solid var(--cx-border-l2);
   border-radius: var(--cx-radius-xl);
 }
+body[data-dsh-codex-style] [data-slot="conversation.chat.turnTail"] :is([data-changed-files], [data-presented-file]) {
+  border-width: 0.5px;
+  box-shadow: none;
+}
+body[data-dsh-codex-style] [data-slot="conversation.chat.turnTail"] [data-changed-files] > button:not([aria-expanded]),
+body[data-dsh-codex-style] [data-slot="conversation.chat.turnTail"] [data-changed-files][data-single="true"] > span > button[aria-describedby] {
+  height: 64px;
+}
+body[data-dsh-codex-style] [data-slot="conversation.chat.turnTail"] [data-changed-files] > ul > li > span > button[aria-describedby] {
+  min-height: 36px;
+}
+body[data-dsh-codex-style] [data-slot="conversation.chat.turnTail"] [data-changed-files] > ul > li > span > button[aria-describedby] > span:last-child {
+  margin-inline-start: auto;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+@media (pointer: coarse) {
+  body[data-dsh-codex-style] [data-slot="conversation.chat.turnTail"] [data-changed-files] > ul > li > span > button[aria-describedby] {
+    min-height: 44px;
+  }
+}
+body[data-dsh-codex-style] [data-slot="conversation.chat.turnTail"] [data-plan-card] {
+  --plan-card-fill: var(--cx-surface);
+  --plan-card-hover: color-mix(in srgb, var(--cx-surface), var(--cx-text) 3%);
+  border-radius: var(--cx-radius-xl);
+}
+body[data-dsh-codex-style] [data-slot="conversation.chat.turnTail"] :is([data-tool="schedule_create"], [data-action-card]),
+body[data-dsh-codex-style] [data-changes-hover-preview] {
+  background-color: var(--cx-surface);
+  border-radius: var(--cx-radius-xl);
+}
+/* Dark diff surfaces sampled from the Codex desktop audit. The card base
+   paints the transparent fold control; native row and focus states remain. */
+body[data-dsh-codex-style][data-dsc-color-scheme="dark"] [data-slot="conversation.chat.turnTail"] [data-changed-files] {
+  --changes-fill: #272727;
+  --changes-hover: color-mix(in srgb, var(--changes-fill), var(--cx-text) 3%);
+}
+body[data-dsh-codex-style][data-dsc-color-scheme="dark"] [data-slot="conversation.chat.turnTail"] [data-changed-files]:not([data-single="true"]) {
+  background-color: #222222;
+}
+body[data-dsh-codex-style][data-dsc-color-scheme="dark"] [data-slot="conversation.chat.turnTail"] [data-changed-files] > ul {
+  background-color: #1b1b1b;
+}
+body[data-dsh-codex-style][data-dsc-color-scheme="dark"] [data-changes-hover-preview] {
+  background-color: #181818;
+}
+body[data-dsh-codex-style][data-dsc-color-scheme="dark"] [data-changes-hover-preview] > div:has(> [data-changes-preview-path]) {
+  background-color: var(--cx-popover-fill);
+}
 /* Todo owns its surface; Goal and Queue keep their existing dock tokens. */
 body[data-dsh-codex-style] .dsc-todo-dock { display: flex; justify-content: center; min-width: 0; padding: 0 0 4px; animation: dsc-todo-enter 150ms ease-out both; }
 body[data-dsh-codex-style] [data-dsc-todo-trigger] { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; margin: -6px 0; padding: 6px 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; color: var(--cx-text-2); font: 13px/20px var(--cx-font-sans); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; }
@@ -186,6 +235,12 @@ body[data-dsh-codex-style] .dsc-queue-menu [role="menuitem"] {
   white-space: normal; text-align: start;
 }
 /* 单行卡片按截图为 736×98；输入区保留自然增高，发送/停止不改变工具行高度。 */
+body[data-dsh-codex-style] [data-composer-seat][data-conversation-region="composer"]
+  :is([data-approval-key] > div:has(> [data-approval-scroll]), [data-question-key] > section, [data-plan-review-key] > section) {
+  background-color: var(--cx-dock-surface-raised);
+  border-radius: var(--cx-radius-2xl);
+  --dsw-focus-ring-color: var(--cx-focus);
+}
 body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] > :has(> [data-composer-card]) { width: 100%; padding: 0; }
 /* 普通和 hero 共用卡面；外部 dock 仍使用各自的表面令牌。 */
 body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] [data-composer-card] { min-height: var(--cx-composer-h); border-radius: var(--cx-radius-3xl); background: #2a2a2a; box-shadow: inset 0 0 1px #fff3; }
