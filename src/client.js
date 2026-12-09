@@ -146,9 +146,9 @@ function ArchiveNotice({ notice }) {
 function errorText(error) { return error?.message || String(error); }
 function ErrorLine({ text }) { return text ? h('div', { className: 'dsc-error', role: 'alert' }, text) : null; }
 // 用 aria-disabled 代替原生 disabled：避免全局 `.dsc-ui button:disabled { opacity: .45 }` 在提交瞬间造成变暗闪烁。
-function Option({ title, detail, icon, selected, onClick, disabled, warning }) {
+function Option({ title, detail, icon, leading, selected, onClick, disabled, warning }) {
   return h('button', { type: 'button', className: 'dsc-option', role: 'menuitemradio', 'aria-checked': !!selected, 'aria-disabled': disabled ? 'true' : undefined, 'data-warning': !!warning, onClick: e => { if (disabled) return; onClick?.(e); } },
-    icon && h(Icon, { name: icon }),
+    leading ?? (icon && h(Icon, { name: icon })),
     h('span', { className: 'dsc-option-copy' }, h('span', null, title), detail && h('small', null, detail)),
     selected && h(Icon, { name: 'check' }));
 }
@@ -176,8 +176,8 @@ function menuFocusItems(primary, extras) {
 
 // 所有浮层位于自己的 portal 根；只读取 anchor 与自己的 DOM，不查宿主私有选择器。
 // placement: 'top' 为默认（上方优先、右缘对齐），'top-start' 为左缘对齐，
-// 'bottom-start' 用于触发器下方、左缘对齐的菜单，'right' 用于行尾菜单。
-function Popover({ anchor, point, onClose, label, width = 300, children, className = '', autoFocus = true, role = 'menu', placement = 'top', extraRoots = [], panelRef }) {
+// 'bottom-start' 用于触发器下方、左缘对齐的菜单，'right' 用于行尾菜单；'right-start' 可与父面板横向对齐。
+function Popover({ anchor, point, onClose, onEscape = onClose, label, width = 300, children, className = '', autoFocus = true, role = 'menu', placement = 'top', extraRoots = [], panelRef, gap, sideAlignRef, localKeys = false }) {
   const localRef = useRef(null);
   const ref = panelRef || localRef;
   const extras = useRef(extraRoots);
@@ -207,13 +207,15 @@ function Popover({ anchor, point, onClose, label, width = 300, children, classNa
       }
       if (placement === 'bottom-start') {
         const left = Math.max(12, Math.min(window.innerWidth - w - 12, box.left));
-        const top = Math.max(12, Math.min(box.bottom + 9, window.innerHeight - size.height - 12));
+        const top = Math.max(12, Math.min(box.bottom + (gap ?? 9), window.innerHeight - size.height - 12));
         setPosition({ position: 'fixed', left, top, width: w, maxHeight: Math.max(100, window.innerHeight - 24) });
         return;
       }
       if (placement === 'right-start') {
-        const spaceRight = window.innerWidth - box.right - 12;
-        const left = spaceRight >= w ? box.right + 6 : Math.max(12, box.left - w - 6);
+        const side = sideAlignRef?.current?.getBoundingClientRect() ?? box;
+        const offset = gap ?? 6;
+        const right = side.right + offset;
+        const left = right + w <= window.innerWidth - 12 ? right : Math.max(12, side.left - w - offset);
         const top = Math.max(12, Math.min(box.top, window.innerHeight - size.height - 12));
         setPosition({ position: 'fixed', left, top, width: w, maxHeight: Math.max(100, window.innerHeight - 24) });
         return;
@@ -232,10 +234,14 @@ function Popover({ anchor, point, onClose, label, width = 300, children, classNa
     place();
     const observer = new ResizeObserver(place);
     if (ref.current) observer.observe(ref.current);
+    const side = sideAlignRef?.current;
+    // 根面板先重定位，子面板随后读取更新后的边缘。
+    const movement = side && new MutationObserver(place);
+    movement?.observe(side, { attributes: true, attributeFilter: ['style'] });
     window.addEventListener('resize', place);
     window.addEventListener('scroll', place, true);
-    return () => { observer.disconnect(); window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); };
-  }, [anchor, point, width, placement, panelRef]);
+    return () => { observer.disconnect(); movement?.disconnect(); window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); };
+  }, [anchor, point, width, placement, panelRef, gap, sideAlignRef]);
   useEffect(() => {
     // 首次定位前菜单 visibility:hidden；等位置就绪再聚焦，冷启动从输入卡打开也能用 Escape。
     if (autoFocus && position.visibility !== 'hidden') (ref.current?.querySelector('input, [aria-checked="true"], button, [role="slider"]'))?.focus({ preventScroll: true });
@@ -243,16 +249,18 @@ function Popover({ anchor, point, onClose, label, width = 300, children, classNa
   useEffect(() => {
     const pointer = e => { if (!isInsideMenuTarget(e.target, ref.current, extras.current) && !anchor.current?.contains(e.target)) onClose(); };
     const key = e => {
+      if (localKeys && e.defaultPrevented) return;
+      const focusExtras = localKeys ? [] : extras.current;
       if (e.key === 'Escape') {
         const active = typeof document !== 'undefined' ? document.activeElement : null;
         // 焦点已进入第三方自己的弹窗时，不抢它的 Escape；菜单/分组内或焦点丢失时才关闭。
-        const within = isInsideMenuTarget(active, ref.current, extras.current) || isInsideMenuTarget(e.target, ref.current, extras.current) || anchor.current?.contains(active) || active === null || (typeof document !== 'undefined' && active === document.body);
+        const within = isInsideMenuTarget(active, ref.current, focusExtras) || isInsideMenuTarget(e.target, ref.current, focusExtras) || anchor.current?.contains(active) || active === null || (typeof document !== 'undefined' && active === document.body);
         if (!within) return;
-        e.preventDefault(); e.stopPropagation(); onClose(); anchor.current?.focus(); return;
+        e.preventDefault(); if (!localKeys) e.stopPropagation(); onEscape(); anchor.current?.focus(); return;
       }
       if (e.key === 'Tab') {
         const active = typeof document !== 'undefined' ? document.activeElement : null;
-        const inExtras = (extras.current || []).some(root => root && typeof root.contains === 'function' && root.contains(active));
+        const inExtras = focusExtras.some(root => root && typeof root.contains === 'function' && root.contains(active));
         if (!inExtras) return;
         const items = menuFocusItems(ref.current, []);
         if (!items.length) return;
@@ -260,18 +268,28 @@ function Popover({ anchor, point, onClose, label, width = 300, children, classNa
         items[e.shiftKey ? items.length - 1 : 0].focus();
         return;
       }
-      if (!isInsideMenuTarget(e.target, ref.current, extras.current) || e.target.matches('input, [role="slider"]') || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
-      const items = menuFocusItems(ref.current, extras.current);
+      if (!isInsideMenuTarget(e.target, ref.current, focusExtras) || e.target.matches('input, [role="slider"]') || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+      const items = menuFocusItems(ref.current, focusExtras);
       if (!items.length) return;
       e.preventDefault();
       const index = items.indexOf(document.activeElement);
       const next = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : (index + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
       items[next]?.focus();
     };
+    const anchorEscape = e => {
+      if (e.key === 'Escape' && anchor.current?.contains(e.target)) key(e);
+    };
     document.addEventListener('pointerdown', pointer, true);
-    document.addEventListener('keydown', key, true);
-    return () => { document.removeEventListener('pointerdown', pointer, true); document.removeEventListener('keydown', key, true); };
-  }, [anchor, onClose, autoFocus]);
+    // 方向键仍只在本面板生效；Tab 回到触发器后，也能用 Escape 关闭。
+    const keyTarget = localKeys ? ref.current : document;
+    keyTarget?.addEventListener('keydown', key, true);
+    if (localKeys) document.addEventListener('keydown', anchorEscape, true);
+    return () => {
+      document.removeEventListener('pointerdown', pointer, true);
+      keyTarget?.removeEventListener('keydown', key, true);
+      if (localKeys) document.removeEventListener('keydown', anchorEscape, true);
+    };
+  }, [anchor, onClose, onEscape, autoFocus, localKeys]);
   return createPortal(h('div', { ref, className: 'dsc-ui dsc-menu ' + className, style: position, role, 'aria-label': label }, children), document.body);
 }
 
@@ -932,7 +950,7 @@ function makeWorkspaceTree(ctx, completionStore, archiveNotice) {
         ? h('span', { className: 'dsc-tree-tools-label' }, '会话')
         : h('button', { type: 'button', className: 'dsc-projects-toggle', 'aria-label': '项目', 'aria-expanded': projectsOpen, onClick: () => { hideHover(); setMenu(null); setProjectMenu(null); setProjectsOpen(!projectsOpen); } }, h('span', { className: 'dsc-tree-tools-label' }, '项目'), h(Icon, { name: 'chevron', size: 12 })),
       h('div', { className: 'dsc-tree-actions' },
-        view && typeof onToggleViewMenu === 'function' && h('button', { type: 'button', ref: viewAnchor, className: 'dsc-icon-button', title: '视图选项', 'aria-label': '视图选项', 'aria-haspopup': 'menu', 'aria-expanded': viewMenuOpen, 'data-dsc-sidebar-view-options': '', onClick: onToggleViewMenu }, h(PrototypeIcon, { name: 'siteSort', className: 'dsc-site-icon' })),
+        view && typeof onToggleViewMenu === 'function' && h('button', { type: 'button', ref: viewAnchor, className: 'dsc-icon-button', title: '视图选项', 'aria-label': '视图选项', 'aria-haspopup': 'menu', 'aria-expanded': viewMenuOpen, 'data-dsc-sidebar-view-options': '', onClick: onToggleViewMenu }, h(Icon, { name: 'sliders' })),
         h('button', { type: 'button', ref: addAnchor, className: 'dsc-icon-button', title: '添加工作区', onClick: addWorkspace, disabled: adding }, h(Icon, { name: 'plus' }))));
     const moreButton = (scope, collapse, onClick) => h('button', {
       type: 'button', className: 'dsc-project-more', 'data-dsc-sidebar-more': scope,

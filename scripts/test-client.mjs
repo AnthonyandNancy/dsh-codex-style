@@ -48,6 +48,41 @@ async function loadClientExports(source) {
   return plugin.fixture;
 }
 
+test('sidebar width seeds the native default without overwriting a drag', async () => {
+  const { initializeSidebarWidth } = await loadClientExports('initializeSidebarWidth');
+  const listeners = new Set(), writes = [];
+  let sidebar = 280;
+  const publish = value => {
+    sidebar = value;
+    for (const listener of listeners) listener();
+  };
+  const store = {
+    getSnapshot: () => ({ layoutInfo: { sidebar } }),
+    subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener); },
+    actions: { setSidebar: value => { writes.push(value); publish(value); } }
+  };
+  const ctx = { slots: { entriesOfSlot: name => {
+    assert.equal(name, 'root');
+    return [{ store: { create: () => store } }];
+  } } };
+
+  const dispose = initializeSidebarWidth(ctx);
+  assert.deepEqual(writes, [352]);
+  publish(310);
+  publish(280);
+  assert.equal(sidebar, 280, 'dragging back to the native width does not reseed it');
+  publish(0);
+  publish(280);
+  assert.deepEqual(writes, [352, 352]);
+  dispose();
+  assert.equal(sidebar, 280, 'unload reverts only the plugin-owned default');
+  const disposeAfterDrag = initializeSidebarWidth(ctx);
+  publish(330);
+  disposeAfterDrag();
+  assert.equal(sidebar, 330, 'unload preserves the user width');
+  assert.equal(listeners.size, 0);
+});
+
 // 加载实际发行 bundle；DOM 呈现另用原生前端隔离检查，这里只验证服务生命周期。
 async function modelRegistration() {
   let plugin;
@@ -1293,29 +1328,183 @@ window.ready=true;
   assert.deepEqual(errors, [], 'model picker boundary fixture has no page errors');
 });
 
-test('composer context entries derive the computer and current project', async () => {
+// 使用真实浏览器 Tab 顺序与 MutationObserver；夹具仅代替宿主项目数据和 Forge 状态。
+async function chromeMenuFixture(t, mode) {
+  const asar = openModelPickerAsar(asarPath);
+  let host, vendorName, vendor;
+  try {
+    const prefix = 'dsh/node_modules/@deepseek-ai/dsh-web-frontend/dist/assets/';
+    const assets = [...asar.files.keys()].filter(key => key.startsWith(prefix));
+    host = asar.read(assets.find(key => /^index-.*\.js$/.test(path.basename(key)))).toString('utf8');
+    const vendorKey = assets.find(key => /^vendor-.*\.js$/.test(path.basename(key)));
+    vendorName = path.basename(vendorKey);
+    vendor = asar.read(vendorKey);
+    const boot = host.match(/(?:const|let|var)\s+([$\w]+)=globalThis\.dshDesktopBoot/);
+    const table = host.match(/function ([$\w]+)\(\)\{return\{react:/);
+    assert.ok(boot && table, 'host module table must be discoverable');
+    host = host.slice(0, boot.index) + '\nwindow.fixtureModules=' + table[1] + '();';
+  } finally { asar.close(); }
+  const bundle = (await readFile(new URL('../lib/client.js', import.meta.url), 'utf8'))
+    .replace('    return module.exports;', 'module.exports.fixture = { makeHeroWorkspace, Popover, CSS_TEXT }; return module.exports;');
+  const html = `<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"></head>
+<body data-dsh-codex-style="fixture"><div id="fixture"></div><script type="module">
+import '/host.js';
+let plugin;
+window.__ModuleLoader__ = {load: d => {
+  plugin = d.factory(Object.assign(id => fixtureModules[id], {asset: x => '/fixture-asset/' + x}));
+}};
+await import('/plugin.js');
+const {makeHeroWorkspace, Popover, CSS_TEXT} = plugin.fixture;
+const {createElement: h, useRef, useState} = fixtureModules.react;
+const style = document.createElement('style');
+style.textContent = CSS_TEXT;
+document.head.append(style);
+const snapshot = {items: [{workspaceId: 'p1', title: '隔离项目'}]};
+const Workspace = makeHeroWorkspace({workspaces: {list: {getSnapshot: () => snapshot, subscribe: () => () => {}}}});
+function ForgeFixture() {
+  const [pending, setPending] = useState(false);
+  const [replacement, setReplacement] = useState(false);
+  window.replaceBranch = () => { setPending(false); setReplacement(true); };
+  return h('div', {'data-slot': 'conversation.hero.options'}, h('div', {'data-forge-worktree': ''},
+    h('button', {key: String(replacement), disabled: pending, 'aria-haspopup': 'menu', 'aria-expanded': false,
+      onClick: () => setPending(true)}, replacement ? '新基准分支' : '基准分支'),
+    h('input', {type: 'checkbox', 'aria-label': '使用工作树'})));
+}
+function Hero() {
+  const nativeAnchor = useRef(null);
+  return h('div', {'data-content-phase': 'hero'}, h('div', null,
+    h('button', {ref: nativeAnchor}, '宿主项目入口'),
+    h(Workspace, {anchorRef: nativeAnchor, selectedId: 'p1'}),
+    h('button', null, '标准模式'), h(ForgeFixture)));
+}
+function View() {
+  const anchor = useRef(null);
+  const [open, setOpen] = useState(false);
+  return h(fixtureModules.react.Fragment, null,
+    h('button', {ref: anchor, 'aria-expanded': open, onClick: () => setOpen(!open)}, '视图选项'),
+    open && h(Popover, {anchor, label: '视图选项', onClose: () => setOpen(false), placement: 'bottom-start', localKeys: true},
+      h('button', {role: 'menuitem'}, '整理侧边栏')));
+}
+const Fixture = location.hash === '#hero' ? Hero : View;
+fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture')).render(h(Fixture));
+</script></body></html>`;
+  const routes = new Map([
+    ['/', ['text/html', html]],
+    ['/host.js', ['text/javascript', host]],
+    ['/plugin.js', ['text/javascript', bundle]],
+    ['/' + vendorName, ['text/javascript', vendor]]
+  ]);
+  const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  await page.route('**/*', route => {
+    const asset = routes.get(new URL(route.request().url()).pathname);
+    return asset ? route.fulfill({ contentType: asset[0], body: asset[1] }) : route.fulfill({ status: 404 });
+  });
+  await page.goto('http://chrome-menu.fixture/#' + mode);
+  return page;
+}
+
+test('chrome menus: Shift+Tab exits More and reaches the preset', { skip: modelPickerBrowserSkip }, async t => {
+  const page = await chromeMenuFixture(t, 'hero');
+  const more = page.getByRole('button', { name: '更多设置' });
+  await more.click();
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '使用工作树');
+  await page.keyboard.press('Shift+Tab');
+  assert.equal(await more.evaluate(node => node === document.activeElement), true, 'backward exit returns to More');
+  await page.keyboard.press('Shift+Tab');
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent), '标准模式', 'backward navigation continues past the hidden Forge controls');
+  assert.equal(await more.getAttribute('aria-expanded'), 'false');
+});
+
+test('chrome menus: More can dismiss after a pending Forge trigger is replaced', { skip: modelPickerBrowserSkip }, async t => {
+  const page = await chromeMenuFixture(t, 'hero');
+  const more = page.getByRole('button', { name: '更多设置' });
+  await more.click();
+  const branch = page.getByRole('button', { name: '基准分支', exact: true });
+  await branch.click();
+  assert.notEqual(await branch.getAttribute('disabled'), null);
+  await page.keyboard.press('Escape');
+  assert.equal(await more.getAttribute('aria-expanded'), 'true', 'while the live trigger is pending, do not hide its anchor');
+  await page.evaluate(() => window.replaceBranch());
+  await page.getByRole('button', { name: '新基准分支', exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await more.getAttribute('aria-expanded'), 'false', 'the removed trigger no longer owns dismissal');
+  assert.equal(await more.evaluate(node => node === document.activeElement), true);
+});
+
+test('chrome menus: Escape from the view launcher closes its open menu', { skip: modelPickerBrowserSkip }, async t => {
+  const page = await chromeMenuFixture(t, 'view');
+  const trigger = page.getByRole('button', { name: '视图选项' });
+  await trigger.press('Enter');
+  await page.waitForFunction(() => document.activeElement?.textContent === '整理侧边栏');
+  await page.keyboard.press('Shift+Tab');
+  assert.equal(await trigger.evaluate(node => node === document.activeElement), true, 'Shift+Tab returns to the launcher');
+  await page.keyboard.press('Escape');
+  assert.equal(await trigger.getAttribute('aria-expanded'), 'false', 'Escape on the launcher closes the docked menu');
+  assert.equal(await trigger.evaluate(node => node === document.activeElement), true);
+});
+
+test('composer context shows only the selected real project', async () => {
   const { composerContextEntries } = await loadClientExports('composerContextEntries');
   const root = { workspaceId: 'default-workspace', title: '默认工作区', path: 'C:/Users' };
   const project = { workspaceId: 'p1', title: '图标包项目移动端', path: 'D:/code/icon-pack' };
   const entries = (workspaces, selectedId) => JSON.parse(JSON.stringify(composerContextEntries(workspaces, selectedId)));
 
   assert.deepEqual(entries({ items: [root, project] }, 'p1'), [
-    { kind: 'root', workspaceId: 'default-workspace', label: '此计算机' },
     { kind: 'project', workspaceId: 'p1', label: '图标包项目移动端' }
   ]);
   assert.deepEqual(entries({ items: [root, project] }, 'default-workspace'), [
-    { kind: 'root', workspaceId: 'default-workspace', label: '此计算机' }
+    { kind: 'project', workspaceId: 'default-workspace', label: '默认工作区' }
   ]);
   assert.deepEqual(entries({ items: [project] }, 'p1'), [
     { kind: 'project', workspaceId: 'p1', label: '图标包项目移动端' }
   ]);
-  assert.deepEqual(entries({ items: [root] }, 'missing'), [
-    { kind: 'root', workspaceId: 'default-workspace', label: '此计算机' }
-  ]);
+  assert.deepEqual(entries({ items: [root] }, 'missing'), []);
+  assert.deepEqual(entries({ items: [root, project] }, undefined), []);
   assert.deepEqual(entries({ items: [{ workspaceId: 'p2', path: 'D:/code/no-title' }] }, 'p2'), [
     { kind: 'project', workspaceId: 'p2', label: 'D:/code/no-title' }
   ]);
   assert.deepEqual(entries({ items: [] }, 'missing'), []);
+});
+
+test('hero workspace separates project picker and more settings', async () => {
+  const bundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
+  const hero = bundle.match(/function makeHeroWorkspace\(ctx\) \{[\s\S]*?\n\}/)?.[0];
+  assert.ok(hero, 'hero workspace factory is shipped');
+  assert.match(hero, /anchor:\s*projectAnchor,\s*label:\s*'选择项目'/);
+  assert.match(hero, /ref:\s*moreAnchor[\s\S]*?'aria-label':\s*'更多设置'[\s\S]*?'aria-haspopup':\s*'dialog'/);
+  assert.doesNotMatch(hero, /'aria-label':\s*'更多项目'|此计算机/);
+});
+
+test('hero workspace recognizes only the expanded Forge trigger and its linked native portal', async () => {
+  const { isInsideHeroForgePortal } = await loadClientExports('isInsideHeroForgePortal: typeof isInsideHeroForgePortal === "function" && isInsideHeroForgePortal');
+  assert.equal(typeof isInsideHeroForgePortal, 'function', 'bundle includes scoped Forge portal ownership');
+  const body = { children: [] };
+  const node = (parentElement, style = {}, attributes = {}) => ({
+    parentElement, style: { getPropertyValue: () => '', ...style },
+    hasAttribute: key => Object.hasOwn(attributes, key), getAttribute: key => attributes[key] ?? null
+  });
+  const forge = node(null);
+  const anchor = node(forge, { anchorName: '--dsh-menu-trigger-r25' });
+  let trigger = node(anchor);
+  forge.querySelector = selector => selector.includes('[aria-expanded="true"]') ? trigger : null;
+  const menu = node(body, { positionAnchor: '--dsh-menu-trigger-r25', getPropertyValue: () => '--dsh-menu-r26' }, { 'data-menu-material': '', role: 'menu' });
+  const backing = node(body, { getPropertyValue: () => '--dsh-menu-r26' }, { 'data-menu-backing': '' });
+  const otherMenu = node(body, { positionAnchor: '--dsh-menu-trigger-r99', getPropertyValue: () => '--dsh-menu-r99' }, { 'data-menu-material': '', role: 'menu' });
+  const otherBacking = node(body, { getPropertyValue: () => '--dsh-menu-r99' }, { 'data-menu-backing': '' });
+  body.children = [otherMenu, otherBacking, menu, backing];
+
+  assert.equal(isInsideHeroForgePortal(node(menu), forge, body), true);
+  assert.equal(isInsideHeroForgePortal(backing, forge, body), true);
+  assert.equal(isInsideHeroForgePortal(node(otherMenu), forge, body), false);
+  assert.equal(isInsideHeroForgePortal(otherBacking, forge, body), false);
+  body.children.push(node(body, { positionAnchor: '--dsh-menu-trigger-r25' }, { 'data-menu-material': '', role: 'menu' }));
+  assert.equal(isInsideHeroForgePortal(menu, forge, body), false, 'an ambiguous match never claims ownership');
+  body.children.pop();
+  trigger = null;
+  assert.equal(isInsideHeroForgePortal(menu, forge, body), false);
 });
 
 test('composer context and new chat use verified sprite consumers', async () => {

@@ -1,5 +1,7 @@
 /* 自有组件与公开 slot/region 锚点；外壳几何适配通过自有 data-dsc-* 标记集中处理。 */
-body[data-dsh-codex-style] { background: var(--cx-window); color-scheme: dark; --shiki-token-constant: #4dabf7; --shiki-token-string: #69db7c; --shiki-token-comment: #adb5bd; --shiki-token-keyword: #faa2c1; --shiki-token-function: #b197fc; }
+body[data-dsh-codex-style] { background: var(--cx-window); color-scheme: dark; --dsc-docked-shell-fill: var(--dsw-specific-sidebar-fill, #0f0f0f); --shiki-token-constant: #4dabf7; --shiki-token-string: #69db7c; --shiki-token-comment: #adb5bd; --shiki-token-keyword: #faa2c1; --shiki-token-function: #b197fc; }
+/* 和原生壳体同色的底层透过圆角；不把此色写进整个宿主主题。 */
+body[data-dsh-codex-style][data-dsh-codex-chrome] { background-color: var(--dsc-docked-shell-fill, var(--cx-window)); }
 /* 整个三列外壳实际缩窄 52px，让宿主 ResizeObserver、右栏与拖拽使用同一可用宽度。
    不能用 padding-left 代替：宿主测量的是 getBoundingClientRect().width。 */
 body[data-dsh-codex-chrome] [data-dsc-frame] { margin-left: var(--cx-rail-w); width: calc(100% - var(--cx-rail-w)); }
@@ -98,20 +100,70 @@ body[data-dsh-codex-chrome] [data-dsc-hero-workspace-row] [data-slot="conversati
 body[data-dsh-codex-chrome] [data-dsc-hero-workspace-trigger] { flex: 0 1 auto; min-width: 0; max-width: 100%; min-height: 28px; border-radius: var(--cx-radius-full); corner-shape: round; color: var(--cx-text-2); font-size: 13px; }
 body[data-dsh-codex-chrome] [data-dsc-hero-workspace-trigger]:hover, body[data-dsh-codex-chrome] [data-dsc-hero-workspace-trigger][aria-expanded=true] { background: var(--cx-active); }
 
-/* 新建聊天：hero 行本身是灰色组容器；项目选择器与宿主 AgentPreset
-   同处左侧，行宽沿用输入卡宽度轴，避免灰色条铺满对话列。 */
-body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-dsc-hero-workspace-row]:has([data-dsc-composer-context]) { box-sizing: border-box; display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-start; gap: 8px; width: min(calc(100% - 24px), var(--dsh-composer-card-max-width)); max-width: var(--dsh-composer-card-max-width); height: 40px; min-height: 40px; margin: 0 auto -8px; padding: 0 12px; background: var(--cx-dock-surface); color: var(--cx-text-2); border-radius: 12px 12px 0 0; box-shadow: inset 0 0 0 0.5px var(--cx-dock-stroke); overflow: visible; }
+/* 灰条与输入卡共用宽度轴，两侧各收 12px，保留 2px 叠合接缝。 */
+body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-dsc-hero-workspace-row]:has([data-dsc-composer-context]) {
+  box-sizing: border-box; display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-start; gap: 8px;
+  width: max(0px, calc(min(calc(100% - 32px), var(--dsh-composer-card-max-width)) - 24px));
+  height: 40px; min-height: 40px; margin: 0 auto -2px; padding: 0 12px;
+  background: var(--dsc-hero-strip-fill, var(--cx-dock-surface)); color: var(--cx-text-2);
+  border-radius: 12px 12px 0 0; overflow: visible;
+}
+body[data-dsh-codex-style][data-dsc-color-scheme="light"] [data-content-phase="hero"] [data-dsc-hero-workspace-row] { --dsc-hero-strip-fill: #f3f3f3; }
 body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-dsc-hero-workspace-row]:has([data-dsc-composer-context]) [data-dsc-hero-workspace-trigger] { display: none; }
-/* AgentPreset 保留；与项目选择器同处灰色组左侧，不推向右端。 */
-body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-dsc-hero-workspace-row]:has([data-dsc-composer-context]) [data-slot="conversation.hero.agentPreset"] { display: inline-flex; flex: 0 1 auto; min-width: 0; max-width: 100%; margin-left: 0; }
-/* hero options 有真实内容时保留在灰色组末端右侧；空态由宿主 :empty 折叠。 */
-body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-dsc-hero-workspace-row]:has([data-dsc-composer-context]) > :has(> [data-slot="conversation.hero.options"]:not(:empty)) { margin-left: auto; }
+/* 只收缩文字，原生预设图标和 More 命中区不缩。 */
+body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-dsc-hero-workspace-row]:has([data-dsc-composer-context]) [data-slot="conversation.hero.agentPreset"] { display: inline-flex; flex: 0 1 auto; min-width: 0; max-width: 100%; }
+[data-dsc-hero-workspace-row] [data-slot="conversation.hero.agentPreset"] :is(span, button) { min-width: 0; }
+[data-dsc-hero-workspace-row] [data-slot="conversation.hero.agentPreset"] button > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-dsc-hero-workspace-row] [data-slot="conversation.hero.agentPreset"] button > svg,
+.dsc-composer-context > button > .dsc-site-icon { flex: none; }
 .dsc-composer-context { box-sizing: border-box; display: flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 0; min-height: 28px; margin: 0; padding: 0; background: transparent; color: inherit; overflow: visible; }
-.dsc-composer-context > button { box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; height: 28px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: inherit; cursor: pointer; font-size: 13px; font-weight: 500; line-height: 20px; white-space: nowrap; }
-.dsc-composer-context > button:hover, .dsc-composer-context > button[aria-current="page"] { background: var(--cx-hover); color: var(--cx-text); }
-.dsc-composer-context > button:focus-visible { outline: 2px solid var(--cx-focus); outline-offset: 1px; }
+.dsc-composer-context > button, .dsc-hero-more-seat > button { box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; height: 28px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: inherit; cursor: pointer; font-size: 13px; font-weight: 500; line-height: 20px; white-space: nowrap; }
+:is(.dsc-composer-context, .dsc-hero-more-seat) > button:is(:hover, [aria-expanded="true"]) { background: var(--cx-hover); color: var(--cx-text); }
+:is(.dsc-composer-context, .dsc-hero-more-seat) > button:focus-visible { outline: 2px solid var(--cx-focus); outline-offset: 1px; }
 .dsc-composer-context > button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.dsc-composer-context > .dsc-composer-context-more { flex: none; justify-content: center; width: 28px; margin-left: 0; padding: 0; }
+.dsc-hero-more-seat { display: flex; flex: none; margin-left: auto; }
+.dsc-hero-more-seat > .dsc-composer-context-more { flex: none; justify-content: center; width: 28px; padding: 0; border-radius: 50%; }
+.dsc-hero-more-seat > button svg { width: 16px; height: 16px; }
+body[data-dsh-codex-style] [data-dsc-hero-workspace-row] [data-dsc-hero-forge]:not([data-dsc-hero-more-panel]) { display: none; }
+body[data-dsh-codex-style] [data-dsc-hero-workspace-row] > :has(> [data-slot="conversation.hero.options"] > [data-dsc-hero-forge]:only-child) { display: contents; }
+body[data-dsh-codex-style] [data-dsc-hero-workspace-row] [data-dsc-hero-more-panel] {
+  box-sizing: border-box; position: fixed; left: var(--dsc-hero-more-left, 12px); top: var(--dsc-hero-more-top, 12px); z-index: 100;
+  display: grid; grid-template-columns: max-content minmax(0, 1fr); align-content: start; gap: 2px 8px;
+  width: min(260px, calc(100vw - 24px)); max-height: calc(100vh - 24px); padding: 6px 8px; overflow: auto;
+  background: var(--cx-popover-fill); color: var(--cx-text); border: 1px solid var(--cx-border-l1);
+  border-radius: 16px; box-shadow: var(--cx-shadow-2xl); font-size: 13px; line-height: 20px;
+}
+.dsc-hero-more-heading, .dsc-hero-more-empty { grid-column: 1 / -1; padding-inline: 4px; color: var(--cx-text-2); }
+.dsc-hero-more-heading { grid-row: 1; }
+.dsc-hero-more-branch-label, .dsc-hero-more-tree-icon { grid-column: 1; align-self: center; margin-inline-start: 4px; pointer-events: none; }
+.dsc-hero-more-tree-icon { grid-row: 2; z-index: 1; }
+.dsc-hero-more-branch-label { grid-row: 3; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+[data-dsc-hero-more-panel] > label:has(> input[type="checkbox"]) {
+  grid-area: 2 / 1 / 3 / -1; box-sizing: border-box; min-height: 26px; max-width: none;
+  padding: 0 4px 0 24px; font-size: inherit; white-space: nowrap;
+}
+[data-dsc-hero-more-panel] > label > input[type="checkbox"] {
+  appearance: none; position: relative; order: 1; margin-inline-start: auto; width: 28px; height: 16px;
+  border: 0; border-radius: 99px; background: var(--cx-active); color: white;
+}
+[data-dsc-hero-more-panel] > label > input[type="checkbox"]::before {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: currentColor;
+}
+[data-dsc-hero-more-panel] > label > input[type="checkbox"]:checked { background: var(--cx-focus); }
+[data-dsc-hero-more-panel] > label > input[type="checkbox"]:checked::before { left: 14px; }
+[data-dsc-hero-more-panel] > label > input[type="checkbox"]:disabled { opacity: .5; }
+@media (forced-colors: active) {
+  [data-dsc-hero-more-panel] > label > input[type="checkbox"] { appearance: auto; }
+  [data-dsc-hero-more-panel] > label > input[type="checkbox"]::before { content: none; }
+}
+[data-dsc-hero-more-panel] > :is([data-forge-current-branch], [data-forge-base-branch], :has(> button[aria-haspopup="menu"])) {
+  grid-area: 3 / 2; justify-self: stretch; min-width: 0;
+}
+[data-dsc-hero-more-panel] :is([data-forge-current-branch], [data-forge-base-branch], button[aria-haspopup="menu"]) {
+  box-sizing: border-box; justify-content: end; width: 100%; min-width: 0; max-width: none;
+  min-height: 26px; padding-inline: 4px; color: var(--cx-text-2); font-size: inherit;
+}
+[data-dsc-hero-more-panel] :is([data-forge-current-branch], [data-forge-base-branch]) > svg { display: none; }
 .dsc-composer-context svg { width: 16px; height: 16px; }
 body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-slot="conversation.composer.bar"] [data-composer-card] { box-sizing: border-box; min-height: 96px; padding: 8px 0 0; gap: 6px; border-radius: 22px; background: var(--cx-composer-fill); box-shadow: var(--cx-dock-elevation); }
 body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-slot="conversation.composer.bar"] [data-composer-card] > [data-input-scroll] ~ div:not([data-composer-overlay]) { padding: 2px 8px 8px; }
@@ -184,7 +236,11 @@ body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"
 /* 同一内容 portal 到 body：常驻时跟随宿主列，退场与浮卡不受 0px 列裁剪。只动画透明度和位移。 */
 .dsc-sidebar-shell { visibility: hidden; position: fixed; z-index: 20; min-width: 0; min-height: 0; display: flex; opacity: 0; transform: translateX(-24px); pointer-events: none; transition: opacity 180ms ease, transform 240ms var(--cx-ease-out), visibility 0s 240ms; -webkit-app-region: no-drag; }
 .dsc-sidebar-shell[data-open=true] { visibility: visible; opacity: 1; transform: translateX(0); pointer-events: auto; transition: opacity 180ms ease, transform 260ms var(--cx-ease-out), visibility 0s; }
-.dsc-sidebar-shell[data-mode=docked] > .dsc-sidebar { border-top-left-radius: var(--cx-frame-radius); border-bottom-left-radius: var(--cx-frame-radius); border-right-color: transparent; corner-shape: round; }
+body[data-dsh-codex-chrome] .dsc-sidebar-shell[data-mode=docked] > .dsc-sidebar {
+  background: var(--dsc-docked-shell-fill, var(--cx-sidebar));
+  border-top-left-radius: var(--cx-frame-radius); border-bottom-left-radius: var(--cx-frame-radius); border-right-color: transparent; corner-shape: round;
+}
+body[data-dsh-codex-chrome] .dsc-sidebar-shell[data-mode=docked] .dsc-workspaces { background: transparent; }
 /* rc.2/rc.3 原生 DragHandle 的公开 data-side 保留指针捕获与宽度动作。
    热区仍为原生 8px；抬到常驻侧栏 portal 之上，避免左半边被遮住。
    只绘制伪元素，不增加占位；悬停/拖动用 transform 加粗，移出恢复。 */
@@ -202,7 +258,7 @@ body[data-dsh-codex-chrome] [data-dsc-frame] > [data-side="sidebar"]:is(:hover,[
 @keyframes dsc-sidebar-content-in { from { opacity: 0; transform: translateX(-6px); } to { opacity: 1; transform: translateX(0); } }
 .dsc-independent-rail { visibility: visible; position: fixed; top: var(--dsh-frame-chrome-top, 0px); bottom: 0; left: 0; width: var(--cx-rail-w); z-index: 25; min-height: 0; padding-bottom: 56px; -webkit-app-region: no-drag; }
 /* 外框左缘由常驻 frame 的单条描边统一绘制；原生 1px 边框保留宽度但不再着色，避免出现第二条线。 */
-body[data-dsh-codex-chrome] .dsc-independent-rail { border-right-color: transparent; background-clip: padding-box; }
+body[data-dsh-codex-chrome] .dsc-independent-rail { background: var(--dsc-docked-shell-fill, var(--cx-window)); border-right-color: transparent; background-clip: padding-box; }
 .dsc-extension-navigation-anchor { flex: 1; align-self: stretch; min-height: 0; }
 /* 原生 panellist 继续负责图标注入、选中态、点击和卸载；只重排其可见区域。
    位置来自自有轨道的剩余空间，超高时独立滚动，不覆盖底部齿轮。
@@ -463,19 +519,35 @@ body[data-dsh-codex-chrome] [data-conversation-content][data-content-phase="hero
 .dsc-thread.is-archived .dsc-thread-main { opacity: .55; }
 .dsc-error { padding: 4px 8px; color: var(--cx-danger); font: 12px/17px var(--cx-font-sans); white-space: normal; max-width: 310px; }
 .dsc-menu { z-index: 10000; padding: 6px; background: var(--cx-popover-fill); border: 1px solid var(--cx-border-l1); border-radius: 14px; box-shadow: 0 12px 36px #0007; overflow: auto; animation: dsc-pop-in 130ms ease both; }
-/* 视图选项沿用宿主原生大圆角；会话、模型、权限等菜单保持原有 14px。 */
-/* 视图选项菜单：16px 主圆角、6px 内缩，使用浮层层级；其他 .dsc-menu 保持 14px。 */
-.dsc-menu.dsc-view-menu { border-radius: 16px; padding: 6px; min-width: 160px; box-shadow: var(--cx-elevation-menu, var(--cx-shadow-xl)); overflow: auto; }
-.dsc-menu.dsc-view-menu--child { padding: 6px; }
+/* 只收紧视图选项的两个层级；淡入不位移，避免影响子面板对齐。 */
+.dsc-menu.dsc-view-menu {
+  box-sizing: border-box; min-width: 0; border-radius: 16px; padding: 4px 6px;
+  box-shadow: var(--cx-elevation-menu, var(--cx-shadow-xl));
+  animation-name: dsc-view-menu-fade-in;
+}
+@keyframes dsc-view-menu-fade-in { from { opacity: 0; } to { opacity: 1; } }
 .dsc-menu-heading { font-size: 12px; color: var(--cx-text-3); padding: 5px 8px 8px; }
 .dsc-option { width: 100%; display: flex; gap: 9px; align-items: center; text-align: left; padding: 7px 8px; border-radius: 7px; min-height: 32px; }
 .dsc-option:hover, .dsc-option:focus-visible { background: #ffffff12; }
 .dsc-option-copy { display: flex; flex: 1; min-width: 0; flex-direction: column; line-height: 20px; }
 .dsc-option-copy small { font-size: 12px; color: var(--cx-text-3); line-height: 17px; }
-.dsc-view-option { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 24px; padding: 0 8px; border-radius: 10px; text-align: left; font-size: 13px; line-height: 20px; }
-.dsc-view-option:hover, .dsc-view-option:focus-visible { background: #ffffff12; }
-.dsc-view-option > span { flex: 1; min-width: 0; }
-.dsc-view-option > svg:last-child, .dsc-view-option > .dsc-site-icon:last-child { color: var(--cx-sidebar-muted); }
+.dsc-ui.dsc-view-menu .dsc-view-option,
+.dsc-ui.dsc-view-menu .dsc-option {
+  box-sizing: border-box; display: grid; width: 100%; align-items: center;
+  grid-template-columns: 16px minmax(0, 1fr) 16px; gap: 8px;
+  min-height: 28px; padding: 0 8px; border-radius: 8px;
+  text-align: left; font-size: 13px; line-height: 20px;
+}
+.dsc-view-menu :is(.dsc-view-option-label, .dsc-option-copy) {
+  grid-column: 2; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.dsc-view-menu .dsc-option-copy,
+.dsc-view-menu .dsc-option-copy > span { display: block; overflow: hidden; text-overflow: ellipsis; }
+.dsc-view-menu .dsc-site-icon svg { width: 16px; height: 16px; }
+.dsc-view-option > .dsc-site-icon:last-child { color: var(--cx-sidebar-muted); }
+.dsc-view-option > .dsc-site-icon:last-child svg { width: 12px; height: 12px; }
+.dsc-ui.dsc-view-menu button:is(:hover, :focus-visible, [aria-expanded="true"]) { background: var(--cx-hover); }
+.dsc-ui.dsc-view-menu button:focus-visible { outline-offset: -2px; }
 /* 行悬停详情卡：几何按原型实测（项目卡 321×130、右侧 5px；会话卡 470 宽、右侧 12px、上移 6px）。 */
 .dsc-row-pop { position: fixed; z-index: 10000; max-width: calc(100vw - 32px); padding: 6px; border-radius: var(--cx-radius-xl); border: 1px solid var(--cx-border-l1); background: var(--cx-popover-fill); box-shadow: var(--cx-shadow-2xl); animation: dsc-row-pop-in 120ms var(--cx-ease-out) both; }
 .dsc-row-pop--project { width: 321px; padding: 8px; }
@@ -669,6 +741,16 @@ body[data-dsh-codex-style] [data-plugin-detail="@xinxing1708/dsh-codex-style"] [
       侧栏收起时正文列接管左上/左下。接缝处不重复圆角。
    3) 宿主全局 corner-shape:superellipse(1.5) 会削弱圆弧，这里显式恢复 round。
    4) 0.667px × 150% = 1 设备像素；不改变列宽、顶部高度或控件坐标。 */
+html[data-windows-titlebar] body[data-dsh-codex-chrome] [data-dsc-frame],
+html[data-windows-titlebar] body[data-dsh-codex-chrome] [data-dsc-frame]::before {
+  background-color: var(--dsc-docked-shell-fill, var(--dsw-specific-sidebar-fill));
+}
+/* rc.5 的原生 caption 从 body 下独立的隐藏探针取色；只覆盖探针局部的 token，
+   避免改色传到任务页提示、右栏轨迹表头等非外壳消费者。 */
+html[data-windows-titlebar] body[data-dsh-codex-chrome][data-dsc-color-scheme="light"]
+  > span[style*="background-color: var(--dsw-specific-sidebar-fill)"][style*="visibility: hidden;"][style*="pointer-events: none;"] {
+  --dsw-specific-sidebar-fill: var(--dsc-docked-shell-fill);
+}
 html[data-windows-titlebar] body[data-dsh-codex-chrome] [data-dsc-frame]::after {
   content: '';
   position: absolute;
@@ -700,6 +782,7 @@ html[data-windows-titlebar] body[data-dsh-codex-chrome] [data-dsc-frame][data-si
 /* 浅色呈现只覆盖颜色；深色规则、几何与动作保持不变。 */
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] {
   color-scheme: light;
+  --dsc-docked-shell-fill: #f9f8fb;
   --shiki-token-constant: #155da9;
   --shiki-token-string: #197342;
   --shiki-token-comment: #757575;
@@ -725,6 +808,7 @@ body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-workspace-mark:fo
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-search { background: #00000005; }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-brand small { color: #fff; background: #303030; }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-menu { box-shadow: 0 8px 24px #0000001a; }
+body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-menu.dsc-view-menu { box-shadow: var(--cx-elevation-menu, var(--cx-shadow-xl)); }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] :is(.dsc-option:hover, .dsc-option:focus-visible) { background: #00000009; }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] :is(.dsc-pill:hover, .dsc-pill[aria-expanded=true]) { background: #0000000a; color: #0d0d0d; }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-pill[data-warning=true] { color: var(--cx-warning); }

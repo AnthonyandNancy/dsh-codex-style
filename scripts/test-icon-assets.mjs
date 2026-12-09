@@ -20,6 +20,7 @@ const SITE_VIEWBOX = {
   sitePin: '0 0 16 16',
   sitePinFill: '0 0 16 16',
   siteArchive: '0 0 16 16',
+  siteSidebar: '0 0 20 20',
   siteSort: '0 0 16 16',
   siteChevronRight: '0 0 12 12',
   siteDesktop: '0 0 16 16',
@@ -32,7 +33,7 @@ const localPaths = new Set([...sources.client.matchAll(/^  ([a-zA-Z]+): '/gm)].m
 test('icon manifest has unique keys and parses', () => {
   const rawKeys = [...raw.matchAll(/^\s*"([^"]+)"\s*:/gm)].map(match => match[1]);
   assert.equal(new Set(rawKeys).size, rawKeys.length, 'duplicate JSON property names');
-  assert.equal(rawKeys.length, 20);
+  assert.equal(rawKeys.length, 21);
   assert.deepEqual(Object.keys(icons).sort(), rawKeys.sort());
 });
 

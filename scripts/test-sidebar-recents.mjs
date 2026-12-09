@@ -313,8 +313,7 @@ test('view options sit beside add workspace in every grouping mode', async () =>
     assert.equal(buttons[0].props['aria-label'], '视图选项');
     assert.equal(buttons[0].props['aria-haspopup'], 'menu');
     assert.equal(buttons[0].props['aria-expanded'], false);
-    assert.equal(buttons[0].children[0].props.name, 'siteSort');
-    assert.equal(buttons[0].children[0].props.className, 'dsc-site-icon');
+    assert.equal(buttons[0].children[0].props.name, 'sliders');
     assert.equal(buttons[1].props.title, '添加工作区');
     buttons[0].props.onClick();
     tree = f.render({ ...props, viewMenuOpen: true });
@@ -331,14 +330,23 @@ test('view menu opens below-start and uses source row icons', async () => {
   assert.ok(menuStart >= 0, 'view menu root exists');
   assert.ok(organizeStart > menuStart, 'view menu child label follows root');
   const viewMenu = bundle.slice(menuStart, organizeStart);
-  assert.match(viewMenu, /placement:\s*'bottom-start'/);
-  assert.match(viewMenu, /name:\s*'siteFolder'/);
-  assert.match(viewMenu, /name:\s*'siteSort'/);
-  assert.match(viewMenu, /name:\s*'siteChevronRight'/);
-  assert.doesNotMatch(viewMenu, /name:\s*'sliders'/);
-  const orderStart = bundle.indexOf("label: '聊天排序方式'", menuStart);
+  assert.match(viewMenu, /width:\s*182[\s\S]*placement:\s*'bottom-start'[\s\S]*gap:\s*6/);
+  assert.equal([...viewMenu.matchAll(/className:\s*'dsc-view-option-label'/g)].length, 2);
+  assert.equal([...viewMenu.matchAll(/role:\s*'menuitem'/g)].length, 2);
+  for (const name of ['siteSidebar', 'siteSort', 'siteChevronRight']) {
+    assert.ok(viewMenu.includes("name: '" + name + "'"), name);
+  }
+  const orderStart = bundle.indexOf("label: '聊天排序方式'", organizeStart);
   assert.ok(orderStart > organizeStart, 'sort child menu exists');
-  assert.match(bundle.slice(organizeStart, orderStart), /placement:\s*'right-start'/);
+  const organizeMenu = bundle.slice(organizeStart, orderStart);
+  const orderMenu = bundle.slice(orderStart, bundle.indexOf('const pageRows', orderStart));
+  for (const submenu of [organizeMenu, orderMenu]) {
+    assert.match(submenu, /width:\s*182[\s\S]*placement:\s*'right-start'[\s\S]*gap:\s*4[\s\S]*sideAlignRef:\s*viewRootPanel/);
+  }
+  assert.match(organizeMenu, /name:\s*'siteFolder'/);
+  assert.match(organizeMenu, /viewGlyph\('flat-list'\)/);
+  assert.match(orderMenu, /viewGlyph\('clock'\)/);
+  assert.match(orderMenu, /viewGlyph\('drag-handle'\)/);
 });
 
 test('toolbar is shared by grouped and flat lists', async () => {

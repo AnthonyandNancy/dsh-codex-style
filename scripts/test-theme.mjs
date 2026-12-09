@@ -170,9 +170,10 @@ test('composer width axis and active row styles ship in the generated bundle', a
   assert.match(css, /--dsc-composer-visual-width/);
   assert.match(css, /\[data-session-drop-before\]/);
   assert.match(css, /\.dsc-view-option/);
-  assert.match(css, /\.dsc-menu\.dsc-view-menu\s*\{[^}]*border-radius:\s*16px[^}]*padding:\s*6px[^}]*min-width:\s*160px/);
-  assert.match(css, /\.dsc-menu\.dsc-view-menu--child\s*\{[^}]*padding:\s*6px/);
-  assert.match(css, /\.dsc-view-option\s*\{[^}]*gap:\s*10px[^}]*min-height:\s*24px[^}]*padding:\s*0\s+8px/);
+  assert.match(css, /\.dsc-menu\.dsc-view-menu\s*\{[^}]*box-sizing:\s*border-box[^}]*min-width:\s*0[^}]*border-radius:\s*16px[^}]*padding:\s*4px 6px/);
+  assert.match(css, /\.dsc-ui\.dsc-view-menu .dsc-view-option,\s*\.dsc-ui\.dsc-view-menu .dsc-option\s*\{[^}]*display:\s*grid[^}]*grid-template-columns:\s*16px minmax\(0,\s*1fr\) 16px[^}]*gap:\s*8px[^}]*min-height:\s*28px[^}]*padding:\s*0 8px/);
+  assert.match(css, /\.dsc-view-menu :is\(\.dsc-view-option-label, \.dsc-option-copy\)\s*\{[^}]*grid-column:\s*2[^}]*white-space:\s*nowrap/);
+  assert.match(css, /\.dsc-ui\.dsc-view-menu button:focus-visible\s*\{[^}]*outline-offset:\s*-2px/);
   assert.match(css, /\.dsc-menu\s*\{[^}]*border-radius:\s*14px/);
   // Composer dock family: Todo summary pill, compact Goal strip, Queue outer surface.
   assert.match(css, /\[data-testid="todo-panel"\]\s*\{[^}]*width:\s*fit-content[^}]*min-height:\s*32px[^}]*border-radius:\s*var\(--cx-dock-pill-radius\)[^}]*background:\s*var\(--cx-dock-surface\)[^}]*box-shadow:\s*inset 0 0 0 0\.5px var\(--cx-dock-stroke\)/);
@@ -190,17 +191,36 @@ test('composer width axis and active row styles ship in the generated bundle', a
   assert.match(css, /\.dsc-collapsed-new-chat \.dsc-icon-button > svg\s*\{[^}]*width:\s*16px[^}]*height:\s*16px/);
 });
 
+test('docked sidebar and Windows caption share a shell-only fill with the rail', async () => {
+  const bundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
+  const cssMatch = bundle.match(/\bconst\s+CSS_TEXT\s*=\s*("(?:\\.|[^"\\])*")\s*;/);
+  assert.ok(cssMatch, 'CSS_TEXT literal must exist');
+  const css = JSON.parse(cssMatch[1]);
+  assert.match(css, /body\[data-dsh-codex-style\]\[data-dsc-color-scheme="light"\]\s*\{[^}]*--dsc-docked-shell-fill:\s*#f9f8fb/);
+  assert.match(css, /\[data-dsh-codex-chrome\] \.dsc-independent-rail\s*\{[^}]*background:\s*var\(--dsc-docked-shell-fill,/);
+  assert.match(css, /\[data-dsh-codex-chrome\] \.dsc-sidebar-shell\[data-mode=docked\] > \.dsc-sidebar\s*\{[^}]*background:\s*var\(--dsc-docked-shell-fill,/);
+  assert.match(css, /\[data-windows-titlebar\][^{]*\[data-dsc-frame\]::before[^{]*\{[^}]*background-color:\s*var\(--dsc-docked-shell-fill,/);
+  assert.match(css, /span\[style\*="background-color: var\(--dsw-specific-sidebar-fill\)"\][^{]*\{[^}]*--dsw-specific-sidebar-fill:\s*var\(--dsc-docked-shell-fill\)/);
+  assert.doesNotMatch(css, /\.dsc-sidebar-shell\[data-mode=floating\] > \.dsc-sidebar\s*\{[^}]*--dsc-docked-shell-fill/);
+  assert.doesNotMatch(bundle, /'--dsw-specific-sidebar-fill':\s*'#f9f8fb'/, 'the global token still feeds the right-panel trajectory and schedule notice');
+});
+
 test('hero composer context strip and card styles ship in the generated bundle', async () => {
   const bundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
   const cssMatch = bundle.match(/\bconst\s+CSS_TEXT\s*=\s*("(?:\\.|[^"\\])*")\s*;/);
   assert.ok(cssMatch, 'CSS_TEXT literal must exist');
   const css = JSON.parse(cssMatch[1]);
 
-  const groupRule = /\[data-dsc-hero-workspace-row\]:has\(\[data-dsc-composer-context\]\)\s*\{[^}]*background:\s*var\(--cx-dock-surface\)/;
-  assert.match(css, groupRule, 'gray background must live on the hero row');
-  assert.match(css, /\[data-dsc-hero-workspace-row\]:has\(\[data-dsc-composer-context\]\)\s*\{[^}]*width:\s*min\(calc\(100% - 24px\),\s*var\(--dsh-composer-card-max-width\)\)/);
-  assert.doesNotMatch(css, /\[data-dsc-hero-workspace-row\]:has\(\[data-dsc-composer-context\]\)\s*\{[^}]*margin:\s*0 auto -24px/);
-  assert.match(css, /\[data-dsc-hero-workspace-row\]:has\(\[data-dsc-composer-context\]\)\s*\{[^}]*height:\s*40px[^}]*margin:\s*0 auto -8px[^}]*padding:\s*0 12px[^}]*border-radius:\s*12px 12px 0 0/);
+  const strip = css.match(/\[data-dsc-hero-workspace-row\]:has\(\[data-dsc-composer-context\]\)\s*\{([^}]*)\}/)?.[1];
+  assert.ok(strip, 'gray background must live on the hero row');
+  assert.match(strip, /background:\s*var\(--dsc-hero-strip-fill,\s*var\(--cx-dock-surface\)\)/);
+  assert.match(strip, /width:\s*max\(0px,\s*calc\(min\(calc\(100% - 32px\),\s*var\(--dsh-composer-card-max-width\)\) - 24px\)\)/);
+  assert.match(strip, /height:\s*40px[^}]*margin:\s*0 auto -2px[^}]*padding:\s*0 12px[^}]*border-radius:\s*12px 12px 0 0/);
+  assert.match(css, /\[data-dsc-color-scheme="light"\][^{]*\[data-dsc-hero-workspace-row\][^{]*\{[^}]*--dsc-hero-strip-fill:\s*#f3f3f3/);
+  assert.match(css, /\.dsc-hero-more-seat > \.dsc-composer-context-more\s*\{[^}]*flex:\s*none[^}]*width:\s*28px/);
+  assert.match(css, /\[data-dsc-hero-workspace-row\] \[data-dsc-hero-more-panel\]\s*\{[^}]*position:\s*fixed[^}]*width:\s*min\(260px,[^}]*box-shadow:/);
+  assert.match(css, /\[data-dsc-hero-more-panel\][^{]*input\[type="checkbox"\]\s*\{[^}]*appearance:\s*none[^}]*width:\s*28px/);
+  assert.match(css, /\[data-dsc-hero-more-panel\][^{]*input\[type="checkbox"\]:checked\s*\{/);
   assert.match(css, /\[data-dsc-hero-workspace-row\]:has\(\[data-dsc-composer-context\]\)\s*\[data-dsc-hero-workspace-trigger\]\s*\{[^}]*display:\s*none/);
   assert.match(css, /\[data-dsc-hero-workspace-row\]:has\(\[data-dsc-composer-context\]\)\s*\[data-slot="conversation\.hero\.agentPreset"\]\s*\{[^}]*display:\s*inline-flex/);
   assert.doesNotMatch(css, /\[data-slot="conversation\.hero\.agentPreset"\]\s*\{[^}]*display:\s*none/);
