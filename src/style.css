@@ -895,6 +895,28 @@ body[data-dsh-codex-chrome] [data-conversation-content][data-content-phase="hero
 .dsc-notification-row[data-unread="true"] .dsc-notification-line:first-child > span:first-child { font-weight: 600; }
 .dsc-notification-time { flex: none; color: var(--cx-text-2); font-size: 12px; }
 .dsc-notification-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--cx-text-2); font-size: 12px; }
+.dsc-notification-panel .dsc-notification-open { grid-template-columns: minmax(0, 1fr); gap: 0; padding-block: 6px 8px; }
+.dsc-notification-open .dsc-notification-title { color: inherit; font-size: 14px; line-height: 20px; }
+.dsc-notification-row[data-unread="true"] .dsc-notification-open .dsc-notification-title { font-weight: 600; }
+.dsc-notification-preview {
+  display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; white-space: normal;
+  -webkit-box-orient: vertical; -webkit-line-clamp: 2; min-block-size: 32px; max-block-size: 32px;
+  color: var(--cx-text-3); font-size: 12px; line-height: 16px;
+}
+.dsc-notification-entry { position: relative; }
+.dsc-notification-entry:has(.dsc-notification-row-actions) .dsc-notification-open .dsc-notification-title { padding-inline-end: 56px; }
+.dsc-notification-entry:has(.dsc-notification-row-actions > button:only-child) .dsc-notification-open .dsc-notification-title { padding-inline-end: 28px; }
+.dsc-notification-row-actions {
+  position: absolute; inset-block-start: 4px; inset-inline-end: 6px;
+  display: flex; align-items: center; gap: 4px; opacity: 0; pointer-events: none;
+}
+.dsc-notification-entry:is(:hover, :has(:focus-visible)) > .dsc-notification-open:not([aria-disabled="true"]) { background: var(--cx-hover); }
+.dsc-notification-entry:is(:hover, :has(:focus-visible)) > .dsc-notification-row-actions { opacity: 1; }
+.dsc-notification-entry:is(:hover, :has(:focus-visible)) > .dsc-notification-row-actions > button { pointer-events: auto; }
+@media (hover: none) {
+  .dsc-notification-row-actions { opacity: 1; }
+  .dsc-notification-row-actions > button { pointer-events: auto; }
+}
 .dsc-notification-panel button.dsc-notification-read {
   flex: none; padding: 2px 5px; border-radius: var(--cx-radius-sm); color: var(--cx-accent-soft); font-size: 12px;
 }
