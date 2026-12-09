@@ -222,6 +222,97 @@ async function waitUntil(check, label, ms = 3000) {
   }
 }
 
+function captureToastPayloads(host, holdFirst) {
+  const sent = [];
+  host.bind('subprocess', { spawn(spec) {
+    const textFile = key => spec.argv[spec.argv.indexOf(key) + 1];
+    const done = (async () => {
+      const pair = await Promise.all([
+        readFile(textFile('-TitleFile'), 'utf8'),
+        readFile(textFile('-BodyFile'), 'utf8')
+      ]);
+      sent.push(pair);
+      if (holdFirst && sent.length === 1) await Promise.race([holdFirst, aborted(spec.signal)]);
+      return { exitCode: 0 };
+    })();
+    return { done };
+  } });
+  return sent;
+}
+
+test('Windows completion Toast uses each session title committed at completion', async t => {
+  const host = await hostFixture(t, toastOptions());
+  bindSettings(host);
+  const firstSession = { id: 'first', header: {} };
+  const fork = { id: 'fork', header: { parentSession: 'first' } };
+  const titles = new Map([
+    [firstSession, '修复侧栏 & <搜索> 🔍'],
+    [fork, '\t第二条\r\n会话\u0000\uD800\uFFFE\uFFFF 🚀  ']
+  ]);
+  const reads = [];
+  host.bind('sessionProjections', { snapshot(source, keys) {
+    reads.push([source, keys]);
+    return { values: { title: titles.get(source) } };
+  } });
+  let release;
+  const holdFirst = new Promise(resolve => { release = resolve; });
+  t.after(release);
+  const sent = captureToastPayloads(host, holdFirst);
+
+  const firstAppend = host.emit(firstSession, end(1));
+  titles.set(firstSession, '入箱完成前另一个名称');
+  await firstAppend;
+  await waitUntil(() => sent.length === 1, 'first completion did not reach Toast');
+  await host.emit(fork, end(2));
+  assert.equal(sent.length, 1, 'the next completion waits behind the active Toast');
+  titles.set(fork, '等待投递时的新名称');
+  release();
+  await waitUntil(() => sent.length === 2, 'queued fork did not reach Toast');
+
+  assert.deepEqual(sent, [
+    ['会话已完成', '修复侧栏 & <搜索> 🔍'],
+    ['会话已完成', '第二条 会话 🚀']
+  ]);
+  assert.deepEqual(reads, [[firstSession, ['title']], [fork, ['title']]]);
+  const items = [record(2, fork.id), record(1, firstSession.id)];
+  assert.deepEqual(await snapshot(host.client('owner')), items);
+  assert.deepEqual(JSON.parse(await readFile(inboxFile(host.profileDir), 'utf8')), { version: 1, items });
+});
+
+test('Windows completion Toast keeps its legacy copy without a usable title', async t => {
+  const host = await hostFixture(t, toastOptions());
+  bindSettings(host);
+  const sent = captureToastPayloads(host);
+  const firstAppend = host.emit(session, end(1));
+  let value = '投影挂载后的标题';
+  let reads = 0;
+  host.bind('sessionProjections', { snapshot() {
+    reads++;
+    if (value instanceof Error) throw value;
+    return { values: { title: value } };
+  } });
+  await firstAppend;
+
+  const invalidTitles = [null, undefined, 42, '\t\u0000\uD800\uFFFF \n', new Error('projection unavailable')];
+  for (const [i, invalid] of invalidTitles.entries()) {
+    value = invalid;
+    await host.emit(session, end(i + 2));
+  }
+  const toastCount = invalidTitles.length + 1;
+  await waitUntil(() => sent.length === toastCount, 'each accepted success should use fallback text');
+
+  value = '后来才提交的标题';
+  host.update(false);
+  await host.emit(session, end(toastCount + 1));
+  host.update(true);
+  assert.equal(reads, invalidTitles.length, 'do not read while disabled or retrospectively');
+  assert.deepEqual(sent, Array.from({ length: toastCount }, () => ['DSH Codex Style', '会话已完成']));
+  assert.deepEqual(
+    await snapshot(host.client('owner')),
+    Array.from({ length: toastCount + 1 }, (_, i) => record(toastCount + 1 - i))
+  );
+});
+
 test('Windows notifications honor the settings lifecycle, drop stale work, and never send history', async t => {
   const host = await hostFixture(t, toastOptions());
   const calls = [];
