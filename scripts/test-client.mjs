@@ -6199,3 +6199,960 @@ test('Codex queue stays aligned to the current composer in both layouts and them
   assert.equal(await more.isVisible(), true);
   assert.deepEqual(errors, []);
 });
+
+
+// Serve the installed host's factories and the plugin's styles separately so the
+// same native-slot assertions can cover source CSS and the generated bundle.
+async function nativeCardsBrowser(t, factories, boot, {
+  touch = false, deviceScaleFactor = 1, width = 880, routes: hostRoutes = {}
+} = {}) {
+  const asar = openModelPickerAsar(asarPath);
+  const prefix = 'dsh/node_modules/@deepseek-ai/';
+  const assets = prefix + 'dsh-web-frontend/dist/assets/';
+  const asset = pattern => [...asar.files.keys()].find(key => key.startsWith(assets) && pattern.test(path.basename(key)));
+  const routes = new Map();
+  const add = (url, data, type = 'text/javascript') => routes.set(url, [type, data]);
+  try {
+    const host = asar.read(asset(/^index-.*\.js$/)).toString('utf8');
+    const bootstrap = host.match(/(?:const|let|var)\s+([$\w]+)=globalThis\.dshDesktopBoot/);
+    const moduleTable = host.match(/function ([$\w]+)\(\)\{return\{react:/);
+    assert.ok(bootstrap && moduleTable, 'host module table must be discoverable');
+    add('/host.js', host.slice(0, bootstrap.index) + '\nwindow.fixtureModules=' + moduleTable[1] + '();');
+    const vendor = asset(/^vendor-.*\.js$/);
+    add('/' + path.basename(vendor), asar.read(vendor));
+    add('/vendor.css', asar.read(asset(/^vendor-.*\.css$/)), 'text/css');
+    add('/host.css', asar.read(asset(/^index-.*\.css$/)), 'text/css');
+    for (const [name, expose] of Object.entries({ renderer: '', ...factories })) {
+      let factory = asar.read(prefix + 'dsh-client-ui-' + name + '/lib/client.js').toString('utf8');
+      if (expose) {
+        const marker = 'return module.exports}});';
+        assert.ok(factory.includes(marker), 'fixture could not expose ' + name);
+        factory = factory.replace(marker, 'module.exports.fixture={' + expose + '};' + marker);
+      }
+      add('/' + name + '.js', factory);
+    }
+  } finally { asar.close(); }
+
+  let css;
+  if (process.env.FOLD_BUNDLE === '1') {
+    ({ CSS_TEXT: css } = await loadClientExports('CSS_TEXT'));
+  } else {
+    const tokens = await readFile(new URL('../assets/tokens.css', import.meta.url), 'utf8');
+    css = tokens.replace(':root', 'body[data-dsh-codex-style]') + '\n'
+      + await readFile(new URL('../src/style.css', import.meta.url), 'utf8');
+  }
+  add('/codex.css', css, 'text/css');
+  add('/fixture.css', '#fixture{margin:16px auto;width:calc(100% - 32px);max-width:680px;}'
+    + '#fixture-thread{display:grid;min-width:0;}#fixture-right:empty{display:none;}', 'text/css');
+  add('/fixture.js', "import '/host.js';\n"
+    + 'const host = await (' + bootNativeCardsHost.toString() + ')(' + JSON.stringify(Object.keys(factories)) + ');\n'
+    + 'await (' + boot.toString() + ')(host);');
+  add('/', '<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,">'
+    + '<link rel="stylesheet" href="/vendor.css"><link rel="stylesheet" href="/host.css">'
+    + '<link rel="stylesheet" href="/fixture.css"><link id="codex-style" rel="stylesheet" href="/codex.css">'
+    + '</head><body data-dsh-codex-style="fixture" data-dsc-color-scheme="light"><div id="fixture"></div>'
+    + '<script type="module" src="/fixture.js"></script></body></html>', 'text/html');
+  const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width, height: 900 }, deviceScaleFactor,
+    timezoneId: 'Asia/Singapore', hasTouch: touch });
+  page.setDefaultTimeout(6000);
+  const errors = [], requests = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error' && !message.text().startsWith('Failed to load resource:')) errors.push(message.text()); });
+  await page.route('**/*', route => {
+    const req = route.request(), url = new URL(req.url()), item = routes.get(url.pathname);
+    if (item) return route.fulfill({ contentType: item[0], body: item[1] });
+    if (url.pathname.startsWith('/api/')) {
+      requests.push({ method: req.method(), path: url.pathname, query: Object.fromEntries(url.searchParams), at: Date.now() });
+      const handler = hostRoutes[url.pathname];
+      const result = handler ? handler(url, req.method()) : undefined;
+      return result === undefined ? route.fulfill({ status: 404 }) : route.fulfill({ json: result });
+    }
+    return route.abort();
+  });
+  await page.goto('http://native-conversation-cards.fixture/');
+  try { await page.waitForFunction(() => Boolean(window.fixture)); }
+  catch (error) { throw new Error('Native cards fixture did not load: ' + errors.join(' | '), { cause: error }); }
+  return { page, errors, requests };
+}
+
+// Same real renderer, Cordis context, locale and session adapter as the
+// composer-context fixture; support independent native consumers in this test.
+async function bootNativeCardsHost(factories) {
+  const modules = window.fixtureModules, loaded = new Map();
+  window.__ModuleLoader__ = { load: ({ id, factory }) => {
+    loaded.set(id, factory(Object.assign(name => {
+      if (loaded.has(name)) return loaded.get(name);
+      if (!Object.hasOwn(modules, name)) throw Error('Missing ' + name);
+      return modules[name];
+    }, { asset: name => '/assets/' + name })));
+  } };
+  for (const name of ['renderer', ...factories]) await import('/' + name + '.js');
+  const pick = name => loaded.get('@deepseek-ai/dsh-client-ui-' + name);
+  const { Context } = modules['@deepseek-ai/cordis'];
+  const R = modules.react, h = R.createElement;
+  const { createSnapshotStore: source } = modules['@deepseek-ai/dsh-client-store'];
+  const ctx = new Context(), noop = () => {};
+  await ctx.plugin({ apply: pick('renderer').apply }).await();
+  const dictionaries = new Map(), locale = source({ revision: 0, active: 'en' });
+  const translate = ns => (key, params) => {
+    const dictionary = dictionaries.get(ns), lang = locale.getSnapshot().active;
+    return (dictionary?.[lang]?.[key] ?? dictionary?.en?.[key] ?? key)
+      .replace(/\{(\w+)\}/g, (_, name) => String(params?.[name] ?? ''));
+  };
+  const localeFace = { bind: translate, getSnapshot: locale.getSnapshot, subscribe: locale.subscribe,
+    register(ns, values) { dictionaries.set(ns, values); return () => dictionaries.delete(ns); } };
+  ctx.slots.installLocale(localeFace);
+  ctx.reflect.provide('locale', localeFace);
+  const registry = { register: noop, registerFallback: noop };
+  ctx.reflect.provide('uiConversation', { events: registry, views: registry, groups: registry });
+  if (!factories.includes('session')) ctx.reflect.provide('uiSession', { provide: noop });
+  ctx.reflect.provide('connection', { state: source({}) });
+  const config = source({ value: { performanceUsage: 'compact' } });
+  ctx.reflect.provide('configForms', { get: () => config, developerTools: { enabled: source(true) } });
+  const apply = (name, injection = []) => ctx.plugin({
+    name: '@deepseek-ai/dsh-client-ui-' + name, inject: injection, apply: pick(name).apply
+  }).await();
+  const use = store => R.useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const stylesheet = enabled => {
+    document.getElementById('codex-style').disabled = !enabled;
+    if (enabled) document.body.dataset.dshCodexStyle = 'fixture';
+    else delete document.body.dataset.dshCodexStyle;
+  };
+  const theme = value => {
+    document.body.dataset.dscColorScheme = value;
+    document.documentElement.toggleAttribute('data-ds-dark-theme', value === 'dark');
+  };
+  const language = active => locale.set({ active, revision: locale.getSnapshot().revision + 1 });
+  return { R, h, ctx, source, use, pick, apply, translate, stylesheet, theme, language, noop };
+}
+
+
+
+async function bootNativeTurnTail({ R, h, ctx, source, use, pick, apply, translate, stylesheet, theme, noop }) {
+  const calls = [], sessionId = 'fixture-tail';
+  const records = source({ ids: [sessionId], byId: { [sessionId]: { cwd: 'D:/fixture', displayTitle: 'Fixture' } } });
+  const workspaces = source({ items: [] });
+  const plan = source([{ callId: 'plan-1', title: 'Recorded plan', markdown: '# Recorded plan' }]);
+  const tab = source(null);
+  const proposals = source({ proposals: {}, decisions: {} });
+  const summarySeq = source(41);
+  const task = {
+    id: 'fixture-task', title: 'Recorded reminder', prompt: 'Run the fixture reminder',
+    kind: 'at', scheduledAt: '2030-01-04T09:00:00.000Z', nextRunAt: '2030-01-04T09:00:00.000Z',
+    status: 'active', updatedAt: '2026-12-09T00:00:00.000Z', involvedSessionIds: [sessionId],
+    target: { kind: 'new', create: { cwd: 'D:/fixture' } }
+  };
+  const result = {
+    kind: 'tool-result', seq: 45, callId: 'schedule-1', name: 'schedule_create',
+    call: { name: 'schedule_create', argsRaw: '{}' },
+    content: [{ type: 'text', text: JSON.stringify(task) }], isError: false, subCalls: []
+  };
+  const proposal = {
+    turn: 1, callId: 'proposal-1', action: 'create_personalized_page',
+    title: 'Fixture proposal', brief: 'Recorded proposal details. '.repeat(20),
+    details: { slot: 'sidebar-right', initialContent: 'Recorded initial content' }
+  };
+  proposals.set({ proposals: { [proposal.callId]: proposal }, decisions: {} });
+  const tabs = {
+    mounted: source(sessionId), tabsIn: () => tab.getSnapshot() ? [tab.getSnapshot().tab] : [],
+    openResource(address, options) {
+      calls.push({ kind: 'resource', address, params: options?.params });
+      if (address.startsWith('dsh-resource://changes-review/')) {
+        navigate('@deepseek-ai/dsh-client-ui-deliverables', 'changes-review', address, options?.params);
+      }
+    },
+    openTab(kind, options) {
+      calls.push({ kind: 'tab', target: kind, params: options?.params });
+      navigate('@deepseek-ai/dsh-client-ui-schedule/task', kind, 'fixture-task-tab', options?.params);
+    }
+  };
+  let navigation = 0, abort;
+  function navigate(entry, kind, contentId, params) {
+    abort?.abort();
+    abort = new AbortController();
+    tab.set({ entry, tab: { id: entry, kind, contentId, signal: abort.signal,
+      navigation: { revision: ++navigation, params },
+      actions: { openResource: tabs.openResource, close: () => { abort.abort(); tab.set(null); } }
+    } });
+  }
+  let catalog = [task], settleProposal;
+  const remote = {
+    session: {}, commands: {}, workspaceFiles: {},
+    schedule: {
+      catalog: async () => ({ ok: true, value: catalog }),
+      deliveryLimits: async () => ({ ok: true, value: { newSessionIntervalSeconds: 0 } }),
+      edit: async payload => {
+        calls.push({ kind: 'schedule-edit', payload });
+        catalog = [];
+        return { ok: true, value: { deleted: true } };
+      }
+    },
+    actionCards: { act: (sessionId, callId, verb, payload) => new Promise(resolve => {
+      calls.push({ kind: 'proposal', sessionId, callId, verb, payload });
+      settleProposal = () => {
+        proposals.set({ ...proposals.getSnapshot(), decisions: { [callId]: { phase: 'creating', data: payload } } });
+        resolve({ ok: true, value: { status: 'accepted' } });
+      };
+    }) },
+    $mount: async () => async () => {},
+    $on: () => noop
+  };
+  const chat = source({ locations: { getTurn: () => ['answer'] }, timeline: { turnOrder: [1] },
+    nodes: new Map([['answer', { kind: 'assistant-step', anchorSeq: 49, data: { blocks: [{ kind: 'text', text: 'Fixture answer' }] } }]]) });
+  const mainBinding = {
+    key: sessionId, ctx, props: { sessionId, useAccess: () => true },
+    hooks: { chat },
+    keyedHooks: { projection: () => proposals }
+  };
+  const current = source(mainBinding);
+  ctx.slots.installScope('session', { current, bindingSource: () => current, renderArea: (_binding, props) => props.children });
+  ctx.slots.provideRoot({
+    hooks: { sessions: records, workspaces },
+    props: { useContextMenu: () => ({ getTriggerProps: () => ({}) }) }
+  });
+  const disposes = () => noop;
+  for (const [name, value] of Object.entries({
+    sidebarRight: tabs, sidebarRightTabs: { register: disposes }, contextMenus: { register: disposes },
+    sessions: { list: records, subagentAddress: () => undefined, binding: () => mainBinding },
+    workspaces: { list: workspaces }, conversation: {}, uiWorkspace: {}, fileDrag: {},
+    resources: { register: disposes }, shortcuts: { register: disposes },
+    layout: { panelInfo: source({ activePanelId: null }) }, remote,
+    remoteAccess: { whenAccess(_name, register) { ctx.effect(register); } }
+  })) ctx.reflect.provide(name, value);
+  for (const name of ['session', 'commands', 'workspaceFiles', 'schedule', 'actionCards']) {
+    ctx.reflect.provide('remote.' + name, remote[name]);
+  }
+  ctx.uiConversation.binding = () => ({ target: () => source({ nodes: { turnDataSource: () => plan } }) });
+  const nodeSlot = 'conversation.chat.node', sidebar = 'sidebar.right.pane.tab';
+  const openFile = path => calls.push({ kind: 'file', path });
+  const branch = seq => calls.push({ kind: 'fork', seq });
+  const useTabInfo = () => use(tab);
+  const closing = {
+    finalNode: { seq: 49, messageId: 'answer' },
+    time: Date.parse('2026-12-09T11:00:00.000Z'),
+    blocks: [{ kind: 'text', text: 'Fixture answer' }]
+  };
+  const keyed = { kind: 'keyed', scope: 'session' };
+  ctx.slots.register({ name: 'root', children: { [nodeSlot]: keyed, [sidebar]: keyed } },
+    function TailFixture({ renderSlot }) {
+      const state = use(tab), seq = use(summarySeq);
+      const data = { turn: 1, seq: 50, closing };
+      const turn = { turn: 1, end: { seq: 50 }, data: new Map([
+        ['deliverables', { produced: [], changes: { seq }, presented: [{ seq: 43, index: 2, path: 'D:/fixture/delivered.md', description: 'Original delivery description' }] }],
+        ['turn-tail', data],
+        ['schedule-created', { created: [result] }]
+      ]) };
+      const node = { kind: 'turn-tail', anchorSeq: 50, key: 'tail', data, location: { kind: 'turn', turn } };
+      return h(R.Fragment, null,
+        h('main', { id: 'fixture-thread' }, renderSlot(nodeSlot, { node, openFile, forkAt: branch }, { entryKey: 'turn-tail' })),
+        h('aside', { id: 'fixture-right' }, state && renderSlot(sidebar, { useTabInfo }, { entryKey: state.entry })),
+        h('section', { id: 'fixture-schedule-output' },
+          h(pick('schedule').fixture.ScheduleCreateCard, { callId: result.callId, block: result, toolName: 'schedule_create',
+            openTaskDetail: id => calls.push({ kind: 'outside-schedule', id }), t: translate('schedule.manager') }))
+      );
+    });
+  for (const name of ['chat', 'deliverables', 'open-in-app', 'plan', 'schedule', 'action-cards', 'creation-recommendations']) {
+    await apply(name, pick(name).inject);
+  }
+  ctx.uiRenderer.mount(document.getElementById('fixture'));
+  window.fixture = { calls, stylesheet, theme, translate, setSummary: value => summarySeq.set(value),
+    settleProposal: () => settleProposal(), entries: () => [nodeSlot, 'conversation.chat.turnTail'].map(key => [
+      key, ctx.slots.spec(key), ctx.slots.entriesOfSlot(key).map(entry => entry.options.key ?? entry.options.id)
+    ]), dependencies: () => Object.fromEntries(pick('chat').inject.map(name => [name, ctx.get(name) !== undefined])) };
+}
+
+
+
+test('native conversation cards: turn tail', { skip: modelPickerBrowserSkip }, async t => {
+  const files = Array.from({ length: 5 }, (_, index) => {
+    const name = index === 0 ? 'deep/'.repeat(20) + 'long-path.txt' : 'file-' + index + '.txt';
+    return { path: 'D:/fixture/' + name, display: name, added: 12345 + index, deleted: 24,
+      ...(index === 1 ? { binary: true } : index === 2 ? { oversized: true } : {}) };
+  });
+  const routes = {
+    '/api/changes.summary': url => {
+      const seq = Number(url.searchParams.get('seq'));
+      if (seq === 44) return undefined;
+      const list = seq === 42 ? files.slice(0, 1) : seq === 43 ? [] : files;
+      return { turn: 1, files: list, total: list.length, added: 61234, deleted: 120 };
+    },
+    '/api/changes.diff': url => {
+      const index = Number(url.searchParams.get('index'));
+      const { path, display } = files[index];
+      return { kind: 'text', path, display, before: true, after: true, coarse: false,
+        hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-before', '+after'] }] };
+    },
+    '/api/present.host': () => ({ name: 'Fixture Desktop', available: true, fileManager: 'explorer' }),
+    '/api/present.open': (_url, method) => method === 'POST' ? {} : [],
+    '/api/changes.open': () => []
+  };
+  const plugins = { chat: '', deliverables: '', 'open-in-app': '', plan: '', schedule: 'ScheduleCreateCard',
+    'action-cards': '', 'creation-recommendations': '' };
+  const { page, errors, requests } = await nativeCardsBrowser(t, plugins, bootNativeTurnTail,
+    { deviceScaleFactor: 2, routes });
+  const tail = page.locator('[data-slot="conversation.chat.turnTail"]');
+  const changes = tail.locator('[data-changed-files]');
+  try { await changes.waitFor(); }
+  catch (error) {
+    const diagnostic = await page.evaluate(() => ({
+      slots: window.fixture.entries(), dependencies: window.fixture.dependencies(), html: document.querySelector('#fixture-thread')?.outerHTML
+    }));
+    throw new Error('Native turn tail did not render: ' + JSON.stringify({ errors, requests, diagnostic }), { cause: error });
+  }
+  const calls = () => page.evaluate(() => window.fixture.calls);
+  const translate = (namespace, key) => page.evaluate(([ns, key]) => window.fixture.translate(ns)(key), [namespace, key]);
+  const rect = element => element.evaluate(el => {
+    const { width, height } = el.getBoundingClientRect();
+    return { width, height };
+  });
+  const surface = element => element.evaluate(el => {
+    const { backgroundColor, borderRadius, boxShadow, borderTopWidth } = getComputedStyle(el);
+    return { backgroundColor, borderRadius, boxShadow, borderTopWidth };
+  });
+  const usesSurface = element => element.evaluate(el => {
+    const token = document.createElement('span');
+    token.style.color = 'var(--cx-surface)';
+    el.append(token);
+    try { return getComputedStyle(el).backgroundColor === getComputedStyle(token).color; }
+    finally { token.remove(); }
+  });
+
+  assert.equal(await changes.count(), 1);
+  assert.ok(await tail.evaluate(el => el.nextElementSibling?.matches('[data-clock="end"]')),
+    'the native tail stays ahead of message actions');
+  const header = changes.locator(':scope > button:not([aria-expanded])');
+  assert.equal((await rect(header)).height, 64);
+  assert.deepEqual(await rect(header.locator(':scope > span').first()), { width: 40, height: 40 });
+  // Chromium can round an authored hairline to one CSS pixel. Check both
+  // the declaration that matches this native card and its rendered upper bound.
+  const assertHairline = async card => {
+    assert.equal(await card.evaluate(el => [...document.getElementById('codex-style').sheet.cssRules]
+      .filter(rule => rule.selectorText && el.matches(rule.selectorText) && rule.style.borderWidth)
+      .at(-1)?.style.borderWidth), '0.5px');
+    const { borderRadius, boxShadow, borderTopWidth } = await surface(card);
+    assert.equal(borderRadius, '12px');
+    assert.equal(boxShadow, 'none');
+    assert.ok(parseFloat(borderTopWidth) > 0 && parseFloat(borderTopWidth) <= 1);
+  };
+  await assertHairline(changes);
+  const changePalette = () => changes.evaluate(card => {
+    const fill = selector => {
+      for (let el = card.querySelector(selector); el; el = el === card ? null : el.parentElement) {
+        const color = getComputedStyle(el).backgroundColor;
+        if (color !== 'rgba(0, 0, 0, 0)') return color;
+      }
+      return null;
+    };
+    return {
+      header: fill(':scope > button:not([aria-expanded])'),
+      file: fill(':scope > ul > li > span > button[aria-describedby]'),
+      fold: fill(':scope > button[aria-expanded]')
+    };
+  });
+  assert.deepEqual(await changePalette(), {
+    header: 'rgb(255, 255, 255)', file: 'rgb(255, 255, 255)', fold: 'rgb(255, 255, 255)'
+  }, 'the light summary keeps its existing paint');
+  const rows = changes.locator(':scope > ul > li > span > button[aria-describedby]');
+  assert.equal(await rows.count(), 4);
+  assert.ok((await rect(rows.first())).height >= 36);
+  const counts = rows.first().locator(':scope > span:last-child');
+  assert.deepEqual(await counts.evaluate(el => {
+    const { fontVariantNumeric, textAlign } = getComputedStyle(el);
+    return { fontVariantNumeric, textAlign };
+  }), { fontVariantNumeric: 'tabular-nums', textAlign: 'end' });
+  assert.match(await counts.textContent(), /12,345/);
+  assert.match(await rows.nth(1).textContent(), /binary/);
+  assert.match(await rows.nth(2).textContent(), /too large/);
+  await changes.locator(':scope > button[aria-expanded="false"]').click();
+  assert.equal(await rows.count(), 5);
+
+  const selected = rows.nth(4);
+  await page.mouse.move(0, 0);
+  await selected.evaluate(el => el.addEventListener('pointerenter', () => { window.fixture.hoveredAt = Date.now(); }, { once: true }));
+  await selected.hover();
+  const preview = page.locator('[data-changes-hover-preview]');
+  await preview.waitFor();
+  assert.equal(await preview.evaluate(el => el.closest('[data-slot="conversation.chat.turnTail"]') === null), true,
+    'preview is outside the tail anchor');
+  assert.equal((await surface(preview)).borderRadius, '12px');
+  assert.equal(await usesSurface(preview), true);
+  const previewHead = preview.locator('[data-changes-preview-path]').locator('..');
+  assert.equal((await surface(previewHead)).backgroundColor, 'rgba(0, 0, 0, 0)',
+    'the light preview keeps its existing header paint');
+  await preview.getByText('after', { exact: false }).first().waitFor();
+  const diffReads = () => requests.filter(request => request.path === '/api/changes.diff');
+  assert.equal(diffReads().length, 1);
+  assert.deepEqual(diffReads()[0].query, { sessionId: 'fixture-tail', seq: '41', index: '4' });
+  const elapsed = diffReads()[0].at - await page.evaluate(() => window.fixture.hoveredAt);
+  assert.ok(elapsed >= 460, 'fast hover must not fetch early: ' + elapsed + 'ms');
+  await page.evaluate(() => window.fixture.theme('dark'));
+  const darkPreview = { header: (await surface(previewHead)).backgroundColor, body: (await surface(preview)).backgroundColor };
+  await page.evaluate(() => window.fixture.theme('light'));
+  await selected.click();
+  const review = page.locator('#fixture-right [data-changes-review]');
+  await review.locator('[data-review-file="D:/fixture/file-4.txt"]').waitFor();
+  await review.getByText('after', { exact: false }).first().waitFor();
+  assert.deepEqual((await calls()).at(-1), { kind: 'resource',
+    address: 'dsh-resource://changes-review/session/fixture-tail/41/1', params: { index: 4 } });
+  assert.equal(diffReads().filter(request => request.query.index === '4').length, 1, 'review reuses the preview read');
+  await review.locator('[data-review-tool="wrap"]').click();
+  assert.equal(await review.locator('[data-review-tool="wrap"]').getAttribute('aria-pressed'), 'true');
+
+  const delivery = tail.locator('[data-presented-file]');
+  assert.ok((await rect(delivery)).height >= 64);
+  await assertHairline(delivery);
+  assert.match(await delivery.locator('[data-presented-description]').textContent(), /Original delivery description/);
+  await delivery.locator(':scope > button').click();
+  assert.deepEqual((await calls()).at(-1), { kind: 'file', path: 'D:/fixture/delivered.md' });
+  const actions = delivery.locator('[data-slot="deliverables.file.actions"]');
+  await actions.getByRole('button', { name: await translate('open-in-app', 'path.reveal'), exact: true }).click();
+  const opened = requests.find(request => request.path === '/api/present.open' && request.method === 'POST');
+  assert.deepEqual(opened?.query, { sessionId: 'fixture-tail', seq: '43', index: '2', action: 'reveal' });
+
+  const planned = tail.locator('[data-plan-card="plan-1"]');
+  assert.equal((await surface(planned)).borderRadius, '12px');
+  await planned.press('Enter');
+  assert.match((await calls()).at(-1).address, /^dsh-resource:\/\/plan\/.*fixture-tail.*plan-1/);
+  const scheduled = tail.locator('[data-tool="schedule_create"]');
+  const outside = page.locator('#fixture-schedule-output [data-tool="schedule_create"]');
+  const action = tail.locator('[data-action-card="proposal-1"]');
+  assert.ok(await usesSurface(scheduled) && await usesSurface(action));
+  const before = await Promise.all([outside, review].map(surface));
+  await page.evaluate(() => window.fixture.stylesheet(false));
+  assert.deepEqual(await Promise.all([outside, review].map(surface)), before);
+  await page.mouse.move(0, 0);
+  await page.evaluate(() => { window.fixture.stylesheet(true); window.fixture.theme('dark'); });
+  await page.waitForFunction(() => getComputedStyle(document.body).getPropertyValue('--cx-surface').trim() === '#111111');
+  const settleSurface = el => el.evaluate(node => Promise.all(node.getAnimations().filter(anim => anim instanceof CSSTransition)
+    .map(anim => anim.finished.catch(() => {}))));
+  await settleSurface(header);
+  assert.deepEqual({ summary: await changePalette(), preview: darkPreview }, {
+    summary: { header: 'rgb(39, 39, 39)', file: 'rgb(27, 27, 27)', fold: 'rgb(34, 34, 34)' },
+    preview: { header: 'rgb(45, 45, 45)', body: 'rgb(24, 24, 24)' }
+  }, 'dark summary and portal use the distinct Codex reference surfaces');
+  const adjacent = [outside, review, review.locator(':scope > div').filter({ has: page.locator('[data-review-file]') })];
+  const darkAdjacent = await Promise.all(adjacent.map(surface));
+  await page.evaluate(() => window.fixture.stylesheet(false));
+  assert.deepEqual(await Promise.all(adjacent.map(surface)), darkAdjacent, 'the dark skin stays outside shared review and tool output');
+  await page.evaluate(() => window.fixture.stylesheet(true));
+  for (const card of [delivery, scheduled, action]) {
+    await settleSurface(card);
+    assert.equal(await usesSurface(card), true);
+  }
+  await scheduled.getByRole('button', { name: await translate('schedule.manager', 'card.open'), exact: true }).click();
+  assert.deepEqual((await calls()).at(-1), { kind: 'tab', target: 'scheduleTask', params: { sessionId: 'fixture-tail', id: 'fixture-task' } });
+  try { await page.getByRole('button', { name: 'Automation task actions' }).click(); }
+  catch (error) {
+    throw new Error('Task detail did not render: ' + errors.join(' | ') + ' ' + await page.locator('#fixture-right').innerHTML(), { cause: error });
+  }
+  await page.getByRole('menuitem', { name: 'Delete task' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Confirm deletion' }).click();
+  await scheduled.getByText(await translate('schedule.manager', 'card.deleted'), { exact: true }).waitFor();
+  assert.equal(await scheduled.getByRole('button').count(), 0);
+  assert.deepEqual((await calls()).at(-1), { kind: 'schedule-edit', payload: { id: 'fixture-task', action: 'delete' } });
+
+  assert.equal(await action.getByText('Recorded initial content', { exact: true }).count(), 1);
+  const fold = action.getByRole('button', { name: await translate('actionCards', 'expandBrief'), exact: true });
+  await fold.press('Enter');
+  assert.equal(await action.getByRole('button', { name: await translate('actionCards', 'collapseBrief'), exact: true })
+    .getAttribute('aria-expanded'), 'true');
+  const submit = action.getByRole('button', { name: 'Create', exact: true });
+  await submit.click();
+  assert.equal(await action.getByRole('button', { name: 'Starting…', exact: true }).isDisabled(), true);
+  assert.deepEqual((await calls()).at(-1), { kind: 'proposal', sessionId: 'fixture-tail', callId: 'proposal-1', verb: 'create',
+    payload: { slot: 'sidebar-right' } });
+  await page.evaluate(() => window.fixture.settleProposal());
+  await action.locator('[role="status"][data-phase="creating"]').waitFor();
+  assert.equal(await submit.count(), 0);
+
+  const setSummary = seq => page.evaluate(seq => window.fixture.setSummary(seq), seq);
+  await setSummary(42);
+  const single = tail.locator('[data-changed-files][data-single="true"]');
+  await single.waitFor();
+  const singleHead = single.locator(':scope > span > button[aria-describedby]');
+  assert.equal((await rect(singleHead)).height, 64);
+  assert.equal((await surface(singleHead)).backgroundColor, 'rgb(39, 39, 39)',
+    'the dark single-file header uses the same material inside its native hover anchor');
+  assert.equal(await single.locator('ul').count(), 0);
+  await page.setViewportSize({ width: 330, height: 850 });
+  assert.ok((await rect(singleHead)).width <= 298);
+  assert.equal(await singleHead.evaluate(el => document.getElementById(el.getAttribute('aria-describedby')).textContent), files[0].path);
+  for (const seq of [43, 44]) {
+    const loaded = page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.pathname === '/api/changes.summary' && url.searchParams.get('seq') === String(seq);
+    });
+    await setSummary(seq);
+    assert.equal((await loaded).status(), seq === 43 ? 200 : 404);
+    await page.waitForFunction(() => document.querySelector('[data-changed-files]') === null);
+    assert.equal(await delivery.count(), 1, 'empty and missing change summaries do not remove delivery cards');
+  }
+  assert.deepEqual(errors, []);
+
+  const coarse = await nativeCardsBrowser(t, plugins, bootNativeTurnTail, { touch: true, width: 450, routes });
+  assert.equal(await coarse.page.evaluate(() => matchMedia('(pointer: coarse)').matches), true);
+  const coarseRows = coarse.page.locator('[data-changed-files] > ul > li > span > button[aria-describedby]');
+  await coarseRows.first().waitFor();
+  assert.equal(await coarseRows.count(), 4);
+  assert.ok((await rect(coarseRows.first())).height >= 44);
+  assert.deepEqual(coarse.errors, []);
+});
+
+async function bootNativeComposer({ h, ctx, source, use, pick, apply, stylesheet, theme, language, translate, noop }) {
+  pick('theme').fixture.installThemeStyles(ctx);
+  const primary = 'composer-a', secondary = 'composer-b', calls = [];
+  const { ConversationContent, InputBar, SessionInputShell, UserText,
+    en, zh, todoDockEntry, queueDockEntry } = pick('conversation').fixture;
+  const absent = source(undefined), empty = source({}), allowed = source(true);
+  const reviewTab = source(null), listeners = new Map(), bindings = new Map(), inputs = new Map();
+  const retention = new Map(), questionRows = new Map(), blocks = new Map();
+  const ids = [primary, secondary], records = source({ phase: 'ready', ids, byId: {} });
+  const selectSession = active => {
+    for (const id of ids) retention.get(id).set({ retainedBy: { mainView: Number(id === active) } });
+    records.set({ ...records.getSnapshot(), byId: Object.fromEntries(ids.map(id => [
+      id, { id, cwd: 'D:/fixture', running: false, retainedBy: retention.get(id).getSnapshot().retainedBy }
+    ])) });
+  };
+  let settleAnswer;
+  const goal = { id: 'fixture-goal', objective: 'Keep the draft', phase: 'active', revision: 1 };
+  const userQuestions = { answer: (sessionId, callId, answer) => new Promise(resolve => {
+    calls.push({ kind: 'answer', sessionId, callId, answer });
+    settleAnswer = () => resolve({ ok: true, value: true });
+  }) };
+  const remote = {
+    session: {}, commands: {}, userQuestions,
+    goals: { get: async () => ({ ok: true, value: { ...goal, activation: 'armed' } }) },
+    $on(name, handler) {
+      listeners.set(name, handler);
+      return () => listeners.delete(name);
+    }
+  };
+  const scope = id => bindings.get(id)?.ctx;
+  const sessions = {
+    list: records, binding: id => bindings.get(id), scope, retainInfo: id => retention.get(id),
+    scopeOf: owner => ids.find(id => scope(id) === owner), subagentAddress: () => undefined,
+    using: async (id, _owner, run) => run({ binding: bindings.get(id) })
+  };
+  const command = Array.from({ length: 240 }, (_, i) => 'echo fixture-line-' + i).join('\n');
+  const chat = source({ ...pick('chat').EMPTY_CHAT_SNAPSHOT, nodes: new Map([['bash-call', {
+    kind: 'tool-call', data: { root: { callId: 'bash-call', name: 'Bash', phase: 'start', argsRaw: JSON.stringify({ command }) } }
+  }]]) });
+  for (const id of ids) {
+    const inbox = source({ 'next-step': [], 'next-turn': id === primary ? [
+      { id: 'queued-1', source: { kind: 'user' }, content: [{ type: 'text', text: 'A queued draft' }] }
+    ] : [] });
+    const projected = { inbox, userQuestions: source({ active: [] }) };
+    if (id === primary) {
+      projected.todos = source([{ content: 'Fixture todo', status: 'pending' }]);
+      projected.goal = source({ goal });
+    }
+    const owner = new ctx.constructor();
+    const shell = new SessionInputShell({
+      actx: owner, inbox, defaultSink: async (...args) => {
+        calls.push({ kind: 'prompt', sessionId: id, text: args[0] });
+        return { kind: 'accepted' };
+      },
+      commandAttachments: { serialize: async () => [], release: noop, unsupportedNotice: () => '' }
+    });
+    owner.reflect.provide('conversation', {
+      updateQueue: async (itemId, action) => { calls.push({ kind: 'queue', id, itemId, action }); },
+      input: { for: () => shell }
+    });
+    const session = source({ promptError: null, running: false, openState: 'open', pendingSubmissions: [], subagent: null, removed: false });
+    session.projections = { faceOf: key => projected[key] ?? absent };
+    bindings.set(id, { sessionId: id, ctx: owner, session, eventSource: source({ change: { kind: 'reset' } }) });
+    inputs.set(id, shell);
+    retention.set(id, source({ retainedBy: {} }));
+    questionRows.set(id, projected.userQuestions);
+    blocks.set(id, source(undefined));
+    shell.setDraft(id === primary ? 'Unsent draft A' : 'Unsent draft B');
+  }
+  selectSession(primary);
+  const tabKey = '@deepseek-ai/dsh-client-ui-plan';
+  const sidebarRight = {
+    mounted: absent,
+    openResource(address, options) {
+      calls.push({ kind: 'review', address, params: options?.params });
+      reviewTab.set({ tab: { navigation: { address, params: options?.params } } });
+    }
+  };
+  for (const [name, value] of Object.entries({
+    sessions, remote, remoteAccess: { source: () => allowed }, uiWorkspace: {}, fileDrag: {},
+    sidebarRight, sidebarRightTabs: { register: () => noop }, resources: { register: () => noop },
+    conversation: {}, shortcuts: { registerFixed: () => noop }
+  })) ctx.reflect.provide(name, value);
+  for (const name of ['session', 'commands', 'userQuestions', 'goals']) ctx.reflect.provide('remote.' + name, remote[name]);
+  ctx.uiConversation.binding = () => ({ target: () => chat });
+  ctx.uiConversation.userText = { register: noop };
+  await apply('session', pick('session').inject);
+  ctx.uiSession.provide({
+    hooks: ['input'], props: ['inputActions'],
+    resolve: ({ sessionId }) => ({ hooks: { input: inputs.get(sessionId).state }, props: { inputActions: inputs.get(sessionId).actions } })
+  });
+
+  const list = { kind: 'list', scope: 'session' }, single = { kind: 'single', scope: 'session' };
+  const bar = 'conversation.composer.bar';
+  ctx.slots.provideRoot({ hooks: { workspaces: source({ phase: 'ready', items: [] }) },
+    props: { useResource: () => ({ status: 'none' }) } });
+  ctx.locale.register('conversation', { en, zh });
+  ctx.slots.registerFactory({
+    name: 'conversation.content', scope: 'session-maybe', locale: 'conversation',
+    children: {
+      'conversation.session': single, 'conversation.composer': { kind: 'chain', scope: 'session' },
+      [bar]: { kind: 'single', scope: 'session-maybe' }, 'conversation.input.dock': list,
+      'conversation.hero.frame': { kind: 'hoc', scope: 'root' },
+      'conversation.hero.workspace': { kind: 'single', scope: 'root' },
+      'conversation.hero.agentPreset': { kind: 'single', scope: 'session-maybe' },
+      'conversation.hero.options': list
+    },
+    slots: { views: { scope: 'session' }, widthControls: { scope: 'root' } },
+    inject: id => ({ hooks: { composerBlock: blocks.get(id) ?? absent }, selectWorkspace: noop })
+  }, ConversationContent);
+  ctx.slots.register({ name: 'conversation.session' }, () => h('article', {
+    style: { minHeight: 840, flexShrink: 0 }
+  }, 'Fixture transcript'));
+  ctx.slots.register({ name: bar, locale: 'conversation', children: {
+    'conversation.input.attachments': { kind: 'single', scope: 'session-maybe' },
+    'conversation.input.overlay': list, 'conversation.input.permission': single,
+    'conversation.input.plan': single, 'conversation.input.left': list, 'conversation.input.right': list,
+    'conversation.input.model': single, 'conversation.input.activity': single, 'conversation.composer.dock': list
+  }, inject: id => ({
+    keyboard: inputs.get(id), registerFileIntake: () => noop,
+    hooks: { notices: inputs.get(id)?.notices ?? absent, busyEnter: source('steer'),
+      stopShortcut: source([]), fileUploads: empty, lexicon: empty, menuLauncher: absent }
+  }) }, InputBar);
+  ctx.slots.registerFactory({
+    name: 'conversation.user.text', scope: 'session', children: {
+      'conversation.user.text.node': { kind: 'keyed', scope: 'session' }
+    }, inject: () => ({
+      hooks: { userTextRevision: source(0) }, reportTransformFailure: noop,
+      createUserTextEvaluator: () => ({ text }) => [{ id: 'text', start: 0, end: text.length, data: { text } }]
+    })
+  }, UserText);
+  const sidebar = 'sidebar.right.pane.tab';
+  const useTabInfo = () => use(reviewTab);
+  const outsideApproval = {
+    requestKey: 'outside', title: 'Unrelated approval', canAnswer: () => true,
+    onAllow: async () => {}, onReject: async () => {}
+  };
+  ctx.slots.register({ name: 'root', children: { [sidebar]: { kind: 'keyed', scope: 'session' } } },
+    function ComposerFixture({ renderFactorySlot, renderSlot }) {
+      const tab = use(reviewTab);
+      return h('main', null,
+        h('div', { style: { height: 'min(620px, 92vh)', display: 'flex', flexDirection: 'column' } },
+          renderFactorySlot('conversation.content', { phase: 'active', variant: 'embedded', hero: false })),
+        h('aside', { id: 'fixture-right' }, tab && renderSlot(sidebar, { useTabInfo }, { entryKey: tabKey })),
+        h('aside', { id: 'fixture-outside-approval' }, renderFactorySlot('conversation.approval.card', outsideApproval)));
+    });
+  for (const name of ['chat', 'approval', 'user-questions', 'plan', 'goal']) await apply(name, pick(name).inject);
+  await ctx.plugin(todoDockEntry).await();
+  await ctx.plugin(queueDockEntry).await();
+  ctx.uiRenderer.mount(document.getElementById('fixture'));
+  const request = (name, data, id) => {
+    void listeners.get(name).call(scope(id), data, async () => 'delegated').then(
+      value => calls.push({ kind: name, sessionId: id, value }),
+      error => calls.push({ kind: name, sessionId: id, code: error.code })
+    );
+  };
+  window.fixture = {
+    calls, language, translate, stylesheet, selectSession,
+    theme(value) {
+      theme(value);
+      document.body.toggleAttribute('data-ds-dark-theme', value === 'dark');
+    },
+    settleAnswer: () => settleAnswer(),
+    approve: () => request('approval/request', { toolName: 'Bash', callId: 'bash-call' }, primary),
+    ask: questions => request('user-questions/request', { questions }, primary),
+    setQuestions: active => questionRows.get(primary).set({ active }),
+    readAnswers: (questions, answers) => ctx.userQuestionPanels.review(primary, 'recorded', { questions, answers }),
+    block: value => blocks.get(primary).set(value ? { reason: 'Read-only fixture' } : undefined),
+    draft: id => inputs.get(id).draftSnapshot.text
+  };
+}
+
+test('native conversation cards: composer', { skip: modelPickerBrowserSkip }, async t => {
+  const plugins = {
+    theme: 'installThemeStyles', session: '', conversation: 'ConversationContent, InputBar, SessionInputShell, UserText, en, zh, todoDockEntry, queueDockEntry',
+    chat: '', approval: '', 'user-questions': '', plan: '', goal: ''
+  };
+  const { page, errors } = await nativeCardsBrowser(t, plugins, bootNativeComposer);
+  const seat = page.locator('[data-composer-seat][data-conversation-region="composer"]');
+  const approval = '[data-approval-key] > div:has(> [data-approval-scroll])';
+  const overlay = seat.locator(':is(' + approval + ', [data-question-key] > section, [data-plan-review-key] > section)');
+  const outside = page.locator('#fixture-outside-approval').locator(approval);
+  const editor = seat.locator('[data-composer-input]');
+  const assertSkin = async () => {
+    await overlay.waitFor();
+    assert.equal(await overlay.count(), 1);
+    const appearance = await overlay.evaluate(el => {
+      const s = getComputedStyle(el), palette = document.createElement('span');
+      palette.style.color = 'var(--cx-dock-surface-raised)';
+      el.append(palette);
+      try {
+        return { corners: [s.borderTopLeftRadius, s.borderTopRightRadius, s.borderBottomRightRadius, s.borderBottomLeftRadius],
+          surface: s.backgroundColor === getComputedStyle(palette).color,
+          focus: s.getPropertyValue('--dsw-focus-ring-color').trim() === s.getPropertyValue('--cx-focus').trim() };
+      } finally { palette.remove(); }
+    });
+    assert.deepEqual(appearance, { corners: Array(4).fill('16px'), surface: true, focus: true });
+  };
+  try { await editor.waitFor(); }
+  catch (error) { throw new Error('Native composer did not render: ' + errors.join(' | '), { cause: error }); }
+  await page.evaluate(() => window.fixture.approve());
+  try { await overlay.waitFor(); }
+  catch (error) { throw new Error('Native approval did not render: ' + errors.join(' | '), { cause: error }); }
+  await assertSkin();
+
+  const calls = () => page.evaluate(() => window.fixture.calls);
+  const waitForCall = (kind, count = 1) => page.waitForFunction(
+    ([kind, count]) => window.fixture.calls.filter(call => call.kind === kind).length >= count, [kind, count]);
+  const label = (ns, key) => page.evaluate(([ns, key]) => window.fixture.translate(ns)(key), [ns, key]);
+  const button = async (ns, key) => overlay.getByRole('button', { name: await label(ns, key), exact: true });
+  const gone = () => overlay.waitFor({ state: 'detached' });
+  const style = target => target.evaluate(el => {
+    const { backgroundColor, borderRadius, borderTopColor, boxShadow, maxHeight, overflowY } = getComputedStyle(el);
+    return { backgroundColor, borderRadius, borderTopColor, boxShadow, maxHeight, overflowY };
+  });
+  const approvals = () => calls().then(log => log.filter(call => call.kind === 'approval/request'));
+  const scroll = page.locator('[data-conversation-scroll]');
+  const details = overlay.locator('[data-approval-scroll]');
+  const warning = overlay.locator(':scope > div:first-child');
+  const controlStyles = () => Promise.all([
+    outside, seat.locator('[data-composer-card]'), seat.locator('[data-testid="todo-panel"]'),
+    seat.locator('[data-goal-bar] > div'), seat.locator('[data-queue-dock] > div')
+  ].map(style));
+  // Compare the three existing dock styles with only the new rule removed,
+  // because a full plugin unload deliberately restores their older skins too.
+  const setOverlayRule = enabled => page.evaluate(enabled => {
+    const rule = [...document.getElementById('codex-style').sheet.cssRules].find(rule =>
+      rule.selectorText?.includes('[data-composer-seat]') && rule.selectorText.includes('[data-approval-key]'));
+    if (!rule) throw Error('Missing composer overlay skin');
+    if (enabled) rule.style.cssText = window.fixture.overlayRule;
+    else { window.fixture.overlayRule = rule.style.cssText; rule.style.cssText = ''; }
+  }, enabled);
+
+  await page.evaluate(() => window.fixture.theme('dark'));
+  await assertSkin();
+  const controls = await controlStyles(), semanticWarning = await style(warning), skin = await style(overlay);
+  assert.notEqual(semanticWarning.backgroundColor, skin.backgroundColor);
+  await setOverlayRule(false);
+  assert.equal((await style(overlay)).borderRadius, '20px');
+  const { borderTopColor, boxShadow, maxHeight, overflowY } = await style(overlay);
+  assert.deepEqual({ borderTopColor, boxShadow, maxHeight, overflowY },
+    { borderTopColor: skin.borderTopColor, boxShadow: skin.boxShadow, maxHeight: skin.maxHeight, overflowY: skin.overflowY });
+  assert.deepEqual(await style(warning), semanticWarning);
+  assert.deepEqual(await controlStyles(), controls);
+  await setOverlayRule(true);
+  await assertSkin();
+
+  assert.match(await details.textContent(), /echo fixture-line-239/);
+  assert.deepEqual(await details.evaluate(el => ({
+    overflow: getComputedStyle(el).overflowY, maxHeight: getComputedStyle(el).maxHeight,
+    scrollable: el.scrollHeight > el.clientHeight
+  })), { overflow: 'auto', maxHeight: '336px', scrollable: true });
+  assert.ok(await scroll.evaluate(el => el.scrollHeight > el.clientHeight));
+  assert.equal(await seat.evaluate(el => getComputedStyle(el).position), 'sticky');
+
+  // The request stays on the same mounted card across a style unload.
+  const outsideStyle = await style(outside);
+  await page.evaluate(() => window.fixture.stylesheet(false));
+  assert.equal((await style(overlay)).borderRadius, '20px');
+  assert.deepEqual(await style(outside), outsideStyle);
+  await page.evaluate(() => window.fixture.stylesheet(true));
+  await page.waitForFunction(() => getComputedStyle(document.body).getPropertyValue('--cx-dock-surface-raised').trim() !== '');
+  await assertSkin();
+
+  await page.evaluate(() => window.fixture.language('zh'));
+  await details.focus();
+  await details.dispatchEvent('compositionstart', { data: '中' });
+  await details.dispatchEvent('keydown', { key: 'Enter', code: 'Enter', isComposing: true });
+  await details.dispatchEvent('compositionend', { data: '中' });
+  await details.dispatchEvent('keydown', { key: 'Enter', code: 'Enter' });
+  await details.dispatchEvent('keyup', { key: 'Enter', code: 'Enter' });
+  assert.deepEqual(await approvals(), []);
+  assert.equal(await details.evaluate(el => el === document.activeElement), true);
+  const allow = await button('approval', 'allowOnce');
+  assert.equal(await allow.textContent(), '允许一次');
+  await allow.evaluate(el => { el.click(); el.click(); });
+  await gone();
+  assert.deepEqual(await approvals(), [{ kind: 'approval/request', sessionId: 'composer-a', value: 'allowed-once' }]);
+
+  await page.evaluate(() => window.fixture.approve());
+  await details.waitFor();
+  await details.press('Escape');
+  await gone();
+  assert.deepEqual((await approvals()).map(call => call.value), ['allowed-once', 'rejected']);
+  assert.equal(await editor.textContent(), 'Unsent draft A');
+
+  const content = page.locator('[data-conversation-content]');
+  const selectSession = async id => {
+    await page.evaluate(id => window.fixture.selectSession(id), id);
+    await content.and(page.locator(`[data-conversation-session="${id}"]`)).waitFor();
+  };
+  await editor.focus();
+  await page.keyboard.press('End');
+  await page.keyboard.insertText(' / retained');
+  const editedDraft = 'Unsent draft A / retained';
+  await page.waitForFunction(text => window.fixture.draft('composer-a') === text, editedDraft);
+  await page.setViewportSize({ width: 390, height: 820 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const longQuestions = [{
+    id: 'options', header: '选择测试', question: '请选择'.repeat(40), multiSelect: true,
+    options: Array.from({ length: 30 }, (_, i) => ({ label: '选项 ' + (i + 1), description: '说明'.repeat(36) }))
+  }, { id: 'short', question: '请补充说明' }];
+  await page.evaluate(questions => window.fixture.ask(questions), longQuestions);
+  await assertSkin();
+  const questionScroll = overlay.locator('[data-question-scroll]');
+  assert.deepEqual(await questionScroll.evaluate(el => ({
+    overflow: getComputedStyle(el).overflowY, scrollable: el.scrollHeight > el.clientHeight
+  })), { overflow: 'auto', scrollable: true });
+  assert.ok(await overlay.evaluate(el => el.getBoundingClientRect().right <= innerWidth));
+  const lastOption = overlay.getByRole('checkbox', { name: '选项 30', exact: true });
+  await lastOption.click();
+  assert.equal(await lastOption.getAttribute('aria-checked'), 'true');
+  assert.ok(await questionScroll.evaluate(el => el.scrollTop > 0));
+  const questionButton = key => button('question', key);
+  const next = (await questionButton('action.next')).and(overlay.locator('button:not([aria-label])'));
+  await next.press('Space');
+  const field = overlay.locator('textarea');
+  await field.fill('保留临时答案');
+  await field.dispatchEvent('keydown', { key: 'Enter', code: 'Enter', isComposing: true });
+  assert.equal(await field.inputValue(), '保留临时答案');
+  assert.equal((await calls()).filter(call => call.kind === 'user-questions/request').length, 0);
+  const minimize = await questionButton('nav.minimize');
+  await minimize.press('Enter');
+  await questionScroll.waitFor({ state: 'detached' });
+  const maximize = await questionButton('nav.maximize');
+  assert.equal(await maximize.getAttribute('aria-expanded'), 'false');
+  await maximize.press('Space');
+  assert.equal(await field.inputValue(), '保留临时答案');
+
+  // Native status arbitration is per Session; neither editor nor question draft
+  // belongs to the plugin stylesheet. A lower-priority approval waits its turn.
+  await page.evaluate(() => window.fixture.approve());
+  assert.equal(await details.count(), 0);
+  await selectSession('composer-b');
+  await gone();
+  assert.equal(await editor.textContent(), 'Unsent draft B');
+  assert.equal(await seat.locator('[data-goal-bar], [data-queue-dock], [data-testid="todo-panel"]').count(), 0);
+  await selectSession('composer-a');
+  await questionScroll.waitFor();
+  assert.equal(await field.inputValue(), '保留临时答案');
+  await (await questionButton('nav.prev')).click();
+  assert.equal(await lastOption.getAttribute('aria-checked'), 'true');
+  await (await questionButton('nav.cancel')).click();
+  await waitForCall('user-questions/request');
+  assert.deepEqual((await calls()).find(call => call.kind === 'user-questions/request'),
+    { kind: 'user-questions/request', sessionId: 'composer-a', code: 'ASK_CANCELLED' });
+  await details.waitFor();
+  await details.press('Enter');
+  await gone();
+  assert.deepEqual((await approvals()).map(call => call.value), ['allowed-once', 'rejected', 'allowed-once']);
+
+  await page.evaluate(() => {
+    window.fixture.language('en');
+    window.fixture.theme('light');
+    window.fixture.setQuestions([{ callId: 'continued', state: 'continued', questions: [{ id: 'continued', question: 'Continue with which notes?' }] }]);
+  });
+  await assertSkin();
+  await field.fill('保留中文答案');
+  await field.press('Enter');
+  await waitForCall('answer');
+  assert.deepEqual((await calls()).filter(call => call.kind === 'answer'), [{
+    kind: 'answer', sessionId: 'composer-a', callId: 'continued',
+    answer: { answers: [{ id: 'continued', selected: [], custom: '保留中文答案' }] }
+  }]);
+  assert.equal(await field.isDisabled(), true);
+  assert.equal(await (await questionButton('nav.minimize')).isDisabled(), true);
+  await page.evaluate(() => { window.fixture.settleAnswer(); });
+  await gone();
+  await page.evaluate(() => window.fixture.setQuestions([]));
+  assert.equal(await editor.textContent(), editedDraft);
+
+  const markdown = '# Review this plan\n\nThe complete plan stays in the native sidebar.';
+  const planQuestions = [{
+    id: 'decision', question: 'Review the submitted plan', detail: markdown,
+    intent: { kind: 'plan-review', approve: 'Proceed' },
+    options: [{ label: 'Proceed' }, { label: 'Revise' }]
+  }];
+  const openPlan = callId => page.evaluate(
+    ({ callId, questions }) => window.fixture.setQuestions([{ callId, state: 'continued', questions }]),
+    { callId, questions: planQuestions });
+  await openPlan('review-dismiss');
+  await assertSkin();
+  assert.equal(await overlay.getByRole('heading').textContent(), 'Review this plan');
+  const previewAction = await button('plan', 'preview.open');
+  assert.equal(await previewAction.evaluate(el => el.closest('[data-slot]').dataset.slot), 'conversation.plan-review.actions');
+  await previewAction.press('Enter');
+  const preview = page.locator('#fixture-right [data-plan-preview]');
+  await preview.getByText('The complete plan stays in the native sidebar.', { exact: true }).waitFor();
+  const navigation = (await calls()).find(call => call.kind === 'review');
+  assert.match(navigation.address, /^dsh-resource:\/\/plan-review\/composer-a\//);
+  assert.deepEqual(navigation.params, { planReview: { markdown, title: 'Review this plan' } });
+  const previewStyle = await style(preview);
+  await setOverlayRule(false);
+  assert.deepEqual(await style(preview), previewStyle);
+  await setOverlayRule(true);
+
+  await (await questionButton('plan.discuss')).click();
+  await gone();
+  assert.equal((await calls()).filter(call => call.kind === 'answer').length, 1, 'request changes must not send an answer');
+  assert.equal(await editor.textContent(), editedDraft);
+  await openPlan('review-approve');
+  await assertSkin();
+  const acceptPlan = await questionButton('plan.approve');
+  await acceptPlan.press('Space');
+  await waitForCall('answer', 2);
+  assert.equal(await acceptPlan.isDisabled(), true);
+  assert.equal(await overlay.getAttribute('aria-busy'), 'true');
+  assert.deepEqual((await calls()).filter(call => call.kind === 'answer').at(-1), {
+    kind: 'answer', sessionId: 'composer-a', callId: 'review-approve',
+    answer: { answers: [{ id: 'decision', selected: ['Proceed'] }] }
+  });
+  await page.evaluate(() => { window.fixture.settleAnswer(); });
+  await gone();
+  await page.evaluate(() => window.fixture.setQuestions([]));
+
+  await page.evaluate(() => window.fixture.readAnswers(
+    [{ id: 'recorded', question: 'Recorded answer?' }],
+    [{ id: 'recorded', selected: [], custom: 'Already answered' }]));
+  await assertSkin();
+  assert.equal(await field.inputValue(), 'Already answered');
+  assert.equal(await field.isDisabled(), true);
+  assert.equal(await overlay.locator('footer button:not([aria-label])').count(), 0);
+  await (await questionButton('nav.close')).press('Enter');
+  await gone();
+  await page.evaluate(() => window.fixture.block(true));
+  await page.waitForFunction(() => document.querySelector('[data-composer-input]').contentEditable === 'false');
+  assert.equal(await editor.getAttribute('aria-disabled'), 'true');
+  assert.equal(await seat.getByRole('button', { name: 'Send message', exact: true }).isDisabled(), true);
+  assert.equal(await editor.textContent(), editedDraft);
+  await page.evaluate(() => window.fixture.block(false));
+  await page.waitForFunction(() => document.querySelector('[data-composer-input]').contentEditable === 'true');
+  await editor.focus();
+  assert.equal(await editor.evaluate(el => document.activeElement === el), true);
+  assert.equal(await editor.textContent(), editedDraft);
+  const todo = seat.getByTestId('todo-panel');
+  await todo.getByRole('button').press('Space');
+  assert.equal(await todo.getByRole('button').getAttribute('aria-expanded'), 'true');
+  assert.equal(await todo.getByText('Fixture todo').isVisible(), true);
+  await todo.getByRole('button').press('Enter');
+
+  const dockControl = async (dock, ns, key) => seat.locator(dock)
+    .getByRole('button', { name: await label(ns, key), exact: true });
+  const goalEdit = await dockControl('[data-goal-bar]', 'goal', 'action.edit');
+  await goalEdit.press('Enter');
+  assert.equal(await seat.locator('[data-goal-bar] textarea').inputValue(), 'Keep the draft');
+  await (await dockControl('[data-goal-bar]', 'goal', 'action.cancel')).press('Space');
+  const queueEdit = await dockControl('[data-queue-dock]', 'conversation', 'queue.edit');
+  await queueEdit.press('Enter');
+  const queueField = seat.locator('[data-queue-dock] textarea');
+  await queueField.fill('Temporary queue edit');
+  await queueField.press('Escape');
+  await seat.locator('[data-queue-dock]').getByText('A queued draft', { exact: true }).waitFor();
+  assert.equal(await editor.textContent(), editedDraft);
+  assert.equal((await calls()).filter(call => call.kind === 'prompt' || call.kind === 'queue').length, 0);
+  assert.deepEqual(errors, []);
+});
