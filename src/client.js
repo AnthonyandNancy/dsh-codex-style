@@ -1594,6 +1594,7 @@ function mountCodexTheme(ctx, darkTokens, lightTokens) {
 function apply(ctx) {
   console.warn('[codex-style] apply 开始 v' + PLUGIN_VERSION);
   mountCodexPresentation(ctx);
+  ctx.inject(['slots', 'locale'], mountCodexTodo);
   ctx.inject(['remote', 'remote.pluginInventory'], scope => scope.effect(() => watchCodexPresentation(scope), 'codex-style: presentation component states'));
   // 社区版提醒：每次主客户端激活最多一次；官方环境、读取失败、提前卸载均不显示。
   const communityNotice = createCommunityNotice();

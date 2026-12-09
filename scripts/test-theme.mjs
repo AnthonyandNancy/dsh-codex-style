@@ -174,10 +174,10 @@ test('composer width axis and active row styles ship in the generated bundle', a
   assert.match(css, /\.dsc-ui\.dsc-view-menu .dsc-view-option,\s*\.dsc-ui\.dsc-view-menu .dsc-option\s*\{[^}]*display:\s*grid[^}]*grid-template-columns:\s*16px minmax\(0,\s*1fr\) 16px[^}]*gap:\s*8px[^}]*min-height:\s*28px[^}]*padding:\s*0 8px/);
   assert.match(css, /\.dsc-view-menu :is\(\.dsc-view-option-label, \.dsc-option-copy\)\s*\{[^}]*grid-column:\s*2[^}]*white-space:\s*nowrap/);
   assert.match(css, /\.dsc-ui\.dsc-view-menu button:focus-visible\s*\{[^}]*outline-offset:\s*-2px/);
-  // Composer dock family: Todo summary pill, compact Goal strip, Queue outer surface.
-  assert.match(css, /\[data-testid="todo-panel"\]\s*\{[^}]*width:\s*fit-content[^}]*min-height:\s*32px[^}]*border-radius:\s*var\(--cx-dock-pill-radius\)[^}]*background:\s*var\(--cx-dock-surface\)[^}]*box-shadow:\s*inset 0 0 0 0\.5px var\(--cx-dock-stroke\)/);
-  assert.match(css, /\[data-testid="todo-panel"\] ul\s*\{[^}]*gap:\s*8px[^}]*max-height:\s*160px/);
-  assert.match(css, /\[data-testid="todo-panel"\] li\[data-status="completed"\][^{]*\{[^}]*text-decoration:\s*line-through/);
+  // Todo has its own transparent trigger; Goal/Queue remain unchanged.
+  assert.doesNotMatch(css, /\[data-testid="todo-panel"\]/);
+  assert.match(css, /\[data-dsc-todo-trigger\][^{]*\{[^}]*background:\s*transparent/);
+  assert.match(css, /\[data-dsc-todo-popover\][^{]*\{[^}]*background:\s*var\(--dsc-todo-popover-fill\)/);
   assert.match(css, /\[data-goal-bar\]\s*>\s*div\s*\{[^}]*height:\s*32px[^}]*border-radius:\s*var\(--cx-dock-radius\)[^}]*background:\s*var\(--cx-dock-surface\)[^}]*box-shadow:\s*inset 0 0 0 0\.5px var\(--cx-dock-stroke\)/);
   assert.match(css, /\[data-goal-bar\] button svg\s*\{[^}]*width:\s*var\(--cx-dock-glyph-size\)[^}]*height:\s*var\(--cx-dock-glyph-size\)/);
   assert.match(css, /\[data-queue-dock\]\s*>\s*div\s*\{[^}]*border-radius:\s*var\(--cx-dock-radius\)[^}]*background:\s*var\(--cx-dock-surface\)/);
@@ -401,4 +401,15 @@ test('generated body CSS keeps host reasoning content visible', async () => {
   assert.doesNotMatch(css, /\[data-variant="think"\] \[data-disclosure-row\] > span:last-child > span:first-child > span:not\(:first-child\)\s*\{\s*display:\s*none/);
   assert.match(css, /\[data-variant="think"\]/);
   assert.match(css, /\[data-disclosure-row\]\[data-expandable\]/);
+});
+
+test('Todo surface and motion remain local to the task presentation', async () => {
+  const css = await readFile(new URL('../src/style.css', import.meta.url), 'utf8');
+  assert.match(css, /--dsc-todo-popover-fill:\s*#2d2d2d/i);
+  assert.match(css, /data-dsc-color-scheme="light"[^}]*--dsc-todo-popover-fill:\s*#1a1c1f/i);
+  assert.match(css, /\.dsc-todo-ring[^}]*width:\s*12px[^}]*height:\s*12px/);
+  assert.match(css, /\.dsc-todo-ring-track[^}]*opacity:\s*\.16/);
+  assert.match(css, /\.dsc-todo-ring-fill[^}]*transition:\s*stroke-dashoffset 120ms ease-out/);
+  assert.match(css, /dsc-todo-spin 2s linear infinite/);
+  assert.match(css, /prefers-reduced-motion:\s*reduce/);
 });

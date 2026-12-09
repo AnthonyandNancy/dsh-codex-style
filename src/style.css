@@ -11,28 +11,32 @@ html[data-windows-titlebar] body[data-dsh-codex-chrome] [data-dsc-frame] [data-s
 body[data-dsh-codex-style] [data-conversation-region="composer"] { --dsh-composer-card-max-width: calc(var(--cx-composer-stack-w) - 32px); --dsh-composer-side-clearance: 0px; --dsh-composer-dock-inset: 8px; }
 /* data-slot 与公开 data-* 标记作为外观边界；编辑器、输入状态和动作仍由宿主持有。 */
 body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] { --dsw-specific-input-major: var(--cx-composer-fill); --dsw-radius-panel: var(--cx-radius-composer); --dsw-alias-border-l2: var(--cx-border-strong); --dsw-elevation-soft: var(--cx-composer-shadow); }
-/* Composer dock 组件族：Todo / Goal / Queue 共用面板表面；宽度继续由宿主 dock 轴向决定。
-   Todo 收起时是摘要胶囊，展开时按宿主 ul 的存在切换为列表卡。 */
-body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-testid="todo-panel"] {
-  box-sizing: border-box; width: fit-content; max-width: calc(var(--dsh-composer-card-max-width) - 4 * var(--dsh-composer-dock-inset));
-  min-height: 32px; margin: 0 auto; padding: 0; border: 0; border-radius: var(--cx-dock-pill-radius);
-  background: var(--cx-dock-surface); box-shadow: inset 0 0 0 0.5px var(--cx-dock-stroke);
-  backdrop-filter: none; overflow: hidden;
+/* Todo owns its surface; Goal and Queue keep their existing dock tokens. */
+body[data-dsh-codex-style] .dsc-todo-dock { display: flex; justify-content: center; min-width: 0; padding: 0 0 4px; animation: dsc-todo-enter 150ms ease-out both; }
+body[data-dsh-codex-style] [data-dsc-todo-trigger] { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; margin: -6px 0; padding: 6px 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; color: var(--cx-text-2); font: 13px/20px var(--cx-font-sans); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; }
+body[data-dsh-codex-style] [data-dsc-todo-trigger]:hover { background: transparent; color: var(--cx-text); }
+.dsc-todo-ring { width: 12px; height: 12px; flex: none; color: #0285ff; }
+.dsc-todo-ring-track { opacity: .16; }
+.dsc-todo-ring-fill { transition: stroke-dashoffset 120ms ease-out; }
+.dsc-todo-ring-fill[data-initial] { transition-duration: 300ms; }
+body[data-dsh-codex-style] [data-dsc-todo-popover] { --dsc-todo-popover-fill: #2d2d2d; --dsc-todo-popover-text: #dfdfdf; position: fixed; z-index: 10002; box-sizing: border-box; width: max-content; max-width: min(384px, calc(100vw - 40px)); padding: 12px; border: 1px solid color-mix(in srgb, var(--dsc-todo-popover-text) 5%, transparent); border-radius: 20px; corner-shape: superellipse(1.5); background: var(--dsc-todo-popover-fill); color: var(--dsc-todo-popover-text); box-shadow: 0 8px 18px #0f172a33; backdrop-filter: none; font: 430 13px/18px var(--cx-font-sans); letter-spacing: -.15px; -webkit-app-region: no-drag; }
+body[data-dsh-codex-style][data-dsc-color-scheme="light"] [data-dsc-todo-popover] { --dsc-todo-popover-fill: #1a1c1f; --dsc-todo-popover-text: #ffffff; }
+.dsc-todo-list { display: flex; flex-direction: column; gap: 8px; width: max-content; min-width: 0; max-width: min(320px, 100%); max-height: 320px; margin: 0; padding: 0; list-style: none; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; --dsc-todo-fade-top: 0px; --dsc-todo-fade-bottom: 0px; mask-image: linear-gradient(to bottom, transparent, #000 var(--dsc-todo-fade-top), #000 calc(100% - var(--dsc-todo-fade-bottom)), transparent); }
+.dsc-todo-list[data-fade-top] { --dsc-todo-fade-top: 16px; }
+.dsc-todo-list[data-fade-bottom] { --dsc-todo-fade-bottom: 16px; }
+.dsc-todo-list:focus-visible { outline: 2px solid var(--cx-focus); outline-offset: -2px; }
+.dsc-todo-list li { display: flex; align-items: flex-start; gap: 8px; min-width: 0; flex: none; }
+.dsc-todo-text { min-width: 0; white-space: normal; overflow-wrap: anywhere; text-decoration: none; }
+.dsc-todo-glyph { width: 16px; height: 16px; margin-top: 1px; flex: none; }
+.dsc-todo-glyph svg { width: 16px; height: 16px; stroke-width: 1.05; }
+.dsc-todo-list li[data-status="completed"] { color: color-mix(in srgb, var(--dsc-todo-popover-text) 80%, transparent); }
+.dsc-todo-list li[data-status="in_progress"] .dsc-todo-glyph svg { animation: dsc-todo-spin 2s linear infinite; }
+@keyframes dsc-todo-spin { to { transform: rotate(360deg); } }
+@keyframes dsc-todo-enter { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  body[data-dsh-codex-style] .dsc-todo-dock, .dsc-todo-list li[data-status="in_progress"] .dsc-todo-glyph svg { animation: none; }
+  .dsc-todo-ring-fill, .dsc-todo-ring-fill[data-initial] { transition: none; stroke-dashoffset: var(--dsc-todo-ring-target); }
 }
-body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-testid="todo-panel"] > div { display: flex; flex-direction: column; gap: 4px; padding: 4px 6px; }
-body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-testid="todo-panel"] > div > button { height: 24px; padding: 0 6px; gap: 8px; }
-body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-testid="todo-panel"] > div > button > span:nth-child(2) { font-size: 13px; line-height: 20px; font-weight: 500; color: var(--cx-text); }
-body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-testid="todo-panel"] > div > button > span:nth-child(3) { font-size: 13px; line-height: 20px; color: var(--cx-text-3); }
-body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-testid="todo-panel"] > div > button > span:nth-child(4) { width: 14px; height: 14px; opacity: .55; transition: opacity 120ms ease; }
-body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-testid="todo-panel"]:hover > div > button > span:nth-child(4),
-body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-testid="todo-panel"] > div > button:focus-visible > span:nth-child(4) { opacity: 1; }
-body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-testid="todo-panel"]:has(ul) { width: calc(var(--dsh-composer-card-max-width) - 4 * var(--dsh-composer-dock-inset)); border-radius: var(--cx-dock-radius); }
-body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-testid="todo-panel"] ul { display: flex; flex-direction: column; gap: 8px; max-height: 160px; margin: 0; padding: 0 6px 6px; }
-body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-testid="todo-panel"] li { display: flex; align-items: flex-start; gap: 8px; min-width: 0; font-size: 13px; line-height: 20px; color: var(--cx-text-2); }
-body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-testid="todo-panel"] li > span:first-child { width: 16px; height: 16px; margin-top: 2px; }
-body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-testid="todo-panel"] li > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-testid="todo-panel"] li[data-status="completed"] > span:last-child { color: var(--cx-text-3); text-decoration: line-through; text-decoration-color: currentColor; }
-body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-testid="todo-panel"] li[data-status="in_progress"] > span:first-child { color: var(--cx-accent); }
 body[data-dsh-codex-style] [data-slot="conversation.input.dock"] :is([data-goal-bar], [data-queue-dock]) { --dsw-specific-menu: var(--cx-dock-surface); --dsw-menu-backdrop-filter: none; }
 /* Goal 是 composer 附件条而非设置卡：非编辑态固定 32px，编辑态由宿主 textarea 自然增高。 */
 body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-goal-bar] > div {
