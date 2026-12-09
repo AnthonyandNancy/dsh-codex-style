@@ -302,7 +302,7 @@
 
 主要提交：[`3fb57bb`](https://github.com/xinxing1708/DSH-Codex-Style/commit/3fb57bbb5a89d3ce2b2ccb5290dca11d3ee8838b)、[`2e0ed29`](https://github.com/xinxing1708/DSH-Codex-Style/commit/2e0ed290a44b6d7c88fb70e93d5af51741be9d64)、[`532b76d`](https://github.com/xinxing1708/DSH-Codex-Style/commit/532b76d235ce432a9b21855f2d9f4d89448c2010)。实机记录见 [协作者测试说明](https://github.com/xinxing1708/DSH-Codex-Style/blob/v0.1.4/docs/testing/2026-10-24/README.md)；该记录覆盖当时的 0.1.3 基线和 PR 修复。
 
-### 作者的贡献：@xinxing1708
+### 作者的贡献：anthony
 
 #### 宿主适配、导航与权限
 

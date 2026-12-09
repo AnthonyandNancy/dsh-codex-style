@@ -41,7 +41,7 @@ function PluginSupportSection({ subject }) {
   return h('aside', { className: 'dsc-plugin-support', 'aria-label': '支持插件开发' },
     h('p', null, '如果您认为插件使用体验不错，可以到github点一颗star支持我'),
     h('a', { href: 'https://github.com/xinxing1708/DSH-Codex-Style', target: '_blank', rel: 'noopener noreferrer' },
-      'GitHub · xinxing1708/DSH-Codex-Style', h(Icon, { name: 'arrowUpRight', size: 14 })));
+      'GitHub · DSH-Codex-Style（作者：anthony）', h(Icon, { name: 'arrowUpRight', size: 14 })));
 }
 function registerArchiveSettings(ctx, archiveFallback) {
   if (!Switch) return undefined;

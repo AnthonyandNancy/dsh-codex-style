@@ -49,6 +49,24 @@ async function loadClientExports(source, globals = {}, modules = {}) {
   return plugin.fixture;
 }
 
+test('plugin support credits anthony without changing its repository link', async () => {
+  const { PluginSupportSection } = await loadClientExports('PluginSupportSection');
+  const pkg = { name: '@xinxing1708/dsh-codex-style' };
+  const section = PluginSupportSection({ subject: { kind: 'bundle', pkg } });
+  assert.equal(section.type, 'aside');
+  const link = section.props.children.find(child => child.type === 'a');
+  assert.ok(link);
+  assert.equal(link.props.href, 'https://github.com/xinxing1708/DSH-Codex-Style');
+  assert.equal(link.props.target, '_blank');
+  assert.equal(link.props.rel, 'noopener noreferrer');
+  assert.equal(PluginSupportSection({
+    subject: { kind: 'bundle', pkg: { name: '@example/other-plugin' } }
+  }), null);
+  assert.equal(PluginSupportSection({ subject: { kind: 'row', pkg } }), null);
+  assert.equal(PluginSupportSection({}), null);
+  assert.equal(link.props.children[0], 'GitHub · DSH-Codex-Style（作者：anthony）');
+});
+
 test('workspace view resolves the shadowed native store', async () => {
   const { workspaceViewStore } = await loadClientExports('workspaceViewStore');
   const replacement = { options: { priority: -1 }, store: { create: () => assert.fail('unrelated store') } };
