@@ -499,7 +499,7 @@ function makeSidebarChrome(ctx, sidebar, archiveNotice) {
       h('aside', { key: category, className: 'dsc-sidebar', 'aria-label': category === 'home' ? '项目与对话' : category === 'tasks' ? '定时任务' : category === 'more' ? '更多' : category === 'skills' ? '技能' : '自定义' },
         h('div', { className: 'dsc-sidebar__header' }, category === 'home' ? h('div', { className: 'dsc-brand' }, h('img', { className: 'dsc-brand__mark', src: BRAND_MARK, alt: '' }), h('span', { className: 'dsc-brand__wordmark' }, 'deepseek'), h('span', { className: 'dsc-brand__badge' }, 'HARNESS')) : h('strong', { className: 'dsc-section-page-title' }, category === 'tasks' ? '定时任务' : category === 'more' ? '更多' : '自定义'),
           h('div', { className: 'dsc-sidebar__header-actions' }, h('button', { type: 'button', ref: searchAnchor, className: 'dsc-icon-button', title: '搜索对话与项目', 'aria-label': '搜索对话与项目', 'aria-expanded': searchOpen, onClick: openSearch }, h(Icon, { name: 'search' })))),
-        category === 'home' && h('button', { type: 'button', className: 'dsc-new-chat', title: '新聊天', onClick: () => { setSearchOpen(false); setQuery(''); run(() => { ctx.uiWorkspace.startSession(); sidebar.hide(); }); } }, h(PrototypeIcon, { name: 'newChat' }), h('span', null, '新聊天')),
+        category === 'home' && h('button', { type: 'button', className: 'dsc-new-chat', title: '新聊天', onClick: () => { setSearchOpen(false); setQuery(''); run(() => { ctx.uiWorkspace.startSession(); sidebar.hide(); }); } }, h(PrototypeIcon, { name: 'siteNewChat', className: 'dsc-site-icon' }), h('span', null, '新聊天')),
         category === 'home' && searchOpen && h('label', { className: 'dsc-search dsc-sidebar-search' }, h(Icon, { name: 'search' }), h('input', { ref: search, value: query, onChange: e => setQuery(e.target.value), onKeyDown: e => { if (e.key === 'Escape') { e.preventDefault(); closeSearch(); } }, placeholder: '搜索标题或项目', 'aria-label': '搜索标题或项目' }), h('button', { type: 'button', onClick: closeSearch, 'aria-label': '关闭搜索' }, '×')),
         h(ErrorLine, { text: error }),
         category === 'home' ? h(Tree, { query, tools: false, active: shown, onNavigate: sidebar.hide, renderFactorySlot, useRemoteAccess, view: viewState, viewAnchor, viewMenuOpen: viewMenu !== null, onToggleViewMenu: () => setViewMenu(viewMenu === null ? 'root' : null), onSessionOrder: (workspaceId, order, initialOrders) => view.actions.setSessionOrder(workspaceId, order, initialOrders), onActiveOrders: receiveActiveOrders }) : category === 'more' ? h('div', { className: 'dsc-secondary-nav' },
@@ -881,7 +881,7 @@ function makeCollapsedNewChat(ctx) {
         onPointerEnter: showTip, onPointerLeave: hideTip, onFocus: showTip, onBlur: hideTip
       }, h(Icon, { name: 'folder' })),
       h('div', { className: 'dsc-collapsed-new-chat' },
-        h('button', { type: 'button', className: 'dsc-icon-button', title: '新建对话', 'aria-label': '新建对话', onClick: () => ctx.uiWorkspace.startSession() }, h(PrototypeIcon, { name: 'newChat' }))),
+        h('button', { type: 'button', className: 'dsc-icon-button', title: '新建对话', 'aria-label': '新建对话', onClick: () => ctx.uiWorkspace.startSession() }, h(PrototypeIcon, { name: 'siteNewChat', className: 'dsc-site-icon' }))),
       tip && createPortal(h('div', { className: 'dsc-ui dsc-workspace-tooltip', role: 'tooltip', style: { left: tip.left, top: tip.top - 6 } }, name), document.body));
   };
 }
@@ -1285,10 +1285,10 @@ function makeHeroWorkspace(ctx) {
           'aria-current': entry.workspaceId === selectedId ? 'page' : undefined,
           onClick: () => { if (entry.workspaceId !== selectedId) choose(entry.workspaceId); }
         },
-          h(Icon, { name: entry.kind === 'root' ? 'monitor' : 'folder', size: 15 }),
+          h(PrototypeIcon, { name: entry.kind === 'root' ? 'siteDesktop' : 'siteFolder', className: 'dsc-site-icon' }),
           h('span', null, entry.label))),
         !entries.length && h('button', { type: 'button', onClick: () => setMenuOpen(true) },
-          h(Icon, { name: 'folder', size: 15 }),
+          h(PrototypeIcon, { name: 'siteFolder', className: 'dsc-site-icon' }),
           h('span', null, '选择项目')),
         h('button', {
           ref: menuAnchor,
@@ -1298,7 +1298,7 @@ function makeHeroWorkspace(ctx) {
           'aria-haspopup': 'menu',
           'aria-expanded': menuOpen,
           onClick: () => setMenuOpen(value => !value)
-        }, h(Icon, { name: 'more', size: 15 }))),
+        }, h(PrototypeIcon, { name: 'siteMore', className: 'dsc-site-icon' }))),
       menu);
   };
 }

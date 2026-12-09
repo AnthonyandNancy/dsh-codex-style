@@ -174,8 +174,20 @@ test('composer width axis and active row styles ship in the generated bundle', a
   assert.match(css, /\.dsc-menu\.dsc-view-menu--child\s*\{[^}]*padding:\s*6px/);
   assert.match(css, /\.dsc-view-option\s*\{[^}]*gap:\s*10px[^}]*min-height:\s*24px[^}]*padding:\s*0\s+8px/);
   assert.match(css, /\.dsc-menu\s*\{[^}]*border-radius:\s*14px/);
-  assert.match(css, /\[data-testid="todo-panel"\]\s*\{[^}]*border-radius:\s*var\(--cx-radius-xl\)[^}]*background:\s*var\(--cx-summary\)[^}]*box-shadow:\s*none/);
-  assert.match(css, /\[data-goal-bar\]\s*>\s*div\s*\{[^}]*border-radius:\s*22px[^}]*background:\s*var\(--cx-elevated\)[^}]*box-shadow:\s*var\(--cx-shadow-md\)/);
+  // Composer dock family: Todo summary pill, compact Goal strip, Queue outer surface.
+  assert.match(css, /\[data-testid="todo-panel"\]\s*\{[^}]*width:\s*fit-content[^}]*min-height:\s*32px[^}]*border-radius:\s*var\(--cx-dock-pill-radius\)[^}]*background:\s*var\(--cx-dock-surface\)[^}]*box-shadow:\s*inset 0 0 0 0\.5px var\(--cx-dock-stroke\)/);
+  assert.match(css, /\[data-testid="todo-panel"\] ul\s*\{[^}]*gap:\s*8px[^}]*max-height:\s*160px/);
+  assert.match(css, /\[data-testid="todo-panel"\] li\[data-status="completed"\][^{]*\{[^}]*text-decoration:\s*line-through/);
+  assert.match(css, /\[data-goal-bar\]\s*>\s*div\s*\{[^}]*height:\s*32px[^}]*border-radius:\s*var\(--cx-dock-radius\)[^}]*background:\s*var\(--cx-dock-surface\)[^}]*box-shadow:\s*inset 0 0 0 0\.5px var\(--cx-dock-stroke\)/);
+  assert.match(css, /\[data-goal-bar\] button svg\s*\{[^}]*width:\s*var\(--cx-dock-glyph-size\)[^}]*height:\s*var\(--cx-dock-glyph-size\)/);
+  assert.match(css, /\[data-queue-dock\]\s*>\s*div\s*\{[^}]*border-radius:\s*var\(--cx-dock-radius\)[^}]*background:\s*var\(--cx-dock-surface\)/);
+  assert.match(css, /\[data-queue-dock\] li button\s*\{[^}]*width:\s*var\(--cx-dock-action-size\)[^}]*height:\s*var\(--cx-dock-action-size\)/);
+  assert.match(css, /:is\(\[data-goal-bar\],\s*\[data-queue-dock\]\)[^{]*\{[^}]*--dsw-specific-menu:\s*var\(--cx-dock-surface\)/);
+  assert.match(css, /\.dsc-composer-context svg\s*\{[^}]*width:\s*16px[^}]*height:\s*16px/);
+  assert.match(css, /\.dsc-icon-button > svg\s*\{[^}]*width:\s*16px[^}]*height:\s*16px/);
+  assert.match(css, /\.dsc-gear-button svg\s*\{[^}]*width:\s*16px[^}]*height:\s*16px/);
+  assert.match(css, /\.dsc-sidebar \.dsc-new-chat \.dsc-proto-icon svg\s*\{[^}]*width:\s*16px[^}]*height:\s*16px/);
+  assert.match(css, /\.dsc-collapsed-new-chat \.dsc-icon-button > svg\s*\{[^}]*width:\s*16px[^}]*height:\s*16px/);
 });
 
 test('hero composer context strip and card styles ship in the generated bundle', async () => {
@@ -184,21 +196,22 @@ test('hero composer context strip and card styles ship in the generated bundle',
   assert.ok(cssMatch, 'CSS_TEXT literal must exist');
   const css = JSON.parse(cssMatch[1]);
 
-  const groupRule = /\[data-dsc-hero-workspace-row\]:has\(\[data-dsc-composer-context\]\)\s*\{[^}]*background:\s*var\(--cx-summary\)/;
+  const groupRule = /\[data-dsc-hero-workspace-row\]:has\(\[data-dsc-composer-context\]\)\s*\{[^}]*background:\s*var\(--cx-dock-surface\)/;
   assert.match(css, groupRule, 'gray background must live on the hero row');
-  assert.match(css, /\[data-dsc-hero-workspace-row\]:has\(\[data-dsc-composer-context\]\)\s*\{[^}]*width:\s*min\(calc\(100% - 32px\),\s*var\(--dsh-composer-card-max-width\)\)/);
+  assert.match(css, /\[data-dsc-hero-workspace-row\]:has\(\[data-dsc-composer-context\]\)\s*\{[^}]*width:\s*min\(calc\(100% - 24px\),\s*var\(--dsh-composer-card-max-width\)\)/);
   assert.doesNotMatch(css, /\[data-dsc-hero-workspace-row\]:has\(\[data-dsc-composer-context\]\)\s*\{[^}]*margin:\s*0 auto -24px/);
-  assert.match(css, /\[data-dsc-hero-workspace-row\]:has\(\[data-dsc-composer-context\]\)\s*\{[^}]*height:\s*40px[^}]*margin:\s*0 auto -6px[^}]*padding:\s*0 12px[^}]*border-radius:\s*12px 12px 0 0/);
+  assert.match(css, /\[data-dsc-hero-workspace-row\]:has\(\[data-dsc-composer-context\]\)\s*\{[^}]*height:\s*40px[^}]*margin:\s*0 auto -8px[^}]*padding:\s*0 12px[^}]*border-radius:\s*12px 12px 0 0/);
   assert.match(css, /\[data-dsc-hero-workspace-row\]:has\(\[data-dsc-composer-context\]\)\s*\[data-dsc-hero-workspace-trigger\]\s*\{[^}]*display:\s*none/);
   assert.match(css, /\[data-dsc-hero-workspace-row\]:has\(\[data-dsc-composer-context\]\)\s*\[data-slot="conversation\.hero\.agentPreset"\]\s*\{[^}]*display:\s*inline-flex/);
   assert.doesNotMatch(css, /\[data-slot="conversation\.hero\.agentPreset"\]\s*\{[^}]*display:\s*none/);
   assert.match(css, /\.dsc-composer-context\s*\{[^}]*background:\s*transparent/);
   assert.match(css, /\.dsc-composer-context\s*\{[^}]*min-height:\s*28px/);
-  assert.match(css, /\[data-content-phase="hero"\]\s*\[data-slot="conversation\.composer\.bar"\]\s*\[data-composer-card\]\s*\{[^}]*min-height:\s*100px/);
-  assert.match(css, /\[data-content-phase="hero"\][\s\S]*?\[data-composer-placeholder\]::after\s*\{[^}]*content:\s*"随心输入"/);
-  const heroCardRule = css.match(/\[data-content-phase="hero"\][^{]*\[data-composer-card\]\s*\{[^}]*min-height:\s*100px/);
-  assert.ok(heroCardRule, 'hero card rule must carry the 100px minimum');
-  assert.equal((css.match(/min-height:\s*100px/g) || []).length, 1, 'only the hero card rule may set 100px');
+  assert.match(css, /\[data-content-phase="hero"\]\s*\[data-slot="conversation\.composer\.bar"\]\s*\[data-composer-card\]\s*\{[^}]*min-height:\s*96px[^}]*padding:\s*8px 0 0[^}]*gap:\s*6px/);
+  assert.match(css, /\[data-content-phase="hero"\]\s*\[data-slot="conversation\.composer\.bar"\]\s*\[data-composer-input\]\s*\{[^}]*min-height:\s*44px[^}]*padding-left:\s*12px/);
+  assert.match(css, /\[data-content-phase="hero"\][^{]*\[data-composer-placeholder\]::after\s*\{[^}]*content:\s*"随心输入"[^}]*font-size:\s*14px[^}]*line-height:\s*20px/);
+  assert.match(css, /\[data-composer-dock\]:empty\s*\{[^}]*display:\s*none/);
+  assert.match(css, /\[data-composer-card\]\s*\{[^}]*background:\s*#2a2a2a[^}]*inset 0 0 1px #fff3/);
+  assert.match(css, /0 2px 8px #0000000a[^}]*0 4px 80px 8px #00000006/);
 });
 
 test('primary controls, hover icons, and header title ship in the generated bundle', async () => {
@@ -228,15 +241,21 @@ test('primary controls, hover icons, and header title ship in the generated bund
   assert.match(imageCss, /\.dsc-ia-popup-send\s*\{[^}]*background:\s*#0D0D0D/);
   assert.match(skillsCss, /\.dsc-ui \.dsc-skills-try\s*\{[^}]*background:\s*#0D0D0D/);
 
-  // Session trailing actions: 24px hit area, 16px source glyph, 16px row inset.
-  assert.match(css, /\.dsc-thread-actions\s*\{[^}]*right:\s*16px/);
+  // Session trailing actions: 24px hit area, 16px source glyph, 4px gap, 16px inset, no row tint.
+  assert.match(css, /\.dsc-thread-actions\s*\{[^}]*right:\s*16px[^}]*gap:\s*4px/);
   assert.match(css, /\.dsc-ui \.dsc-thread-action\s*\{[^}]*width:\s*24px[^}]*height:\s*24px/);
   assert.match(css, /\.dsc-thread-action svg\s*\{[^}]*width:\s*16px[^}]*height:\s*16px/);
+  assert.match(css, /\.dsc-ui \.dsc-thread-main\s*\{[^}]*padding-right:\s*68px/);
+  assert.doesNotMatch(css, /\.dsc-thread:hover:not\(\.is-active\)\s*\{[^}]*background/);
+  assert.match(css, /\.dsc-row-tooltip\s*\{[^}]*border-radius:\s*12\.5px[^}]*background:\s*#343434/);
+  assert.match(css, /\.dsc-row-tooltip\[data-open=true\][^{]*\{[^}]*500ms/);
+  assert.match(css, /\.dsc-thread\.is-archived \.dsc-thread-main\s*\{[^}]*opacity:\s*\.55/);
+  assert.doesNotMatch(css, /\.dsc-thread\.is-archived\s*\{[^}]*opacity/);
   // Source SVG entries keep their fill; plugin-drawn proto icons keep stroke rendering.
   assert.match(css, /\.dsc-proto-icon\.dsc-site-icon svg\s*\{[^}]*fill:\s*currentColor[^}]*stroke:\s*none/);
   // Large Codex icon surfaces use the 1.25rem-equivalent token; small icons keep their own sizes.
   assert.match(css, /--cx-icon-lg:\s*20px/);
-  assert.match(css, /\.dsc-icon-button > svg\s*\{[^}]*width:\s*var\(--cx-icon-lg,\s*20px\)[^}]*height:\s*var\(--cx-icon-lg,\s*20px\)/);
+  assert.match(css, /\.dsc-icon-button > svg\s*\{[^}]*width:\s*16px[^}]*height:\s*16px/);
   assert.match(css, /\[data-dsc-extension-glyph\] svg\s*\{[^}]*width:\s*var\(--cx-icon-lg,\s*20px\)[^}]*height:\s*var\(--cx-icon-lg,\s*20px\)/);
 
   // Title row keeps only the folder mark + title; actions and views share row 2.

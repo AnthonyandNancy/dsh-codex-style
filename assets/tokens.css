@@ -170,6 +170,17 @@
     0 3px 7.5px rgb(0 0 0 / 0.04),
     0 0 20px rgb(0 0 0 / 0.05);
 
+  /* ---- composer dock 组件族：Todo / Goal / Queue 共用表面与密度 ---- */
+  --cx-dock-surface: #262626;
+  --cx-dock-surface-raised: #2f2f2f;
+  --cx-dock-stroke: rgba(255, 255, 255, 0.09);
+  --cx-dock-radius: 12px;
+  --cx-dock-pill-radius: 9999px;
+  --cx-dock-row-h: 32px;
+  --cx-dock-action-size: 28px;
+  --cx-dock-glyph-size: 14px;
+  --cx-dock-elevation: inset 0 0 1px #ffffff1a;
+
   /* ---- z 轴 ---- */
   --cx-z-ground: 0;
   --cx-z-panel: 10;
@@ -231,4 +242,14 @@ body[data-dsh-codex-style][data-dsc-color-scheme="light"] {
     0 0 0 0.5px #ededed,
     0 3px 7.5px rgb(0 0 0 / 0.025),
     0 0 20px rgb(0 0 0 / 0.035);
+
+  --cx-dock-surface: #fafafa;
+  --cx-dock-surface-raised: #ffffff;
+  --cx-dock-stroke: rgba(0, 0, 0, 0.09);
+  --cx-dock-radius: 12px;
+  --cx-dock-pill-radius: 9999px;
+  --cx-dock-row-h: 32px;
+  --cx-dock-action-size: 28px;
+  --cx-dock-glyph-size: 14px;
+  --cx-dock-elevation: 0 0 0 1px rgba(0, 0, 0, 0.04), 0 2px 8px rgba(0, 0, 0, 0.04);
 }

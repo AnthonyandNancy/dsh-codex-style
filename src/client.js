@@ -460,7 +460,8 @@ function RowTooltip({ anchor, open, label, onClose }) {
     if (!open) return;
     const box = anchor.current.getBoundingClientRect();
     const tip = ref.current.getBoundingClientRect();
-    setPosition({ left: Math.max(8, Math.min(box.left + (box.width - tip.width) / 2, window.innerWidth - tip.width - 8)), top: box.top - tip.height - 7 >= 8 ? box.top - tip.height - 7 : box.bottom + 7 });
+    const offset = 4;
+    setPosition({ left: Math.max(8, Math.min(box.left + (box.width - tip.width) / 2, window.innerWidth - tip.width - 8)), top: box.top - tip.height - offset >= 8 ? box.top - tip.height - offset : box.bottom + offset });
     window.addEventListener('resize', onClose);
     window.addEventListener('scroll', onClose, true);
     return () => { window.removeEventListener('resize', onClose); window.removeEventListener('scroll', onClose, true); };

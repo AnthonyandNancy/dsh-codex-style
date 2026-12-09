@@ -1318,6 +1318,18 @@ test('composer context entries derive the computer and current project', async (
   assert.deepEqual(entries({ items: [] }, 'missing'), []);
 });
 
+test('composer context and new chat use verified sprite consumers', async () => {
+  const bundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
+  assert.match(bundle, /siteDesktop/);
+  assert.match(bundle, /name: 'siteFolder', className: 'dsc-site-icon'/);
+  assert.match(bundle, /name: 'siteMore', className: 'dsc-site-icon'/);
+  assert.match(bundle, /name: 'siteNewChat', className: 'dsc-site-icon'/);
+  assert.match(bundle, /const offset = 4/);
+  assert.match(bundle, /box\.top - tip\.height - offset/);
+  // The old stroke-drawn imitation glyphs must not return to the context strip.
+  assert.doesNotMatch(bundle, /entry\.kind === 'root' \? 'monitor' : 'folder'/);
+});
+
 test('danger-full-access permission trigger uses the reference label', async () => {
   const { permissionCopy } = await loadClientExports('permissionCopy');
   assert.equal(permissionCopy({ value: 'danger-full-access', name: 'Full Access' }).title, '完全访问');
