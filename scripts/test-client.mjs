@@ -225,6 +225,129 @@ test('Todo registers a single same-id dock override and leaves Goal and Queue al
   assert.deepEqual([...entries], original);
 });
 
+test('Codex queue registration preserves the native fallback', async t => {
+  const primitives = Object.fromEntries([
+    'Menu', 'InlineEditor', 'Tooltip', 'FileTypeIcon', 'fileSizeText',
+    'IconQueueOutlineRegular', 'IconSendOutlineRegular', 'IconTrashOutlineRegular',
+    'IconEllipsisOutlineRegular', 'IconEditOutlineRegular', 'IconChevronUpOutlineRegular',
+    'IconChevronDownOutlineRegular', 'IconCheckOutlineRegular', 'IconCloseOutlineRegular'
+  ].map(key => [key, () => {}]));
+  const { apply, mount } = await loadClientExports(
+    "apply, mount: typeof mountCodexQueue === 'function' ? mountCodexQueue : null",
+    { queueMicrotask }, { '@deepseek-ai/dsh-client-ui-primitives': primitives }
+  );
+  const injections = [];
+  apply({ inject: (dependencies, callback) => injections.push({ dependencies, callback }), effect() {}, slots: { inject() {} } });
+  const registration = injections.find(row => row.callback === mount);
+  assert.ok(registration, 'main client must inject the Codex queue presentation');
+  assert.deepEqual(Array.from(registration.dependencies), ['slots', 'locale']);
+
+  const ctx = new Context();
+  t.after(() => ctx.fiber.dispose());
+  const name = 'conversation.input.dock';
+  const original = [{ id: 'todo', order: 0 }, { id: 'forge', order: 5 }, { id: 'goal', order: 10 }]
+    .map(options => ({ options }));
+  const entries = new Set(original), listeners = new Set();
+  const flush = () => new Promise(setImmediate);
+  const publish = () => [...listeners].forEach(listener => listener());
+  let registered = 0;
+  class Slots extends Service {
+    constructor(scope) { super(scope, 'slots'); }
+    entries(slot) { assert.equal(slot, name); return [...entries]; }
+    inject(slot, start) { assert.equal(slot, name); return this.ctx.effect(start); }
+    subscribe(slot, listener) {
+      assert.equal(slot, name); listeners.add(listener);
+      return () => listeners.delete(listener);
+    }
+    register({ name: slot, inject, locale, ...options }, component) {
+      assert.equal(slot, name);
+      const registrant = this.ctx.fiber.name;
+      return this.ctx.effect(() => {
+        const entry = { options, inject, locale, component, registrant };
+        entries.add(entry);
+        if (registrant !== 'conversation-queue-dock') registered++;
+        publish();
+        return () => { entries.delete(entry); publish(); };
+      });
+    }
+  }
+  await ctx.plugin(Slots).await();
+  ctx.provide('locale', {});
+
+  const presentation = ctx.inject(registration.dependencies, registration.callback);
+  await presentation.await();
+  await flush();
+  assert.deepEqual([...entries], original, 'no native queue yet');
+
+  const injectedSessions = [];
+  const inject = sessionId => { injectedSessions.push(sessionId); return { sessionId }; };
+  const NativeQueue = () => {};
+  const nativeQueue = { name: 'conversation-queue-dock', inject: ['slots'], apply(scope, configuration) {
+    scope.slots.register({ name, id: 'queue', order: 20, priority: -7, ...configuration }, NativeQueue);
+  } };
+  const incompatible = ctx.plugin(nativeQueue, { locale: 'other', inject });
+  await incompatible.await();
+  await flush();
+  assert.equal(registered, 0, 'incompatible native registration is left alone');
+  await incompatible.dispose();
+
+  const currentQueue = () => [...entries].filter(entry => entry.options.id === 'queue')
+    .sort((a, b) => (a.options.priority ?? 0) - (b.options.priority ?? 0));
+  const owner = ctx.plugin(nativeQueue, { locale: 'conversation', inject });
+  await owner.await();
+  await flush();
+  const [winner, native] = currentQueue();
+  assert.equal(registered, 1);
+  assert.equal(winner.options.id, 'queue');
+  assert.equal(winner.options.order, 20);
+  assert.ok(winner.options.priority < native.options.priority);
+  assert.equal(winner.locale, 'conversation');
+  assert.equal(winner.inject, native.inject);
+  assert.deepEqual(injectedSessions, [], 'mount must not resolve the selected session');
+  assert.equal(winner.inject('session-one').sessionId, 'session-one');
+  assert.equal(winner.inject('session-two').sessionId, 'session-two');
+  assert.deepEqual([...original, winner].sort((a, b) => a.options.order - b.options.order)
+    .map(entry => entry.options.id), ['todo', 'forge', 'goal', 'queue']);
+
+  publish(); publish();
+  await flush();
+  assert.equal(registered, 1, 'self and redundant notifications do not re-register');
+  await owner.dispose();
+  await flush();
+  assert.deepEqual([...entries], original, 'do not retain an injected factory after native unload');
+
+  const injectReplacement = sessionId => ({ sessionId });
+  const replacement = ctx.plugin(nativeQueue, { locale: 'conversation', inject: injectReplacement });
+  await replacement.await();
+  await flush();
+  const [newWinner, newNative] = currentQueue();
+  assert.equal(registered, 2);
+  assert.equal(newWinner.inject, injectReplacement);
+  publish(); // disposal may race a scheduled notification
+  await presentation.dispose();
+  await flush();
+  assert.equal(listeners.size, 0);
+  assert.deepEqual([...entries], [...original, newNative]);
+});
+
+test('Codex queue rows deduplicate projected and pending submissions', async () => {
+  const { derive } = await loadClientExports(
+    "derive: typeof getQueueDockRows === 'function' ? getQueueDockRows : null"
+  );
+  assert.equal(typeof derive, 'function', 'the generated bundle exposes the queue row derivation');
+  const row = (id, requestId) => ({ id, source: { kind: 'user', rpcId: requestId } });
+  const a = row('row-a', 'A'), b = row('row-b', 'B'), d = { id: 'row-d', source: { kind: 'tool' } };
+  const aEcho = { requestId: 'A', placement: 'transcript' };
+  const bEcho = { requestId: 'B', placement: 'queued' };
+  const cEcho = { requestId: 'C', placement: 'queued' };
+  const rows = derive({ 'next-turn': [a, b, d], 'next-step': [row('steered', 'E')] }, [aEcho, bEcho, cEcho]);
+  assert.deepEqual(Array.from(rows.queue), [b, d]);
+  assert.deepEqual(Array.from(rows.pendingQueue), [cEcho]);
+  assert.equal(derive(undefined, []).queue.length, 0);
+  assert.equal(derive(undefined, [cEcho]).pendingQueue[0], cEcho);
+});
+
+// 加载实际发行 bundle；DOM 呈现另用原生前端隔离检查，这里只验证服务生命周期。
 test('composer context derives occupancy from provider projections', async () => {
   const { derive, Ring } = await loadClientExports(
     'derive: typeof deriveComposerOccupancy === "function" ? deriveComposerOccupancy : null, Ring: typeof ComposerContextRing === "function" ? ComposerContextRing : null');
@@ -4656,5 +4779,470 @@ window.root=fixtureModules['react-dom/client'].createRoot(document.getElementByI
   await panel.waitFor({ state: 'detached' });
   await page.evaluate(() => root.unmount());
   assert.equal(await panel.count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+// 运行真实 DSH renderer、QueueDock 注册和原语；只替换会话数据与远程动作。
+async function queueFixture(t) {
+  const asar = openModelPickerAsar(asarPath);
+  const prefix = 'dsh/node_modules/@deepseek-ai/';
+  const frontend = prefix + 'dsh-web-frontend/dist/assets/';
+  const asset = re => [...asar.files.keys()].find(key => key.startsWith(frontend) && re.test(path.basename(key)));
+  const files = new Map();
+  try {
+    const index = asar.read(asset(/^index-.*\.js$/)).toString('utf8');
+    const boot = index.match(/(?:const|let|var)\s+([$\w]+)=globalThis\.dshDesktopBoot/);
+    const table = index.match(/function ([$\w]+)\(\)\{return\{react:/);
+    assert.ok(boot && table, 'missing native frontend module table');
+    const vendor = asset(/^vendor-.*\.js$/);
+    files.set('/host.js', ['text/javascript', index.slice(0, boot.index) + '\nwindow.fixtureModules=' + table[1] + '();']);
+    files.set('/' + path.basename(vendor), ['text/javascript', asar.read(vendor)]);
+    files.set('/host.css', ['text/css', asar.read(asset(/^index-.*\.css$/))]);
+    files.set('/vendor.css', ['text/css', asar.read(asset(/^vendor-.*\.css$/))]);
+    files.set('/renderer.js', ['text/javascript', asar.read(prefix + 'dsh-client-ui-renderer/lib/client.js')]);
+    const theme = asar.read(prefix + 'dsh-client-ui-theme/lib/client.js').toString('utf8');
+    const conversation = asar.read(prefix + 'dsh-client-ui-conversation/lib/client.js').toString('utf8');
+    const surface = 'queueDockEntry, UserText, UserTextRegistry, PlainUserText, en, zh, ja, InputBar_module_css_default, ConversationRoot_module_css_default';
+    const nativeCss = ['css$1', 'css$4', 'css$6', 'css$9'].join(', ');
+    const ending = 'return module.exports}});';
+    assert.ok(conversation.includes(ending), 'cannot expose the native queue fixture');
+    assert.ok(theme.includes(ending) && theme.includes('function installIconSprite('), 'cannot expose the native icon sprite');
+    files.set('/theme.js', ['text/javascript', theme.replace(ending, 'module.exports.fixture={installIconSprite};' + ending)]);
+    files.set('/conversation.js', ['text/javascript', conversation.replace(ending,
+      'module.exports.fixture={' + surface + ', css:[' + nativeCss + '].join(String.fromCharCode(10))};' + ending)]);
+  } finally { asar.close(); }
+
+  const plugin = (await readFile(new URL('../lib/client.js', import.meta.url), 'utf8'))
+    .replace('    return module.exports;', 'module.exports.fixture = { mount: typeof mountCodexQueue === "function" ? mountCodexQueue : null, CSS_TEXT }; return module.exports;');
+  files.set('/plugin.js', ['text/javascript', plugin]);
+  files.set('/', ['text/html', '<!doctype html><html data-ds-dark-theme><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/host.css"><link rel="stylesheet" href="/vendor.css"></head><body data-dsh-codex-style="fixture" data-dsc-color-scheme="dark" style="margin:0"><div id="fixture" style="position:absolute;inset:16px;overflow:hidden"></div><script type="module" src="/fixture.js"></script></body></html>']);
+  files.set('/fixture.js', ['text/javascript', "import '/host.js';\n(" + startQueueFixture + ')();']);
+
+  const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 900, height: 680 }, serviceWorkers: 'block' });
+  page.setDefaultTimeout(6000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route('http://queue.test/**', route => {
+    const value = files.get(new URL(route.request().url()).pathname);
+    return value ? route.fulfill({ contentType: value[0], body: value[1] }) : route.fulfill({ status: 404 });
+  });
+  await page.goto('http://queue.test/');
+  try { await page.waitForFunction(() => !!window.queueFixture); }
+  catch (error) { throw new Error('Queue fixture did not start: ' + errors.join('; '), { cause: error }); }
+  return { page, errors };
+}
+
+async function startQueueFixture() {
+  const M = window.fixtureModules, loaded = {};
+  window.__ModuleLoader__ = { load: d => loaded[d.id] = d.factory(Object.assign(id => {
+    if (!(id in M)) throw new Error('Missing fixture module: ' + id);
+    return M[id];
+  }, { asset: asset => '/fixture-asset/' + asset })) };
+  await import('/renderer.js');
+  await import('/theme.js');
+  await import('/conversation.js');
+  await import('/plugin.js');
+  const R = M.react, h = R.createElement, { Context } = M['@deepseek-ai/cordis'];
+  const Q = loaded['@deepseek-ai/dsh-client-ui-conversation'].fixture;
+  const P = loaded['@xinxing1708/dsh-codex-style'].fixture;
+  const ctx = new Context();
+  loaded['@deepseek-ai/dsh-client-ui-renderer'].apply(ctx);
+  loaded['@deepseek-ai/dsh-client-ui-theme'].fixture.installIconSprite(ctx, undefined);
+  const source = value => {
+    const listeners = new Set();
+    return { getSnapshot: () => value, subscribe: fn => { listeners.add(fn); return () => listeners.delete(fn); },
+      set: next => { value = next; listeners.forEach(listener => listener()); } };
+  };
+  const locale = source({ active: 'en', revision: 0 });
+  ctx.provide('locale', locale);
+  ctx.slots.installLocale({ ...locale, bind: () => (key, args = {}) => {
+    const dict = Q[locale.getSnapshot().active] ?? Q.en;
+    return Object.entries(args).reduce((value, [k, v]) => value.replaceAll('{' + k + '}', v), dict[key] ?? key);
+  } });
+  const name = 'conversation.input.dock', makeRow = (id, content) => ({
+    id, source: { kind: 'user', rpcId: id }, content: typeof content === 'string' ? [{ type: 'text', text: content }] : content
+  });
+  const row = makeRow('row-1', 'Queued   text');
+  const callLog = [], notices = [], errors = [], images = [];
+  let deferred = null, heldId = null;
+  const sessions = new Map(['one', 'two'].map(id => {
+    const session = source({ running: true, subagent: null, pendingSubmissions: [] });
+    const inbox = source({ 'next-turn': id === 'one' ? [row] : [makeRow('row-2', 'Other queue')], 'next-step': [] });
+    const controller = {
+      updateQueue(itemId, action) {
+        callLog.push({ id, itemId, action });
+        if (heldId === itemId) {
+          heldId = null;
+          return new Promise((resolve, reject) => { deferred = { resolve, reject }; });
+        }
+        return Promise.resolve();
+      },
+      input: { for: () => ({ notify: (level, message) => notices.push({ id, level, message }) }) }
+    };
+    const scope = { get: key => key === 'conversation' ? controller : undefined };
+    const binding = { key: id, ctx: scope, props: { sessionId: id }, hooks: { session },
+      keyedHooks: { projection: key => key === 'inbox' ? inbox : undefined } };
+    return [id, { session, inbox, binding }];
+  }));
+  ctx.provide('conversation', {});
+  ctx.provide('sessions', { scope: id => sessions.get(id)?.binding.ctx });
+  const preview = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+  ctx.provide('uiConversation', { imageUrl: async (id, attachment) => {
+    images.push([id, attachment.attachmentId]); return preview;
+  } });
+
+  const text = new Q.UserTextRegistry(ctx);
+  ctx.slots.registerFactory({
+    name: 'conversation.user.text', scope: 'session',
+    children: { 'conversation.user.text.node': { kind: 'keyed', scope: 'session', inline: true } },
+    inject: () => ({
+      hooks: { userTextRevision: { getSnapshot: () => text.getSnapshot(), subscribe: fn => text.subscribe(fn) } },
+      createUserTextEvaluator: () => text.createEvaluator(), reportTransformFailure: error => { throw error; }
+    })
+  }, Q.UserText);
+  ctx.slots.register({ name: 'conversation.user.text.node', key: 'text' }, Q.PlainUserText);
+  const active = source(sessions.get('one').binding), broken = source(false);
+  const adapter = { current: active, bindingSource: () => active, renderArea: () => null };
+  ctx.slots.installScope('session-maybe', adapter);
+  ctx.slots.installScope('session', adapter);
+
+  const root = Q.ConversationRoot_module_css_default, input = Q.InputBar_module_css_default;
+  ctx.slots.register({
+    name: 'root', children: { [name]: { kind: 'list', scope: 'session' }, 'conversation.composer.bar': { kind: 'single', scope: 'session' } }
+  }, function FixtureRoot({ renderSlot }) {
+    const bad = R.useSyncExternalStore(broken.subscribe, broken.getSnapshot);
+    return h('div', { className: root.body, style: { position: 'absolute', inset: 'auto 0 20px' } },
+      h('div', { className: root.composerSeat, 'data-conversation-region': 'composer' },
+        h('div', { className: root.composerStack },
+          renderSlot(name, bad ? { loadImage: undefined } : {}), renderSlot('conversation.composer.bar', {}))));
+  });
+  ctx.slots.register({ name: 'conversation.composer.bar' }, () => h('div', { className: input.root },
+    h('div', { className: input.card, 'data-composer-card': '', style: { minHeight: '98px' } },
+      h('textarea', { id: 'main-draft', defaultValue: 'Existing draft', 'aria-label': 'Composer draft' }))));
+  ctx.slots.onEntryError((slot, entry, error, info) => {
+    errors.push({ slot, registrant: entry.registrant, message: error.message, abdicated: info.abdicated });
+  });
+
+  const style = document.createElement('style');
+  style.textContent = Q.css + '\n' + P.CSS_TEXT;
+  document.head.append(style);
+  const presentation = P.mount && ctx.plugin({ name: 'fixture-codex-queue', inject: ['slots', 'locale'], apply: P.mount });
+  if (presentation) await presentation.await();
+  const beforeNative = ctx.slots.entries(name).length;
+  ctx.uiRenderer.mount(document.getElementById('fixture'));
+  let native;
+  const mountNative = async () => {
+    native = ctx.plugin(Q.queueDockEntry);
+    await native.await();
+  };
+  await mountNative();
+  const current = () => sessions.get(active.getSnapshot().key);
+  window.queueFixture = {
+    row, makeRow, preview, callLog, notices, errors, images, beforeNative, mountNative,
+    unmountNative: () => native.dispose(),
+    owner: () => ctx.slots.entriesOfSlot(name).find(e => e.options.id === 'queue')?.registrant,
+    entries: () => ctx.slots.entries(name).map(e => e.registrant),
+    setSession: patch => {
+      const { session } = current();
+      session.set({ ...session.getSnapshot(), ...patch });
+    },
+    setRows: (rows, pendingSubmissions = [], nextStep = []) => {
+      current().inbox.set({ 'next-turn': rows, 'next-step': nextStep });
+      window.queueFixture.setSession({ pendingSubmissions });
+    },
+    lang: active => locale.set({ active, revision: locale.getSnapshot().revision + 1 }),
+    go: id => active.set(sessions.get(id).binding),
+    hold: id => { heldId = id; },
+    release: failure => { if (failure) deferred.reject(new Error('fixture failed')); else deferred.resolve(); deferred = null; },
+    breakImageInjection: () => broken.set(true),
+    unload: () => presentation.dispose()
+  };
+}
+
+test('Codex queue actions preserve the session contract', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await queueFixture(t);
+  const dock = page.locator('[data-dsc-queue-dock]');
+  const nativeDock = page.locator('[data-queue-dock]');
+  await page.waitForFunction(() => document.querySelector('[data-queue-dock], [data-dsc-queue-dock]'));
+  assert.equal(await page.evaluate(() => queueFixture.owner()), 'fixture-codex-queue', 'the Codex view must win the real host slot');
+  assert.equal(await dock.count(), 1, 'the slot winner must render the Codex layout, not the native view');
+  assert.equal(await page.evaluate(() => queueFixture.beforeNative), 0, 'the host queue arrived after the override mounted');
+  assert.deepEqual(await page.evaluate(() => queueFixture.entries()), ['fixture-codex-queue', 'conversation-queue-dock']);
+  const actions = dock.locator('li button');
+  assert.deepEqual(await actions.evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label'))),
+    ['Steer queued message', 'Remove queued message', 'More actions']);
+  assert.equal(await dock.locator('.dsc-queue-preview').innerText(), 'Queued text');
+  const steer = dock.getByRole('button', { name: 'Steer queued message' });
+  const remove = dock.getByRole('button', { name: 'Remove queued message' });
+  const more = dock.getByRole('button', { name: 'More actions' });
+  const menu = page.getByRole('menu');
+  const edit = menu.getByRole('menuitem', { name: 'Edit queued message' });
+  const editor = dock.getByRole('textbox', { name: 'Edit queued message' });
+  const save = dock.getByRole('button', { name: 'Save queued message' });
+
+  await more.press('Enter');
+  await menu.waitFor();
+  assert.equal(await menu.evaluate(el => el.parentElement === document.body), true);
+  assert.equal(await more.getAttribute('aria-expanded'), 'true');
+  await page.waitForFunction(() => document.activeElement.getAttribute('role') === 'menuitem');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Escape');
+  await menu.waitFor({ state: 'detached' });
+  assert.equal(await more.evaluate(el => el === document.activeElement), true);
+  await more.click();
+  await page.locator('#main-draft').click();
+  await menu.waitFor({ state: 'detached' });
+
+  await more.click();
+  await edit.press('Enter');
+  await editor.waitFor();
+  assert.equal(await editor.evaluate(el => el === document.activeElement), true);
+  assert.equal(await editor.inputValue(), 'Queued   text');
+  await editor.fill('   ');
+  assert.equal(await save.isDisabled(), true);
+  await editor.press('Enter');
+  await editor.fill('Edited text');
+  await editor.dispatchEvent('keydown', { key: 'Enter', isComposing: true });
+  assert.deepEqual(await page.evaluate(() => queueFixture.callLog), []);
+  await page.evaluate(() => queueFixture.hold('row-1'));
+  await editor.press('Enter');
+  assert.equal(await save.isDisabled(), true);
+  await editor.press('Enter');
+  assert.equal(await page.evaluate(() => queueFixture.callLog.length), 1);
+  await page.evaluate(() => queueFixture.release(true));
+  await page.waitForFunction(() => queueFixture.notices.length === 1);
+  assert.equal(await editor.inputValue(), 'Edited text');
+  assert.deepEqual(await page.evaluate(() => queueFixture.notices),
+    [{ id: 'one', level: 'error', message: 'Edit failed: this message may have already started sending.' }]);
+  await save.click();
+  await editor.waitFor({ state: 'detached' });
+  await more.click(); await edit.click();
+  await editor.press('Escape');
+  await editor.waitFor({ state: 'detached' });
+  await page.evaluate(() => queueFixture.setSession({ running: false }));
+  await page.waitForFunction(() => document.querySelector('[aria-label="Steer queued message"]').disabled);
+  await page.evaluate(() => queueFixture.setSession({ running: true }));
+  await steer.click(); await remove.click();
+  assert.deepEqual(await page.evaluate(() => queueFixture.callLog), [
+    { id: 'one', itemId: 'row-1', action: { kind: 'edit', content: [{ type: 'text', text: 'Edited text' }] } },
+    { id: 'one', itemId: 'row-1', action: { kind: 'edit', content: [{ type: 'text', text: 'Edited text' }] } },
+    { id: 'one', itemId: 'row-1', action: { kind: 'steer' } },
+    { id: 'one', itemId: 'row-1', action: { kind: 'remove' } }
+  ]);
+  assert.equal(await dock.locator('li').count(), 1, 'only the host projection can remove the row');
+
+  await more.click();
+  await page.evaluate(() => queueFixture.setSession({ subagent: { address: { mode: 'read-only' } } }));
+  await menu.waitFor({ state: 'detached' });
+  assert.equal(await actions.count(), 0);
+  await page.evaluate(() => queueFixture.setSession({ subagent: { address: { mode: 'continuable' } } }));
+  await more.click(); await menu.waitFor();
+  await page.evaluate(() => queueFixture.go('two'));
+  await menu.waitFor({ state: 'detached' });
+  assert.match(await dock.textContent(), /Other queue/);
+  await steer.click();
+  assert.deepEqual(await page.evaluate(() => queueFixture.callLog.at(-1)), { id: 'two', itemId: 'row-2', action: { kind: 'steer' } });
+  await page.evaluate(() => queueFixture.go('one'));
+  await more.click(); await edit.click();
+  await page.evaluate(() => queueFixture.hold('row-1'));
+  await editor.press('Enter');
+  await page.evaluate(() => queueFixture.go('two'));
+  await steer.waitFor();
+  await page.evaluate(() => queueFixture.release(true));
+  await page.waitForFunction(() => document.querySelector('[data-dsc-queue-dock]').textContent.includes('Other queue'));
+  assert.equal(await editor.count(), 0);
+  assert.equal(await page.evaluate(() => queueFixture.notices.length), 1, 'a late response cannot notify or mutate after session change');
+  assert.equal(await page.locator('#main-draft').inputValue(), 'Existing draft');
+
+  await page.evaluate(() => queueFixture.breakImageInjection());
+  await nativeDock.waitFor();
+  assert.equal(await dock.count(), 0);
+  assert.equal(await page.evaluate(() => queueFixture.owner()), 'conversation-queue-dock');
+  assert.deepEqual(await page.evaluate(() => queueFixture.errors.map(({ slot, abdicated }) => [slot, abdicated])),
+    [['conversation.input.dock', true]]);
+  await nativeDock.getByRole('button', { name: 'Steer queued message' }).click();
+  assert.deepEqual(await page.evaluate(() => queueFixture.callLog.at(-1)), { id: 'two', itemId: 'row-2', action: { kind: 'steer' } });
+  await page.evaluate(() => queueFixture.unload());
+  assert.deepEqual(await page.evaluate(() => queueFixture.entries()), ['conversation-queue-dock']);
+  assert.deepEqual(errors, []);
+});
+
+test('Codex queue presentation follows host projection and unload', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await queueFixture(t);
+  const dock = page.locator('[data-dsc-queue-dock]');
+  const echo = dock.locator('[data-submission-echo]');
+  const more = dock.getByRole('button', { name: 'More actions' });
+  const menu = page.getByRole('menu');
+  await dock.waitFor();
+  await page.evaluate(() => queueFixture.setRows([], [], [queueFixture.row]));
+  await dock.waitFor({ state: 'detached' });
+
+  await page.evaluate(() => {
+    const q = queueFixture;
+    const file = { attachmentId: 'file', name: 'report.txt', bytes: 1024 };
+    const image = { attachmentId: 'image', name: 'image.png', previewUrl: q.preview };
+    q.attachmentRow = q.makeRow('attachments', [{ type: 'image', attachment: image }, { type: 'file', attachment: file }]);
+    q.pendingRow = { requestId: 'attachments', placement: 'queued', text: '',
+      attachments: [{ type: 'image', value: image }, { type: 'file', value: file }] };
+    q.setRows([], [q.pendingRow]);
+  });
+  await echo.waitFor();
+  assert.equal(await echo.getByRole('status').textContent(), 'Sending…');
+  assert.equal(await echo.getByRole('button', { disabled: false }).count(), 0);
+  assert.ok(await echo.getByRole('img', { name: 'Queued message image' }).isVisible());
+  assert.equal(await echo.locator('[title="report.txt"]').count(), 1);
+  await page.evaluate(() => queueFixture.setRows([queueFixture.attachmentRow], [queueFixture.pendingRow]));
+  await echo.waitFor({ state: 'detached' });
+  await dock.getByRole('img', { name: 'Queued message image' }).waitFor();
+  assert.equal(await dock.locator('li').count(), 1);
+  assert.deepEqual(await page.evaluate(() => queueFixture.images), [['one', 'image']]);
+  await more.click();
+  const unsupported = menu.getByRole('menuitem', { name: /Edit queued message/ });
+  await unsupported.waitFor();
+  assert.ok(await unsupported.isDisabled());
+  assert.match(await unsupported.textContent(), /Contains non-text content/);
+  await page.evaluate(() => queueFixture.setRows([queueFixture.attachmentRow], [
+    { ...queueFixture.pendingRow, placement: 'transcript' }
+  ]));
+  await menu.waitFor({ state: 'detached' });
+  await dock.waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => queueFixture.callLog), []);
+
+  await page.evaluate(() => queueFixture.setRows([queueFixture.row, queueFixture.makeRow('extra', 'Additional entry')]));
+  const count = dock.getByRole('button', { name: '2 queued messages' });
+  await count.waitFor();
+  assert.equal(await count.getAttribute('aria-expanded'), 'false');
+  assert.equal(await count.evaluate(el => document.getElementById(el.getAttribute('aria-controls')).hidden), true);
+  await count.click();
+  await more.first().click();
+  await menu.getByRole('menuitem', { name: 'Edit queued message' }).click();
+  assert.equal(await count.getAttribute('aria-expanded'), 'true');
+  assert.equal(await count.isDisabled(), true);
+  await dock.getByRole('button', { name: 'Cancel editing' }).click();
+  assert.equal(await count.isDisabled(), false);
+  await count.click();
+  await page.evaluate(() => queueFixture.setRows([queueFixture.row]));
+  await page.evaluate(() => queueFixture.unmountNative());
+  await dock.waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => queueFixture.entries()), [], 'native unload retracts the matching override');
+  await page.evaluate(() => queueFixture.mountNative());
+  await dock.waitFor();
+  await more.click();
+  await menu.waitFor();
+  await page.evaluate(() => queueFixture.unload());
+  await menu.waitFor({ state: 'detached' });
+  await page.locator('[data-queue-dock]').waitFor();
+  assert.equal(await dock.count(), 0);
+  assert.equal(await page.evaluate(() => queueFixture.owner()), 'conversation-queue-dock');
+  assert.deepEqual(errors, []);
+});
+
+test('Codex queue keeps every action reachable with the native Japanese label', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await queueFixture(t);
+  const dock = page.locator('[data-dsc-queue-dock]');
+  await page.setViewportSize({ width: 380, height: 680 });
+  await page.evaluate(() => {
+    document.body.setAttribute('data-dsh-codex-chrome', '');
+    queueFixture.lang('ja');
+  });
+
+  const label = 'キュー内のメッセージを実行中の指示に追加';
+  const steer = dock.getByRole('button', { name: label, exact: true });
+  await steer.waitFor();
+  const row = dock.locator('li').first();
+  const { hitAreas, scrollWidth, clientWidth, previewWidth } = await row.evaluate(el => {
+    const row = el.getBoundingClientRect();
+    const hitAreas = [...el.querySelectorAll('button')].map(button => {
+      const { left, right, top, width, height } = button.getBoundingClientRect();
+      return width >= 28 && height >= 28 && left >= row.left && right <= row.right &&
+        button.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+    });
+    return { hitAreas, scrollWidth: el.parentElement.scrollWidth, clientWidth: el.parentElement.clientWidth,
+      previewWidth: el.querySelector('.dsc-queue-preview').clientWidth };
+  });
+  assert.deepEqual(hitAreas, [true, true, true], 'Steer, Delete and More stay inside the row and respond to a pointer');
+  assert.equal(scrollWidth, clientWidth, 'the list never needs horizontal scrolling');
+  assert.ok(previewWidth > 0, 'the localised action does not hide the message preview');
+  await steer.hover();
+  await page.getByRole('tooltip').filter({ hasText: label }).waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test('Codex queue stays aligned to the current composer in both layouts and themes', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await queueFixture(t);
+  const dock = page.locator('[data-dsc-queue-dock]');
+  await dock.waitFor();
+  const boxes = () => page.evaluate(() => {
+    const dock = document.querySelector('[data-dsc-queue-dock]');
+    const card = document.querySelector('[data-composer-card]');
+    const rect = element => {
+      const { x, y, width, height, bottom, right } = element.getBoundingClientRect();
+      return { x, y, width, height, bottom, right };
+    };
+    return { dock: rect(dock), card: rect(card), fill: getComputedStyle(dock).backgroundColor };
+  });
+  await page.evaluate(() => {
+    queueFixture.lang('zh');
+    queueFixture.setRows([queueFixture.makeRow('short', '1')]);
+  });
+  const steer = dock.getByRole('button', { name: /引导/ });
+  const more = dock.getByRole('button', { name: /更多/ });
+  await steer.waitFor();
+  assert.equal(await steer.innerText(), '引导');
+  for (const [width, color] of [[900, 'light'], [900, 'dark'], [380, 'light'], [380, 'dark']]) {
+    await page.setViewportSize({ width, height: 680 });
+    for (const chrome of [false, true]) {
+      await page.evaluate(({ color, chrome }) => {
+        document.body.dataset.dscColorScheme = color;
+        document.documentElement.toggleAttribute('data-ds-dark-theme', color === 'dark');
+        document.body.toggleAttribute('data-dsh-codex-chrome', chrome);
+      }, { color, chrome });
+      const current = await boxes();
+      const { dock: row, card } = current;
+      const left = row.x - card.x, right = card.right - row.right, tuck = row.bottom - card.y;
+      t.diagnostic(JSON.stringify({ width, color, chrome, card: card.width, visible: card.y - row.y, left, right, tuck }));
+      assert.ok(Math.abs(left - 14) < 1 && Math.abs(right - 14) < 1, 'queue strip is inset equally from the card');
+      assert.ok(Math.abs(card.y - row.y - 32) < 1, 'only about 32px of the single-row strip is visible');
+      assert.ok(tuck >= 1 && tuck <= 3, 'only the lower edge overlaps the input card');
+      assert.equal(current.fill, color === 'light' ? 'rgb(250, 250, 250)' : 'rgb(38, 38, 38)');
+      const actions = await dock.locator('li button').evaluateAll(buttons => buttons.map(el => {
+        const { left, right, height, top, width } = el.getBoundingClientRect();
+        return { left, right, height, top, width, reachable: el.contains(document.elementFromPoint(left + width / 2, top + height / 2)) };
+      }));
+      assert.equal(actions.length, 3);
+      for (const action of actions) {
+        assert.ok(action.width >= 28 && action.height >= 28 && action.reachable, 'all three hit areas remain usable');
+        assert.ok(action.left >= row.x && action.right <= row.right);
+      }
+      const ink = await dock.locator('li button svg').evaluateAll(icons => icons.map(icon => {
+        const { width, height } = icon.getBBox();
+        return width > 0 && height > 0;
+      }));
+      assert.deepEqual(ink, [true, true, true], 'the steer, remove and more glyphs are actually drawn');
+      const leading = await dock.locator('.dsc-queue-lead svg').boundingBox();
+      assert.equal(leading?.width, 14);
+      await more.click();
+      const menu = page.locator('.dsc-queue-menu');
+      await menu.waitFor();
+      assert.deepEqual(await boxes(), current, 'opening the portal does not resize or move the queue or card');
+      const popup = await menu.boundingBox(), anchor = await more.boundingBox();
+      assert.ok(popup.x >= 0 && popup.x + popup.width <= width && popup.y >= 0 && popup.y + popup.height <= 680, 'menu is inside the viewport');
+      assert.ok(Math.abs(popup.x + popup.width - anchor.x - anchor.width) < 4, 'menu aligns to the trigger right edge');
+      await page.keyboard.press('Escape');
+      await menu.waitFor({ state: 'detached' });
+      assert.deepEqual(await boxes(), current);
+    }
+  }
+  await page.evaluate(() => queueFixture.setRows([queueFixture.makeRow('long', 'Queue message '.repeat(40))]));
+  await page.waitForFunction(() => {
+    const preview = document.querySelector('.dsc-queue-preview');
+    return preview?.textContent.length > 400 && [preview, ...preview.children].some(el => {
+      const style = getComputedStyle(el);
+      return el.clientWidth > 0 && el.scrollWidth > el.clientWidth && style.textOverflow === 'ellipsis' && style.whiteSpace === 'nowrap';
+    });
+  });
+  assert.equal(await more.isVisible(), true);
   assert.deepEqual(errors, []);
 });
