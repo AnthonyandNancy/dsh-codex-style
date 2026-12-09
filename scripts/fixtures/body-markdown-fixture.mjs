@@ -63,7 +63,7 @@ const source = fs.readFileSync(sourcePath, 'utf8');
 const css = fs.readFileSync(path.join(project, 'src/body.css'), 'utf8');
 const bundlePath = process.env.DSH_BODY_BUNDLE;
 const plugin = bundlePath ? expose(fs.readFileSync(bundlePath), 'mountBodySmoothing,BODY_CSS_TEXT') :
-  `window.__ModuleLoader__.load({id:'@xinxing1708/dsh-codex-style',factory:require=>{const React=require('react'),h=React.createElement,{useState,useEffect,useLayoutEffect,useRef,useMemo,useCallback}=React;const BODY_CSS_TEXT=${JSON.stringify(css)};${source};return {fixture:{mountBodySmoothing,BODY_CSS_TEXT}};}});`;
+  `window.__ModuleLoader__.load({id:'@anthony/dsh-codex-style',factory:require=>{const React=require('react'),h=React.createElement,{useState,useEffect,useLayoutEffect,useRef,useMemo,useCallback}=React;const BODY_CSS_TEXT=${JSON.stringify(css)};${source};return {fixture:{mountBodySmoothing,BODY_CSS_TEXT}};}});`;
 
 const html = `<!doctype html><html lang="zh-CN" data-ds-dark-theme><head><meta charset="utf-8">
 <link rel="icon" href="data:,"><link rel="stylesheet" href="/vendor.css"><link rel="stylesheet" href="/host.css">
@@ -72,7 +72,7 @@ const html = `<!doctype html><html lang="zh-CN" data-ds-dark-theme><head><meta c
 <script type="module">
 import '/host.js'; window.loaded={}; window.__ModuleLoader__={load:d=>loaded[d.id]=d.factory(Object.assign(id=>{if(!(id in fixtureModules))throw Error('Missing '+id);return fixtureModules[id]},{asset:x=>'/fixture-asset/'+x}))};
 await import('/chat.js'); await import('/plugin.js');
-const React=fixtureModules.react,h=React.createElement,C=loaded['@deepseek-ai/dsh-client-ui-chat'].fixture,P=loaded['@xinxing1708/dsh-codex-style'].fixture,cls=C.ChatView_module_css_default;
+const React=fixtureModules.react,h=React.createElement,C=loaded['@deepseek-ai/dsh-client-ui-chat'].fixture,P=loaded['@anthony/dsh-codex-style'].fixture,cls=C.ChatView_module_css_default;
 const style=document.createElement('style');style.textContent=P.BODY_CSS_TEXT;document.head.append(style);
 const motion=C.createFlowMotion(()=>null,()=>{}),useGroupAction=(hidden,reveal)=>C.useFlowHidden(hidden,reveal,motion);
 const t=key=>key,usePresentation=selector=>selector({settledReasoningPreview:true});

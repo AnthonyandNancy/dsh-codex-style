@@ -74,14 +74,14 @@ const tool=expose(asar.read(base+'dsh-client-ui-tool/lib/client.js'),'ToolRow,Ba
 const renderer=asar.read(base+'dsh-client-ui-renderer/lib/client.js');
 const bodySource=fs.readFileSync(path.join(root,'src/body.js'),'utf8'),bodyCss=fs.readFileSync(path.join(root,'src/body.css'),'utf8');
 const bundlePath=process.env.DSH_BODY_BUNDLE || path.join(root,'lib/client.js');
-const plugin=process.env.FOLD_BUNDLE ? expose(fs.readFileSync(bundlePath),'CodexTurnProcess,mountCodexBody,CSS_TEXT,bodyDuration') : `window.__ModuleLoader__.load({id:'@xinxing1708/dsh-codex-style',factory:require=>{const React=require('react'),h=React.createElement,{useState,useEffect,useLayoutEffect,useRef,useMemo,useCallback}=React;const BODY_CSS_TEXT=${JSON.stringify(bodyCss)},CSS_TEXT='';${bodySource};return {fixture:{CodexTurnProcess,mountCodexBody,CSS_TEXT,bodyDuration}};}});`;
+const plugin=process.env.FOLD_BUNDLE ? expose(fs.readFileSync(bundlePath),'CodexTurnProcess,mountCodexBody,CSS_TEXT,bodyDuration') : `window.__ModuleLoader__.load({id:'@anthony/dsh-codex-style',factory:require=>{const React=require('react'),h=React.createElement,{useState,useEffect,useLayoutEffect,useRef,useMemo,useCallback}=React;const BODY_CSS_TEXT=${JSON.stringify(bodyCss)},CSS_TEXT='';${bodySource};return {fixture:{CodexTurnProcess,mountCodexBody,CSS_TEXT,bodyDuration}};}});`;
 const vendorName=path.basename(vendorJs);
 const routes={'/host.js':['text/javascript',host],['/'+vendorName]:['text/javascript',asar.read(vendorJs)],'/host.css':['text/css',asar.read(indexCss)],'/vendor.css':['text/css',asar.read(vendorCss)],'/chat.js':['text/javascript',chat],'/tool.js':['text/javascript',tool],'/renderer.js':['text/javascript',renderer],'/plugin.js':['text/javascript',plugin]};
 const hostVersion=JSON.parse(asar.read(base+'dsh-client-ui-chat/package.json').toString('utf8')).version;
 const html=`<!doctype html><html lang="zh-CN" data-ds-dark-theme><head><meta charset="utf-8"><title>正文效果隔离检查</title><link rel="stylesheet" href="/vendor.css"><link rel="stylesheet" href="/host.css"></head><body data-dsh-codex-style="fixture" style="margin:0;background:#181818;color:#eee;font:14px/24px 'Segoe UI',sans-serif"><main id="fixture" style="width:740px;margin:48px auto"></main><script type="module">
 import '/host.js';window.loaded={};window.__ModuleLoader__={load:d=>loaded[d.id]=d.factory(Object.assign(id=>{if(!(id in fixtureModules))throw Error('Missing '+id);return fixtureModules[id];},{asset:x=>'/fixture-asset/'+x}))};
 await import('/chat.js');await import('/tool.js');await import('/renderer.js');await import('/plugin.js');
-const React=fixtureModules.react,h=React.createElement,C=loaded['@deepseek-ai/dsh-client-ui-chat'].fixture,T=loaded['@deepseek-ai/dsh-client-ui-tool'].fixture,P=loaded['@xinxing1708/dsh-codex-style'].fixture;
+const React=fixtureModules.react,h=React.createElement,C=loaded['@deepseek-ai/dsh-client-ui-chat'].fixture,T=loaded['@deepseek-ai/dsh-client-ui-tool'].fixture,P=loaded['@anthony/dsh-codex-style'].fixture;
 window.nativeGroupingClass=C.TurnGroups;const style=document.createElement('style');style.textContent=P.CSS_TEXT;document.head.appendChild(style);
 const {Context}=fixtureModules['@deepseek-ai/cordis'];const ctx=new Context();window.ctx=ctx;
 new loaded['@deepseek-ai/dsh-client-ui-renderer'].SlotRegistry(ctx);
@@ -90,7 +90,7 @@ ctx.slots.register({name:'conversation.chat.node',key:'turn-process'},C.TurnProc
 ctx.slots.register({name:'conversation.chat.node',key:'assistant-step',children:{'conversation.chat.reasoning.body':{kind:'single',scope:'root'}}},C.AssistantNodeView);
 const originalSpec=ctx.slots.spec('conversation.chat.reasoning.body');
 const events=new Map();window.inventory={enabled:false,phase:null};window.requests=0;window.pending=[];window.hold=false;
-ctx.provide('remote',{pluginInventory:{list:()=>{requests++;return hold?new Promise(resolve=>pending.push(resolve)):Promise.resolve({ok:true,value:{entries:[{moduleName:'@xinxing1708/dsh-codex-style/body',enabled:inventory.enabled,fiberPhase:inventory.phase}]}});}},$on:(name,fn)=>{events.set(name,fn);return()=>events.delete(name);}});
+ctx.provide('remote',{pluginInventory:{list:()=>{requests++;return hold?new Promise(resolve=>pending.push(resolve)):Promise.resolve({ok:true,value:{entries:[{moduleName:'@anthony/dsh-codex-style/body',enabled:inventory.enabled,fiberPhase:inventory.phase}]}});}},$on:(name,fn)=>{events.set(name,fn);return()=>events.delete(name);}});
 window.changeComponent=async(enabled,phase=enabled?'active':null)=>{inventory={enabled,phase};await events.get('plugin-manager/changed')?.();};
 const bodyFeature=ctx.plugin({name:'fixture-body',apply:P.mountCodexBody,inject:['slots']});window.stopWatch=()=>bodyFeature.dispose();
 const source=value=>{const listeners=new Set();return{getSnapshot:()=>value,subscribe:fn=>{listeners.add(fn);return()=>listeners.delete(fn);},set:next=>{value=next;listeners.forEach(fn=>fn());}};};

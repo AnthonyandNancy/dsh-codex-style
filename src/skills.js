@@ -1,7 +1,6 @@
 // 技能页：直接消费本插件 Host 半提供的 codexStyleSkills 只读目录/正文，不复制宿主技能数据。
 // 页面只新增“展示 + 导航 + 草稿初始化”，不提供启停、卸载、安装或 frontmatter 编辑。
 const SKILLS_PANEL_ID = 'codex-style-skills';
-const SKILLS_PACKAGE = '@xinxing1708/dsh-codex-style';
 const SKILLS_PAGE_SIZE = 6;
 
 const SKILL_SOURCE_GROUPS = [
@@ -25,14 +24,14 @@ function mountSkillsRemote(ctx) {
   }).passthrough();
   const definition = z.union([z.null(), skill.extend({ content: z.string() }).passthrough()]);
   return ctx.remote.$mount({
-    package: SKILLS_PACKAGE + '/skills',
+    package: PLUGIN_PACKAGE + '/skills',
     descriptors: [
-      { id: SKILLS_PACKAGE + '#codexStyleSkills/catalog', service: 'codexStyleSkills', namespace: 'codexStyleSkills', method: 'catalog', invocation: { kind: 'direct' },
-        parameters: [{ name: 'request', wire: 'request', source: 'json', codec: { mode: 'strict', typeSymbol: SKILLS_PACKAGE + '#skills-scope', create: () => scope, jsonSchema: { type: 'object' } } }],
-        result: { mode: 'strict', typeSymbol: SKILLS_PACKAGE + '#skills-catalog', create: () => catalog } },
-      { id: SKILLS_PACKAGE + '#codexStyleSkills/content', service: 'codexStyleSkills', namespace: 'codexStyleSkills', method: 'content', invocation: { kind: 'direct' },
-        parameters: [{ name: 'request', wire: 'request', source: 'json', codec: { mode: 'strict', typeSymbol: SKILLS_PACKAGE + '#skills-content-request', create: () => z.object({ name: z.string(), sessionId: z.string().optional(), cwd: z.string().optional() }).passthrough(), jsonSchema: { type: 'object' } } }],
-        result: { mode: 'strict', typeSymbol: SKILLS_PACKAGE + '#skills-content', create: () => definition } }
+      { id: PLUGIN_PACKAGE + '#codexStyleSkills/catalog', service: 'codexStyleSkills', namespace: 'codexStyleSkills', method: 'catalog', invocation: { kind: 'direct' },
+        parameters: [{ name: 'request', wire: 'request', source: 'json', codec: { mode: 'strict', typeSymbol: PLUGIN_PACKAGE + '#skills-scope', create: () => scope, jsonSchema: { type: 'object' } } }],
+        result: { mode: 'strict', typeSymbol: PLUGIN_PACKAGE + '#skills-catalog', create: () => catalog } },
+      { id: PLUGIN_PACKAGE + '#codexStyleSkills/content', service: 'codexStyleSkills', namespace: 'codexStyleSkills', method: 'content', invocation: { kind: 'direct' },
+        parameters: [{ name: 'request', wire: 'request', source: 'json', codec: { mode: 'strict', typeSymbol: PLUGIN_PACKAGE + '#skills-content-request', create: () => z.object({ name: z.string(), sessionId: z.string().optional(), cwd: z.string().optional() }).passthrough(), jsonSchema: { type: 'object' } } }],
+        result: { mode: 'strict', typeSymbol: PLUGIN_PACKAGE + '#skills-content', create: () => definition } }
     ]
   });
 }

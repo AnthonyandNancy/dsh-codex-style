@@ -189,12 +189,12 @@ catch (error) { if (error.code !== 'ENOENT') throw error; }
 const config = JSON.parse(originals[0].bytes.toString());
 config.dependencies ??= {};
 if (!Array.isArray(config.dsh?.profile?.bundles)) throw new Error('未识别 desktop profile 的插件列表；未改 profile。');
-const legacyName = 'dsh-codex-style';
+const legacyNames = ['@xinxing1708/dsh-codex-style', 'dsh-codex-style'];
 let previousTarget;
 let previousName;
 let previousLinkPath;
 // 仅迁移本安装器管理的旧包；npm 上的同名第三方包不能按版本号认领。
-for (const name of new Set([manifest.name, legacyName])) {
+for (const name of new Set([manifest.name, ...legacyNames])) {
   const candidatePath = resolve(profile, 'node_modules', name);
   const previousDependency = config.dependencies?.[name];
   const previousLink = await lstat(candidatePath).catch(e => { if (e.code === 'ENOENT') return null; throw e; });
@@ -244,14 +244,31 @@ const patchBefore = originals[1].bytes.toString();
 // 默认空列表不能再拼接第二个 YAML 根节点；只移除空列表本身，保留注释和换行。
 const emptyPatch = /^\[\s*\]$/.test(patchBefore.replace(/#[^\r\n]*/g, '').trim());
 const patchPrefix = emptyPatch ? patchBefore.replace(/^[^#\r\n]+/gm, text => text.replace(/[\[\]]/g, '')) : patchBefore;
-const ownBlock = /^- id: ui-skin-codex-style\r?\n(?:[ \t]+[^\r\n]*(?:\r?\n|$))*/gm;
-const ownBlocks = [...patchBefore.matchAll(ownBlock)];
+// 只改本插件的顶层记录和 name 字段，保留手动开关、注释、引号和换行。
+const skinId = 'ui-skin-codex-style';
+const componentSuffixes = new Map([
+  ['codex-style-work-guidelines', '/behavior'],
+  ...['body', 'header', 'navigation', 'image-annotations', 'session-summary'].map(name => ['codex-style-' + name, '/' + name])
+]);
+const profileBlock = /^- id:[ \t]+(['"]?)([a-z][a-z0-9-]*)\1(?:[ \t]+#[^\r\n]*)?[ \t]*(?:\r?\n|$)(?:(?:[ \t]+[^\r\n]*|#[^\r\n]*)(?:\r?\n|$)|\r?\n)*/gm;
+const nameLine = /^(  name:[ \t]+)(?:"([^"\r\n]*)"|'([^'\r\n]*)'|([^ \t\r\n#]+))((?:[ \t]+#[^\r\n]*)?[ \t]*)(?=\r?$)/gm;
+const ownBlocks = [...patchBefore.matchAll(profileBlock)].filter(([, , id]) => id === skinId);
 if (ownBlocks.length > 1 || (previousTarget && ownBlocks.length !== 1)) throw new Error('未识别唯一的皮肤配置行；未改 profile。');
-const patch = ownBlocks.length ? patchBefore.replace(ownBlock, block => {
-  const nameLine = /^  name: (.+)$/m;
-  const oldName = block.match(nameLine)?.[1].trim().replace(/^(['"])(.*)\1$/, '$2');
-  if (oldName !== manifest.name && oldName !== previousName) throw new Error('皮肤配置指向其他包，未改 profile。');
-  return block.replace(nameLine, () => '  name: ' + JSON.stringify(manifest.name));
+const patch = ownBlocks.length ? patchBefore.replace(profileBlock, (block, _idQuote, id) => {
+  const isSkin = id === skinId;
+  const suffix = isSkin ? '' : componentSuffixes.get(id);
+  if (!isSkin && (!suffix || !previousName || previousName === manifest.name)) return block;
+  const names = [...block.matchAll(nameLine)];
+  const [, prefix, doubleQuoted, singleQuoted, plain, tail] = names[0] ?? [];
+  const oldName = doubleQuoted ?? singleQuoted ?? plain;
+  const newName = manifest.name + suffix;
+  const fromPrevious = previousName && oldName === previousName + suffix;
+  if (isSkin && (names.length !== 1 || (oldName !== newName && !fromPrevious))) {
+    throw new Error('皮肤配置指向其他包，未改 profile。');
+  }
+  if (names.length !== 1 || oldName === newName || !fromPrevious) return block;
+  const quotedName = singleQuoted !== undefined ? "'" + newName + "'" : JSON.stringify(newName);
+  return block.replace(nameLine, () => prefix + quotedName + tail);
 }) : patchPrefix + eol + [
   '# Codex Style：旧主题依赖保留，仅停用其界面行。',
   '- id: ui-skin-claude-style',

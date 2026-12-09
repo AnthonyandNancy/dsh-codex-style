@@ -195,7 +195,7 @@ window.ready=true;
   await page.waitForFunction(() => window.ready === true);
   await page.addScriptTag({ content: pluginBundle ?? fs.readFileSync(new URL('../src/body.js', import.meta.url), 'utf8') });
   await page.evaluate(() => {
-    const compiled = window.loaded['@xinxing1708/dsh-codex-style']?.fixture;
+    const compiled = window.loaded['@anthony/dsh-codex-style']?.fixture;
     const mountSmoothing = compiled?.mountBodySmoothing ?? window.mountBodySmoothing;
     const mountThinking = compiled?.mountBodyThinkingHeader ?? window.mountBodyThinkingHeader;
     const isBodyRoot = compiled?.dscBodyIsRoot ?? window.dscBodyIsRoot;
@@ -373,7 +373,7 @@ window.ready=true;
 
   await page.locator('[data-chat-call-id="existing"]').waitFor();
   await page.evaluate(() => {
-    const compiled = window.loaded['@xinxing1708/dsh-codex-style']?.fixture;
+    const compiled = window.loaded['@anthony/dsh-codex-style']?.fixture;
     window.disposeToolEntrance = (compiled?.mountBodyToolEntrance ?? window.mountBodyToolEntrance)(window.fixtureBodyContext);
   });
   const introAttribute = 'data-dsc-body-tool-intro';

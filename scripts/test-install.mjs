@@ -1,6 +1,6 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { cp, mkdtemp, mkdir, writeFile, readFile, realpath, lstat, rm } from 'node:fs/promises';
+import { cp, mkdtemp, mkdir, writeFile, readFile, realpath, lstat, rm, symlink } from 'node:fs/promises';
 import { closeSync, existsSync, openSync, readSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve, join, dirname, basename, sep } from 'node:path';
@@ -10,6 +10,8 @@ import { load as parseYaml } from 'js-yaml';
 const source = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const manifest = JSON.parse(await readFile(join(source, 'package.json'), 'utf8'));
 const installer = join(source, 'scripts/install.mjs');
+const anthonyPackage = '@anthony/dsh-codex-style';
+const legacyScopedPackage = '@xinxing1708/dsh-codex-style';
 const summaryFiles = ['lib/session-summary.js', 'locale/session-summary/en.json', 'locale/session-summary/zh.json'];
 const notificationFiles = ['lib/notifications-host.js', 'lib/notifications/toast.ps1'];
 const lock = "lockfileVersion: '9.0'\n\nimporters:\n\n  .:\n    dependencies:\n      fixture:\n        specifier: 1.0.0\n        version: 1.0.0\n";
@@ -233,6 +235,122 @@ for (const disabled of [true, false]) test(`upgrade preserves optional switches 
   assert.equal(await readFile(patch, 'utf8'), saved);
 });
 
+test('anthony package identity agrees across manifest, lock, skin and components', async () => {
+  assert.equal(manifest.name, anthonyPackage);
+  assert.equal(manifest.author, 'anthony');
+  const [lockfile, skin] = await Promise.all(['package-lock.json', 'skin.json'].map(async file =>
+    JSON.parse(await readFile(join(source, file), 'utf8'))));
+  assert.equal(lockfile.name, anthonyPackage);
+  assert.equal(lockfile.packages[''].name, anthonyPackage);
+  assert.equal(lockfile.packages[''].version, manifest.version);
+  assert.equal(skin.package, anthonyPackage);
+  const [{ insert }] = parseYaml(await readFile(join(source, 'cordis.patch.yml'), 'utf8'));
+  const names = new Map(insert.map(({ id, name }) => [id, name]));
+  assert.equal(names.get('ui-skin-codex-style'), anthonyPackage);
+  assert.equal(names.get('codex-style-work-guidelines'), anthonyPackage + '/behavior');
+  for (const suffix of ['navigation', 'image-annotations', 'session-summary']) {
+    assert.equal(names.get('codex-style-' + suffix), anthonyPackage + '/' + suffix);
+  }
+});
+
+for (const withLock of [true, false]) test(`managed legacy scope upgrades to anthony and rolls back; lock=${withLock}`, async t => {
+  const eol = withLock ? '\r\n' : '\n';
+  const profilePatch = identity => [
+    '# retain profile formatting',
+    '- id: ui-skin-codex-style # the installed skin',
+    `  name: "${identity}" # main row`,
+    '  disabled: false',
+    '- id: codex-style-session-summary',
+    '# retain comments between id and name',
+    `  name: '${identity}/session-summary' # keep the preferred state`,
+    '  disabled: true',
+    '- id: codex-style-work-guidelines',
+    `  name: "${identity}/behavior"`,
+    '  disabled: false',
+    '- id: codex-style-navigation',
+    `  name: '${identity}/navigation'`,
+    '  disabled: true',
+    '- id: codex-style-image-annotations',
+    '  disabled: true',
+    '- id: codex-style-body',
+    `  name: "${identity}/body"`,
+    '  disabled: true',
+    '- id: unrelated-override',
+    `  name: '${legacyScopedPackage}/behavior'`,
+    '  disabled: true',
+    ''
+  ].join(eol);
+  const f = await fixture(t, { withLock, patchText: profilePatch(legacyScopedPackage) });
+  const configPath = join(f.profile, 'package.json');
+  const patchPath = join(f.profile, 'cordis.patch.yml');
+  const lockPath = join(f.profile, 'pnpm-lock.yaml');
+  const oldTarget = join(f.home, 'dsh-codex-style', 'managed-previous');
+  const oldLink = join(f.profile, 'node_modules', legacyScopedPackage);
+  const newLink = join(f.profile, 'node_modules', anthonyPackage);
+  const oldSpecifier = 'link:../../dsh-codex-style/managed-previous';
+  const config = JSON.parse(await readFile(configPath, 'utf8'));
+  config.dependencies[legacyScopedPackage] = oldSpecifier;
+  config.dsh.profile.bundles.push(legacyScopedPackage);
+  await writeFile(configPath, JSON.stringify(config, null, 2) + '\n');
+  await mkdir(oldTarget, { recursive: true });
+  await writeFile(join(oldTarget, 'package.json'), JSON.stringify({ name: legacyScopedPackage, version: '0.5.5' }));
+  await mkdir(dirname(oldLink), { recursive: true });
+  await symlink(oldTarget, oldLink, process.platform === 'win32' ? 'junction' : 'dir');
+  if (withLock) {
+    await writeFile(lockPath, lock.replaceAll('\n', eol) + [
+      `      '${legacyScopedPackage}':`,
+      `        specifier: ${oldSpecifier}`,
+      `        version: ${oldSpecifier}`,
+      ''
+    ].join(eol));
+  }
+  const profilePaths = [configPath, patchPath, ...(withLock ? [lockPath] : [])];
+  const before = await Promise.all(profilePaths.map(path => readFile(path)));
+
+  const installed = JSON.parse(f.success());
+  assert.equal(installed.name, anthonyPackage);
+  assert.equal(await realpath(newLink), await realpath(installed.target));
+  await assert.rejects(lstat(oldLink), { code: 'ENOENT' });
+  const updated = JSON.parse(await readFile(configPath, 'utf8'));
+  assert.deepEqual(updated.dsh.profile.bundles, ['@deepseek-ai/dsh-base', anthonyPackage]);
+  assert.equal(updated.dependencies.fixture, '1.0.0');
+  assert.equal(updated.dependencies[legacyScopedPackage], undefined);
+  assert.match(updated.dependencies[anthonyPackage], /^link:/);
+  assert.equal(await readFile(patchPath, 'utf8'), profilePatch(anthonyPackage));
+  if (withLock) {
+    const dependencies = parseYaml(await readFile(lockPath, 'utf8')).importers['.'].dependencies;
+    assert.equal(dependencies[legacyScopedPackage], undefined);
+    assert.deepEqual(dependencies[anthonyPackage], {
+      specifier: updated.dependencies[anthonyPackage], version: updated.dependencies[anthonyPackage]
+    });
+    assert.deepEqual(dependencies.fixture, { specifier: '1.0.0', version: '1.0.0' });
+  } else await assert.rejects(lstat(lockPath), { code: 'ENOENT' });
+
+  f.success(installed.rollback);
+  assert.equal(await realpath(oldLink), await realpath(oldTarget));
+  await assert.rejects(lstat(newLink), { code: 'ENOENT' });
+  assert.deepEqual(await Promise.all(profilePaths.map(path => readFile(path))), before);
+  if (!withLock) await assert.rejects(lstat(lockPath), { code: 'ENOENT' });
+});
+
+test('legacy registry scope is refused without changing the profile', async t => {
+  const f = await fixture(t);
+  const paths = ['package.json', 'cordis.patch.yml', 'pnpm-lock.yaml'].map(file => join(f.profile, file));
+  const config = JSON.parse(await readFile(paths[0], 'utf8'));
+  config.dependencies[legacyScopedPackage] = '0.5.5';
+  config.dsh.profile.bundles.push(legacyScopedPackage);
+  await writeFile(paths[0], JSON.stringify(config, null, 2) + '\n');
+  const before = await Promise.all(paths.map(path => readFile(path)));
+
+  const result = f.run();
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /同名安装不是本插件的本地链接/);
+  assert.deepEqual(await Promise.all(paths.map(path => readFile(path))), before);
+  for (const path of [join(f.profile, 'node_modules'), join(f.home, 'dsh-codex-style'), join(f.home, 'codex-style-backups')]) {
+    await assert.rejects(lstat(path), { code: 'ENOENT' }, path);
+  }
+});
+
 for (const missing of notificationFiles) {
   test('notifications install rejects missing ' + missing + ' before writing anything', async t => {
     const f = await fixture(t);
@@ -280,7 +398,10 @@ test('npm pack includes both notification artifacts and no source or test copies
     : spawnSync('npm', args, { cwd: source, encoding: 'utf8', timeout: 30000 });
   assert.ifError(r.error);
   assert.equal(r.status, 0, r.stderr);
-  const files = new Set(JSON.parse(r.stdout)[0].files.map(row => row.path.split(sep).join('/')));
+  const [packed] = JSON.parse(r.stdout);
+  assert.equal(packed.name, anthonyPackage);
+  assert.equal(packed.filename, 'anthony-dsh-codex-style-' + manifest.version + '.tgz');
+  const files = new Set(packed.files.map(row => row.path.split(sep).join('/')));
   for (const file of notificationFiles) assert.ok(files.has(file), file);
   for (const file of ['src/notifications-host.mjs', 'src/notifications/toast.ps1', 'scripts/test-notifications-host.mjs']) {
     assert.equal(files.has(file), false, file);

@@ -99,7 +99,7 @@ test('notification client mount supplies a strict codec for the rc.5 markRead in
 
 test('plugin support credits anthony and links to the current repository', async () => {
   const { PluginSupportSection } = await loadClientExports('PluginSupportSection');
-  const pkg = { name: '@xinxing1708/dsh-codex-style' };
+  const pkg = { name: '@anthony/dsh-codex-style' };
   const section = PluginSupportSection({ subject: { kind: 'bundle', pkg } });
   assert.equal(section.type, 'aside');
   const link = section.props.children.find(child => child.type === 'a');
@@ -174,8 +174,8 @@ test('archived settings registers only the bundle config page', async () => {
   } };
   const archiveFallback = {};
   const dispose = registerArchiveSettings(ctx, archiveFallback);
-  assert.deepEqual([...entries.keys()], ['@xinxing1708/dsh-codex-style']);
-  const render = entries.get('@xinxing1708/dsh-codex-style');
+  assert.deepEqual([...entries.keys()], ['@anthony/dsh-codex-style']);
+  const render = entries.get('@anthony/dsh-codex-style');
   assert.equal(render({ view: 'summary' }), null);
   const page = render({ view: 'page' });
   assert.equal(page.type, ArchiveSettingsSection);
@@ -658,7 +658,7 @@ async function presentationFixture(t) {
   t.after(() => ctx.fiber.dispose());
   const flush = () => new Promise(setImmediate);
   const set = async (header, body, navigation, phase = 'active') => {
-    inventory = [['header', header], ['body', body], ['navigation', navigation]].map(([name, enabled]) => ({ moduleName: '@xinxing1708/dsh-codex-style/' + name, enabled, fiberPhase: enabled ? phase : null }));
+    inventory = [['header', header], ['body', body], ['navigation', navigation]].map(([name, enabled]) => ({ moduleName: '@anthony/dsh-codex-style/' + name, enabled, fiberPhase: enabled ? phase : null }));
     await events.get('plugin-manager/changed')(); await flush();
     for (const fiber of fibers) await fiber.await();
   };
@@ -670,7 +670,7 @@ async function presentationFixture(t) {
     summaryStyleCount: () => [...styles].filter(style => Object.hasOwn(style.dataset, 'dscSessionSummary')).length,
     async setSummary({ enabled, fiberPhase }) {
       inventory = inventory.filter(entry => !entry.moduleName.endsWith('/session-summary'));
-      inventory.push({ moduleName: '@xinxing1708/dsh-codex-style/session-summary', enabled, fiberPhase });
+      inventory.push({ moduleName: '@anthony/dsh-codex-style/session-summary', enabled, fiberPhase });
       await events.get('plugin-manager/changed')(); await flush();
       for (const fiber of fibers) await fiber.await();
     },
@@ -707,7 +707,7 @@ test('inventory errors and stale replies leave core effects mounted and optional
   const refresh = f.events.get('plugin-manager/changed');
   const old = refresh(), latest = refresh();
   replies[1]({ ok: true, value: { entries: [] } }); await latest;
-  replies[0]({ ok: true, value: { entries: ['header', 'body', 'navigation'].map(name => ({ moduleName: '@xinxing1708/dsh-codex-style/' + name, enabled: true, fiberPhase: 'active' })) } }); await old; await f.flush();
+  replies[0]({ ok: true, value: { entries: ['header', 'body', 'navigation'].map(name => ({ moduleName: '@anthony/dsh-codex-style/' + name, enabled: true, fiberPhase: 'active' })) } }); await old; await f.flush();
   assert.deepEqual(f.state(), { header: true, body: true, navigation: false, headerStore: true, styles: 2, slots: 1 });
 });
 
@@ -736,7 +736,7 @@ test('summary inventory owns one utilities seat, stylesheet and dictionary only 
   const old = refresh(), latest = refresh();
   replies[1]({ ok: true, value: { entries: [] } }); await latest;
   replies[0]({ ok: true, value: { entries: [
-    { moduleName: '@xinxing1708/dsh-codex-style/session-summary', enabled: true, fiberPhase: 'active' }
+    { moduleName: '@anthony/dsh-codex-style/session-summary', enabled: true, fiberPhase: 'active' }
   ] } }); await old; await f.flush();
   assert.equal(f.summarySlotCount(), 0, 'late enabled reply cannot reattach the seat');
   f.reply(undefined);
@@ -1426,7 +1426,7 @@ test('retired self-update registers no update UI, namespace or network polling',
   assert.equal(registeredIds.includes('codex-style:desktop-update'), true);
   assert.equal(registeredIds.filter(id => id === 'codex-style:support').length, 1);
   assert.deepEqual(registered.filter(options => options.name === 'plugins.bundle.config').map(options => options.key),
-    ['@xinxing1708/dsh-codex-style']);
+    ['@anthony/dsh-codex-style']);
   assert.deepEqual(network, []);
 });
 
@@ -1875,7 +1875,7 @@ async function bootComposerContextFixture() {
   await import('/chat.js');
   await import('/plugin.js');
   const pick = name => loaded.get('@deepseek-ai/dsh-client-ui-' + name);
-  const P = loaded.get('@xinxing1708/dsh-codex-style').fixture;
+  const P = loaded.get('@anthony/dsh-codex-style').fixture;
   const style = document.createElement('style');
   // Step 3 tests ownership before Step 4 gives this panel its scoped stacking order.
   style.textContent = P.CSS_TEXT + '\n.dsc-menu.dsc-composer-context-details{z-index:1099}';
@@ -2177,7 +2177,7 @@ import '/host.js';
 window.loaded={};
 window.__ModuleLoader__={load:d=>loaded[d.id]=d.factory(Object.assign(id=>{if(!(id in fixtureModules))throw Error('Missing '+id);return fixtureModules[id];},{asset:x=>'/fixture-asset/'+x}))};
 await import('/plugin.js');
-const React=fixtureModules.react,h=React.createElement,P=loaded['@xinxing1708/dsh-codex-style'].fixture;
+const React=fixtureModules.react,h=React.createElement,P=loaded['@anthony/dsh-codex-style'].fixture;
 const style=document.createElement('style');style.textContent=P.CSS_TEXT;document.head.append(style);
 const snapshot={current:{provider:'p',model:'m',reasoningEffort:'max'},groups:[{id:'p',name:'Provider',models:[{id:'m',name:'Test Model',description:'Fixture model description',reasoning:{defaultEffort:'medium',efforts:[{id:'low',name:'Low'},{id:'medium',name:'Medium'},{id:'high',name:'High'},{id:'max',name:'Max'}]}},{id:'other',name:'Other Model',description:'Fixture model description',reasoning:{defaultEffort:'medium',efforts:[{id:'low',name:'Low'},{id:'medium',name:'Medium'},{id:'max',name:'Max'}]}}]}],failures:[],status:'ready',pending:false,error:null};
 const store={value:snapshot,listeners:new Set(),getSnapshot(){return this.value},subscribe(fn){this.listeners.add(fn);return()=>this.listeners.delete(fn)},set(next){this.value=next;for(const fn of this.listeners)fn()}};
@@ -2576,7 +2576,7 @@ import '/host.js';
 window.loaded={};
 window.__ModuleLoader__={load:d=>loaded[d.id]=d.factory(Object.assign(id=>{if(!(id in fixtureModules))throw Error('Missing '+id);return fixtureModules[id];},{asset:x=>'/fixture-asset/'+x}))};
 await import('/plugin.js');
-const React=fixtureModules.react,h=React.createElement,P=loaded['@xinxing1708/dsh-codex-style'].fixture;
+const React=fixtureModules.react,h=React.createElement,P=loaded['@anthony/dsh-codex-style'].fixture;
 const style=document.createElement('style');style.textContent=P.CSS_TEXT;document.head.append(style);
 const snapshot={current:{provider:'p',model:'m',reasoningEffort:'max'},groups:[{id:'p',name:'Provider',models:[{id:'m',name:'Test Model',reasoning:{defaultEffort:'medium',efforts:[{id:'low',name:'Low'},{id:'high',name:'High'},{id:'max',name:'Max'}]}},{id:'plain',name:'Plain Model'}]}],failures:[],status:'ready',pending:false,error:null};
 const store={value:snapshot,listeners:new Set(),getSnapshot(){return this.value},subscribe(fn){this.listeners.add(fn);return()=>this.listeners.delete(fn)},set(next){this.value=next;for(const fn of this.listeners)fn()}};
@@ -3456,7 +3456,7 @@ const {Switch}=fixtureModules['@deepseek-ai/dsh-client-ui-primitives'];
 const {createSnapshotStore}=fixtureModules['@deepseek-ai/dsh-client-store'];
 const {SlotCore}=fixtureModules['@deepseek-ai/dsh-client-ui-slots'];
 const style=document.createElement('style');style.textContent=CSS_TEXT;document.head.append(style);
-const name='sidebar.workspaces', config='plugins.bundle.config', key='@xinxing1708/dsh-codex-style';
+const name='sidebar.workspaces', config='plugins.bundle.config', key='@anthony/dsh-codex-style';
 const slots=new SlotCore();
 slots.inject=(_name,mount)=>mount();
 const releaseRoot=slots.register({name:'root',children:{
@@ -4032,7 +4032,7 @@ async function headerOpticalBrowser(t) {
     } };
     await import('/conversation.js');
     await import('/plugin.js');
-    const P = modules['@xinxing1708/dsh-codex-style'].fixture;
+    const P = modules['@anthony/dsh-codex-style'].fixture;
     const C = modules['@deepseek-ai/dsh-client-ui-conversation'].fixture;
     const React = modules.react, h = React.createElement;
     const style = document.createElement('style');
@@ -5799,7 +5799,7 @@ async function startQueueFixture() {
   await import('/plugin.js');
   const R = M.react, h = R.createElement, { Context } = M['@deepseek-ai/cordis'];
   const Q = loaded['@deepseek-ai/dsh-client-ui-conversation'].fixture;
-  const P = loaded['@xinxing1708/dsh-codex-style'].fixture;
+  const P = loaded['@anthony/dsh-codex-style'].fixture;
   const ctx = new Context();
   loaded['@deepseek-ai/dsh-client-ui-renderer'].apply(ctx);
   loaded['@deepseek-ai/dsh-client-ui-theme'].fixture.installIconSprite(ctx, undefined);
