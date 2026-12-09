@@ -1,10 +1,21 @@
 {
   "meta": {
     "title": "Session summary (optional)",
-    "description": "Automatically shows a pinned summary of delivered files, subagents, and loaded sources for the current main session. Turn this component off to remove the panel. On by default; requires the Codex UI component."
+    "description": "Shows recorded changes, delivered files, subagents, and loaded sources for the current main session. This switch sets the default visibility. Use the top-right button to open or close the summary for the current session. Open by default; requires the Codex interface component."
   },
   "ui": {
     "title": "Session summary",
+    "changes": "Changes",
+    "emptyChanges": "No recorded changes",
+    "changesMissing": "This turn’s change record is no longer available",
+    "changesTurn": "Turn {turn} · {count} file(s)",
+    "changesTruncated": "{shown} of {total} files recorded",
+    "reviewChange": "Review changes to {name}",
+    "reviewMoreChanges": "Review {count} more file(s)",
+    "changeReviewUnavailable": "Changes review is unavailable",
+    "changeReviewError": "Couldn’t open changes review. Click to retry.",
+    "changeBinary": "Binary",
+    "changeOversized": "File too large",
     "outputs": "Outputs",
     "createOutput": "Create an output",
     "outputDraftPrompt": "Prepare a deliverable based on this conversation.",
@@ -12,8 +23,9 @@
     "running": "Running",
     "completed": "Completed",
     "unknownStatus": "Status unknown",
-    "runningGroup": "Running · {count}",
-    "completedGroup": "Completed · {count}",
+    "completedAgentsCount": "{count} done",
+    "subagentDetails": "Subagent details",
+    "openSubagentDetails": "Open subagent details",
     "unknownGroup": "Status unknown · {count}",
     "showMoreAgents": "Show {count} more",
     "showFewerAgents": "Show less",

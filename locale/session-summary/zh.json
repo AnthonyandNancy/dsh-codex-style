@@ -1,10 +1,21 @@
 {
   "meta": {
     "title": "会话摘要（可选）",
-    "description": "在当前主会话自动固定显示交付文件、子智能体和已加载来源。关闭此组件即可移除面板。默认开启，需同时启用 Codex 界面组件。"
+    "description": "在当前主会话显示已记录的变更、交付文件、子智能体和已加载来源。此开关只决定会话摘要是否默认展开；右上角入口可单独打开或关闭当前会话的摘要。默认展开，需同时启用 Codex 界面组件。"
   },
   "ui": {
     "title": "会话摘要",
+    "changes": "变更",
+    "emptyChanges": "暂无已记录的变更",
+    "changesMissing": "此轮的变更记录已不可用",
+    "changesTurn": "第 {turn} 轮 · {count} 个文件",
+    "changesTruncated": "已记录 {shown} / {total} 个文件",
+    "reviewChange": "查看 {name} 的变更",
+    "reviewMoreChanges": "在审阅中查看其余 {count} 个文件",
+    "changeReviewUnavailable": "当前无法打开变更审阅",
+    "changeReviewError": "打开变更审阅失败，再次点击重试",
+    "changeBinary": "二进制",
+    "changeOversized": "文件过大",
     "outputs": "输出内容",
     "createOutput": "创建输出内容",
     "outputDraftPrompt": "请根据当前会话整理一份交付内容。",
@@ -12,10 +23,11 @@
     "running": "运行中",
     "completed": "已完成",
     "unknownStatus": "状态未知",
-    "runningGroup": "运行中 · {count}",
-    "completedGroup": "已完成 · {count}",
+    "completedAgentsCount": "{count} 完成",
+    "subagentDetails": "子智能体详情",
+    "openSubagentDetails": "查看子智能体详情",
     "unknownGroup": "状态未知 · {count}",
-    "showMoreAgents": "再显示 {count} 项",
+    "showMoreAgents": "再显示 {count} 个",
     "showFewerAgents": "收起",
     "sources": "来源",
     "addSource": "前往输入框添加附件",
