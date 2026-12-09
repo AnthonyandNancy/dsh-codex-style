@@ -263,15 +263,38 @@ body[data-dsh-codex-style] [data-composer-dock][data-dsc-context-empty]:not(:has
   > :not([data-dsc-context-retired], [data-slot="conversation.composer.dock"]),
   > [data-slot="conversation.composer.dock"] > :not([data-dsc-context-retired])
 )) { display: none; }
+/* 旧读数 dock 确实折叠时，普通主会话在宿主测高范围内保留卡片外部底距。 */
+body[data-dsh-codex-style] [data-slot="main.conversation"] > [data-phase="active"]
+  > [data-conversation-content][data-content-phase="active"] [data-conversation-scroll]
+  > [data-composer-seat][data-conversation-region="composer"]
+  [data-slot="conversation.composer.bar"]:not([data-conversation-content] [data-conversation-content] *)
+  > :has(> [data-composer-card] + [data-composer-dock][data-dsc-context-empty]):not(:has(
+    > [data-composer-dock] > :not([data-dsc-context-retired], [data-slot="conversation.composer.dock"]),
+    > [data-composer-dock] > [data-slot="conversation.composer.dock"] > :not([data-dsc-context-retired])
+  )) { padding-block-end: var(--cx-space-4); }
 /* React 可以先替换旧读数节点，再通知局部观察器；未验证的新节点优先于插件圆环。 */
 body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] > :has(
   > [data-composer-dock] > [data-slot="conversation.composer.dock"] >
     :is([data-composer-stat="activity"], [data-composer-stat="usage"]):not([data-dsc-context-retired]),
   > [data-composer-dock] > span[style*="--dsh-context-"]:not([data-dsc-context-retired])
 ) > [data-composer-card] [data-dsc-composer-context-trigger]:not([data-dsc-context-measuring]) { display: none; }
+/* 只收紧标准圆环与模型双控件行；接管时测量同一套几何。 */
+body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] [data-composer-card]
+  :not([hidden], [inert], [aria-hidden="true"]):has(
+    > [data-slot="conversation.input.right"]:first-child:not([hidden], [inert], [aria-hidden="true"])
+      > [data-dsc-composer-context-trigger]:only-child:is(:not([hidden]), [data-dsc-context-measuring])
+  ):has(
+    > [data-slot="conversation.input.right"] + [data-slot="conversation.input.model"]:last-child:not([hidden], [inert], [aria-hidden="true"])
+      > .dsc-model:only-child > .dsc-model-trigger:only-child:not([hidden], [inert], [aria-hidden="true"])
+  ) {
+  column-gap: var(--cx-space-1);
+  --dsc-context-ring-inset: var(--cx-space-1);
+  --dsc-context-model-inset: var(--cx-space-1);
+}
 body[data-dsh-codex-style] [data-dsc-composer-context-trigger]:is(:not([hidden]), [data-dsc-context-measuring]) {
   display: inline-grid; place-items: center; box-sizing: border-box; flex: none;
   width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px;
+  padding-inline-start: var(--dsc-context-ring-inset, 0px);
   color: var(--cx-text-2); background: transparent; cursor: pointer;
 }
 body[data-dsh-codex-style] [data-dsc-composer-context-trigger]:is(:hover, [aria-expanded="true"]) {
@@ -280,7 +303,9 @@ body[data-dsh-codex-style] [data-dsc-composer-context-trigger]:is(:hover, [aria-
 body[data-dsh-codex-style] [data-dsc-composer-context-trigger]:focus-visible {
   outline: 2px solid var(--cx-focus); outline-offset: 1px;
 }
-.dsc-composer-context-ring-track { opacity: .35; }
+body[data-dsh-codex-style] .dsc-composer-context-ring { color: var(--cx-text-3); }
+body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-composer-context-ring { color: rgb(0 0 0 / 49.4%); }
+.dsc-composer-context-ring-track { opacity: .16; }
 /* “+”沿用原生命令入口；悬停圆底与提示颜色按用户 Codex 截图校准。 */
 body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] [data-composer-card] button[aria-haspopup="listbox"]:hover:not(:disabled) { background: #454545; }
 body[data-dsh-codex-style]:has([data-slot="conversation.composer.bar"] [data-composer-card] button[aria-haspopup="listbox"]:is(:hover,:focus-visible):not(:disabled)) [role="tooltip"]:not(:where(.dsc-composer-context-preview)) { background: #2d2d2d; color: #dfdfdf; }
@@ -1057,7 +1082,7 @@ body[data-dsh-codex-chrome] [data-conversation-content][data-content-phase="hero
 .dsc-pill { height: 28px; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 999px; corner-shape: round; white-space: nowrap; color: var(--cx-text-2); font-size: 14px !important; }
 .dsc-pill:hover, .dsc-pill[aria-expanded=true] { background: #ffffff12; color: white; }
 .dsc-pill[data-warning=true] { color: var(--cx-warning); }
-.dsc-model-trigger { max-width: 260px; gap: 5px; corner-shape: round; }
+.dsc-model-trigger { max-width: 260px; gap: 5px; corner-shape: round; padding-inline-start: var(--dsc-context-model-inset, 10px); }
 /* 右下角触发器：模型名偏白、思维强度灰色（参考图 4）。 */
 .dsc-model-trigger .dsc-model-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: #dfdfdf; }
 .dsc-model-trigger .dsc-effort-name { flex: none; color: #989898; }

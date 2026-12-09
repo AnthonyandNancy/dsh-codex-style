@@ -16,7 +16,7 @@ function ComposerContextRing({ percent }) {
   h('circle', { className: 'dsc-composer-context-ring-track', cx: 6, cy: 6, r: 5, fill: 'none', stroke: 'currentColor', strokeWidth: 2 }),
   percent != null && percent > 0 && h('circle', {
     cx: 6, cy: 6, r: 5, pathLength: 100, fill: 'none', stroke: 'currentColor', strokeWidth: 2,
-    strokeDasharray: 100, strokeDashoffset: 100 - percent, transform: 'rotate(-90 6 6)'
+    strokeDasharray: 100, strokeDashoffset: 100 - percent, strokeLinecap: 'round', transform: 'rotate(-90 6 6)'
   }));
 }
 

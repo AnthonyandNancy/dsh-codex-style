@@ -2061,7 +2061,7 @@ function openModelPickerAsar(filename) {
 }
 
 // 基线和新入口都挂真实 InputBar/Chat/SlotRegistry；会话与设置走隔离的内存快照。
-async function bootComposerContextFixture() {
+async function bootComposerContextFixture(styledModel = false) {
   const modules = window.fixtureModules, loaded = new Map();
   window.__ModuleLoader__ = { load: ({ id, factory }) => {
     loaded.set(id, factory(Object.assign(name => {
@@ -2151,7 +2151,16 @@ async function bootComposerContextFixture() {
     t: t('conversation'), inputActions: { pruneAttachments: noop }, keyboard: { editor: null, bindFilePicker: () => noop },
     registerFileIntake: () => noop, variant: 'composer'
   }) }, pick('conversation').fixture.InputBar);
-  ctx.slots.register({ name: 'conversation.input.model' }, () => h('button', { type: 'button', 'data-fixture-model': '' }, 'Fixture Model'));
+  const model = source('Fixture Model');
+  ctx.slots.register({ name: 'conversation.input.model' }, styledModel ? function StyledModel() {
+    const name = R.useSyncExternalStore(model.subscribe, model.getSnapshot);
+    return h('div', { className: 'dsc-ui dsc-model' },
+      h('button', { type: 'button', className: 'dsc-pill dsc-model-trigger', 'data-fixture-model': '' },
+        h('span', { className: 'dsc-model-name' }, name),
+        h('span', { className: 'dsc-effort-name' }, 'High'),
+        h('svg', { width: 12, height: 12, viewBox: '0 0 12 12', 'aria-hidden': true },
+          h('path', { d: 'M3 5l3 3 3-3', fill: 'none', stroke: 'currentColor' }))));
+  } : () => h('button', { type: 'button', 'data-fixture-model': '' }, 'Fixture Model'));
   ctx.slots.register({ name: 'conversation.input.activity' }, function FixtureActivity({ onActiveChange }) {
     const [active, setActive] = R.useState(false);
     return h('button', { type: 'button', 'data-fixture-activity': '', onClick: () => {
@@ -2164,8 +2173,16 @@ async function bootComposerContextFixture() {
   });
   await native.await();
   ctx.uiRenderer.mount(document.getElementById('app'));
-  let plugin, extra, shadow;
+  let plugin, extra, shadow, rightExtra;
   window.fixture = {
+    ...(styledModel && {
+      setModelName: value => model.set(value),
+      extraRight(enabled) {
+        if (!enabled) return rightExtra?.();
+        rightExtra = ctx.slots.register({ name: 'conversation.input.right', id: 'foreign', order: 0 },
+          () => h('button', { type: 'button', 'data-fixture-right-extra': '' }, 'Other control'));
+      }
+    }),
     async mount() {
       plugin = ctx.plugin({ name: 'fixture-context-ring', inject: ['slots', 'locale', 'configForms'], apply: P.mountComposerContext });
       await plugin.await();
@@ -2189,7 +2206,7 @@ async function bootComposerContextFixture() {
   };
 }
 
-async function composerContextBrowser(t) {
+async function composerContextBrowser(t, { styledModel = false } = {}) {
   const asar = openModelPickerAsar(asarPath);
   const prefix = 'dsh/node_modules/@deepseek-ai/';
   const assets = prefix + 'dsh-web-frontend/dist/assets/';
@@ -2219,7 +2236,7 @@ async function composerContextBrowser(t) {
   } finally { asar.close(); }
   route('/plugin.js', (await readFile(new URL('../lib/client.js', import.meta.url), 'utf8'))
     .replace('    return module.exports;', 'module.exports.fixture = { mountComposerContext: typeof mountComposerContext === "function" ? mountComposerContext : null, CSS_TEXT }; return module.exports;'));
-  route('/seat.js', "import '/host.js';\nawait (" + bootComposerContextFixture.toString() + ')();');
+  route('/seat.js', "import '/host.js';\nawait (" + bootComposerContextFixture.toString() + ')(' + styledModel + ');');
   route('/', '<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/vendor.css"><link rel="stylesheet" href="/host.css"></head><body data-dsh-codex-style="fixture" data-dsc-color-scheme="light"><main id="app"></main><button type="button" id="outside" style="position:fixed;top:5px;left:5px">Outside</button><script type="module" src="/seat.js"></script></body></html>', 'text/html');
   const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
   t.after(() => browser.close());
@@ -2367,6 +2384,8 @@ test('composer context opens preview, summary and projected details from one rin
   assert.equal(await ring.locator('circle').count(), 1);
   await page.evaluate(() => window.fixture.setProjection('contextPressure', { pressureTokens: 132000, contextWindow: 128000 }));
   await row('context').getByText('100% used', { exact: true }).waitFor();
+  assert.equal(await ring.locator('circle').count(), 2);
+  assert.equal(await ring.locator('circle').last().getAttribute('stroke-dashoffset'), '0');
   await row('context').click();
   await panel.getByText('132,000', { exact: true }).waitFor();
 
@@ -2465,6 +2484,111 @@ test('composer context keeps the Codex ring and animated window within the avail
   await zh.locator('[data-dsc-context-panel="summary"]').waitFor();
   await page.keyboard.press('Escape');
   await surface.waitFor({ state: 'detached' });
+  assert.deepEqual(errors, []);
+});
+
+test('composer context matches the Codex ring paint and model gap', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await composerContextBrowser(t, { styledModel: true });
+  const model = page.locator('[data-fixture-model]');
+  const name = model.locator('.dsc-model-name');
+  const ring = page.locator(contextRingSelector);
+  const svg = ring.locator('svg');
+  const track = svg.locator('.dsc-composer-context-ring-track'), arc = svg.locator('circle').last();
+  const dialog = page.getByRole('dialog', { name: 'Context window', exact: true });
+  const pairStyle = () => model.evaluate(button => {
+    const controls = button.closest('[data-slot="conversation.input.model"]').parentElement;
+    return [getComputedStyle(controls).columnGap, getComputedStyle(button).paddingInlineStart];
+  });
+  const assertPairGeometry = async () => {
+    const [hit, icon, button, textBox] = await Promise.all([ring.boundingBox(), svg.boundingBox(), model.boundingBox(), name.boundingBox()]);
+    assert.deepEqual([hit.width, hit.height, icon.width, icon.height], [28, 28, 12, 12]);
+    assert.ok(Math.abs(button.x - hit.x - hit.width - 4) <= 0.5, 'button boxes retain a 4px gap');
+    assert.ok(Math.abs(textBox.x - icon.x - icon.width - 14) <= 0.5, 'glyph sits 14px from the name box');
+    assert.ok(Math.abs(hit.y + hit.height / 2 - button.y - button.height / 2) <= 1);
+  };
+  const assertStroke = async color => {
+    assert.equal(await arc.evaluate(el => getComputedStyle(el).stroke), color);
+    assert.equal(await track.evaluate(el => getComputedStyle(el).stroke), color);
+  };
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await model.waitFor();
+  assert.deepEqual(await pairStyle(), ['12px', '10px'], 'unpaired model keeps its native gap and padding');
+  await page.evaluate(() => window.fixture.mount());
+  await ring.waitFor();
+  await assertPairGeometry();
+  assert.deepEqual(await pairStyle(), ['4px', '4px']);
+  assert.equal(await track.evaluate(el => getComputedStyle(el).opacity), '0.16');
+  assert.equal(await arc.evaluate(el => getComputedStyle(el).strokeLinecap), 'round');
+  assert.equal(await arc.evaluate(el => getComputedStyle(el).strokeWidth), '2px');
+
+  const probe = await ring.evaluate(button => {
+    const model = button.parentElement.nextElementSibling.querySelector('.dsc-model-trigger');
+    const rect = el => {
+      const { x, y, width, height } = el.getBoundingClientRect();
+      return [x, y, width, height];
+    };
+    const geometry = () => [rect(button), rect(button.firstElementChild), rect(model)];
+    const visible = geometry();
+    button.hidden = true;
+    button.setAttribute('data-dsc-context-measuring', '');
+    try { return { visible, measuring: geometry() }; }
+    finally {
+      button.hidden = false;
+      button.removeAttribute('data-dsc-context-measuring');
+    }
+  });
+  assert.deepEqual(probe.measuring, probe.visible, 'takeover measures the final layout');
+
+  const light = 'rgba(0, 0, 0, 0.494)', dark = 'rgba(255, 255, 255, 0.5)';
+  await assertStroke(light);
+  await ring.hover();
+  await page.locator('.dsc-composer-context-preview').waitFor();
+  await assertStroke(light);
+  await ring.click();
+  await dialog.waitFor();
+  await assertPairGeometry();
+  await assertStroke(light);
+  await page.evaluate(() => { document.body.dataset.dscColorScheme = 'dark'; });
+  await assertStroke(dark);
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+  await assertStroke(dark);
+  assert.ok(await ring.evaluate(el => el.matches(':focus-visible') && getComputedStyle(el).outlineStyle === 'solid'));
+
+  await page.evaluate(() => window.fixture.extraRight(true));
+  const other = page.locator('[data-fixture-right-extra]');
+  await other.waitFor();
+  assert.deepEqual(await pairStyle(), ['12px', '10px'], 'a competing right-slot item disables compact pairing');
+  assert.ok(await ring.isVisible());
+  const [foreignBox, ringBox] = await Promise.all([other.boundingBox(), ring.boundingBox()]);
+  assert.ok(foreignBox.x + foreignBox.width <= ringBox.x);
+  await page.evaluate(() => window.fixture.extraRight(false));
+  await other.waitFor({ state: 'detached' });
+  await assertPairGeometry();
+
+  await model.evaluate(el => { el.hidden = true; });
+  await ring.waitFor({ state: 'hidden' });
+  await page.locator(nativeMeterSelector).waitFor();
+  assert.deepEqual(await pairStyle(), ['12px', '10px']);
+  await model.evaluate(el => { el.hidden = false; });
+  await ring.waitFor();
+
+  await page.setViewportSize({ width: 390, height: 225 });
+  await page.evaluate(() => window.fixture.setModelName('Fixture Model With An Exceptionally Long Name For Narrow Windows'));
+  await page.waitForFunction(() => {
+    const label = document.querySelector('[data-fixture-model] .dsc-model-name');
+    return label?.scrollWidth > label?.clientWidth;
+  });
+  await assertPairGeometry();
+  await ring.press('Space');
+  await dialog.waitFor();
+  assert.ok(await dialog.evaluate(el => {
+    const rect = el.getBoundingClientRect();
+    return rect.top >= 11 && rect.bottom <= innerHeight - 11 && rect.left >= 11 && rect.right <= innerWidth - 11;
+  }));
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
   assert.deepEqual(errors, []);
 });
 
@@ -7272,7 +7396,7 @@ test('Codex queue stays aligned to the current composer in both layouts and them
 // Serve the installed host's factories and the plugin's styles separately so the
 // same native-slot assertions can cover source CSS and the generated bundle.
 async function nativeCardsBrowser(t, factories, boot, {
-  touch = false, deviceScaleFactor = 1, width = 880, routes: hostRoutes = {}
+  touch = false, deviceScaleFactor = 1, width = 880, routes: hostRoutes = {}, composerContextGeometry = false
 } = {}) {
   const asar = openModelPickerAsar(asarPath);
   const prefix = 'dsh/node_modules/@deepseek-ai/';
@@ -7312,9 +7436,16 @@ async function nativeCardsBrowser(t, factories, boot, {
   add('/codex.css', css, 'text/css');
   add('/fixture.css', '#fixture{margin:16px auto;width:calc(100% - 32px);max-width:680px;}'
     + '#fixture-thread{display:grid;min-width:0;}#fixture-right:empty{display:none;}', 'text/css');
+  if (composerContextGeometry) {
+    const bundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
+    const marker = '    return module.exports;';
+    assert.ok(bundle.includes(marker), 'fixture must expose the generated composer context mount');
+    add('/composer-context-test.js', bundle.replace(marker, '    window.fixtureComposerContext = mountComposerContext;\n' + marker));
+  }
   add('/fixture.js', "import '/host.js';\n"
     + 'const host = await (' + bootNativeCardsHost.toString() + ')(' + JSON.stringify(Object.keys(factories)) + ');\n'
-    + 'await (' + boot.toString() + ')(host);');
+    + (composerContextGeometry ? "await import('/composer-context-test.js');\n" : '')
+    + 'await (' + boot.toString() + ')(host, ' + composerContextGeometry + ');');
   add('/', '<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,">'
     + '<link rel="stylesheet" href="/vendor.css"><link rel="stylesheet" href="/host.css">'
     + '<link rel="stylesheet" href="/fixture.css"><link id="codex-style" rel="stylesheet" href="/codex.css">'
@@ -7768,12 +7899,15 @@ test('native conversation cards: turn tail', { skip: modelPickerBrowserSkip }, a
   assert.deepEqual(coarse.errors, []);
 });
 
-async function bootNativeComposer({ h, ctx, source, use, pick, apply, stylesheet, theme, language, translate, noop }) {
+async function bootNativeComposer({ h, ctx, source, use, pick, apply, stylesheet, theme, language, translate, noop },
+  composerContextGeometry = false) {
   pick('theme').fixture.installThemeStyles(ctx);
   const primary = 'composer-a', secondary = 'composer-b', calls = [];
-  const { ConversationContent, InputBar, SessionInputShell, UserText,
+  const { ConversationRoot, ConversationContent, InputBar, SessionInputShell, UserText,
     en, zh, todoDockEntry, queueDockEntry } = pick('conversation').fixture;
   const absent = source(undefined), empty = source({}), allowed = source(true);
+  const embedded = source(!composerContextGeometry);
+  const conversation = composerContextGeometry && source({ activeTargets: new Set() });
   const reviewTab = source(null), listeners = new Map(), bindings = new Map(), inputs = new Map();
   const retention = new Map(), questionRows = new Map(), blocks = new Map();
   const ids = [primary, secondary], records = source({ phase: 'ready', ids, byId: {} });
@@ -7812,6 +7946,9 @@ async function bootNativeComposer({ h, ctx, source, use, pick, apply, stylesheet
       { id: 'queued-1', source: { kind: 'user' }, content: [{ type: 'text', text: 'A queued draft' }] }
     ] : [] });
     const projected = { inbox, userQuestions: source({ active: [] }) };
+    if (composerContextGeometry) {
+      projected.contextPressure = source({ projectedTokens: 145000, pressureTokens: 110000, contextWindow: 258000 });
+    }
     if (id === primary) {
       projected.todos = source([{ content: 'Fixture todo', status: 'pending' }]);
       projected.goal = source({ goal });
@@ -7856,8 +7993,11 @@ async function bootNativeComposer({ h, ctx, source, use, pick, apply, stylesheet
   ctx.uiConversation.userText = { register: noop };
   await apply('session', pick('session').inject);
   ctx.uiSession.provide({
-    hooks: ['input'], props: ['inputActions'],
-    resolve: ({ sessionId }) => ({ hooks: { input: inputs.get(sessionId).state }, props: { inputActions: inputs.get(sessionId).actions } })
+    hooks: composerContextGeometry ? ['input', 'conversation'] : ['input'], props: ['inputActions'],
+    resolve: ({ sessionId }) => ({
+      hooks: composerContextGeometry ? { input: inputs.get(sessionId).state, conversation } : { input: inputs.get(sessionId).state },
+      props: { inputActions: inputs.get(sessionId).actions }
+    })
   });
 
   const list = { kind: 'list', scope: 'session' }, single = { kind: 'single', scope: 'session' };
@@ -7905,15 +8045,23 @@ async function bootNativeComposer({ h, ctx, source, use, pick, apply, stylesheet
     requestKey: 'outside', title: 'Unrelated approval', canAnswer: () => true,
     onAllow: async () => {}, onReject: async () => {}
   };
-  ctx.slots.register({ name: 'root', children: { [sidebar]: { kind: 'keyed', scope: 'session' } } },
-    function ComposerFixture({ renderFactorySlot, renderSlot }) {
-      const tab = use(reviewTab);
-      return h('main', null,
-        h('div', { style: { height: 'min(620px, 92vh)', display: 'flex', flexDirection: 'column' } },
-          renderFactorySlot('conversation.content', { phase: 'active', variant: 'embedded', hero: false })),
-        h('aside', { id: 'fixture-right' }, tab && renderSlot(sidebar, { useTabInfo }, { entryKey: tabKey })),
-        h('aside', { id: 'fixture-outside-approval' }, renderFactorySlot('conversation.approval.card', outsideApproval)));
-    });
+  const main = 'main.conversation', mainScope = { kind: 'single', scope: 'session-maybe' };
+  ctx.slots.register({ name: 'root', children: {
+    [sidebar]: { kind: 'keyed', scope: 'session' }, ...(composerContextGeometry ? { [main]: mainScope } : {})
+  } }, function ComposerFixture({ renderFactorySlot, renderSlot }) {
+    const tab = use(reviewTab), showEmbedded = use(embedded);
+    return h('main', null,
+      h('div', { style: { height: 'min(620px, 92vh)', display: 'flex', flexDirection: 'column' } },
+        showEmbedded
+          ? renderFactorySlot('conversation.content', { phase: 'active', variant: 'embedded', hero: false })
+          : renderSlot(main, {})),
+      h('aside', { id: 'fixture-right' }, tab && renderSlot(sidebar, { useTabInfo }, { entryKey: tabKey })),
+      h('aside', { id: 'fixture-outside-approval' }, renderFactorySlot('conversation.approval.card', outsideApproval)));
+  });
+  if (composerContextGeometry) {
+    ctx.slots.register({ name: main, children: { 'conversation.header': mainScope } }, ConversationRoot);
+    ctx.slots.register({ name: 'conversation.input.model' }, () => h('button', { type: 'button' }, 'Fixture Model'));
+  }
   for (const name of ['chat', 'approval', 'user-questions', 'plan', 'goal']) await apply(name, pick(name).inject);
   await ctx.plugin(todoDockEntry).await();
   await ctx.plugin(queueDockEntry).await();
@@ -7924,8 +8072,25 @@ async function bootNativeComposer({ h, ctx, source, use, pick, apply, stylesheet
       error => calls.push({ kind: name, sessionId: id, code: error.code })
     );
   };
+  let context, extra;
   window.fixture = {
     calls, language, translate, stylesheet, selectSession,
+    ...(composerContextGeometry && {
+      showEmbedded: value => embedded.set(value),
+      setDraft: text => inputs.get(primary).setDraft(text),
+      async mountContext() {
+        context = ctx.plugin({
+          name: 'fixture-context-ring', inject: ['slots', 'locale', 'configForms'], apply: window.fixtureComposerContext
+        });
+        await context.await();
+      },
+      unmountContext: () => context.dispose(),
+      extraDock(enabled) {
+        if (!enabled) return extra?.();
+        extra = ctx.slots.register({ name: 'conversation.composer.dock', id: 'foreign' },
+          () => h('span', { 'data-fixture-foreign': '' }, 'Other dock contribution'));
+      }
+    }),
     theme(value) {
       theme(value);
       document.body.toggleAttribute('data-ds-dark-theme', value === 'dark');
@@ -7939,6 +8104,105 @@ async function bootNativeComposer({ h, ctx, source, use, pick, apply, stylesheet
     draft: id => inputs.get(id).draftSnapshot.text
   };
 }
+
+test('composer context reserves the active main composer clearance', { skip: modelPickerBrowserSkip }, async t => {
+  const plugins = {
+    theme: 'installThemeStyles', session: '',
+    conversation: 'ConversationRoot, ConversationContent, InputBar, SessionInputShell, UserText, en, zh, todoDockEntry, queueDockEntry',
+    chat: '', approval: '', 'user-questions': '', plan: '', goal: ''
+  };
+  const { page, errors } = await nativeCardsBrowser(t, plugins, bootNativeComposer, { composerContextGeometry: true });
+  const main = page.locator('[data-slot="main.conversation"] > [data-phase="active"]');
+  const seatSelector = '[data-composer-seat][data-conversation-region="composer"]';
+  const card = page.locator(seatSelector).locator('[data-composer-card]');
+  const dock = page.locator(seatSelector).locator('[data-composer-dock]');
+  const meter = dock.locator(':scope > span[style*="--dsh-context-"]');
+  const ring = card.locator(contextRingSelector);
+  const readGeometry = async () => {
+    await page.waitForFunction(selector => {
+      const seat = document.querySelector(selector);
+      return seat && seat.offsetHeight > 0 &&
+        seat.parentElement.style.getPropertyValue('--dsh-composer-height').trim() === seat.offsetHeight + 'px';
+    }, seatSelector);
+    return card.evaluate((card, selector) => {
+      const seat = card.closest(selector), scroll = seat.parentElement;
+      const viewportBottom = scroll.getBoundingClientRect().top + scroll.clientTop + scroll.clientHeight;
+      return {
+        clearance: viewportBottom - card.getBoundingClientRect().bottom,
+        cardHeight: card.getBoundingClientRect().height,
+        wrapperPadding: getComputedStyle(card.parentElement).paddingBlockEnd,
+        dock: getComputedStyle(card.nextElementSibling).display,
+        seat: seat.offsetHeight,
+        measured: scroll.style.getPropertyValue('--dsh-composer-height').trim()
+      };
+    }, seatSelector);
+  };
+  const assertInset = async () => {
+    const geometry = await readGeometry();
+    assert.equal(geometry.dock, 'none');
+    assert.equal(geometry.wrapperPadding, '16px', JSON.stringify(geometry));
+    assert.ok(Math.abs(geometry.clearance - 16) <= 0.5, JSON.stringify(geometry));
+    assert.equal(geometry.measured, geometry.seat + 'px');
+    return geometry;
+  };
+
+  try { await main.locator('[data-conversation-content][data-content-phase="active"] [data-composer-card]').waitFor(); }
+  catch (error) { throw new Error('Active main composer did not render: ' + errors.join(' | '), { cause: error }); }
+  await meter.waitFor();
+  const before = await readGeometry();
+  assert.equal(before.wrapperPadding, '0px');
+  assert.notEqual(before.dock, 'none');
+
+  await page.evaluate(() => window.fixture.mountContext());
+  await ring.waitFor();
+  await dock.waitFor({ state: 'hidden' });
+  const after = await assertInset();
+  assert.equal(after.cardHeight, before.cardHeight, 'clearance is outside the input card');
+
+  // React can add a child before the MutationObserver clears the old empty mark.
+  for (const insideSlot of [false, true]) {
+    assert.deepEqual(await dock.evaluate((dock, insideSlot) => {
+      const node = document.createElement('span');
+      node.textContent = 'Other reading';
+      (insideSlot ? dock.querySelector('[data-slot="conversation.composer.dock"]') : dock).append(node);
+      try {
+        return {
+          staleEmpty: dock.hasAttribute('data-dsc-context-empty'),
+          dock: getComputedStyle(dock).display,
+          wrapperPadding: getComputedStyle(dock.parentElement).paddingBlockEnd
+        };
+      } finally { node.remove(); }
+    }, insideSlot), { staleEmpty: true, dock: 'flex', wrapperPadding: '0px' });
+  }
+  await page.evaluate(() => window.fixture.extraDock(true));
+  await dock.locator('[data-fixture-foreign]').waitFor();
+  assert.equal((await readGeometry()).wrapperPadding, '0px');
+  await page.evaluate(() => window.fixture.extraDock(false));
+  await dock.waitFor({ state: 'hidden' });
+  await assertInset();
+
+  await page.evaluate(() => window.fixture.setDraft('First line\nSecond line\nThird line\nFourth line'));
+  await page.waitForFunction(height =>
+    document.querySelector('[data-composer-card]').getBoundingClientRect().height > height, after.cardHeight);
+  await page.locator('[data-conversation-scroll]').evaluate(scroll => { scroll.scrollTop = scroll.scrollHeight; });
+  assert.ok((await assertInset()).seat > after.seat, 'the host measures both the taller editor and the inset');
+
+  await page.evaluate(() => window.fixture.showEmbedded(true));
+  await main.waitFor({ state: 'detached' });
+  await ring.waitFor();
+  await dock.waitFor({ state: 'hidden' });
+  assert.equal((await readGeometry()).wrapperPadding, '0px', 'an embedded conversation has no added inset');
+
+  await page.evaluate(() => window.fixture.showEmbedded(false));
+  await main.waitFor();
+  await ring.waitFor();
+  await assertInset();
+  await page.evaluate(() => window.fixture.unmountContext());
+  await ring.waitFor({ state: 'detached' });
+  await meter.waitFor();
+  assert.equal((await readGeometry()).wrapperPadding, '0px');
+  assert.deepEqual(errors, []);
+});
 
 test('native conversation cards: composer', { skip: modelPickerBrowserSkip }, async t => {
   const plugins = {
