@@ -461,6 +461,8 @@ test('summary does not substitute empty for missing providers or incomplete hist
   assert.equal(summaryCatalogCoverage({ state: 'loading', values: {} }), 'loading');
   assert.equal(summaryCatalogCoverage({ state: 'ready', values: { subagentCatalog: [] } }), 'ready');
   assert.equal(summaryCatalogCoverage({ ...parent, state: 'error' }), 'partial');
+  assert.equal(summaryCatalogCoverage(parent, true), 'partial');
+  assert.equal(summaryCatalogCoverage(undefined, true), 'unavailable');
 });
 
 function summaryActionFixture() {
@@ -477,7 +479,7 @@ function summaryActionFixture() {
   const row = { path: 'a/b.md', seq: 21, index: 2 };
   const session = source({ openState: 'open' });
   let binding = { sessionId: 'a', session, ctx: {} };
-  const mounted = source('a');
+  const mounted = source('a'), retention = source({});
   const list = source({ projectionsBySession: { a: { state: 'ready', values: { subagentCatalog: [
     { id: 'ext', mode: 'external' }, { id: 'child', mode: 'continuable' }
   ] } } }, byId: {} });
@@ -491,7 +493,7 @@ function summaryActionFixture() {
       assert.equal(name, 'connection/reset'); event.add(fn); return () => event.delete(fn);
     },
     sidebarRight: { mounted },
-    sessions: { binding: id => id === 'a' ? binding : undefined, list,
+    sessions: { binding: id => id === 'a' ? binding : undefined, list, retainInfo: () => retention,
       subagentAddress: id => id === 'child' ? { parentSessionId: 'a', childSessionId: id, mode: 'continuable' } : undefined },
     uiConversation: {
       views: registry({ target: 'chat' }), events: registry({ kind: 'deliverables' }),
@@ -504,9 +506,9 @@ function summaryActionFixture() {
       return initialized.length === 1 ? 'applied' : 'preserved';
     } } }
   };
-  return { ctx, mounted, list, chat, row, initialized, opened,
+  return { ctx, mounted, list, retention, row, initialized, opened,
     reset: () => { for (const fn of [...event]) fn(); },
-    replace: () => { binding = { ...binding }; list.set(list.getSnapshot()); },
+    replace: () => { binding = { ...binding }; retention.set({}); },
     eventCount: () => event.size
   };
 }
@@ -515,17 +517,18 @@ test('summary actions validate the bound session and keep original file coordina
   const f = summaryActionFixture();
   const requests = [];
   let reply;
-  const { beginSessionSummary, openSummaryOutput, openSummarySubagent, prepareSummaryDraft } = await loadClientExports(
-    'beginSessionSummary: typeof beginSessionSummary === "function" ? beginSessionSummary : undefined, ' +
+  const { watchSessionSummaryScope, openSummaryOutput, openSummarySubagent, prepareSummaryDraft } = await loadClientExports(
+    'watchSessionSummaryScope: typeof watchSessionSummaryScope === "function" ? watchSessionSummaryScope : undefined, ' +
     'openSummaryOutput: typeof openSummaryOutput === "function" ? openSummaryOutput : undefined, ' +
     'openSummarySubagent: typeof openSummarySubagent === "function" ? openSummarySubagent : undefined, ' +
     'prepareSummaryDraft: typeof prepareSummaryDraft === "function" ? prepareSummaryDraft : undefined',
     { fetch: (url, options) => { requests.push([url, options]); return new Promise(resolve => { reply = resolve; }); } }
   );
-  assert.equal(typeof beginSessionSummary, 'function');
+  assert.equal(typeof watchSessionSummaryScope, 'function');
   const lifetime = new AbortController();
-  let closed = 0;
-  const scope = beginSessionSummary(f.ctx, 'a', lifetime.signal, () => closed++);
+  let current;
+  const stop = watchSessionSummaryScope(f.ctx, 'a', lifetime.signal, next => { current = next; });
+  const scope = current;
   const open = () => openSummaryOutput(f.ctx, scope, f.row);
   assert.equal(await openSummaryOutput(f.ctx, scope, { ...f.row, index: 0 }), undefined);
   assert.equal(requests.length, 0);
@@ -548,24 +551,38 @@ test('summary actions validate the bound session and keep original file coordina
   const late = open();
   f.replace();
   assert.equal(scope.signal.aborted, true);
-  assert.equal(closed, 1);
+  assert.notEqual(current.binding, scope.binding);
+  assert.equal(current.isCurrent(), true);
   reply({ ok: false, status: 502 });
   assert.equal(await late, undefined);
   assert.equal(await open(), undefined);
   assert.equal(prepareSummaryDraft(f.ctx, scope, 'stale'), 'blocked');
   assert.equal(openSummarySubagent(f.ctx, scope, 'child'), false);
 
-  for (const invalidate of [() => { f.mounted.set('b'); f.mounted.set('a'); }, f.reset, () => lifetime.abort()]) {
-    const subsequent = beginSessionSummary(f.ctx, 'a', lifetime.signal, () => closed++);
-    assert.equal(f.list.count(), 1);
-    invalidate();
-    assert.equal(subsequent.signal.aborted, true);
-    assert.equal(f.list.count(), 0);
-    assert.equal(f.mounted.count(), 0);
-    assert.equal(f.eventCount(), 0);
-  }
-  assert.equal(closed, 4);
-  assert.equal(requests.length, 3);
+  const beforeReset = current;
+  const resetLate = openSummaryOutput(f.ctx, beforeReset, f.row);
+  f.list.set(f.list.getSnapshot());
+  assert.equal(current, beforeReset, 'a regular snapshot does not replace the scope');
+  f.reset();
+  assert.equal(beforeReset.signal.aborted, true);
+  assert.notEqual(current, beforeReset);
+  assert.equal(current.binding, beforeReset.binding);
+  reply({ ok: false, status: 502 });
+  assert.equal(await resetLate, undefined);
+
+  const beforeSwitch = current;
+  f.mounted.set('b');
+  assert.equal(beforeSwitch.signal.aborted, true);
+  assert.equal(current, null);
+  f.mounted.set('a');
+  assert.equal(current.isCurrent(), true);
+  const beforeUnload = current;
+  lifetime.abort();
+  stop();
+  assert.equal(beforeUnload.signal.aborted, true);
+  assert.equal(current, null);
+  assert.deepEqual([f.list.count(), f.mounted.count(), f.retention.count(), f.eventCount()], [0, 0, 0, 0]);
+  assert.equal(requests.length, 4);
 });
 
 // 「更多」不再由侧栏局部状态旁路；点击必须切换真实 main 面板。
@@ -1920,7 +1937,7 @@ test('chrome menus: Escape from the view launcher closes its open menu', { skip:
   assert.equal(await trigger.evaluate(node => node === document.activeElement), true);
 });
 
-async function summaryBrowser(t) {
+async function summaryBrowser(t, { deviceScaleFactor = 1 } = {}) {
   const asar = openModelPickerAsar(asarPath);
   const routes = new Map();
   try {
@@ -1947,9 +1964,11 @@ let plugin;
 window.__ModuleLoader__={load:d=>plugin=d.factory(Object.assign(id=>{if(!(id in fixtureModules))throw Error('Missing '+id);return fixtureModules[id];},{asset:x=>'/fixture-asset/'+x}))};
 await import('/plugin.js');
 const React=fixtureModules.react,h=React.createElement,P=plugin.fixture;
-const style=document.createElement('style');style.textContent=P.CSS_TEXT+'\\n'+P.SESSION_SUMMARY_CSS_TEXT;document.head.append(style);
+const style=document.createElement('style');
+style.textContent=P.CSS_TEXT+'\\n'+P.SESSION_SUMMARY_CSS_TEXT+'\\n#fixture [data-composer-seat]{position:fixed;inset:auto 0 0;}';
+document.head.append(style);
 const makeStore=value=>{const listeners=new Set();return {getSnapshot:()=>value,subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},set(next){value=next;for(const listener of [...listeners])listener()},count:()=>listeners.size}};
-const mounted=makeStore('a'), session=makeStore({openState:'open',historyLoadStatus:'idle'}), list=makeStore({
+const mounted=makeStore('a'), list=makeStore({
   projectionsBySession:{a:{state:'ready',values:{subagentCatalog:[{id:'child',mode:'continuable',label:'Poincare'},{id:'remote',mode:'external',name:'Ramanujan'}]}}},
   byId:{child:{projectionValues:{subagentTiming:{lastTurnCompleted:true}}}}
 });
@@ -1957,53 +1976,100 @@ const baseNodes=[
   {kind:'user',anchorSeq:1,data:{content:[{type:'file',attachment:{attachmentId:'file',name:'notes.md'}}]}},
   {kind:'tool-call',data:{root:{kind:'tool-result',isError:false,call:{name:'web_search',argsRaw:'{"queries":["dsh"]}'},meta:{truncated:false,sources:[{url:'https://example.org/pub',title:'Research'}]}}}}
 ];
-const chat=makeStore({timeline:{turnOrder:[1],turns:new Map([[1,{data:new Map([['deliverables',{presented:[{path:'reports/report.md',seq:21,index:2}]}]])}]])},nodes:{values:()=>baseNodes}});
+const usedBindings=[], resets=new Set();
+const makeBinding=(id,file,nodes=[])=>{
+  const session=makeStore({openState:'open',historyLoadStatus:'idle'});
+  const chat=makeStore({
+    timeline:{turnOrder:[1],turns:new Map([[1,{data:new Map([['deliverables',{presented:[{path:file,seq:21,index:2}]}]])}]])},
+    nodes:{values:()=>nodes}
+  });
+  const binding={id,ctx:{},session,chat};
+  usedBindings.push(binding);
+  return binding;
+};
+const bindings={a:makeBinding('a','reports/report.md',baseNodes),b:makeBinding('b','other.md')};
+const retained={a:makeStore({}),b:makeStore({})};
 const registry=row=>{const entries=[row];return {entries:()=>entries,subscribe:()=>()=>{}}};
-const binding={ctx:{},session}, lifetime=new AbortController();
 const ctx={
-  sidebarRight:{mounted}, on:()=>()=>{},
-  sessions:{list,binding:id=>id==='a'?binding:undefined,refreshProjections:async id=>window.refreshes.push(id),
-    subagentAddress:id=>id==='child'?{parentSessionId:'a',childSessionId:id,mode:'continuable'}:undefined},
-  uiConversation:{views:registry({target:'chat'}),events:registry({kind:'deliverables'}),binding:()=>({target:()=>chat})},
+  sidebarRight:{mounted}, on:(name,listener)=>{if(name==='connection/reset')resets.add(listener);return ()=>resets.delete(listener)},
+  sessions:{list,binding:id=>bindings[id],retainInfo:id=>retained[id],refreshProjections:async id=>window.refreshes.push(id),
+    subagentAddress:id=>{
+      const parentSessionId=mounted.getSnapshot();
+      const row=list.getSnapshot().projectionsBySession[parentSessionId]?.values.subagentCatalog.find(item=>item.id===id);
+      return row&&row.mode!=='external'?{parentSessionId,childSessionId:id,mode:row.mode}:undefined;
+    }},
+  uiConversation:{views:registry({target:'chat'}),events:registry({kind:'deliverables'}),binding:binding=>({target:()=>binding.chat})},
   uiWorkspace:{openSession:address=>window.opened.push(address)},
   conversation:{input:{for:()=>({focus:()=>document.querySelector('[data-composer-input]').focus()}),
-    requestDraftInitialization:(active,opts)=>{window.drafts.push([active===binding,opts]);return 'preserved'}}}
+    requestDraftInitialization:(active,opts)=>{window.drafts.push([active===bindings[mounted.getSnapshot()],opts]);return 'preserved'}}}
 };
-const Entry=P.makeSessionSummaryEntry(ctx,lifetime.signal);
-const t=key=>P.SESSION_SUMMARY_MESSAGES.zh[key], useSessionStatus=read=>read(undefined);
+const makeEntry=()=>{
+  const lifetime=new AbortController();
+  return {lifetime,Entry:P.makeSessionSummaryEntry(ctx,lifetime.signal)};
+};
+const status=makeStore(new Map());
+const t=key=>P.SESSION_SUMMARY_MESSAGES.zh[key];
+const useSessionStatus=read=>read(React.useSyncExternalStore(status.subscribe,status.getSnapshot));
+const { Menu }=fixtureModules['@deepseek-ai/dsh-client-ui-primitives'];
+function ViewsMoreFixture(){
+  const [open,setOpen]=React.useState(false);
+  return h(Menu,{open,onClose:()=>setOpen(false),portal:true,autoFocus:true,listClassName:'fixture-summary-views-menu',
+    anchor:h('button',{type:'button','aria-haspopup':'menu','aria-expanded':open,'aria-label':'更多视图',onClick:()=>setOpen(!open)},'…')},
+    h('button',{type:'button',role:'menuitem',onClick:()=>window.moreSelections++},'第三方视图'));
+}
 function Fixture(){
-  const [selected,setSelected]=React.useState('chat'), [enabled,setEnabled]=React.useState(true), [tabRow,showTabs]=React.useState(true);
-  const header=React.useRef(null);
+  const [selected,setSelected]=React.useState('chat'), [summary,setSummary]=React.useState(makeEntry), [tabRow,showTabs]=React.useState(true);
+  const [sessionId,setSessionId]=React.useState('a'), header=React.useRef(null);
   React.useLayoutEffect(()=>{const presenter=P.createConversationHeaderPresenter({header:header.current,window,document});return ()=>presenter.dispose()},[]);
-  window.disable=()=>{lifetime.abort();setEnabled(false)};
-  window.replaceTabs=()=>showTabs(false);
+  window.disable=()=>{summary?.lifetime.abort();setSummary(null)};
+  window.enable=()=>setSummary(makeEntry());
+  window.selectSession=id=>{mounted.set(id);setSessionId(id)};
+  window.replaceTabs=(visible=false)=>showTabs(visible);
   return h(React.Fragment,null,
     h('div',{'data-slot':'conversation.header',style:{display:'contents'}},
       h('header',{ref:header,'data-window-drag':''},
         h('div',{'data-conversation-header-leading':''}),
         h('div',null,h('div',null,h('nav',{'aria-label':'会话层级'},h('span',null,'Current session')),
           h('div',null,h('div',{'data-slot':'conversation.session.header.actions',style:{display:'contents'}}))),
-          h('div',null,h('div',{'data-slot':'conversation.session.header.utilities',style:{display:'contents'}},enabled&&h(Entry,{sessionId:'a',t,useSessionStatus}))),
+          h('div',null,h('div',{'data-slot':'conversation.session.header.utilities',style:{display:'contents'}},summary&&h(summary.Entry,{sessionId,t,useSessionStatus}))),
           h('div',{'data-conversation-header-corner':''},h('button',{type:'button','aria-label':'打开右侧边栏'},'□'))),
         tabRow&&h('div',null,h('div',{role:'tablist','data-conversation-tabs':''},
           ...['chat','trajectory'].map((id,i)=>h('button',{type:'button',role:'tab','aria-selected':selected===id,onClick:()=>setSelected(id),key:id},['对话','轨迹'][i]))),
-          h('button',{type:'button','aria-haspopup':'menu','aria-label':'更多视图'},'…')))),
-    h('div',{'data-conversation-content':'','data-conversation-session':'a'},h('div',{'data-conversation-scroll':''},
+          h(ViewsMoreFixture)))),
+    h('div',{'data-conversation-content':'','data-conversation-session':sessionId},h('div',{'data-conversation-scroll':''},
       h('div',{'data-composer-seat':''},h('div',{'data-composer-input':'',role:'textbox',contentEditable:true,suppressContentEditableWarning:true},'保留这段草稿')))),
     h('button',{type:'button',id:'outside',style:{position:'fixed',bottom:8,left:8}},'外部按钮'));
 }
-window.drafts=[];window.refreshes=[];window.opened=[];
-window.summarySubscribers=()=>[session.count(),chat.count(),list.count()];
-window.addSources=()=>chat.set({...chat.getSnapshot(),nodes:{values:()=>[...baseNodes,...Array.from({length:30},(_,i)=>({
-  kind:'steering',anchorSeq:i+10,data:{content:[{type:'file',attachment:{attachmentId:'extra-'+i,name:'extra-'+i+'.txt'}}]}
-}))]}});
+window.drafts=[];window.refreshes=[];window.opened=[];window.moreSelections=0;
+window.summarySubscribers=()=>[mounted.count(),list.count(),resets.size,status.count(),...Object.values(retained).map(store=>store.count()),
+  ...usedBindings.flatMap(({session,chat})=>[session.count(),chat.count()])];
+window.summaryChatReaders=()=>usedBindings.filter(({chat})=>chat.count()).map(({id})=>id);
+window.replaceSummaryBinding=(id,file)=>{
+  bindings[id]=file ? makeBinding(id,file) : undefined;
+  retained[id].set({});
+};
+window.resetSummary=()=>{for(const listener of [...resets])listener()};
+window.setSummaryAgents=(rows,state='ready')=>{
+  const subagentCatalog=rows.map(({id,label,mode})=>({id,label:label??id,mode:mode??'continuable'}));
+  const byId=Object.fromEntries(rows.map(({id,updatedAt,running,completed,active})=>[id,{
+    updatedAt,running,projectionValues:{subagentTiming:{lastTurnCompleted:completed,active}}
+  }]));
+  list.set({projectionsBySession:{a:{state,values:{subagentCatalog}}},byId});
+};
+window.setSummaryAgentStatus=entries=>status.set(new Map(entries));
+window.addSources=()=>{
+  const chat=bindings.a.chat;
+  chat.set({...chat.getSnapshot(),nodes:{values:()=>[...baseNodes,...Array.from({length:30},(_,i)=>({
+    kind:'steering',anchorSeq:i+10,data:{content:[{type:'file',attachment:{attachmentId:'extra-'+i,name:'extra-'+i+'.txt'}}]}
+  }))]}});
+};
 fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture')).render(h(Fixture));
 </script></body></html>`;
   routes.set('/fixture/', ['text/html', html]);
   routes.set('/plugin.js', ['text/javascript', bundle]);
   const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 870, height: 660 } });
+  const page = await browser.newPage({ viewport: { width: 870, height: 660 }, deviceScaleFactor });
   page.setDefaultTimeout(5000);
   const errors = [], requests = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -2034,17 +2100,17 @@ test('summary popover keeps host tabs and independent keyboard focus', { skip: m
   assert.equal(await tablist.getByRole('tab').count(), 2);
   assert.equal(await toggle.evaluate(button =>
     button.parentElement.querySelector('[data-conversation-tabs]') !== null &&
-    button.previousElementSibling?.getAttribute('aria-label') === '更多视图'), true);
-  await toggle.focus();
-  await page.keyboard.press('Enter');
+    button.previousElementSibling?.querySelector('button')?.getAttribute('aria-label') === '更多视图'), true);
   await waitForPanel();
-  assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
-  assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
+  assert.equal(await panel.evaluate(node => node === document.activeElement), false, 'auto-open must not take focus');
+  await toggle.press('Enter');
+  assert.equal(await toggle.getAttribute('aria-expanded'), null);
+  assert.equal(await toggle.getAttribute('aria-pressed'), null);
   assert.equal(await toggle.getAttribute('aria-controls'), await panel.getAttribute('id'));
   assert.equal(await panel.getAttribute('aria-modal'), null);
   assert.ok(Math.abs((await panel.boundingBox()).width - 300) <= 1);
   assert.equal(await tablist.getByRole('tab', { selected: true }).textContent(), '对话');
-  assert.deepEqual(await panel.getByRole('heading').allTextContents(), ['输出内容', '子智能体', '来源']);
+  assert.deepEqual(await panel.getByRole('heading', { level: 2 }).allTextContents(), ['输出内容', '子智能体', '来源']);
   assert.equal(await panel.getByRole('button', { name: 'report.md' }).count(), 1);
   assert.equal(await panel.getByRole('button', { name: /Poincare/ }).count(), 1);
   assert.equal(await panel.getByRole('button', { name: /Ramanujan/ }).count(), 0);
@@ -2062,29 +2128,28 @@ test('summary popover keeps host tabs and independent keyboard focus', { skip: m
   await page.keyboard.press('Shift+Tab');
   assert.equal(await createOutput.evaluate(node => node === document.activeElement), true);
   await page.keyboard.press('Escape');
-  await panel.waitFor({ state: 'detached' });
   assert.equal(await toggle.evaluate(node => node === document.activeElement), true);
-  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
-  assert.equal(await toggle.getAttribute('aria-controls'), null);
-  await page.keyboard.press('Space');
-  await panel.waitFor({ state: 'visible' });
+  assert.equal(await panel.isVisible(), true);
+  await toggle.press('Space');
+  assert.equal(await panel.evaluate(node => node === document.activeElement), true);
   const outside = page.getByRole('button', { name: '外部按钮' });
   await outside.click();
-  await panel.waitFor({ state: 'detached' });
+  assert.equal(await panel.isVisible(), true);
+  await outside.press('Escape');
   assert.equal(await outside.evaluate(node => node === document.activeElement), true);
-  await toggle.click();
-  await panel.waitFor({ state: 'visible' });
-  await page.evaluate(() => window.replaceTabs());
-  await panel.waitFor({ state: 'detached' });
-  await page.locator('[data-slot="conversation.session.header.utilities"]').getByRole('button', { name: '会话摘要' }).waitFor();
-  assert.equal(await toggle.count(), 1, 'only the utilities fallback remains when host removes the tab row');
+  await tablist.getByRole('tab', { name: '轨迹' }).click();
+  assert.equal(await tablist.getByRole('tab', { selected: true }).textContent(), '轨迹');
+  assert.equal(await panel.getByRole('button', { name: 'report.md' }).count(), 1);
   assert.deepEqual(errors, []);
 });
 
 test('summary shows live loaded sources, keeps native actions and fits a cramped viewport', { skip: modelPickerBrowserSkip }, async t => {
-  const { page, toggle, panel, waitForPanel, errors, requests } = await summaryBrowser(t);
-  await toggle.click();
+  const { page, toggle, panel, waitForPanel, errors, requests } = await summaryBrowser(t, { deviceScaleFactor: 1.25 });
   await waitForPanel();
+  assert.equal(await page.evaluate(() => devicePixelRatio), 1.25);
+  for (const locator of [toggle, panel]) {
+    assert.equal(await locator.evaluate(node => getComputedStyle(node).getPropertyValue('-webkit-app-region')), 'no-drag');
+  }
   const output = panel.getByRole('button', { name: 'report.md' });
   await output.click();
   await panel.getByText('打开失败，再次点击重试').waitFor();
@@ -2093,7 +2158,7 @@ test('summary shows live loaded sources, keeps native actions and fits a cramped
   assert.equal(await output.isDisabled(), true);
   assert.deepEqual(requests, [0, 1].map(() => ({ method: 'POST', params: { sessionId: 'a', seq: '21', index: '2' } })));
   await panel.getByRole('button', { name: '创建输出内容' }).click();
-  await panel.waitFor({ state: 'detached' });
+  assert.equal(await panel.isVisible(), true);
   const composer = page.getByRole('textbox');
   assert.equal(await composer.evaluate(node => node === document.activeElement), true);
   assert.equal(await composer.textContent(), '保留这段草稿');
@@ -2101,16 +2166,19 @@ test('summary shows live loaded sources, keeps native actions and fits a cramped
   assert.equal(drafts.length, 1);
   assert.equal(drafts[0][0], true);
   assert.equal(drafts[0][1].whenDraftExists, 'keep');
-  await toggle.click();
   await panel.getByRole('button', { name: '前往输入框添加附件' }).click();
-  await panel.waitFor({ state: 'detached' });
+  assert.equal(await panel.isVisible(), true);
   assert.equal(await composer.evaluate(node => node === document.activeElement), true);
   assert.deepEqual(await page.evaluate(() => window.drafts), drafts);
-  await toggle.click();
+  await composer.evaluate(node => { node.contentEditable = 'false'; });
+  await panel.getByRole('button', { name: '创建输出内容' }).waitFor({ state: 'detached' });
+  assert.equal(await panel.getByRole('button', { name: '前往输入框添加附件' }).count(), 0);
+  assert.equal(await panel.isVisible(), true);
+  await composer.evaluate(node => { node.contentEditable = 'true'; });
+  await panel.getByRole('button', { name: '创建输出内容' }).waitFor();
   await panel.getByRole('button', { name: /Poincare/ }).click();
-  await panel.waitFor({ state: 'detached' });
+  assert.equal(await panel.isVisible(), true);
   assert.deepEqual(await page.evaluate(() => window.opened), [{ parentSessionId: 'a', childSessionId: 'child', mode: 'continuable' }]);
-  await toggle.click();
   const lightFill = await panel.evaluate(node => getComputedStyle(node).backgroundColor);
   await page.evaluate(() => { document.body.dataset.dscColorScheme = 'dark'; window.addSources(); });
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -2137,6 +2205,267 @@ test('summary shows live loaded sources, keeps native actions and fits a cramped
   await panel.waitFor({ state: 'detached' });
   await toggle.waitFor({ state: 'detached' });
   await page.waitForFunction(() => window.summarySubscribers().every(count => count === 0));
+  assert.deepEqual(errors, []);
+});
+
+test('summary follows only the visible session and recovers after binding changes', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, toggle, panel, waitForPanel, errors } = await summaryBrowser(t);
+  const file = name => panel.getByRole('button', { name, exact: true });
+  await waitForPanel();
+  await file('report.md').waitFor();
+  assert.deepEqual(await page.evaluate(() => window.summaryChatReaders()), ['a']);
+  await page.evaluate(() => window.selectSession('b'));
+  await file('other.md').waitFor();
+  assert.equal(await file('report.md').count(), 0);
+  assert.equal(await panel.count(), 1);
+  assert.deepEqual(await page.evaluate(() => window.summaryChatReaders()), ['b']);
+  await page.evaluate(() => window.selectSession('a'));
+  await file('report.md').waitFor();
+  assert.deepEqual(await page.evaluate(() => window.summaryChatReaders()), ['a']);
+
+  await page.evaluate(() => window.replaceSummaryBinding('a', 'replacement.md'));
+  await file('replacement.md').waitFor();
+  assert.equal(await file('report.md').count(), 0);
+  assert.deepEqual(await page.evaluate(() => window.summaryChatReaders()), ['a']);
+  await page.waitForFunction(() => window.refreshes.join(',') === 'a,b,a,a');
+  await page.evaluate(() => window.resetSummary());
+  await page.waitForFunction(() => window.refreshes.join(',') === 'a,b,a,a,a');
+  assert.equal(await file('replacement.md').count(), 1);
+
+  await page.evaluate(() => window.replaceSummaryBinding('a'));
+  await panel.getByText('加载中…', { exact: true }).waitFor();
+  assert.equal(await panel.getByRole('button').count(), 0);
+  assert.deepEqual(await page.evaluate(() => window.summaryChatReaders()), []);
+  await page.evaluate(() => window.replaceSummaryBinding('a', 'ready.md'));
+  await file('ready.md').waitFor();
+
+  await page.evaluate(() => window.selectSession(undefined));
+  await panel.waitFor({ state: 'detached' });
+  await toggle.waitFor({ state: 'detached' });
+  await page.waitForFunction(() => window.summaryChatReaders().length === 0);
+  await page.evaluate(() => window.selectSession('b'));
+  await file('other.md').waitFor();
+  await page.evaluate(() => window.disable());
+  await panel.waitFor({ state: 'detached' });
+  await page.waitForFunction(() => window.summarySubscribers().every(count => count === 0));
+  const outside = page.getByRole('button', { name: '外部按钮' });
+  await outside.focus();
+  await page.evaluate(() => window.enable());
+  await file('other.md').waitFor();
+  assert.equal(await outside.evaluate(node => node === document.activeElement), true);
+  assert.deepEqual(errors, []);
+});
+
+test('summary avoids the current composer and reanchors without restarting its scope', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, toggle, panel, waitForPanel, errors } = await summaryBrowser(t);
+  await waitForPanel();
+  await page.waitForFunction(() => window.refreshes.length === 1);
+  const initialPanel = await panel.elementHandle();
+  await page.setViewportSize({ width: 830, height: 370 });
+  const seat = page.locator('[data-composer-seat]');
+  await seat.evaluate(node => Object.assign(node.style, {
+    position: 'fixed', left: '0', right: '0', bottom: '0', height: '190px'
+  }));
+  const waitForClearance = () => page.waitForFunction(() => {
+    const box = document.querySelector('.dsc-session-summary')?.getBoundingClientRect();
+    const seatBounds = document.querySelector('[data-composer-seat]').getBoundingClientRect();
+    const header = document.querySelector('header').getBoundingClientRect();
+    return box?.height > 0 && box.left < seatBounds.right && box.right > seatBounds.left &&
+      box.bottom <= seatBounds.top - 7 && (box.top >= header.bottom + 7 || box.bottom <= header.top - 7);
+  });
+  await waitForClearance();
+  const box = await panel.boundingBox();
+  const composer = page.getByRole('textbox');
+  const input = await composer.boundingBox();
+  await composer.click({ position: { x: box.x - input.x + 4, y: 7 } });
+  assert.equal(await composer.evaluate(node => node === document.activeElement), true);
+  assert.equal(await panel.evaluate(node => node.scrollHeight > node.clientHeight), true);
+
+  await seat.evaluate(node => { node.style.height = '230px'; });
+  await waitForClearance();
+  await seat.evaluate(node => { node.style.height = '100vh'; });
+  await panel.waitFor({ state: 'hidden' });
+  await seat.evaluate(node => { node.style.height = '190px'; });
+  await waitForPanel();
+  assert.equal(await panel.evaluate((node, previous) => node === previous, initialPanel), true);
+
+  await page.setViewportSize({ width: 870, height: 660 });
+  await seat.evaluate(node => node.removeAttribute('style'));
+  const utilities = page.locator('[data-slot="conversation.session.header.utilities"]');
+  const waitForAnchor = () => page.waitForFunction(() => {
+    const panel = document.querySelector('.dsc-session-summary')?.getBoundingClientRect();
+    const anchor = document.querySelector('[data-dsc-session-summary-trigger]')?.getBoundingClientRect();
+    const header = document.querySelector('header').getBoundingClientRect();
+    return panel && anchor && Math.abs(panel.right - Math.max(panel.width + 8, anchor.right)) <= 1 &&
+      Math.abs(panel.top - Math.max(header.bottom, anchor.bottom) - 8) <= 1;
+  });
+  await page.evaluate(() => window.replaceTabs());
+  await utilities.getByRole('button', { name: '会话摘要' }).waitFor();
+  await waitForAnchor();
+  assert.equal(await toggle.count(), 1);
+  await page.evaluate(() => window.replaceTabs(true));
+  await page.waitForFunction(() => document.querySelector('[data-dsc-header-view-row] > [data-dsc-session-summary-trigger]'));
+  await waitForAnchor();
+  const anchor = page.locator('[data-dsc-session-summary-trigger]');
+  await anchor.evaluate(node => { node.style.display = 'none'; });
+  await panel.waitFor({ state: 'hidden' });
+  assert.deepEqual(await page.evaluate(() => window.summaryChatReaders()), ['a']);
+  await anchor.evaluate(node => { node.style.removeProperty('display'); });
+  await waitForPanel();
+  await waitForAnchor();
+  assert.equal(await panel.evaluate((node, previous) => node === previous, initialPanel), true);
+  assert.equal(await toggle.count(), 1);
+  assert.deepEqual(await page.evaluate(() => window.refreshes), ['a']);
+  assert.deepEqual(errors, []);
+});
+
+test('summary stays behind a native View menu without owning its Escape', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, panel, waitForPanel, errors } = await summaryBrowser(t);
+  await waitForPanel();
+  const more = page.getByRole('button', { name: '更多视图' });
+  await more.click();
+  const item = page.getByRole('menuitem', { name: '第三方视图' });
+  await item.waitFor();
+  // Force overlap so that a raised summary cannot pass just because the menu chose another side.
+  const box = await panel.boundingBox();
+  await page.addStyleTag({ content: '.fixture-summary-views-menu { position: fixed !important; inset: auto !important; left: ' +
+    (box.x + 10) + 'px !important; top: ' + (box.y + 8) + 'px !important; transform: none !important; }' });
+  const bounds = await item.boundingBox();
+  assert.ok(bounds && bounds.x < box.x + box.width && bounds.y < box.y + box.height &&
+    bounds.x + bounds.width > box.x && bounds.y + bounds.height > box.y);
+  await item.click();
+  assert.equal(await page.evaluate(() => window.moreSelections), 1);
+  await page.keyboard.press('Escape');
+  await item.waitFor({ state: 'hidden' });
+  assert.equal(await panel.isVisible(), true);
+  assert.deepEqual(errors, []);
+});
+
+test('summary groups subagents, orders each group and discloses only extra rows', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, panel, waitForPanel, errors } = await summaryBrowser(t);
+  const rows = [
+    { id: 'r1', running: true, updatedAt: 100 },
+    { id: 'r3', label: '很长的子智能体标题'.repeat(40), running: true, updatedAt: 900 },
+    { id: 'r2', running: true, updatedAt: 900 },
+    { id: 'r0', running: true },
+    { id: 'r4', running: true, updatedAt: 0 },
+    ...Array.from({ length: 11 }, (_, i) => ({ id: 'd' + i, completed: true, updatedAt: 1000 + i })),
+    { id: 'pending', running: false, completed: true, active: true },
+    { id: 'ext', label: 'External agent', mode: 'external', running: true, completed: true }
+  ];
+  const setRows = (rows, state) => page.evaluate(([rows, state]) => window.setSummaryAgents(rows, state), [rows, state]);
+  const group = status => panel.locator('[data-dsc-summary-agent-group="' + status + '"]');
+  const rowIds = group => group.locator('[data-dsc-summary-agent-id]').evaluateAll(nodes => nodes.map(node => node.dataset.dscSummaryAgentId));
+  const disclosure = group => group.locator('button[aria-expanded]');
+  const running = group('running'), done = group('completed'), unknown = group('unknownStatus');
+
+  await waitForPanel();
+  await setRows(rows);
+  await running.getByRole('heading', { name: '运行中 · 5' }).waitFor();
+  await done.getByRole('heading', { name: '已完成 · 11' }).waitFor();
+  assert.deepEqual(await rowIds(running), ['r3', 'r2', 'r1', 'r0']);
+  assert.deepEqual(await rowIds(done), ['d10', 'd9', 'd8', 'd7', 'd6', 'd5', 'd4', 'd3', 'd2', 'd1']);
+  const longRow = running.locator('[data-dsc-summary-agent-id="r3"]');
+  assert.equal(await longRow.getAttribute('title'), rows[1].label);
+  assert.equal(await longRow.locator('.dsc-summary-label').evaluate(node => node.scrollWidth > node.clientWidth &&
+    getComputedStyle(node).textOverflow === 'ellipsis'), true);
+  const moreRunning = running.getByRole('button', { name: '再显示 1 项' });
+  assert.equal(await moreRunning.getAttribute('aria-expanded'), 'false');
+  assert.equal(await moreRunning.evaluate(button => Boolean(document.getElementById(button.getAttribute('aria-controls')))), true);
+  await moreRunning.press('Enter');
+  await running.getByRole('button', { name: '收起' }).waitFor();
+  assert.equal(await disclosure(running).getAttribute('aria-expanded'), 'true');
+  assert.deepEqual(await rowIds(running), ['r3', 'r2', 'r1', 'r0', 'r4']);
+  assert.equal(await disclosure(done).getAttribute('aria-expanded'), 'false');
+  await disclosure(done).press('Space');
+  assert.equal((await rowIds(done)).length, 11);
+  await disclosure(running).press('Enter');
+  assert.equal((await rowIds(running)).length, 4);
+  assert.equal((await rowIds(done)).length, 11);
+
+  const unknownToggle = unknown.getByRole('button', { name: '状态未知 · 2' });
+  assert.equal(await unknownToggle.getAttribute('aria-expanded'), 'false');
+  assert.deepEqual(await rowIds(unknown), []);
+  await unknownToggle.press('Enter');
+  assert.deepEqual(await rowIds(unknown), ['pending', 'ext']);
+  assert.equal(await unknown.getByRole('button', { name: /External agent/ }).count(), 0);
+  assert.equal(await unknown.getByText('External agent').count(), 1);
+  await unknownToggle.press('Enter');
+  assert.deepEqual(await rowIds(unknown), []);
+
+  const exact = rows.filter(({ id }) => !['r4', 'd0'].includes(id));
+  await setRows(exact, 'loading');
+  await panel.getByText('子智能体信息可能不完整').waitFor();
+  assert.equal((await rowIds(running)).length, 4);
+  assert.equal((await rowIds(done)).length, 10);
+  assert.equal(await disclosure(running).count(), 0);
+  assert.equal(await disclosure(done).count(), 0);
+  await setRows(exact.filter(({ id }) => !['r0', 'd1'].includes(id)));
+  await done.getByRole('heading', { name: '已完成 · 9' }).waitFor();
+  assert.equal((await rowIds(running)).length, 3);
+  assert.equal((await rowIds(done)).length, 9);
+  assert.equal(await disclosure(running).count() + await disclosure(done).count(), 0);
+  await setRows(rows.slice(-2));
+  await unknownToggle.waitFor();
+  assert.equal(await running.count() + await done.count(), 0);
+  await setRows([]);
+  await panel.getByText('暂无子智能体').waitFor();
+  assert.equal(await unknown.count(), 0);
+  assert.deepEqual(await page.evaluate(() => window.refreshes), ['a']);
+  assert.deepEqual(errors, []);
+});
+
+test('summary moves live agents between groups and restores focus only when needed', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, panel, waitForPanel, errors } = await summaryBrowser(t);
+  const rows = [
+    ...Array.from({ length: 6 }, (_, i) => ({ id: 'r' + i, running: true, completed: true, updatedAt: 90 - i })),
+    ...Array.from({ length: 11 }, (_, i) => ({ id: 'd' + i, completed: true, updatedAt: 100 + i }))
+  ];
+  const running = panel.locator('[data-dsc-summary-agent-group="running"]');
+  const done = panel.locator('[data-dsc-summary-agent-group="completed"]');
+  const agent = (group, id) => group.locator('[data-dsc-summary-agent-id="' + id + '"]');
+  const show = group => group.locator('button[aria-expanded]');
+  const status = (...entries) => page.evaluate(entries => window.setSummaryAgentStatus(entries), entries);
+  const active = locator => locator.evaluate(node => node === document.activeElement);
+
+  await waitForPanel();
+  await page.evaluate(rows => window.setSummaryAgents(rows), rows);
+  await running.getByRole('heading', { name: '运行中 · 6' }).waitFor();
+  await agent(running, 'r0').focus();
+  await status(['r0', { running: false }]); // Live status overrides the catalog's running=true.
+  await done.getByRole('heading', { name: '已完成 · 12' }).waitFor();
+  assert.equal(await agent(done, 'r0').count(), 0, 'completed row is beyond the preview');
+  assert.equal(await active(show(running)), true, 'focus returns to the origin group');
+
+  await show(running).press('Enter');
+  await show(done).press('Enter');
+  await agent(done, 'r0').focus();
+  await status(['r0', { running: true }]);
+  await agent(running, 'r0').waitFor();
+  assert.equal(await active(agent(running, 'r0')), true, 'same agent receives focus at its new location');
+  assert.equal(await show(running).getAttribute('aria-expanded'), 'true');
+  assert.equal(await show(done).getAttribute('aria-expanded'), 'true');
+
+  const outside = page.getByRole('button', { name: '外部按钮' });
+  await agent(running, 'r0').focus();
+  await outside.focus();
+  await status(['r0', { running: false }]);
+  await agent(done, 'r0').waitFor();
+  assert.equal(await active(outside), true, 'snapshot updates never steal outside focus');
+
+  await show(running).focus();
+  await status(['r0', { running: false }], ['r1', { running: false }]);
+  const title = running.getByRole('heading', { name: '运行中 · 4' });
+  await title.waitFor();
+  assert.equal(await show(running).count(), 0);
+  assert.equal(await active(title), true, 'when the disclosure vanishes focus returns to its group heading');
+  await page.evaluate(() => window.selectSession('b'));
+  await panel.getByRole('button', { name: 'other.md' }).waitFor();
+  await page.evaluate(() => window.selectSession('a'));
+  await panel.getByRole('button', { name: 'report.md' }).waitFor();
+  await show(done).waitFor();
+  assert.equal(await show(done).getAttribute('aria-expanded'), 'false');
+  assert.deepEqual(await page.evaluate(() => window.refreshes), ['a', 'b', 'a']);
   assert.deepEqual(errors, []);
 });
 

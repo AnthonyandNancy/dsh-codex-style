@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Session summary (optional)",
-    "description": "Show delivered files, subagents, and loaded sources in the session header. On by default; requires the Codex UI component."
+    "description": "Automatically shows a pinned summary of delivered files, subagents, and loaded sources for the current main session. Turn this component off to remove the panel. On by default; requires the Codex UI component."
   },
   "ui": {
     "title": "Session summary",
@@ -12,6 +12,11 @@
     "running": "Running",
     "completed": "Completed",
     "unknownStatus": "Status unknown",
+    "runningGroup": "Running · {count}",
+    "completedGroup": "Completed · {count}",
+    "unknownGroup": "Status unknown · {count}",
+    "showMoreAgents": "Show {count} more",
+    "showFewerAgents": "Show less",
     "sources": "Sources",
     "addSource": "Go to the composer to attach a file",
     "imageAttachment": "Image attachment",

@@ -14,12 +14,13 @@
 }
 .dsc-session-summary-trigger .dsc-proto-icon svg { fill: currentColor; stroke: none; }
 .dsc-ui.dsc-session-summary-trigger:hover,
-.dsc-ui.dsc-session-summary-trigger[aria-pressed="true"] { background: var(--cx-hover); color: var(--cx-text); }
+.dsc-ui.dsc-session-summary-trigger[data-dsc-summary-pinned] { background: var(--cx-hover); color: var(--cx-text); }
 .dsc-ui.dsc-session-summary-trigger:active { background: var(--cx-active); }
 .dsc-session-summary-trigger:focus-visible,
 .dsc-session-summary :is(button, a):focus-visible { outline: 2px solid var(--cx-accent); outline-offset: -2px; }
 
 body[data-dsh-codex-style] .dsc-menu.dsc-session-summary {
+  z-index: var(--cx-z-floating);
   box-sizing: border-box;
   padding: 8px 12px;
   border: 1px solid var(--cx-border-l1);
@@ -86,6 +87,44 @@ body[data-dsh-codex-style] .dsc-menu.dsc-session-summary {
 .dsc-summary-meta { flex: none; font-size: 12px; color: var(--cx-text-3); }
 .dsc-summary-meta[data-summary-status="running"] { color: var(--cx-accent); }
 .dsc-summary-meta[data-summary-status="completed"] { color: var(--cx-success); }
+.dsc-summary-agent-group + .dsc-summary-agent-group { margin-top: 4px; }
+.dsc-summary-agent-group h3 {
+  margin: 0;
+  padding: 4px 8px;
+  color: var(--cx-text-2);
+  font: 500 12px/18px var(--cx-font-sans);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dsc-session-summary :is(button, div).dsc-summary-agent-row {
+  padding: 4px 8px;
+  border-radius: 8px;
+  font-size: 14px;
+  line-height: 20px;
+}
+.dsc-summary-agent-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 20px;
+  color: var(--cx-text-2);
+}
+.dsc-summary-agent-row .dsc-summary-meta {
+  max-width: 43%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dsc-session-summary button.dsc-summary-agent-disclosure {
+  border-radius: 8px;
+  color: var(--cx-text-2);
+  font-size: 12px;
+}
+.dsc-summary-agent-disclosure[aria-expanded="true"] > svg { transform: rotate(180deg); }
+.dsc-session-summary :is(h2, h3)[tabindex="-1"]:focus-visible {
+  outline: 2px solid var(--cx-accent);
+  outline-offset: -2px;
+}
 .dsc-summary-notice { padding: 4px 8px; font-size: 12px; line-height: 18px; color: var(--cx-text-2); overflow-wrap: anywhere; }
 
 @keyframes dsc-summary-in { from { opacity: 0; } to { opacity: 1; } }
