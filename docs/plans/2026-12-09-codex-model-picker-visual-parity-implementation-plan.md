@@ -1,7 +1,7 @@
 # Implementation Plan
 
 **主题：** 输入框模型选择器与 Codex 桌面端视觉对齐
-**状态：** 待审批；仅创建计划，未修改源码、测试或构建产物。
+**状态：** 已获批并完成 Step 1–3；自动化验证通过，DSH 与 Codex 真机对照和原生 `/model` 联动待验收。
 **基线：** 内层仓库 `dsh-codex-style/`，`codex/codex-design-five-fixes` @ `2893f1d`。文中路径均相对于该仓库。
 **执行方式：** 用户批准后，按 Superpowers `executing-plans` 依序执行，按 `test-driven-development` 验证红绿。沿用 DSH/Cordis、React `h()`、CSS、Node.js ≥20 与现有 `node:test` + Playwright 夹具。
 
@@ -22,7 +22,7 @@
 
 ## 3. Implementation Steps
 
-**开工门槛（仅获批后）：** 复核 `git status --short --branch`、`git rev-parse --short HEAD` 和重叠文件 diff；保留已有未跟踪计划。确认 DSH ASAR、Playwright、Chromium 可用。夹具读取生成包，开始红绿验证前确保 bundle 与基线源码匹配。记录 DSH/Codex 版本、主题、窗体和 DPI/缩放。每次写入文件更新第 4 节，每步结束追加 Execution Log。
+**开工门槛（仅获批后）：** 复核 `git status --short --branch`、`git rev-parse --short HEAD` 和重叠文件 diff；保留已有未跟踪计划。确认 DSH ASAR、Playwright、Chromium 可用。夹具读取生成包，开始红绿验证前确保 bundle 与基线源码匹配。记录 DSH/Codex 版本、主题、窗体和 DPI/缩放。按 Coding Execution 指令在阶段结束后统一登记第 4 节和 Execution Log。
 
 ### Step 1 — 建立可执行的回归断言
 
@@ -36,8 +36,8 @@
 
 #### Change
 
-- [ ] 删除上述两个脆弱断言。保留 14px/22px、无中间视图、现有鼠标路径、选择 payload 和无页面错误断言。增加两轮明暗主题检查：第一轮组验证面板外壳和列表，仍以点击 `.dsc-reasoning-heading strong` 进入列表；第二轮组验证标题两行、独立重置及 Enter/Space。两组顺序执行，确保 Step 2 后能独立判断外壳和列表是否已通过。
-- [ ] 复用以下几何断言；在 900×760 夹具上测试正常间距，不把边界夹紧场景要求为固定间距。每次先设置 `document.body.dataset.dscColorScheme` 再开面板；通过 `page.mouse.move(890, 750)` 移开指针后读静止状态。
+- [x] 删除上述两个脆弱断言。保留 14px/22px、无中间视图、现有鼠标路径、选择 payload 和无页面错误断言。增加两轮明暗主题检查：第一轮组验证面板外壳和列表，仍以点击 `.dsc-reasoning-heading strong` 进入列表；第二轮组验证标题两行、独立重置及 Enter/Space。两组顺序执行，确保 Step 2 后能独立判断外壳和列表是否已通过。
+- [x] 复用以下几何断言；在 900×760 夹具上测试正常间距，不把边界夹紧场景要求为固定间距。每次先设置 `document.body.dataset.dscColorScheme` 再开面板；通过 `page.mouse.move(890, 750)` 移开指针后读静止状态。
 
   ```js
   const trigger = page.locator('.dsc-model-trigger');
@@ -62,7 +62,7 @@
   };
   ```
 
-- [ ] 每个主题对 `.dsc-reasoning-pop` 和 `.dsc-model-panel` 调 `checkSurface`。列表用现有 Test Model/Other Model，断言普通行边框盒高 28px、左边距 4px（均容差 <1px）；所选行静止背景透明、hover 已选行/未选行均取主题色，`aria-checked` 分别仍为 `true/false`。下面代码放在每轮取得 list 面板与 `listBox` 之后：
+- [x] 每个主题对 `.dsc-reasoning-pop` 和 `.dsc-model-panel` 调 `checkSurface`。列表用现有 Test Model/Other Model，断言普通行边框盒高 28px、左边距 4px（均容差 <1px）；所选行静止背景透明、hover 已选行/未选行均取主题色，`aria-checked` 分别仍为 `true/false`。下面代码放在每轮取得 list 面板与 `listBox` 之后：
 
   ```js
   const tint = scheme === 'light' ? 'rgba(0, 0, 0, 0.06)' : 'rgba(255, 255, 255, 0.08)';
@@ -81,8 +81,8 @@
   assert.equal(await other.getAttribute('aria-checked'), 'false');
   ```
 
-- [ ] 标题主题轮组中，取 `heading = effort.locator('.dsc-reasoning-heading')`、`face = heading.locator('.dsc-reasoning-heading-content')`。依次 hover `heading.locator('strong')` 和 `heading.locator('.dsc-reasoning-model')`：`assert.equal(await readBg(face), tint)`，`assert.equal(await readBg(heading), 'rgba(0, 0, 0, 0)')`。再 hover 独立的 `.dsc-reasoning-reset`，标题内层应透明。分别用 `await heading.press('Enter')` 和 `await heading.press('Space')` 打开列表，断言 `__selectCalls` 仍为空。每轮用 Escape 关闭、断言触发器回焦并等待 panel 卸载。第二条用例保留现有 pending 鼠标断言，再模拟 Enter 并断言未导航、未提交。
-- [ ] 增补滑条回归时继续用模拟目录的真实调用作为断言，不硬编码线上模型或固定档数：使用夹具已有低/高/Max，补齐 fixture 中已声明但缺失的默认档；滑条 `Home` / `End` 分别提交首/末档，模拟拖动后派发 `pointercancel` 不增加调用，Reset 只提交一次当前模型的默认档。在单独断言段执行，避免改写原有模型切换的调用顺序。
+- [x] 标题主题轮组中，取 `heading = effort.locator('.dsc-reasoning-heading')`、`face = heading.locator('.dsc-reasoning-heading-content')`。依次 hover `heading.locator('strong')` 和 `heading.locator('.dsc-reasoning-model')`：`assert.equal(await readBg(face), tint)`，`assert.equal(await readBg(heading), 'rgba(0, 0, 0, 0)')`。再 hover 独立的 `.dsc-reasoning-reset`，标题内层应透明。分别用 `await heading.press('Enter')` 和 `await heading.press('Space')` 打开列表，断言 `__selectCalls` 仍为空。每轮用 Escape 关闭、断言触发器回焦并等待 panel 卸载。第二条用例保留现有 pending 鼠标断言，再模拟 Enter 并断言未导航、未提交。
+- [x] 增补滑条回归时继续用模拟目录的真实调用作为断言，不硬编码线上模型或固定档数：使用夹具已有低/高/Max，补齐 fixture 中已声明但缺失的默认档；滑条 `Home` / `End` 分别提交首/末档，模拟拖动后派发 `pointercancel` 不增加调用，Reset 只提交一次当前模型的默认档。在单独断言段执行，避免改写原有模型切换的调用顺序。
 
 #### Reason
 
@@ -108,7 +108,7 @@
 
 #### Change
 
-- [ ] `Popover` 增加 `anchorGap = 9`；仅默认 `top/top-start` 共用分支的三处 `9` 换为 `anchorGap` 并加入 layout effect 依赖。保留 point 和显式 bottom/right 分支、12px 安全边距、重测和所有焦点/退出处理。模型实例传：
+- [x] `Popover` 增加 `anchorGap = 9`；仅默认 `top/top-start` 共用分支的三处 `9` 换为 `anchorGap` 并加入 layout effect 依赖。保留 point 和显式 bottom/right 分支、12px 安全边距、重测和所有焦点/退出处理。模型实例传：
 
   ```js
   width: 254, anchorGap: 5, role: 'dialog',
@@ -116,8 +116,8 @@
     + (closing ? ' dsc-menu-closing' : '')
   ```
 
-- [ ] 列表分支用 `h('div', { className: 'dsc-model-list' }, …)` 包现有分组列表、加载/空目录、渠道错误。标题、搜索及外层通用提交错误留在滚动区之外；现有过滤、选中、`Option` 行与成功/失败分支不动。列表上限从原版的 316px 起，随视口限高收缩，极短窗口仍可滚动外面板，不能截掉错误或搜索。
-- [ ] 外壳局部使用以下样式，优先级须高于浅色通用覆盖。去掉 `.dsc-reasoning-pop` 自己的旧圆角/投影，其 padding、裁切和进场暂留，Step 3 再校准。圆角 12px，支持桌面曲率时乘 1.25。表面优先复用主题现有填充；支持时采用 90% 填充和 8px blur，其他环境保留实色。边缘和阴影常驻，不随行 hover 变化。
+- [x] 列表分支用 `h('div', { className: 'dsc-model-list' }, …)` 包现有分组列表、加载/空目录、渠道错误。标题、搜索及外层通用提交错误留在滚动区之外；现有过滤、选中、`Option` 行与成功/失败分支不动。列表上限从原版的 316px 起，随视口限高收缩，极短窗口仍可滚动外面板，不能截掉错误或搜索。
+- [x] 外壳局部使用以下样式，优先级须高于浅色通用覆盖。去掉 `.dsc-reasoning-pop` 自己的旧圆角/投影，其 padding、裁切和进场暂留，Step 3 再校准。圆角 12px，支持桌面曲率时乘 1.25。表面优先复用主题现有填充；支持时采用 90% 填充和 8px blur，其他环境保留实色。边缘和阴影常驻，不随行 hover 变化。
 
   ```css
   body[data-dsh-codex-style] .dsc-ui.dsc-menu.dsc-model-picker-popover {
@@ -164,7 +164,7 @@
   }
   ```
 
-- [ ] 保留标题、搜索及渠道标签的现有内容，左右 padding 统一 8px，使文字起点与模型行对齐；`.dsc-model-group` 用 12px tertiary。描述自然增高不锁高，既有勾选 SVG 不收缩。hover 不设尺寸或位移，不把勾选背景当成 hover。
+- [x] 保留标题、搜索及渠道标签的现有内容，左右 padding 统一 8px，使文字起点与模型行对齐；`.dsc-model-group` 用 12px tertiary。描述自然增高不锁高，既有勾选 SVG 不收缩。hover 不设尺寸或位移，不把勾选背景当成 hover。
 
 #### Reason
 
@@ -190,7 +190,7 @@
 
 #### Change
 
-- [ ] 外层改为单个原生按钮，两行都是其子内容，仍只调用一次 `onSelectModel`；`aria-disabled` 与现有 pending 守卫保留。重置为独立兄弟按钮，保留 `onReset` 与现有 SVG，在 SVG 外加 `.dsc-reasoning-reset-face`。主标题按钮仍覆盖留白，实际高亮只画中间两行：
+- [x] 外层改为单个原生按钮，两行都是其子内容，仍只调用一次 `onSelectModel`；`aria-disabled` 与现有 pending 守卫保留。重置为独立兄弟按钮，保留 `onReset` 与现有 SVG，在 SVG 外加 `.dsc-reasoning-reset-face`。主标题按钮仍覆盖留白，实际高亮只画中间两行：
 
   ```js
   h('button', {
@@ -203,7 +203,7 @@
     h('span', { className: 'dsc-reasoning-model' }, modelName)))
   ```
 
-- [ ] 推理面板内缩 `8px 11px`；居中标题行高至少 48px，左右各保留 32px 安全区。内容块 20px + 16px 两行，padding `2px 4px`、圆角 6px；首行档位和右箭头、次行居中省略模型名。复用文字色及 Max 特殊色。重置位于右上且命中 32×32px，独立 26×26px 高亮（圆角 7px）。移除旧模型名胶囊及浅色硬覆盖，不覆盖共享焦点规则。关键样式如下：
+- [x] 推理面板内缩 `8px 11px`；居中标题行高至少 48px，左右各保留 32px 安全区。内容块 20px + 16px 两行，padding `2px 4px`、圆角 6px；首行档位和右箭头、次行居中省略模型名。复用文字色及 Max 特殊色。重置位于右上且命中 32×32px，独立 26×26px 高亮（圆角 7px）。移除旧模型名胶囊及浅色硬覆盖，不覆盖共享焦点规则。关键样式如下：
 
   ```css
   .dsc-ui .dsc-reasoning-heading {
@@ -238,8 +238,8 @@
   }
   ```
 
-- [ ] 保留 24px 轨道和两侧 2px margin；白色滑块校准为 24px、刻度点取 4px，去掉浅色静止蓝圈、保留轻阴影和滑条本体的键盘焦点。局部填充色从图三 `#007acc`、暗色审计 `#3a83f7` 校准，不改全局 accent。保留动态档数、Max 表现、退场与减少动效路径。
-- [ ] 共用一套端点内缩和进度坐标：删除旧的内联 scale/translate 及未消费的 `--ratio/--fill-ratio`；用以下尺寸和百分比驱动样式与指针计算，保留预览/提交/取消/重置逻辑：
+- [x] 保留 24px 轨道和两侧 2px margin；白色滑块校准为 24px、刻度点取 4px，去掉浅色静止蓝圈、保留轻阴影和滑条本体的键盘焦点。局部填充色从图三 `#007acc`、暗色审计 `#3a83f7` 校准，不改全局 accent。保留动态档数、Max 表现、退场与减少动效路径。
+- [x] 共用一套端点内缩和进度坐标：删除旧的内联 scale/translate 及未消费的 `--ratio/--fill-ratio`；用以下尺寸和百分比驱动样式与指针计算，保留预览/提交/取消/重置逻辑：
 
   ```js
   const thumbSize = 24;
@@ -275,27 +275,31 @@
 
 ## 4. Changed Files Tracking
 
-“计划内，待执行”不表示已改。获批后每实际写入一个文件即登记或更新该行；若构建额外改动追踪文件，暂停检查，不覆盖他人的修改。
+仅登记独立工作树 `worktrees/codex-model-picker-visual-parity` 中相对 `2893f1d` 的实际改动。
 
-| File | Action | Reason |
+| File | Action | Change |
 | ---- | ------ | ------ |
-| `docs/plans/2026-12-09-codex-model-picker-visual-parity-implementation-plan.md` | Add | 本轮新增；承载计划、审批与执行记录。 |
-| `scripts/test-client.mjs` | Modify | 计划内，待执行：补强现有模型浏览器回归。 |
-| `src/client.js` | Modify | 计划内，待执行：模型实例定位、列表结构、标题按钮和滑条定位。 |
-| `src/style.css` | Modify | 计划内，待执行：模型专属外壳、列表、hover 与滑条样式。 |
-| `lib/client.js` | Modify | 计划内，待执行：`npm run build` 生成，不手改。 |
+| `docs/plans/2026-12-09-codex-model-picker-visual-parity-implementation-plan.md` | Add | 承载已审批计划、实际变更、分步执行及验证记录。 |
+| `scripts/test-client.mjs` | Modify | 替换标签/CSS 字符串断言，测量明暗主题面板、hover、键盘焦点和滑条；检查实际提交载荷及 pending 守卫。 |
+| `src/client.js` | Modify | 仅模型实例使用 254px 宽和 5px 锚点间距；包裹列表滚动区，统一原生标题按钮及滑条坐标。 |
+| `src/style.css` | Modify | 模型专属的面板表面、阴影、列表密度、两行 hover、独立重置和 24px 滑块样式。 |
+| `lib/client.js` | Modify | 由 `npm run build` 重新生成，未手改。 |
+| `scripts/test-theme.mjs` | Modify（合并调整） | 将 main 新增的旧 12px 内边距断言更新为已批准的 8px 11px，其他主题断言保留。 |
 
 ## 5. Verification Checklist
 
-- [ ] **主流程：** composer 打开两类面板；鼠标点击档位或模型名、Enter/Space 均一步导航；选当前/其他模型、滚动或搜索后提交、拖动/键盘调整档位、重置走原协议。Escape 回焦，外点关闭。
-- [ ] **视觉：** 同窗口环境、同缩放/DPR 和可比背景，对照图二至四和暗色原版：宽度、锚点、圆角、投影、两行标题 hover、已选静止/已选 hover/未选 hover、独立重置和滑条。DSH 特有搜索和分组不计入与原版短列表的整图像素差；另验对齐、可读性和行为。
-- [ ] **关联：** 同会话从 `/model` 切换后检查 composer，反向再验；新建、已有会话及宿主服务重绑；抽查权限、项目/会话和侧栏视图菜单继续使用原有外观、默认间距和键盘行为。
-- [ ] **边界：** 缺失模型、无/单档位、目录加载/失败、选择出错、锁定、pending、子代理会话；无搜索匹配、多组、长名称/描述、窄/短窗口、上下碰边及滚动；切换明暗、减少动态效果。没有真机证据的状态须写为未验证。
-- [ ] **Build / Test：** 在内层仓库跑下列命令，记录失败和跳过，不顺手修复无关失败。浏览器无法自动发现时，按 `scripts/test-client.mjs:11–31` 设置 `DSC_PLAYWRIGHT_PATH` 或 `DSH_BROWSER_EXECUTABLE`，不把关键用例跳过计为通过。
-- [ ] **Lint / Typecheck：** `package.json` 无独立脚本，标为不适用，不新增工具；`node --check` 与 `git diff --check` 仅做语法/空白校验。
+- [x] **主流程（夹具）：** 两类面板、两行标题鼠标及 Enter/Space、当前模型不重复提交、240×320 视口下筛选后用 Tab/End 滚动并回车提交、拖动提交与取消、Home/End、重置、Escape 回焦和外点关闭。用目录替身记录并核对提交载荷。
+- [x] **视觉（夹具）：** 以 DSH 0.2.2-rc.5 宿主资源、Chromium 151.0.7922.34、900×760 CSS px、DPR 1 抓取明暗主题的两行标题/重置、列表静止、已选 hover、未选 hover。两个面板宽 254px、非夹紧间距 5px，列表 28px 行高与 4px 边距，标题高亮高 40px，滑条/滑块 24px。对照图三、四与暗色参考；浅色截图 hover 主色为 `#f0f0f0`，原图为 `#f0eff0`。字体、背景合成与宿主附加内容不同，不按整图判定像素相同。
+- [x] **关联（夹具）：** 模型目录就绪与重绑；抽测共享 Popover 的 top/top-start/bottom-start/right 默认间距、边框、方向键以及 Escape 回焦；权限和侧栏菜单相关自动化用例通过。
+- [x] **边界（夹具）：** 缺失模型、无/单档、加载/空目录/渠道失败、选择失败后重试、锁定、pending、子代理守卫；搜索无结果、多组长描述、长模型名省略、短窄视口、列表滚动及明暗切换、滑条减少动效。
+- [x] **Build / Test：** 构建和语法/空白检查通过。模型选择器 7/7、0 跳过；配置现有 Playwright 与 Chromium channel 后全量 320/320、0 失败、0 跳过。
+- [x] **Lint / Typecheck：** 项目无独立脚本，不适用；未新增工具。
+- [ ] **真机验收：** 未替换日常 DSH profile、未在真机操作原生 `/model` 与 composer 的双向联动。新建/已有会话、实际权限及项目/会话/侧栏菜单逐项抽查，以及与 Codex 桌面端同缩放、同背景的一比一视觉验收仍待执行。
 
 ```bash
 export DSH_ASAR='D:/Program Files/DeepSeekHarness/resources/app.asar'
+export DSC_PLAYWRIGHT_PATH="$(node -p 'require("node:path").dirname(require.resolve(require("node:os").homedir()+"/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright"))')"
+export DSC_BROWSER_CHANNEL=chromium
 npm run build
 node --check src/client.js
 node --check scripts/test-client.mjs
@@ -306,10 +310,45 @@ git diff --check
 git status --short --branch
 ```
 
+验证材料（本机临时目录，未加入仓库）：截图 `C:/Users/guojl/AppData/Local/Temp/dsc-model-picker-acceptance.F0qtWA/`；全量 Chromium 日志 `C:/Users/guojl/AppData/Local/Temp/dsc-model-picker-chromium.9coFYM`。
+
 ## Plan Adjustment
 
-当前无调整。若影响扩大、原计划不准确、基线变化使步骤失效，或要改第 4 节之外的文件，立即停止 Coding。在本节追加**原计划、新发现、为何需要调整、新增修改范围与验证影响**，等待用户确认后继续。
+实现阶段无技术方案调整。合并阶段 main 已新增一条推理面板 12px 内边距测试，与本计划的 8px 11px 冲突；报告 Additional Change Required 后，用户再次要求合并，按该最小调整更新 `scripts/test-theme.mjs` 的这一条断言，不改生产样式。
 
 ## Execution Log
 
-尚未开始 Coding。获批后每完成一步追加 `### Step N Completed`，记录 **Modified / Changes / Reason / Verification**（包括命令、结果及未验证项）。最终按 Changed Files / Completed Steps / Verification Result / Remaining Risks / Final Summary 汇报。
+执行工作树：`codex/model-picker-visual-parity`，由 `codex/codex-design-five-fixes @ 2893f1d` 创建。实现阶段原工作树与已有未跟踪计划保持不动；本地提交及合并见下方记录，未推送或安装。
+
+### Step 1 Completed
+
+- **Modified：** `scripts/test-client.mjs`。
+- **Changes：** 在原宿主资源夹具中新增宽度/间距、列表 hover 和勾选状态、标题与重置键盘路径、滑条载荷与取消断言。
+- **Reason：** 用几何、计算样式及操作结果替代标签和样式字符串快照。
+- **Verification：** 基线模型用例 4/4。加入断言后，旧产物分别以 255px 宽度、没有两行共享高亮、28px 滑块触发三条预期失败；没有因环境跳过或超时。
+
+### Step 2 Completed
+
+- **Modified：** `src/client.js`、`src/style.css`、`lib/client.js`（构建）。
+- **Changes：** 统一模型选择器外壳和锚点，局部设置密度与主题 hover；保留搜索、分组、描述和错误，列表可单独滚动。
+- **Reason：** 修正两个面板宽度和行状态的不一致，不改其他菜单默认样式和定位。
+- **Verification：** 两个主题的外壳及列表用例先通过；主题测试 13/13。240×320 窄窗夹具验证搜索、长说明、分组、错误显示与键盘滚动。Step 3 的两个分组仍按预期未通过。
+
+### Step 3 Completed
+
+- **Modified：** `src/client.js`、`src/style.css`、`lib/client.js`（构建）、`scripts/test-client.mjs`（等待 Reset 状态更新）。
+- **Changes：** 原生标题按钮覆盖原命中范围，仅两行内容绘制 hover 和焦点；重置独立。轨道、24px 滑块、刻度、填充及指针使用同一组端点。
+- **Reason：** 还原标题局部高亮并保持键鼠与既有提交语义一致。
+- **Verification：** 模型用例 7/7，0 跳过；截图与补充边界验证见第 5 节。
+
+### Final Verification
+
+- 未指定 Playwright 路径时全量 301 通过、19 跳过、0 失败（基线同样跳过 19 条正文平滑测试）。仅补路径的尝试使该组默认查找不存在的 Edge，另有一次未修改的 work-steps 动画断言失败。加 `DSC_BROWSER_CHANNEL=chromium` 后全量 320 通过、0 失败、0 跳过；未修改无关测试和浏览器安装。
+- 视觉截图为 Windows Chromium 加载真实 DSH 渲染资源与生成包，不是已安装插件的真机截图；应用内的待验收项已单列。
+
+### Local Main Integration
+
+- 功能提交：`364cb5e`；目标 main 起点：`7dd8114`。保留 main 的浮层、HoverCard 与内在宽度 Popover 改动，模型面板使用已批准的内边距；生成包由合并源码重新构建，不手选任一分支产物。
+- 初次合并测试 331/332 通过；唯一失败为 main 新增的旧内边距断言。按用户合并指令进行最小测试调整后，主题 15/15，全量 332/332，无失败、无跳过；构建、语法及空白检查通过。
+- 全量日志：`C:/Users/guojl/AppData/Local/Temp/dsc-picker-main-verified.7oWJep`。
+- 原检出目录和其未跟踪计划保持原样；没有推送、安装或追加滑块描边。真机视觉验收与原生 `/model` 联动仍待验证。

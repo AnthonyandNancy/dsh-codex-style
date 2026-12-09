@@ -158,6 +158,7 @@
   --cx-reasoning-title: #4c9bfe;
   /* 浮层/菜单底色：真实录屏帧取色 rgb(45,45,45) */
   --cx-popover-fill: #2d2d2d;
+  --cx-overlay-edge: rgb(255 255 255 / 8%);
 
   /* ---- 阴影 ---- */
   --cx-shadow-sm: 0 1px 2px -1px rgb(0 0 0 / 0.08);
@@ -165,6 +166,7 @@
   --cx-shadow-lg: 0 4px 8px -2px rgb(0 0 0 / 0.1);
   --cx-shadow-xl: 0 8px 16px -4px rgb(0 0 0 / 0.12);
   --cx-shadow-2xl: 0 16px 32px -8px rgb(0 0 0 / 0.19);
+  --cx-elevation-menu: 0 0 0 .5px var(--cx-overlay-edge), var(--cx-shadow-xl);
   --cx-composer-shadow:
     0 0 0 0.5px var(--cx-border-strong),
     0 3px 7.5px rgb(0 0 0 / 0.04),
@@ -237,6 +239,7 @@ body[data-dsh-codex-style][data-dsc-color-scheme="light"] {
   --cx-reasoning-title: #2b68cb;
   --cx-reasoning-max-text: #7744c4;
   --cx-popover-fill: #fff;
+  --cx-overlay-edge: rgb(0 0 0 / 8%);
   --cx-shadow-2xl: 0 8px 24px rgb(0 0 0 / 0.10);
   --cx-composer-shadow:
     0 0 0 0.5px #ededed,

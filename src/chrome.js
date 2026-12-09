@@ -1,12 +1,12 @@
 // 保留官方 sidebar/settings/composer 的所有者；导航在 shell.overlay 独立挂载。
 // 二级侧栏复用同一内容与真实动作；收起态只改变呈现方式，不导航或展开宿主列。
-const DEFAULT_SIDEBAR_WIDTH = 288;
+const DEFAULT_SIDEBAR_WIDTH = 352;
 // 「更多」是插件自有 main 面板；与技能页同模式，点击即切换布局页面，
 // 历史、右侧内容与轨道高亮全部由 activePanelId 推导，不再使用侧栏局部状态。
 const MORE_PANEL_ID = 'codex-style-more';
 
-// 0.2.1-rc.2/rc.3 的 root store handle.create() 返回 AppFrame 已持有的同一布局实例。
-// 仅将启动/重新展开时的默认值 280 改为 288；真实 grid、分隔条和宽度变量仍由宿主计算。
+// root store handle.create() 返回 AppFrame 已持有的布局实例。
+// 只替换启动/重开时的原生 280px 默认值；网格、分隔条及手动宽度仍归宿主。
 function initializeSidebarWidth(ctx) {
   const entry = ctx.slots.entriesOfSlot('root')[0];
   const store = entry?.store?.create();
@@ -365,6 +365,7 @@ function makeSidebarChrome(ctx, sidebar, archiveNotice) {
     const viewChildPanel = useRef(null);
     const viewOrganizeAnchor = useRef(null);
     const viewOrderAnchor = useRef(null);
+    const restoreViewFocus = useRef(false);
     const [viewMenu, setViewMenu] = useState(null);
     const [activeOrders, setActiveOrders] = useState({});
     useEffect(() => {
@@ -399,11 +400,21 @@ function makeSidebarChrome(ctx, sidebar, archiveNotice) {
     if (shown) presentation.current = { category: visibleCategory, mode: collapsed ? 'floating' : 'docked' };
     const { category, mode } = presentation.current;
     useEffect(() => { if (shown && searchOpen && category === 'home') search.current?.focus(); }, [shown, searchOpen, category]);
-    // 视图菜单锚点位于首页工具栏；切到其他侧栏页面时收起，避免弹层悬空。
-    useEffect(() => { if (category !== 'home') setViewMenu(null); }, [category]);
+    // 浮卡及其两个独立 portal 属于同一次菜单会话。
+    const viewMenuOpen = !!viewMenu && shown && category === 'home';
+    useEffect(() => { if (!shown || category !== 'home') setViewMenu(null); }, [shown, category]);
+    useLayoutEffect(() => {
+      if (viewMenuOpen) { sidebar.hold(); return; }
+      if (!restoreViewFocus.current) return;
+      restoreViewFocus.current = false;
+      // 分组切换会重挂工具栏；等 ref 指向新按钮再回焦。
+      if (shown && category === 'home') viewAnchor.current?.focus({ preventScroll: true });
+    }, [viewMenuOpen, shown, category]);
+    const leaveShell = () => { if (!viewMenuOpen) sidebar.leave(); };
     useEffect(() => {
       if (!collapsed || !preview) return;
       const outside = e => {
+        if (viewMenuOpen && isInsideMenuTarget(e.target, viewRootPanel, [viewChildPanel, viewAnchor])) return;
         // React 的 capture 会沿 portal 祖先传播，项目菜单/详情卡也属于侧栏。
         if (insidePointer.current !== e && !e.target.closest?.('[data-dsc-preview-trigger]')) sidebar.hide();
       };
@@ -413,7 +424,7 @@ function makeSidebarChrome(ctx, sidebar, archiveNotice) {
       document.addEventListener('keydown', escape);
       window.addEventListener('blur', blur);
       return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape); window.removeEventListener('blur', blur); };
-    }, [collapsed, preview]);
+    }, [collapsed, preview, viewMenuOpen]);
     const run = async action => { setError(''); try { await action(); } catch (e) { setError(errorText(e)); } };
     const pick = id => run(() => { ctx.layout.selectPanel(id); sidebar.hide(); });
     const moreAction = action => run(() => {
@@ -423,18 +434,26 @@ function makeSidebarChrome(ctx, sidebar, archiveNotice) {
     const openSearch = () => { if (collapsed) sidebar.show('home'); else pick(null); setSearchOpen(true); };
     const closeSearch = () => { setSearchOpen(false); setQuery(''); searchAnchor.current?.focus(); };
     const closeView = () => setViewMenu(null);
-    const applyView = action => run(() => action());
+    const applyView = action => {
+      restoreViewFocus.current = true;
+      closeView();
+      run(action);
+    };
     const viewState = viewSnapshot;
     const receiveActiveOrders = useCallback(orders => setActiveOrders(orders), []);
     const viewMenuPanel = (() => {
-      if (!viewMenu || !view) return null;
+      if (!viewMenuOpen || !view) return null;
+      const viewGlyph = name => h('svg', { width: 16, height: 16, 'aria-hidden': true },
+        h('use', { href: '#dsw-icon-' + name + '-outline-regular' }));
       const childOpen = viewMenu === 'organize' || viewMenu === 'order';
       const root = h(Popover, {
         anchor: viewAnchor,
         onClose: closeView,
         label: '视图选项',
-        width: 240,
+        width: 182,
         placement: 'bottom-start',
+        gap: 6,
+        localKeys: true,
         className: 'dsc-view-menu',
         panelRef: viewRootPanel,
         extraRoots: childOpen ? [viewChildPanel] : []
@@ -443,45 +462,57 @@ function makeSidebarChrome(ctx, sidebar, archiveNotice) {
           ref: viewOrganizeAnchor,
           type: 'button',
           className: 'dsc-view-option',
+          role: 'menuitem',
           'aria-haspopup': 'menu',
           'aria-expanded': viewMenu === 'organize',
           onClick: () => setViewMenu('organize')
-        }, h(PrototypeIcon, { name: 'siteFolder', className: 'dsc-site-icon' }), h('span', null, '整理侧边栏'), h(PrototypeIcon, { name: 'siteChevronRight', className: 'dsc-site-icon' })),
+        }, h(PrototypeIcon, { name: 'siteSidebar', className: 'dsc-site-icon' }), h('span', { className: 'dsc-view-option-label' }, '整理侧边栏'), h(PrototypeIcon, { name: 'siteChevronRight', className: 'dsc-site-icon' })),
         h('button', {
           ref: viewOrderAnchor,
           type: 'button',
           className: 'dsc-view-option',
+          role: 'menuitem',
           'aria-haspopup': 'menu',
           'aria-expanded': viewMenu === 'order',
           onClick: () => setViewMenu('order')
-        }, h(PrototypeIcon, { name: 'siteSort', className: 'dsc-site-icon' }), h('span', null, '聊天排序方式'), h(PrototypeIcon, { name: 'siteChevronRight', className: 'dsc-site-icon' })));
-      if (!childOpen) return root;
+        }, h(PrototypeIcon, { name: 'siteSort', className: 'dsc-site-icon' }), h('span', { className: 'dsc-view-option-label' }, '聊天排序方式'), h(PrototypeIcon, { name: 'siteChevronRight', className: 'dsc-site-icon' })));
       const childAnchor = viewMenu === 'organize' ? viewOrganizeAnchor : viewOrderAnchor;
-      const child = viewMenu === 'organize'
+      const closeChild = () => setViewMenu('root');
+      const child = !childOpen ? null : viewMenu === 'organize'
         ? h(Popover, {
+          key: viewMenu,
           anchor: childAnchor,
           onClose: closeView,
+          onEscape: closeChild,
           label: '整理侧边栏',
-          width: 260,
+          width: 182,
           placement: 'right-start',
+          gap: 4,
+          sideAlignRef: viewRootPanel,
+          localKeys: true,
           className: 'dsc-view-menu dsc-view-menu--child',
           panelRef: viewChildPanel,
-          extraRoots: [viewRootPanel]
+          extraRoots: [viewRootPanel, viewAnchor]
         },
-          h(Option, { title: '分项目显示', icon: 'folder', selected: viewState?.groupBy === 'workspace', onClick: () => { closeView(); applyView(() => view.actions.setGroupBy('workspace')); } }),
-          h(Option, { title: '合并显示', icon: 'more', selected: viewState?.groupBy === 'flat', onClick: () => { closeView(); applyView(() => view.actions.setGroupBy('flat')); } }))
+          h(Option, { title: '分项目显示', leading: h(PrototypeIcon, { name: 'siteFolder', className: 'dsc-site-icon' }), selected: viewState?.groupBy === 'workspace', onClick: () => applyView(() => view.actions.setGroupBy('workspace')) }),
+          h(Option, { title: '合并显示', leading: viewGlyph('flat-list'), selected: viewState?.groupBy === 'flat', onClick: () => applyView(() => view.actions.setGroupBy('flat')) }))
         : h(Popover, {
+          key: viewMenu,
           anchor: childAnchor,
           onClose: closeView,
+          onEscape: closeChild,
           label: '聊天排序方式',
-          width: 260,
+          width: 182,
           placement: 'right-start',
+          gap: 4,
+          sideAlignRef: viewRootPanel,
+          localKeys: true,
           className: 'dsc-view-menu dsc-view-menu--child',
           panelRef: viewChildPanel,
-          extraRoots: [viewRootPanel]
+          extraRoots: [viewRootPanel, viewAnchor]
         },
-          h(Option, { title: '最近更新', icon: 'chevron', selected: viewState?.orderBy === 'updated', onClick: () => { closeView(); applyView(() => view.actions.setOrderBy('updated', {})); } }),
-          h(Option, { title: '手动排序', icon: 'chevron', selected: viewState?.orderBy === 'manual', onClick: () => { closeView(); applyView(() => view.actions.setOrderBy('manual', activeOrders)); } }));
+          h(Option, { title: '最近更新', leading: viewGlyph('clock'), selected: viewState?.orderBy === 'updated', onClick: () => applyView(() => view.actions.setOrderBy('updated', {})) }),
+          h(Option, { title: '手动排序', leading: viewGlyph('drag-handle'), selected: viewState?.orderBy === 'manual', onClick: () => applyView(() => view.actions.setOrderBy('manual', activeOrders)) }));
       return h(React.Fragment, null, root, child);
     })();
     const pageRows = category === 'tasks' ? taskRows : pluginRows;
@@ -491,9 +522,9 @@ function makeSidebarChrome(ctx, sidebar, archiveNotice) {
       ref: node => { if (node) node.inert = !shown; }, id: 'dsc-sidebar-card', className: 'dsc-ui dsc-sidebar-shell', style,
       'data-mode': mode, 'data-section': category, 'data-open': shown, 'aria-hidden': !shown,
       role: mode === 'floating' ? 'dialog' : undefined, 'aria-label': mode === 'floating' ? (category === 'home' ? '首页侧栏' : category === 'tasks' ? '定时任务侧栏' : category === 'more' ? '更多侧栏' : category === 'skills' ? '技能侧栏' : '自定义侧栏') : undefined,
-      onPointerEnter: sidebar.hold, onPointerLeave: sidebar.leave,
+      onPointerEnter: sidebar.hold, onPointerLeave: leaveShell,
       onPointerDownCapture: e => { insidePointer.current = e.nativeEvent; },
-      onFocusCapture: sidebar.hold, onBlurCapture: sidebar.leave,
+      onFocusCapture: sidebar.hold, onBlurCapture: leaveShell,
       onKeyDown: e => { if (collapsed && e.key === 'Escape' && !e.defaultPrevented) { sidebar.hide(); e.preventDefault(); } }
     },
       h('aside', { key: category, className: 'dsc-sidebar', 'aria-label': category === 'home' ? '项目与对话' : category === 'tasks' ? '定时任务' : category === 'more' ? '更多' : category === 'skills' ? '技能' : '自定义' },
@@ -502,7 +533,7 @@ function makeSidebarChrome(ctx, sidebar, archiveNotice) {
         category === 'home' && h('button', { type: 'button', className: 'dsc-new-chat', title: '新聊天', onClick: () => { setSearchOpen(false); setQuery(''); run(() => { ctx.uiWorkspace.startSession(); sidebar.hide(); }); } }, h(PrototypeIcon, { name: 'siteNewChat', className: 'dsc-site-icon' }), h('span', null, '新聊天')),
         category === 'home' && searchOpen && h('label', { className: 'dsc-search dsc-sidebar-search' }, h(Icon, { name: 'search' }), h('input', { ref: search, value: query, onChange: e => setQuery(e.target.value), onKeyDown: e => { if (e.key === 'Escape') { e.preventDefault(); closeSearch(); } }, placeholder: '搜索标题或项目', 'aria-label': '搜索标题或项目' }), h('button', { type: 'button', onClick: closeSearch, 'aria-label': '关闭搜索' }, '×')),
         h(ErrorLine, { text: error }),
-        category === 'home' ? h(Tree, { query, tools: false, active: shown, onNavigate: sidebar.hide, renderFactorySlot, useRemoteAccess, view: viewState, viewAnchor, viewMenuOpen: viewMenu !== null, onToggleViewMenu: () => setViewMenu(viewMenu === null ? 'root' : null), onSessionOrder: (workspaceId, order, initialOrders) => view.actions.setSessionOrder(workspaceId, order, initialOrders), onActiveOrders: receiveActiveOrders }) : category === 'more' ? h('div', { className: 'dsc-secondary-nav' },
+        category === 'home' ? h(Tree, { query, tools: false, active: shown, onNavigate: sidebar.hide, renderFactorySlot, useRemoteAccess, view: viewState, viewAnchor, viewMenuOpen, onToggleViewMenu: () => setViewMenu(current => current === null ? 'root' : null), onSessionOrder: (workspaceId, order, initialOrders) => view.actions.setSessionOrder(workspaceId, order, initialOrders), onActiveOrders: receiveActiveOrders }) : category === 'more' ? h('div', { className: 'dsc-secondary-nav' },
           h('p', { className: 'dsc-more-hint' }, '点击名称打开页面，点击图钉管理固定。', h('br'), '也可右键导航图标快捷取消固定。'),
           moreRows.length > 0 && [false, true].map(pinned => {
             const rows = moreRows.filter(row => row.pinned === pinned);
@@ -1225,47 +1256,234 @@ function EmptyHero() {
 }
 function composerContextEntries(workspaces, selectedId) {
   const items = Array.isArray(workspaces?.items) ? workspaces.items : [];
-  const root = items.find(row => row.workspaceId === 'default-workspace');
   const current = selectedId === undefined ? undefined : items.find(row => row.workspaceId === selectedId);
-  const entries = [];
-  if (root) entries.push({ kind: 'root', workspaceId: root.workspaceId, label: '此计算机' });
-  if (current && current.workspaceId !== root?.workspaceId) {
-    entries.push({
-      kind: 'project',
-      workspaceId: current.workspaceId,
-      label: current.title || current.path || '未命名项目'
-    });
-  }
-  return entries;
+  return current ? [{ kind: 'project', workspaceId: current.workspaceId, label: current.title || current.path || '未命名项目' }] : [];
 }
+
+function setHeroAttribute(node, name, value = '') {
+  const previous = node.getAttribute(name);
+  node.setAttribute(name, value);
+  return () => {
+    if (previous === null) node.removeAttribute(name);
+    else node.setAttribute(name, previous);
+  };
+}
+
+function expandedHeroForgeTrigger(forge) {
+  return forge?.querySelector('button[aria-haspopup="menu"][aria-expanded="true"]');
+}
+
+// rc.5 的 BaseMenu 不提供 aria-controls：用实测的原生 CSS 锚点唯一匹配 body 中的
+// 菜单，再由同一个 menu token 识别 backing。不能把其他原生菜单当作 Forge。
+function isInsideHeroForgePortal(target, forge, body = document.body) {
+  let anchorName;
+  for (let node = expandedHeroForgeTrigger(forge); node && node !== forge; node = node.parentElement) {
+    if (/^--dsh-menu-trigger-[\w-]+$/.test(node.style.anchorName)) {
+      anchorName = node.style.anchorName;
+      break;
+    }
+  }
+  if (!anchorName) return false;
+  let layer = target;
+  while (layer && layer.parentElement !== body) layer = layer.parentElement;
+  if (!layer) return false;
+  const menus = Array.from(body.children).filter(node => node.hasAttribute('data-menu-material') &&
+    node.getAttribute('role') === 'menu' && node.style.positionAnchor === anchorName);
+  if (menus.length !== 1) return false;
+  const [menu] = menus;
+  if (layer === menu) return true;
+  const token = menu.style.getPropertyValue('--dsh-menu-anchor').trim();
+  return Boolean(token && layer.hasAttribute('data-menu-backing') &&
+    layer.style.getPropertyValue('--dsh-menu-anchor').trim() === token);
+}
+
+function HeroMorePanel({ row, forge, moreAnchor, branchOpening, onClose }) {
+  const titleId = useId();
+  const fallback = useRef(null);
+  useLayoutEffect(() => {
+    const panel = forge || fallback.current;
+    const anchor = moreAnchor.current;
+    if (!panel || !anchor || !row) return;
+    // 仅将当前会话的原生根原位呈现为非模态设置；工作树输入、分支菜单和动作仍由宿主负责。
+    const restore = forge ? [
+      setHeroAttribute(forge, 'data-dsc-hero-more-panel'),
+      setHeroAttribute(forge, 'role', 'dialog'),
+      setHeroAttribute(forge, 'aria-labelledby', titleId),
+      setHeroAttribute(forge, 'tabindex', '-1')
+    ] : [];
+    const place = () => {
+      const anchorBox = anchor.getBoundingClientRect();
+      const rowBox = row.getBoundingClientRect();
+      const width = Math.min(260, Math.max(0, window.innerWidth - 24));
+      const height = panel.getBoundingClientRect().height;
+      const below = rowBox.bottom + 4;
+      const above = rowBox.top - height - 4;
+      const bottom = window.innerHeight - 12;
+      const top = below + height <= bottom ? below : above >= 12 ? above : Math.max(12, bottom - height);
+      row.style.setProperty('--dsc-hero-more-left', Math.max(12, Math.min(window.innerWidth - width - 12, anchorBox.right - width)) + 'px');
+      row.style.setProperty('--dsc-hero-more-top', Math.max(12, top) + 'px');
+    };
+    place();
+    const size = new ResizeObserver(place);
+    size.observe(panel);
+    size.observe(row);
+    size.observe(anchor);
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    const checkbox = () => forge?.querySelector('input[type="checkbox"]:not(:disabled)');
+    (checkbox() || panel).focus({ preventScroll: true });
+    // BaseMenu 异步加载分支：激活与 aria-expanded 更新之间先保留外层，
+    // 否则宿主可能在触发器已隐藏之后才打开自己的 portal。
+    let checkOpening;
+    const opening = new MutationObserver(records => {
+      const trigger = branchOpening.current;
+      // 宿主可能在请求期间替换分支控件；已移除的节点不再阻止关闭。
+      if (!trigger || !forge?.contains(trigger) || (records.some(record => record.type === 'attributes') &&
+          (!trigger.disabled || trigger.getAttribute('aria-expanded') === 'true'))) finishOpening();
+    });
+    function finishOpening() {
+      clearTimeout(checkOpening);
+      opening.disconnect();
+      branchOpening.current = null;
+    }
+    const click = event => {
+      const trigger = event.target.closest?.('button[aria-haspopup="menu"][aria-expanded="false"]:not(:disabled)');
+      if (!forge || !trigger || !forge.contains(trigger)) return;
+      finishOpening();
+      branchOpening.current = trigger;
+      opening.observe(forge, { childList: true, subtree: true });
+      opening.observe(trigger, { attributes: true, attributeFilter: ['disabled', 'aria-expanded'] });
+      checkOpening = setTimeout(() => { if (!trigger.disabled) finishOpening(); }, 0);
+    };
+    const inside = target => isInsideMenuTarget(target, panel, [anchor]) || isInsideHeroForgePortal(target, forge);
+    const pointer = event => {
+      if (branchOpening.current || inside(event.target)) return;
+      onClose(panel.contains(document.activeElement) || document.activeElement === document.body);
+    };
+    const focus = event => {
+      if (!branchOpening.current && !expandedHeroForgeTrigger(forge) && !inside(event.target)) onClose(false);
+    };
+    const key = event => {
+      if (event.defaultPrevented || expandedHeroForgeTrigger(forge)) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!branchOpening.current) onClose(true);
+      }
+      if (event.key === 'Tab' && !branchOpening.current && forge?.contains(document.activeElement)) {
+        // 原生 DOM 中分支先于 checkbox；设置面板以工作树开关为第一项。
+        const check = checkbox();
+        const branch = forge.querySelector('button:not(:disabled)');
+        const current = document.activeElement;
+        const next = event.shiftKey ? (current === branch ? check || anchor : current === check ? anchor : null)
+          : current === check ? branch || anchor : current === branch ? anchor : null;
+        if (!next) return;
+        event.preventDefault();
+        // 回到 More 前关闭设置；否则下一个反向 Tab 会按原生 DOM 又进 Forge。
+        if (next === anchor) onClose(true);
+        else next.focus({ preventScroll: true });
+      }
+    };
+    document.addEventListener('pointerdown', pointer, true);
+    document.addEventListener('click', click, true);
+    document.addEventListener('focusin', focus);
+    document.addEventListener('keydown', key, true);
+    return () => {
+      finishOpening();
+      restore.forEach(dispose => dispose());
+      row.style.removeProperty('--dsc-hero-more-left');
+      row.style.removeProperty('--dsc-hero-more-top');
+      size.disconnect();
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+      document.removeEventListener('pointerdown', pointer, true);
+      document.removeEventListener('click', click, true);
+      document.removeEventListener('focusin', focus);
+      document.removeEventListener('keydown', key, true);
+    };
+  }, [row, forge, moreAnchor, branchOpening, onClose, titleId]);
+  const title = h('div', { id: titleId, className: 'dsc-hero-more-heading' }, '更多设置');
+  const forgeIcon = (name, className) => h('svg', { width: 14, height: 14, className, 'aria-hidden': true },
+    h('use', { href: '#dsw-icon-' + name + '-outline-regular' }));
+  return forge ? createPortal(h(React.Fragment, null, title,
+    forgeIcon('workspace-tree', 'dsc-hero-more-tree-icon'),
+    h('span', { className: 'dsc-hero-more-branch-label', 'aria-hidden': true }, forgeIcon('branch'), '分支')), forge) : h('div', {
+    ref: fallback, 'data-dsc-hero-more-panel': '', role: 'dialog', 'aria-labelledby': titleId, tabIndex: -1
+  }, title, h('div', { className: 'dsc-hero-more-empty' }, '当前会话暂无可用的工作树设置'));
+}
+
 function makeHeroWorkspace(ctx) {
   return function HeroWorkspace({ open, anchorRef, selectedId, onPick, onClose }) {
     const workspaces = useSource(ctx.workspaces.list);
     const items = Array.isArray(workspaces?.items) ? workspaces.items : [];
-    const entries = composerContextEntries(workspaces, selectedId);
+    const [project] = composerContextEntries(workspaces, selectedId);
     const contextRef = useRef(null);
-    const menuAnchor = useRef(null);
-    const [menuOpen, setMenuOpen] = useState(false);
-
-    // 输入卡空白处点击也会打开宿主选择器；隐藏宿主 chip 后仍把同一开合状态映射到自有菜单。
-    useEffect(() => { setMenuOpen(!!open); }, [open]);
+    const projectAnchor = useRef(null);
+    const moreAnchor = useRef(null);
+    const branchOpening = useRef(null);
+    const [seat, setSeat] = useState(null);
+    const [forge, setForge] = useState(null);
+    const [pane, setPane] = useState(() => open ? 'project' : null);
+    // 输入卡的宿主请求只打开项目选择；More 不向宿主选择任何工作区。
+    useEffect(() => {
+      setPane(current => open ? 'project' : current === 'project' ? null : current);
+    }, [open]);
+    useEffect(() => { setPane(current => current === 'more' ? null : current); }, [selectedId]);
 
     useLayoutEffect(() => {
       const button = anchorRef?.current;
       const row = button?.parentElement;
       if (!row || !row.contains(contextRef.current)) return;
-      const marks = [[row, 'data-dsc-hero-workspace-row'], [button, 'data-dsc-hero-workspace-trigger']];
-      const previous = marks.map(([node, name]) => node.getAttribute(name));
-      marks.forEach(([node, name]) => node.setAttribute(name, ''));
-      return () => marks.forEach(([node, name], i) => {
-        if (previous[i] === null) node.removeAttribute(name);
-        else node.setAttribute(name, previous[i]);
-      });
+      const restoreRow = setHeroAttribute(row, 'data-dsc-hero-workspace-row');
+      const restoreTrigger = setHeroAttribute(button, 'data-dsc-hero-workspace-trigger');
+      const end = document.createElement('div');
+      end.className = 'dsc-hero-more-seat';
+      let native = null;
+      let restoreForge;
+      const bind = () => {
+        // 只把插件自己的挂载座放在行尾；不搬动或重挂载任何宿主元素。
+        if (end !== row.lastElementChild) row.appendChild(end);
+        const options = Array.from(row.querySelectorAll('[data-slot="conversation.hero.options"] [data-forge-worktree]'));
+        const next = options.length === 1 ? options[0] : null;
+        if (next === native) return;
+        restoreForge?.();
+        if (native) setPane(current => current === 'more' ? null : current);
+        native = next;
+        restoreForge = native ? setHeroAttribute(native, 'data-dsc-hero-forge') : undefined;
+        setForge(native);
+      };
+      bind();
+      setSeat(end);
+      const observer = new MutationObserver(bind);
+      observer.observe(row, { childList: true, subtree: true });
+      return () => {
+        observer.disconnect();
+        restoreForge?.();
+        restoreTrigger();
+        restoreRow();
+        end.remove();
+      };
     }, [anchorRef]);
 
-    const closeMenu = () => { setMenuOpen(false); onClose?.(); };
-    const choose = workspaceId => { setMenuOpen(false); onPick?.(workspaceId); };
-    const menu = menuOpen && h(Popover, { anchor: menuAnchor, label: '选择项目', onClose: closeMenu, width: 280, placement: 'top-start' },
+    const closeProject = () => {
+      setPane(current => current === 'project' ? null : current);
+      onClose?.();
+    };
+    const choose = workspaceId => {
+      setPane(null);
+      projectAnchor.current?.focus({ preventScroll: true });
+      onPick?.(workspaceId);
+    };
+    const closeMore = useCallback(restoreFocus => {
+      if (restoreFocus) moreAnchor.current?.focus({ preventScroll: true });
+      setPane(current => current === 'more' ? null : current);
+    }, []);
+    const toggleMore = () => {
+      if (branchOpening.current) return;
+      if (open) onClose?.();
+      setPane(current => current === 'more' ? null : 'more');
+    };
+    const menu = pane === 'project' && h(Popover, { anchor: projectAnchor, label: '选择项目', onClose: closeProject, width: 280, placement: 'top-start' },
       h('div', { className: 'dsc-menu-heading' }, '选择项目'),
       items.map(row => h(Option, {
         key: row.workspaceId,
@@ -1279,26 +1497,29 @@ function makeHeroWorkspace(ctx) {
 
     return h(React.Fragment, null,
       h('div', { ref: contextRef, className: 'dsc-composer-context', 'data-dsc-composer-context': '', 'aria-label': '项目' },
-        entries.map(entry => h('button', {
-          key: entry.workspaceId,
-          type: 'button',
-          'aria-current': entry.workspaceId === selectedId ? 'page' : undefined,
-          onClick: () => { if (entry.workspaceId !== selectedId) choose(entry.workspaceId); }
-        },
-          h(PrototypeIcon, { name: entry.kind === 'root' ? 'siteDesktop' : 'siteFolder', className: 'dsc-site-icon' }),
-          h('span', null, entry.label))),
-        !entries.length && h('button', { type: 'button', onClick: () => setMenuOpen(true) },
-          h(PrototypeIcon, { name: 'siteFolder', className: 'dsc-site-icon' }),
-          h('span', null, '选择项目')),
         h('button', {
-          ref: menuAnchor,
+          ref: projectAnchor,
+          type: 'button',
+          title: project?.label,
+          'aria-haspopup': 'menu',
+          'aria-expanded': pane === 'project',
+          onClick: () => {
+            if (branchOpening.current) return;
+            if (pane === 'project') closeProject(); else setPane('project');
+          }
+        }, h(PrototypeIcon, { name: 'siteFolder', className: 'dsc-site-icon' }), h('span', null, project?.label || '选择项目'))),
+      seat && createPortal(h(React.Fragment, null,
+        h('button', {
+          ref: moreAnchor,
           type: 'button',
           className: 'dsc-composer-context-more',
-          'aria-label': '更多项目',
-          'aria-haspopup': 'menu',
-          'aria-expanded': menuOpen,
-          onClick: () => setMenuOpen(value => !value)
-        }, h(PrototypeIcon, { name: 'siteMore', className: 'dsc-site-icon' }))),
+          title: '更多设置',
+          'aria-label': '更多设置',
+          'aria-haspopup': 'dialog',
+          'aria-expanded': pane === 'more',
+          onClick: toggleMore
+        }, h(PrototypeIcon, { name: 'siteMore', className: 'dsc-site-icon' })),
+        pane === 'more' && h(HeroMorePanel, { row: seat.parentElement, forge, moreAnchor, branchOpening, onClose: closeMore })), seat),
       menu);
   };
 }

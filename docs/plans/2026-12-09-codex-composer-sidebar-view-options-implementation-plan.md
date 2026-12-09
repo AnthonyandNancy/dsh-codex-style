@@ -1,25 +1,28 @@
 # Implementation Plan
 
-**Feature:** Codex 新建聊天灰条与更多设置、会话侧栏、视图选项菜单  
-**Status:** 待审批；未开始 Coding。  
+**Feature:** Codex 新建聊天灰条与更多设置、会话侧栏、视图选项菜单
+
+**Status:** 已在隔离工作树完成实施和目标回归；扩展回归中的基线问题与真机覆盖限度见 Step 6。
+
 **Baseline:** `codex/codex-design-five-fixes` @ `2893f1d`，插件 `0.5.4`，DSH Desktop `0.2.2-rc.5`。所有路径相对于内层 Git 仓库。
 
-> **For agentic workers:** 获批后使用 Superpowers 的 `executing-plans`，产品改动遵循 `test-driven-development`；逐步执行并勾选。当前阶段只审阅本文件，不执行下面的命令或代码片段。
+> **For agentic workers:** 获批后使用 Superpowers 的 `executing-plans`，产品改动遵循 `test-driven-development`；逐步执行、验证并记录。
 
-**Architecture:** 插件维护菜单的开合与界面呈现；宿主仍拥有 workspace/draft、AgentPreset、Forge、布局及视图偏好。新聊天优先在已存在的会话树中呈现同一个 Forge 控件；无法验证时停在接入门槛。侧栏通过宿主布局动作设置默认宽度，视图菜单继续使用宿主偏好 store。  
+**Architecture:** 插件维护菜单的开合与界面呈现；宿主仍拥有 workspace/draft、AgentPreset、Forge、布局及视图偏好。新聊天优先在已存在的会话树中呈现同一个 Forge 控件；无法验证时停在接入门槛。侧栏通过宿主布局动作设置默认宽度，视图菜单继续使用宿主偏好 store。
+
 **Tech Stack:** JavaScript / React `h()` / Cordis slots、CSS、SVG manifest、Node.js ≥20 / `node --test`，生成物 `lib/client.js`。
 
 ## 1. Goal
 
 | 目标 | 成功标准 |
 | --- | --- |
-| 图 1、2、5：还原新建聊天输入卡上方灰条并拆分两个入口 | 同尺度下灰面可见高度约 40px、相对卡片左右各内缩约 12px，亮色贴图 1、接缝连续。目录归属、项目和仍需显示的宿主控件在前，「更多」在灰条可见控件及 Tab 顺序的末尾。项目入口和禁用输入区都能唤起项目选择；「更多」只打开图 5 的设置面板。可用 Git 项目中的工作树与分支来自当前会话的真实 Forge 控件。 |
+| 图 1、2、5：还原新建聊天输入卡上方灰条并拆分两个入口 | 同尺度下灰面可见高度约 40px、相对卡片左右各内缩约 12px，亮色贴图 1、接缝连续。项目、预设在前，「更多」在灰条可见控件及 Tab 顺序的末尾。项目入口和禁用输入区都能唤起项目选择；「更多」只打开图 5 的设置面板。可用 Git 项目中的工作树与分支来自当前会话的真实 Forge 控件。 |
 | 图 3、4：加宽常驻会话侧栏，统一三个外壳表面 | 在与截图相同的窗口、缩放和显示比例下，正文左边缘从约 x=340 调至约 x=404。52px 独立 rail 不变，会话列以 352px 为校准起点。常驻侧栏、rail、窗口顶部导航/标题栏的基底同色，亮色匹配淡灰紫；浮卡和正文保持独立表面。 |
 | 图 6–8：还原视图选项与两个子菜单 | 入口图标、主/子菜单内外间距、行高、悬停、展开态、勾选及左右字形与图 7–8 对齐；文字不折行。主菜单在触发器下方，子菜单沿对应母项侧边展开；窄窗不出屏，浮卡中也可操作。分组、排序、拖动和偏好重启恢复不变。 |
 
 **不包含：** 修改宿主、`app.asar` 或 Forge 服务；新增 Git RPC、依赖、存储键、第二套工作树/项目选中/布局状态；实现 rc.5 尚未提供的关态切分支动作；重写编辑器、附件、模型、权限、提交、Todo/Goal/Queue、导航/固定、右栏、项目树算法或公共控件。既有草稿不覆盖。本次不提交、不发布、不改日常 profile。
 
-**审批边界：** 当前只创建计划。审批后从 Step 1 开始，依次执行；某步需要新增文件、扩大职责或改变已批准方法时，先在 **Plan Adjustment** 记录并暂停，不能把功能降级为只改外观后算通过。每次文件写入同步更新 **Changed Files Tracking**；每步完成后填 **Execution Log**。
+**审批边界：** 依次执行；某步需要新增文件、扩大职责或改变已批准方法时，先暂停并请用户确认，确认后记入 **Plan Adjustment**。不得把功能降级为只改外观后算通过。执行结束后按实际差异填写 **Changed Files Tracking**，每步完成后填 **Execution Log**。
 
 ## 2. Current Understanding
 
@@ -106,7 +109,7 @@ test('hero workspace separates project picker and more settings', async () => {
 ```
 
 - [ ] 在 Desktop 验证项目 chip、无当前项目时的「选择项目」和宿主 `open` 只打开项目选择；选择只触发一次 `onPick(workspaceId)`、取消走 `onClose`，More 不触发选项目。真实 Tab 顺序、Portal 和宿主动作不能用上面的 bundle 断言证明。
-- [ ] `makeHeroWorkspace` 中保留根 chip 的选择动作；当前项目 chip 渲染 `title || path || '未命名项目'`，没有当前项目时用同一可聚焦 picker 锚点渲染「选择项目」（即使根存在）。项目列表继续用 `280px`、`top-start`、现有 `Option` 与宿主 callbacks。以一个局部 pane 表示互斥关系；以下片段用于替换 `menuOpen` 的接线，不改变选中数据来源：
+- [ ] `makeHeroWorkspace` 中仅保留当前项目 chip，渲染 `title || path || '未命名项目'`，没有当前项目时用同一可聚焦 picker 锚点渲染「选择项目」。项目列表继续用 `280px`、`top-start`、现有 `Option` 与宿主 callbacks。以一个局部 pane 表示互斥关系；以下片段用于替换 `menuOpen` 的接线，不改变选中数据来源：
 
 ```js
 const projectAnchor = useRef(null);
@@ -356,9 +359,9 @@ Portal 点外逻辑和浮卡 hover 竞态、共享 `Option`/Popover 默认值、
 
 #### Change
 
-- [ ] 按第 5 节运行 build/test/差异检查，记录具体输出、测试数量、失败/跳过和 Desktop 的图 1–8 对照；不直接改 bundle。
-- [ ] 对照增量修改表核对 `git status --short --untracked-files=all` 与 `git diff --stat`，发现未经批准的文件改动先停下，不自动重置用户文件；确认上一份 12-09 草稿没有被改写。
-- [ ] 逐项补齐日志并按用户要求准备 `Implementation Result`（Changed Files、Completed Steps、Verification Result、Remaining Risks、Final Summary）。未通过的集成或视觉验证明确标为未覆盖/阻塞，不用单元测试替代。
+- [x] 按第 5 节运行 build/test/差异检查，记录具体输出、测试数量、失败/跳过和 Desktop 的图 1–8 对照；不直接改 bundle。
+- [x] 对照增量修改表核对 `git status --short --untracked-files=all` 与 `git diff --stat`，发现未经批准的文件改动先停下，不自动重置用户文件；确认上一份 12-09 草稿没有被改写。
+- [x] 逐项补齐日志并按用户要求准备 `Implementation Result`（Changed Files、Completed Steps、Verification Result、Remaining Risks、Final Summary）。未通过的集成或视觉验证明确标为未覆盖/阻塞，不用单元测试替代。
 
 #### Reason
 
@@ -374,11 +377,20 @@ Portal 点外逻辑和浮卡 hover 竞态、共享 `Option`/Popover 默认值、
 
 ## 4. Changed Files Tracking
 
-这里记录**实际写入**，不提前登记计划修改为已发生。Action 只用 `Add`、`Modify`、`Delete`。Coding 时每次首次写入加行；同一文件再次写入同步补充步骤与理由，不重复计算文件。生成物每次重建也更新理由。现有未跟踪草稿不属于本次修改。
+这里记录**实际写入**，不提前登记计划修改为已发生。Action 只用 `Add`、`Modify`、`Delete`。以执行结束时的工作树差异为准，不重复计算文件。现有未跟踪草稿不属于本次修改。
 
-| File | Action | Reason |
+| File | Action | Change |
 | ---- | ------ | ------ |
-| `docs/plans/2026-12-09-codex-composer-sidebar-view-options-implementation-plan.md` | Add | 把已确认 Mini Plan 转为待审批的执行文档，记录边界、可执行步骤和验收门槛。 |
+| `assets/icons.json` | Modify | 新增经参考 SVG 核对的 `siteSidebar` 分栏图标。 |
+| `docs/plans/2026-12-09-codex-composer-sidebar-view-options-implementation-plan.md` | Add | 记录批准方案、项目入口调整、执行证据和实际差异。 |
+| `lib/client.js` | Modify | 用现有构建命令重新生成客户端 bundle。 |
+| `scripts/test-client.mjs` | Modify | 覆盖项目/More 分离、Forge portal 归属、侧栏宽度和菜单键盘边界。 |
+| `scripts/test-icon-assets.mjs` | Modify | 校验新增图标的唯一键、网格和填充。 |
+| `scripts/test-sidebar-recents.mjs` | Modify | 覆盖视图入口、两级菜单结构和原宿主动作。 |
+| `scripts/test-theme.mjs` | Modify | 验证灰条尺寸、局部壳体底色和菜单密度。 |
+| `src/chrome.js` | Modify | 实现项目与 More 分离、原位 Forge、352px 默认侧栏和两级视图菜单。 |
+| `src/client.js` | Modify | 为菜单增加可选字形、定位和按键范围，保留其他调用的默认行为。 |
+| `src/style.css` | Modify | 校准灰条/More、统一局部壳体底色，收紧视图菜单。 |
 
 ## 5. Verification Checklist
 
@@ -391,28 +403,69 @@ Portal 点外逻辑和浮卡 hover 竞态、共享 `Option`/Popover 默认值、
 
 **关联流程**
 
-- [ ] 项目列表取消、确认与失败回退；原有根目录语义、草稿文本和附件迁移；agent preset、添加附件、模型/权限、发送/停止仍走原有动作。
+- [ ] 项目列表取消、确认与失败回退；草稿文本和附件迁移；agent preset、添加附件、模型/权限、发送/停止仍走原有动作。
 - [ ] 常驻、浮动、抽屉、手动 resize、主题切换、卸载及右栏全屏；导航、固定按钮、标题胶囊、正文和已有 dock/设置页未改变行为或被意外重染。
 - [ ] 工作区增删、搜索、会话重新分组和手动拖动后重启，验证 `dsh.workspace.view.v5` 保留原行为，无新存储键。
 
 **边界**
 
-- [ ] 无项目、有根但未选项目、长项目名称、没有可编辑会话、非 Git、Forge 未启用/checkout 未就绪、detached、blocked/pending/held、首轮后，均只显示宿主允许的设置。
+- [ ] 无项目、有项目但未选项目、长项目名称、没有可编辑会话、非 Git、Forge 未启用/checkout 未就绪、detached、blocked/pending/held、首轮后，均只显示宿主允许的设置。
 - [ ] 窄/矮窗口、不同 DPI、浅/深主题、菜单贴视口边或随容器滚动，键盘关闭恢复到对应锚点。无视图 store 的旧宿主不冒出死入口。
-- [ ] 既有测试跳过原因与人工验收注明，不能记录未运行的测试为通过。
+- [x] 既有测试跳过原因与人工验收注明，不能记录未运行的测试为通过。
 
 **Test / Build / Lint / Typecheck**
 
-- [ ] **Build:** 在仓库内层执行 `npm run build`，退出 0；检查只生成计划中的 bundle。
-- [ ] **Test:** 执行 `npm test`，退出 0，记录 pass/fail/skip。若可用，再执行 `DSH_ASAR='D:/Program Files/DeepSeekHarness/resources/app.asar' node --test scripts/test-client.mjs`（Git Bash）；沿用仓库现有 `DSC_PLAYWRIGHT_PATH`、`DSH_BROWSER_EXECUTABLE` 机制，不新增依赖。这里的既有 ASAR 浏览器用例不是图 5 的真机验收。
-- [ ] **Diff / syntax:** 执行 `git diff --check`、`node --check src/chrome.js`、`node --check src/client.js`、`node --check lib/client.js`。以 `git status --short --untracked-files=all` 核对跟踪表；不把这些检查当成 lint 或 typecheck。
-- [ ] **Lint:** 当前 `package.json` 无独立 lint 命令，记录不适用；不要新增脚本。
-- [ ] **Typecheck:** 当前仓库无独立 typecheck 命令，记录不适用；`node --check` 只证语法有效。
+- [x] **Build:** 在仓库内层执行 `npm run build`，退出 0；检查只生成计划中的 bundle。
+- [x] **Test:** 执行 `npm test`，退出 0，记录 pass/fail/skip。若可用，再执行 `DSH_ASAR='D:/Program Files/DeepSeekHarness/resources/app.asar' node --test scripts/test-client.mjs`（Git Bash）；沿用仓库现有 `DSC_PLAYWRIGHT_PATH`、`DSH_BROWSER_EXECUTABLE` 机制，不新增依赖。这里的既有 ASAR 浏览器用例不是图 5 的真机验收。
+- [x] **Diff / syntax:** 执行 `git diff --check`、`node --check src/chrome.js`、`node --check src/client.js`、`node --check lib/client.js`。以 `git status --short --untracked-files=all` 核对跟踪表；不把这些检查当成 lint 或 typecheck。
+- [x] **Lint:** 当前 `package.json` 无独立 lint 命令，记录不适用；不要新增脚本。
+- [x] **Typecheck:** 当前仓库无独立 typecheck 命令，记录不适用；`node --check` 只证语法有效。
 
 ## Plan Adjustment
 
-当前没有执行期调整。若发现文件范围需扩大、批准的路线无法接入，或验收目标与宿主能力冲突：先停止当前 Step，增加一条记录，写明**原计划 / 新发现及可复现证据 / 调整理由 / 新增修改范围与验收**，等待明确确认再继续。不能自行跳过受阻步骤或调整需求。
+- **原计划：** 在没有选择项目时显示「此计算机」，并在灰条前段将目录归属与当前项目并列呈现。
+- **新发现与证据：** DSH Desktop `0.2.2-rc.5` 隔离真机没有向公开 `ctx.workspaces.list` 提供默认工作区标识；默认记录 ID 为动态 UUID，而不是计划原假设的 `default-workspace`。无 session 时的 WorkspaceChip 由宿主自己负责项目选择并把该 picker 提交到 hero slot `open`；该可复用原生项目 picker 已在真实 Desktop 中通过隔离 Git 项目选择验证。不可从标题或排序猜默认工作区，也不需要额外的目录归属标签。
+- **调整理由：** 用户确认「不需要做成‘此计算机’，应该因地制宜的，保留‘项目、预设、更多 icon’即可」。因此灰条应只呈现当前项目入口（无适用项目时按现有宿主空态），随后 host AgentPreset，末端插件 More 图标；切换项目继续使用真实项目 picker，不新增虚构的根目录 chip。
+- **新增修改范围与验收：** 不增加文件、API 或状态。Step 2 项目入口仅显示当前项目或用于打开选择器的「选择项目」；独立 More 图标排在宿主预设及存在的会话控件之后，并继续只打开更多设置。回归覆盖宿主 `open` 的选择器接线、空态、项目切换与 Tab 顺序。
 
 ## Execution Log
 
-尚无已完成的 Coding Step。每步经验证后，以 `### Step N Completed` 追加 **Modified:** 实际文件、**Changes:** 实际改动、**Reason:** 原因、**Verification:** 执行命令/环境与结果（含未覆盖情形）；Step 1 若通过，`Modified` 只记录本计划内的诊断证据更新。
+### Step 1 Completed
+
+- **Modified:** 无产品文件；执行前临时验证仅位于 `%TEMP%\codex-dsh-rc5-qa.08leeEei` 的隔离 DSH userData / Harness home；将本计划更新为本项已验证的接入约束（2026-12-09）。
+- **Changes:** 在隔离 DSH Desktop `0.2.2-rc.5` 观察 hero 未选项目、非 Git 目录、两个独立 disposable Git 项目、已选 Git 工作树、原生分支选择、切换项目以及首轮后卸载。真实 Worktree 节点只出现一次且一直归属于 session scoped `conversation.hero.options`；临时显示 More 面板时保持 `forgeBefore === outlet.querySelector('[data-forge-worktree]')`，关态不占灰条且子控件不可聚焦，开态复用真实 checkbox/branch menu。核实 BaseMenu 的触发器祖先原生 `style.anchorName=--dsh-menu-trigger-rNN` 与其 body 根 `[data-menu-material]` `style.positionAnchor` 一致；仅同 token 的 `[data-menu-backing]` 为伴生层。真实子菜单选择目标分支后外层保持打开，内层正常关闭，第一次 Escape 关闭子菜单，第二次 Escape 关闭父面板且回焦。禁用输入卡选择第二个项目后 Tab 实测到 AgentPreset、More。
+- **Reason:** 原位复用路径、安全边界、原生事件优先级和用户批准的交互顺序已在准确验收版本中确认，允许按顺序开始 Step 2。
+- **Verification:** 临时状态仅操作无凭据的 disposable Git fixtures 和合成本地模型（仅监听 127.0.0.1；stub 每次返回 `Local QA OK.`，未使用外部/API 请求）；已发送首轮后 `data-content-phase` 为 active、旧 Forge DOM 已卸载且实例数为 0。窄窗 760×600 面板仍在屏内。关态 tooltip 显示 `pointer-events:none`。诊断样式与临时 More 均已撤销，Forge 节点恢复原位。未记录 fixture 真实路径或分支名。完成后已终止该隔离 Desktop，未改日常 profile、宿主 ASAR 或仓库产品文件。真机信息不替代后续完整样式和状态验收。
+
+### Step 2 Completed
+
+- **Changed:** `src/chrome.js`、`src/style.css`、`scripts/test-client.mjs`；由 build 更新 `lib/client.js`。
+- **Summary:** 项目按钮（含「选择项目」空态）与末位 More 各自打开自己的浮层；More 原位显示该会话的 Forge 或不可用说明，不触发工作区菜单。原生分支异步打开期间保留所属面板，避免悬空子菜单。
+- **Verification:** bundle 用例先红（3 失败）后绿（4 通过）。隔离 rc.5 实测 Tab 顺序、同一 Forge 节点、真实开关/分支、两层 Escape、点外、互斥、非 Git 与回焦，以及经项目选择器切换时宿主草稿文本和文件引用一同迁移。未人为注入宿主的项目切换失败；其回退仍经原宿主 callback。
+
+### Step 3 Completed
+
+- **Changed:** `src/style.css`、`src/chrome.js`、`scripts/test-theme.mjs`；重建 `lib/client.js`。
+- **Summary:** 灰条和输入卡共用宽度轴，浅色灰条独立取 `#f3f3f3`，不改其他 dock。More 面板原位呈现原生工作树开关及分支，未开启工作树时只保留原生分支提示。
+- **Verification:** 主题用例先红（1 失败）后绿（2 通过）。隔离 rc.5 在 1280×820 浅色、760×600 深色实测同为 38px 可见高度、左右各内收 12px、接缝叠合 2px；More 28×28px，面板 260×94px，贴右对齐并在灰条下 4px。实测分支选择及 Escape、分离 HEAD、宿主主题切换，合成本地模型首轮显示回复，旧 Forge 实例及面板标记卸载。真实 held / blocked 权限过渡尚未完整覆盖，不记为通过。
+
+### Step 4 Completed
+
+- **Changed:** `src/chrome.js`、`src/style.css`、`scripts/test-client.mjs`、`scripts/test-theme.mjs`；重建 `lib/client.js`。
+- **Summary:** 常驻列的原生默认宽度改为 352px，不接管拖拽。常驻侧栏、独立导航和 Windows 顶栏用同一局部底色。浅色覆盖限定在壳体及 rc.5 原生 caption 的取色探针；保留全局宿主 token，避免右栏轨迹、任务提示被重染。
+- **Verification:** 2 项定向测试先红后绿，主题/导航/标题/固定 38 项通过。隔离 Windows rc.5 在 1×、1280×820 下实测 52px rail + 352px 列、正文边界 x=404；拖拽夹取 264–420px，手拖 328px 后浮卡等宽且保持白底，折叠重开恢复 352px。浅色 `#f9f8fb`、深色 `#0f0f0f` 均在 rail、常驻侧栏、顶栏与取色探针一致；右栏实际全屏及退出保留列宽和原 token。760×600 实测 Windows 折叠/重开；rc.5 源码只在非 Windows 标题栏模式启用抽屉，该平台未验。卸载只复原自有默认值由真实 bundle 的 store 测试覆盖，未声称实机动态卸载或系统拖窗已验。
+
+### Step 5 Completed
+
+- **Changed:** `src/client.js`、`src/chrome.js`、`src/style.css`、`assets/icons.json`、`scripts/test-sidebar-recents.mjs`、`scripts/test-theme.mjs`、`scripts/test-icon-assets.mjs`；重建 `lib/client.js`。
+- **Summary:** 视图入口沿用 sliders；主菜单和两个子菜单用已核对的图标及紧凑行。子菜单以父面板外缘定位；浮卡将两个 portal 视为同一菜单会话。保留宿主分组、排序、拖动与存储；分组重挂入口时在布局提交后回焦。
+- **Verification:** 定向测试先红（5 项失败）后绿（50 项通过）。隔离 rc.5 对照图 6–8：三个面板均宽 182px，行高 28px，内边距 4px 6px，主/子偏移 6/4px；文字不折行，图标和勾选可见。560×600 窄窗子菜单向左翻转，调到 620×600 后重新定位。浮卡鼠标跨两个 portal 不误关闭，点外正常关闭；两次 Escape 逐级回焦，键盘选择只触发一次，分组重挂入口的回焦实测先失败后通过。四种分组/排序组合均通过。实际鼠标拖动交换一个项目内的两个会话，缩放不开新存储、不改手动顺序；旧进程退出后以新 Electron 进程复测，原有 `dsh.workspace.view.v5` 恢复「合并显示 / 手动排序」勾选和拖动后的顺序。
+
+### Step 6 Completed
+
+- **Changed:** 在已批准的 `src/chrome.js`、`src/client.js`、`scripts/test-client.mjs` 内处理审阅发现；重建 `lib/client.js`，按实际 diff 更新本计划。无未批准文件。
+- **Summary:** More 反向 Tab 离开 Forge 时先收起并回焦；原生分支按钮在异步期间被宿主移除时释放关闭保护；Escape 从视图入口也能关闭对应菜单，方向键仍由当前菜单处理。三个浏览器回归均先失败后通过。
+- **Verification:** `npm run build` 退出 0，再构建后 bundle 哈希不变（698668 bytes，仅预期 bundle 有差异）。`npm test`：292 通过 / 0 失败 / 32 跳过（默认未配置 ASAR 或 Playwright 的可选用例）。rc.5 ASAR + 浏览器的 `scripts/test-client.mjs`：35 通过 / 0 失败 / 0 跳过。最终 bundle 真机复测了单实例 Forge、原生开关及分支选择、非 Git 空态、点外、两级 Escape、More 反向 Tab、视图入口 Escape 与恢复已有手动顺序，未见页面错误。
+- **Extended regression:** 启用宿主及浏览器的扩展全量回归在默认并发、串行和 2 并发各为 323 通过 / 1 失败 / 0 跳过。默认并发首次失败是既有正文流式长队列进度断言（1222/4104px）；定向重跑和降低并发后通过。串行和 2 并发的失败是既有工作步骤展开动画断言；同一 rc.5 下用基线 `2893f1d` 的原始正文源码和测试定向重现。默认正文夹具不加载本次的菜单或布局代码；未改正文实现或测试，扩展全量不记作通过。
+- **Scope and checks:** `git diff --check`、`node --check` 源码、生成物及新增测试均通过，计划中 6 个 JavaScript 示例语法有效。无独立 lint/typecheck。隔离 Desktop 已退出；用户原分支、旧草稿、日常 profile、依赖和宿主 ASAR 未变，无提交、推送或发布。
+- **Desktop 未完整覆盖:** 真实 Forge 的 blocked/pending/held 状态矩阵、项目切换失败注入与二进制附件迁移、非 Windows 抽屉、运行中卸载、系统拖窗、不同 DPI、长标签和滚动的全组合，以及原生模型/权限/停止和项目增删、搜索的完整真机联测。文本及文件引用迁移已测；分支按钮替换由浏览器夹具覆盖，卸载恢复由 bundle/store 夹具覆盖，不替代实机结果。

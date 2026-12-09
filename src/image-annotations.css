@@ -2,6 +2,8 @@
    尺寸依据本轮视觉规范（30px 点、294px 弹层、44px 工具条、32x192 笔宽滑条）。 */
 
 .dsc-ia-root {
+  --dsc-ia-surface-fill: #2d2d2d;
+  --dsc-ia-surface-edge: #ffffff14;
   position: fixed;
   inset: 0;
   z-index: 2147482000;
@@ -410,10 +412,11 @@ html[data-windows-titlebar] .dsc-ia-top {
   z-index: 8;
   width: 294px;
   box-sizing: border-box;
-  border: 1px solid rgba(255, 255, 255, 0.09);
+  border: 0;
   border-radius: 22px;
-  background: #303030;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
+  background: var(--cx-popover-fill, var(--dsc-ia-surface-fill, #2d2d2d));
+  box-shadow: 0 0 0 .5px var(--cx-overlay-edge, var(--dsc-ia-surface-edge, #ffffff14)),
+    var(--cx-shadow-xl, 0 8px 16px -4px #0000001f);
   color: #fff;
 }
 
@@ -558,10 +561,11 @@ html[data-windows-titlebar] .dsc-ia-top {
   height: 38px;
   padding: 0 6px 0 12px;
   box-sizing: border-box;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 0;
   border-radius: 19px;
-  background: #303030;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  background: var(--cx-popover-fill, var(--dsc-ia-surface-fill, #2d2d2d));
+  box-shadow: 0 0 0 .5px var(--cx-overlay-edge, var(--dsc-ia-surface-edge, #ffffff14)),
+    var(--cx-shadow-xl, 0 8px 16px -4px #0000001f);
 }
 
 .dsc-ia-text-input {
@@ -681,10 +685,14 @@ html[data-windows-titlebar] .dsc-ia-top {
   transform: translateX(-50%);
   z-index: 9;
   padding: 6px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 12px;
-  background: #2d2d2d;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+  border: 0;
+  border-radius: var(--cx-radius-2xl, 16px);
+  background: var(--cx-popover-fill, var(--dsc-ia-surface-fill, #2d2d2d));
+  box-shadow: var(--cx-elevation-menu, 0 0 0 .5px var(--dsc-ia-surface-edge, #ffffff14), 0 8px 16px -4px #0000001f);
+}
+
+@supports (corner-shape: superellipse(1.5)) {
+  .dsc-ia-menu { border-radius: calc(var(--cx-radius-2xl, 16px) * 1.25); corner-shape: superellipse(1.5); }
 }
 
 .dsc-ia-shape-menu {
@@ -948,6 +956,8 @@ html[data-windows-titlebar] .dsc-ia-top {
 
 /* 随主界面的浅色模式换肤；不对原图、手绘 SVG、色板或编号点应用反色。 */
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-ia-root {
+  --dsc-ia-surface-fill: #fff;
+  --dsc-ia-surface-edge: #00000014;
   color: #171717;
   background: rgba(242, 243, 245, 0.94);
 }
@@ -1022,12 +1032,7 @@ body[data-dsh-codex-style][data-dsc-color-scheme="light"] :is(.dsc-ia-primary, .
 
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] :is(.dsc-ia-primary, .dsc-ia-popup-save, .dsc-ia-popup-send):hover { background: #303030; }
 
-body[data-dsh-codex-style][data-dsc-color-scheme="light"] :is(.dsc-ia-popup, .dsc-ia-text-editor, .dsc-ia-menu) {
-  border-color: #dedede;
-  background: #fff;
-  color: #171717;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14);
-}
+body[data-dsh-codex-style][data-dsc-color-scheme="light"] :is(.dsc-ia-popup, .dsc-ia-text-editor, .dsc-ia-menu) { color: #171717; }
 
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] :is(.dsc-ia-popup-input, .dsc-ia-text-input) { color: #171717; }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] :is(.dsc-ia-popup-input, .dsc-ia-text-input)::placeholder { color: #898989; }

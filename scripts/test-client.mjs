@@ -37,7 +37,7 @@ async function loadClientExports(source) {
   const store = value => ({ getSnapshot: () => value, set: next => { value = next; } });
   const window = { __ModuleLoader__: { load: definition => {
     plugin = definition.factory(name => {
-      if (name === 'react') return { Component: class {} };
+      if (name === 'react') return { Component: class {}, createElement };
       if (name === '@deepseek-ai/dsh-client-store') return { createSnapshotStore: store };
       return {};
     });
@@ -47,6 +47,41 @@ async function loadClientExports(source) {
   new Script(bundle).runInNewContext({ window, console: { warn() {}, error() {} } });
   return plugin.fixture;
 }
+
+test('sidebar width seeds the native default without overwriting a drag', async () => {
+  const { initializeSidebarWidth } = await loadClientExports('initializeSidebarWidth');
+  const listeners = new Set(), writes = [];
+  let sidebar = 280;
+  const publish = value => {
+    sidebar = value;
+    for (const listener of listeners) listener();
+  };
+  const store = {
+    getSnapshot: () => ({ layoutInfo: { sidebar } }),
+    subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener); },
+    actions: { setSidebar: value => { writes.push(value); publish(value); } }
+  };
+  const ctx = { slots: { entriesOfSlot: name => {
+    assert.equal(name, 'root');
+    return [{ store: { create: () => store } }];
+  } } };
+
+  const dispose = initializeSidebarWidth(ctx);
+  assert.deepEqual(writes, [352]);
+  publish(310);
+  publish(280);
+  assert.equal(sidebar, 280, 'dragging back to the native width does not reseed it');
+  publish(0);
+  publish(280);
+  assert.deepEqual(writes, [352, 352]);
+  dispose();
+  assert.equal(sidebar, 280, 'unload reverts only the plugin-owned default');
+  const disposeAfterDrag = initializeSidebarWidth(ctx);
+  publish(330);
+  disposeAfterDrag();
+  assert.equal(sidebar, 330, 'unload preserves the user width');
+  assert.equal(listeners.size, 0);
+});
 
 // 加载实际发行 bundle；DOM 呈现另用原生前端隔离检查，这里只验证服务生命周期。
 async function modelRegistration() {
@@ -1112,7 +1147,6 @@ test('model picker keeps original effort popup and widens heading hit area', { s
   assert.ok(cssLineEnd > cssStart, 'generated CSS_TEXT literal must terminate');
   assert.ok(bundle.slice(cssStart, cssLineEnd).length > 100, 'generated CSS_TEXT must not be empty');
   assert.ok(!bundle.includes('.dsc-model-root'), 'generated CSS must not include a root menu');
-  assert.ok(bundle.includes('.dsc-reasoning-heading { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 0 20px 10px; text-align: center; }'), 'generated CSS must keep the original heading style');
   const html = `<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/host.css"><link rel="stylesheet" href="/vendor.css"></head><body data-dsh-codex-style="fixture" style="margin:0;background:#181818;color:#eee;font:14px/24px 'Segoe UI',sans-serif"><div id="fixture" style="padding:120px 24px"></div><script type="module">
 import '/host.js';
 window.loaded={};
@@ -1120,7 +1154,7 @@ window.__ModuleLoader__={load:d=>loaded[d.id]=d.factory(Object.assign(id=>{if(!(
 await import('/plugin.js');
 const React=fixtureModules.react,h=React.createElement,P=loaded['@xinxing1708/dsh-codex-style'].fixture;
 const style=document.createElement('style');style.textContent=P.CSS_TEXT;document.head.append(style);
-const snapshot={current:{provider:'p',model:'m',reasoningEffort:'max'},groups:[{id:'p',name:'Provider',models:[{id:'m',name:'Test Model',reasoning:{defaultEffort:'medium',efforts:[{id:'low',name:'Low'},{id:'high',name:'High'},{id:'max',name:'Max'}]}},{id:'other',name:'Other Model',reasoning:{defaultEffort:'medium',efforts:[{id:'low',name:'Low'},{id:'max',name:'Max'}]}}]}],failures:[],status:'ready',pending:false,error:null};
+const snapshot={current:{provider:'p',model:'m',reasoningEffort:'max'},groups:[{id:'p',name:'Provider',models:[{id:'m',name:'Test Model',reasoning:{defaultEffort:'medium',efforts:[{id:'low',name:'Low'},{id:'medium',name:'Medium'},{id:'high',name:'High'},{id:'max',name:'Max'}]}},{id:'other',name:'Other Model',reasoning:{defaultEffort:'medium',efforts:[{id:'low',name:'Low'},{id:'medium',name:'Medium'},{id:'max',name:'Max'}]}}]}],failures:[],status:'ready',pending:false,error:null};
 const store={value:snapshot,listeners:new Set(),getSnapshot(){return this.value},subscribe(fn){this.listeners.add(fn);return()=>this.listeners.delete(fn)},set(next){this.value=next;for(const fn of this.listeners)fn()}};
 const directory={store,load:async()=>{},select:async selection=>{window.__selectCalls=(window.__selectCalls||[]).concat([selection]);store.set({...store.getSnapshot(),current:selection});return {ok:true,value:undefined}}};
 const ctx={sessions:{subagentAddress:()=>undefined}};
@@ -1172,16 +1206,29 @@ window.ready=true;
     { fontSize: '14px', lineHeight: '22px' },
     { fontSize: '14px', lineHeight: '22px' }
   ], 'model trigger and its text children use the 14px/22px plugin baseline');
-  await page.locator('.dsc-model-trigger').click();
+  const trigger = page.locator('.dsc-model-trigger');
+  const effort = page.locator('.dsc-reasoning-pop');
+  const list = page.locator('.dsc-model-panel');
+  const heading = effort.locator('.dsc-reasoning-heading');
+  const reset = effort.getByRole('button', { name: '重置为默认推理强度' });
+  const popover = page.locator('.dsc-reasoning-pop, .dsc-model-panel');
+  const closePicker = async () => {
+    if (!await popover.count()) return;
+    await page.keyboard.press('Escape');
+    await popover.waitFor({ state: 'detached' });
+    assert.ok(await trigger.evaluate(el => document.activeElement === el), 'Escape returns focus to the model trigger');
+  };
+  await trigger.click();
   await page.waitForSelector('.dsc-reasoning-heading');
   assert.equal(await page.locator('.dsc-model-root').count(), 0, 'no intermediate root menu');
-  assert.equal(await page.locator('.dsc-reasoning-heading').evaluate(node => node.tagName), 'DIV', 'original heading container is preserved');
   assert.match(await page.locator('.dsc-reasoning-heading').textContent(), /Max.*Test Model/s, 'heading contains both effort and model name');
   assert.equal(await page.locator('.dsc-reasoning-reset').count(), 1, 'reset remains independent');
   await page.locator('.dsc-reasoning-heading strong', { hasText: 'Max' }).click();
   await page.waitForSelector('.dsc-model-panel');
   assert.equal(await page.locator('.dsc-model-root').count(), 0, 'model list opens directly');
   assert.equal(await page.evaluate(() => (window.__selectCalls || []).length), 0, 'clicking Max only navigates');
+  assert.equal(await page.getByRole('menuitemradio', { name: /Test Model/ }).getAttribute('aria-checked'), 'true');
+  assert.equal(await page.getByRole('menuitemradio', { name: /Other Model/ }).getAttribute('aria-checked'), 'false');
   await page.getByRole('menuitemradio', { name: /Other Model/ }).click();
   await page.waitForFunction(() => window.__selectCalls?.length === 1);
   assert.deepEqual(await page.evaluate(() => window.__selectCalls[0]), { provider: 'p', model: 'other', reasoningEffort: 'medium' });
@@ -1194,6 +1241,146 @@ window.ready=true;
   await page.waitForSelector('.dsc-reasoning-heading');
   await page.locator('.dsc-reasoning-model').click();
   await page.waitForSelector('.dsc-model-panel');
+  await closePicker();
+  await page.evaluate(() => { window.__setSnapshot({}); window.__selectCalls = []; });
+
+  const clear = 'rgba(0, 0, 0, 0)';
+  const readBg = locator => locator.evaluate(el => getComputedStyle(el).backgroundColor);
+  const themeTint = scheme => scheme === 'light' ? 'rgba(0, 0, 0, 0.06)' : 'rgba(255, 255, 255, 0.08)';
+  const openInTheme = async scheme => {
+    await page.evaluate(value => { document.body.dataset.dscColorScheme = value; }, scheme);
+    await trigger.click();
+    await effort.waitFor({ state: 'visible' });
+    await page.mouse.move(890, 750);
+  };
+  const checkSurface = async panel => {
+    await panel.waitFor({ state: 'visible' });
+    await panel.evaluate(el => Promise.allSettled(el.getAnimations().map(a => a.finished)));
+    const box = await panel.boundingBox(), anchor = await trigger.boundingBox();
+    assert.ok(box && anchor);
+    const gap = box.y >= anchor.y + anchor.height
+      ? box.y - anchor.y - anchor.height : anchor.y - box.y - box.height;
+    assert.ok(Math.abs(box.width - 254) < 1, 'picker outer width: expected 254, got ' + box.width);
+    assert.ok(Math.abs(gap - 5) < 1, 'picker anchor gap: expected 5, got ' + gap);
+    const style = await panel.evaluate(el => {
+      const { borderTopWidth, boxShadow } = getComputedStyle(el);
+      return { borderTopWidth, boxShadow };
+    });
+    assert.equal(style.borderTopWidth, '0px');
+    assert.match(style.boxShadow, /0px 0px 0px 0\.5px/);
+    assert.match(style.boxShadow, /0px 8px 16px -4px/);
+    return box;
+  };
+
+  await t.test('model picker shares the popover surface and insets list hover independently of selection', async () => {
+    try {
+      for (const scheme of ['dark', 'light']) {
+        await openInTheme(scheme);
+        await checkSurface(effort);
+        await heading.locator('strong').click();
+        const listBox = await checkSurface(list);
+        const selected = list.getByRole('menuitemradio', { name: 'Test Model', exact: true });
+        const other = list.getByRole('menuitemradio', { name: 'Other Model', exact: true });
+        const row = await selected.boundingBox();
+        assert.ok(row && Math.abs(row.height - 28) < 1, 'single-line row is 28px high');
+        assert.ok(Math.abs(row.x - listBox.x - 4) < 1 && Math.abs(listBox.x + listBox.width - row.x - row.width - 4) < 1,
+          'row has a 4px gutter on both sides');
+        await page.mouse.move(890, 750);
+        assert.equal(await readBg(selected), clear);
+        await selected.hover();
+        assert.equal(await readBg(selected), themeTint(scheme));
+        await other.hover();
+        assert.equal(await readBg(other), themeTint(scheme));
+        assert.equal(await readBg(selected), clear);
+        assert.equal(await selected.getAttribute('aria-checked'), 'true');
+        assert.equal(await other.getAttribute('aria-checked'), 'false');
+        assert.equal(await selected.locator('svg').count(), 1, 'selected row keeps its check');
+        assert.equal(await other.locator('svg').count(), 0, 'hover does not add a check');
+        await closePicker();
+      }
+    } finally { await closePicker(); }
+  });
+
+  await t.test('model picker highlights the paired heading and supports keyboard navigation', async () => {
+    try {
+      const face = heading.locator('.dsc-reasoning-heading-content');
+      for (const scheme of ['dark', 'light']) {
+        await openInTheme(scheme);
+        assert.equal(await face.count(), 1, 'both labels share one highlight surface');
+        for (const label of [heading.locator('strong'), heading.locator('.dsc-reasoning-model')]) {
+          await label.hover();
+          assert.equal(await readBg(face), themeTint(scheme));
+          assert.equal(await readBg(heading), clear, 'the full-width click target is not highlighted');
+        }
+        await reset.hover();
+        assert.equal(await readBg(face), clear, 'hovering reset does not highlight the heading');
+        assert.equal(await readBg(reset.locator('.dsc-reasoning-reset-face')), themeTint(scheme));
+        await page.mouse.move(890, 750);
+        await reset.focus();
+        await page.keyboard.press('Tab');
+        assert.ok(await heading.evaluate(el => document.activeElement === el && el.matches(':focus-visible')),
+          'heading is a single keyboard stop after reset');
+        assert.equal(await face.evaluate(el => getComputedStyle(el).outlineWidth), '2px');
+        await heading.press(scheme === 'light' ? 'Space' : 'Enter');
+        await list.waitFor({ state: 'visible' });
+        assert.deepEqual(await page.evaluate(() => window.__selectCalls), [], 'keyboard activation only navigates');
+        await closePicker();
+      }
+    } finally { await closePicker(); }
+  });
+
+  await t.test('model picker keeps slider geometry aligned with pointer and keyboard selection', async () => {
+    try {
+      await openInTheme('light');
+      const slider = effort.getByRole('slider');
+      const thumb = slider.locator('.dsc-thumb');
+      const track = slider.locator('.dsc-slider-track');
+      const centerX = box => box.x + box.width / 2;
+      const trackBox = await track.boundingBox();
+      const thumbBox = await thumb.boundingBox();
+      assert.ok(thumbBox && trackBox);
+      assert.equal(trackBox.height, 24);
+      assert.deepEqual([thumbBox.width, thumbBox.height], [24, 24], 'resting thumb matches the track height');
+      assert.doesNotMatch(await thumb.evaluate(el => getComputedStyle(el).boxShadow), /0px 0px 0px 2px/, 'no resting blue ring');
+
+      const calls = () => page.evaluate(() => window.__selectCalls.map(value => value.reasoningEffort));
+      await slider.press('Home');
+      assert.deepEqual(await calls(), ['low']);
+      await slider.press('End');
+      assert.deepEqual(await calls(), ['low', 'max']);
+
+      const stops = slider.locator('.dsc-tick');
+      const high = await stops.nth(2).boundingBox();
+      assert.ok(high, 'the high stop has a hit target, even when Max hides its paint');
+      await page.mouse.click(centerX(high), high.y + high.height / 2);
+      assert.deepEqual(await calls(), ['low', 'max', 'high']);
+      await page.mouse.move(890, 750);
+      await thumb.evaluate(el => Promise.allSettled(el.parentElement.getAnimations().map(a => a.finished)));
+      const landed = await thumb.boundingBox();
+      const fill = await slider.locator('.dsc-slider-fill').boundingBox();
+      assert.ok(landed && fill);
+      assert.ok(Math.abs(centerX(landed) - centerX(high)) < 1, 'thumb center lands on the chosen stop');
+      assert.ok(Math.abs(fill.x + fill.width - centerX(landed)) < 1, 'fill reaches the thumb center');
+
+      await slider.evaluate(el => el.addEventListener('pointerdown', event => {
+        el.dataset.fixturePointerId = String(event.pointerId);
+      }, { once: true }));
+      await page.mouse.move(trackBox.x + 12, trackBox.y + trackBox.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(trackBox.x + trackBox.width - 12, trackBox.y + trackBox.height / 2, { steps: 4 });
+      assert.equal(await slider.getAttribute('aria-valuetext'), 'Max', 'drag previews before committing');
+      await slider.dispatchEvent('pointercancel', { pointerId: Number(await slider.getAttribute('data-fixture-pointer-id')), pointerType: 'mouse' });
+      await page.mouse.up();
+      assert.equal(await slider.getAttribute('aria-valuetext'), 'High', 'cancel restores the committed selection');
+      assert.deepEqual(await calls(), ['low', 'max', 'high'], 'cancel does not submit');
+
+      await reset.click();
+      await effort.getByRole('slider', { value: { text: 'Medium' } }).waitFor();
+      assert.deepEqual(await page.evaluate(() => window.__selectCalls.at(-1)), { provider: 'p', model: 'm', reasoningEffort: 'medium' });
+      assert.deepEqual(await calls(), ['low', 'max', 'high', 'medium'], 'reset submits exactly once');
+    } finally { await closePicker(); }
+  });
+
   assert.deepEqual(errors, [], 'model picker browser fixture has no page errors');
 });
 
@@ -1287,35 +1474,191 @@ window.ready=true;
   await page.evaluate(() => window.__setSnapshot({ pending: true }));
   await page.locator('.dsc-model-trigger').click();
   await page.waitForSelector('.dsc-reasoning-heading');
-  await page.locator('.dsc-reasoning-heading strong').dispatchEvent('click');
-  assert.equal(await page.locator('.dsc-model-panel').count(), 0, 'pending heading does not switch panes');
+  const pendingHeading = page.locator('.dsc-reasoning-heading');
+  await pendingHeading.locator('strong').dispatchEvent('click');
+  await pendingHeading.press('Enter');
+  assert.equal(await page.locator('.dsc-model-panel').count(), 0, 'pending heading ignores click and Enter');
   assert.deepEqual(await page.evaluate(() => window.__selectCalls || []), [], 'pending never submits a selection');
   assert.deepEqual(errors, [], 'model picker boundary fixture has no page errors');
 });
 
-test('composer context entries derive the computer and current project', async () => {
+// 使用真实浏览器 Tab 顺序与 MutationObserver；夹具仅代替宿主项目数据和 Forge 状态。
+async function chromeMenuFixture(t, mode) {
+  const asar = openModelPickerAsar(asarPath);
+  let host, vendorName, vendor;
+  try {
+    const prefix = 'dsh/node_modules/@deepseek-ai/dsh-web-frontend/dist/assets/';
+    const assets = [...asar.files.keys()].filter(key => key.startsWith(prefix));
+    host = asar.read(assets.find(key => /^index-.*\.js$/.test(path.basename(key)))).toString('utf8');
+    const vendorKey = assets.find(key => /^vendor-.*\.js$/.test(path.basename(key)));
+    vendorName = path.basename(vendorKey);
+    vendor = asar.read(vendorKey);
+    const boot = host.match(/(?:const|let|var)\s+([$\w]+)=globalThis\.dshDesktopBoot/);
+    const table = host.match(/function ([$\w]+)\(\)\{return\{react:/);
+    assert.ok(boot && table, 'host module table must be discoverable');
+    host = host.slice(0, boot.index) + '\nwindow.fixtureModules=' + table[1] + '();';
+  } finally { asar.close(); }
+  const bundle = (await readFile(new URL('../lib/client.js', import.meta.url), 'utf8'))
+    .replace('    return module.exports;', 'module.exports.fixture = { makeHeroWorkspace, Popover, CSS_TEXT }; return module.exports;');
+  const html = `<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"></head>
+<body data-dsh-codex-style="fixture"><div id="fixture"></div><script type="module">
+import '/host.js';
+let plugin;
+window.__ModuleLoader__ = {load: d => {
+  plugin = d.factory(Object.assign(id => fixtureModules[id], {asset: x => '/fixture-asset/' + x}));
+}};
+await import('/plugin.js');
+const {makeHeroWorkspace, Popover, CSS_TEXT} = plugin.fixture;
+const {createElement: h, useRef, useState} = fixtureModules.react;
+const style = document.createElement('style');
+style.textContent = CSS_TEXT;
+document.head.append(style);
+const snapshot = {items: [{workspaceId: 'p1', title: '隔离项目'}]};
+const Workspace = makeHeroWorkspace({workspaces: {list: {getSnapshot: () => snapshot, subscribe: () => () => {}}}});
+function ForgeFixture() {
+  const [pending, setPending] = useState(false);
+  const [replacement, setReplacement] = useState(false);
+  window.replaceBranch = () => { setPending(false); setReplacement(true); };
+  return h('div', {'data-slot': 'conversation.hero.options'}, h('div', {'data-forge-worktree': ''},
+    h('button', {key: String(replacement), disabled: pending, 'aria-haspopup': 'menu', 'aria-expanded': false,
+      onClick: () => setPending(true)}, replacement ? '新基准分支' : '基准分支'),
+    h('input', {type: 'checkbox', 'aria-label': '使用工作树'})));
+}
+function Hero() {
+  const nativeAnchor = useRef(null);
+  return h('div', {'data-content-phase': 'hero'}, h('div', null,
+    h('button', {ref: nativeAnchor}, '宿主项目入口'),
+    h(Workspace, {anchorRef: nativeAnchor, selectedId: 'p1'}),
+    h('button', null, '标准模式'), h(ForgeFixture)));
+}
+function View() {
+  const anchor = useRef(null);
+  const [open, setOpen] = useState(false);
+  return h(fixtureModules.react.Fragment, null,
+    h('button', {ref: anchor, 'aria-expanded': open, onClick: () => setOpen(!open)}, '视图选项'),
+    open && h(Popover, {anchor, label: '视图选项', onClose: () => setOpen(false), placement: 'bottom-start', localKeys: true},
+      h('button', {role: 'menuitem'}, '整理侧边栏')));
+}
+const Fixture = location.hash === '#hero' ? Hero : View;
+fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture')).render(h(Fixture));
+</script></body></html>`;
+  const routes = new Map([
+    ['/', ['text/html', html]],
+    ['/host.js', ['text/javascript', host]],
+    ['/plugin.js', ['text/javascript', bundle]],
+    ['/' + vendorName, ['text/javascript', vendor]]
+  ]);
+  const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  await page.route('**/*', route => {
+    const asset = routes.get(new URL(route.request().url()).pathname);
+    return asset ? route.fulfill({ contentType: asset[0], body: asset[1] }) : route.fulfill({ status: 404 });
+  });
+  await page.goto('http://chrome-menu.fixture/#' + mode);
+  return page;
+}
+
+test('chrome menus: Shift+Tab exits More and reaches the preset', { skip: modelPickerBrowserSkip }, async t => {
+  const page = await chromeMenuFixture(t, 'hero');
+  const more = page.getByRole('button', { name: '更多设置' });
+  await more.click();
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '使用工作树');
+  await page.keyboard.press('Shift+Tab');
+  assert.equal(await more.evaluate(node => node === document.activeElement), true, 'backward exit returns to More');
+  await page.keyboard.press('Shift+Tab');
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent), '标准模式', 'backward navigation continues past the hidden Forge controls');
+  assert.equal(await more.getAttribute('aria-expanded'), 'false');
+});
+
+test('chrome menus: More can dismiss after a pending Forge trigger is replaced', { skip: modelPickerBrowserSkip }, async t => {
+  const page = await chromeMenuFixture(t, 'hero');
+  const more = page.getByRole('button', { name: '更多设置' });
+  await more.click();
+  const branch = page.getByRole('button', { name: '基准分支', exact: true });
+  await branch.click();
+  assert.notEqual(await branch.getAttribute('disabled'), null);
+  await page.keyboard.press('Escape');
+  assert.equal(await more.getAttribute('aria-expanded'), 'true', 'while the live trigger is pending, do not hide its anchor');
+  await page.evaluate(() => window.replaceBranch());
+  await page.getByRole('button', { name: '新基准分支', exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await more.getAttribute('aria-expanded'), 'false', 'the removed trigger no longer owns dismissal');
+  assert.equal(await more.evaluate(node => node === document.activeElement), true);
+});
+
+test('chrome menus: Escape from the view launcher closes its open menu', { skip: modelPickerBrowserSkip }, async t => {
+  const page = await chromeMenuFixture(t, 'view');
+  const trigger = page.getByRole('button', { name: '视图选项' });
+  await trigger.press('Enter');
+  await page.waitForFunction(() => document.activeElement?.textContent === '整理侧边栏');
+  await page.keyboard.press('Shift+Tab');
+  assert.equal(await trigger.evaluate(node => node === document.activeElement), true, 'Shift+Tab returns to the launcher');
+  await page.keyboard.press('Escape');
+  assert.equal(await trigger.getAttribute('aria-expanded'), 'false', 'Escape on the launcher closes the docked menu');
+  assert.equal(await trigger.evaluate(node => node === document.activeElement), true);
+});
+
+test('composer context shows only the selected real project', async () => {
   const { composerContextEntries } = await loadClientExports('composerContextEntries');
   const root = { workspaceId: 'default-workspace', title: '默认工作区', path: 'C:/Users' };
   const project = { workspaceId: 'p1', title: '图标包项目移动端', path: 'D:/code/icon-pack' };
   const entries = (workspaces, selectedId) => JSON.parse(JSON.stringify(composerContextEntries(workspaces, selectedId)));
 
   assert.deepEqual(entries({ items: [root, project] }, 'p1'), [
-    { kind: 'root', workspaceId: 'default-workspace', label: '此计算机' },
     { kind: 'project', workspaceId: 'p1', label: '图标包项目移动端' }
   ]);
   assert.deepEqual(entries({ items: [root, project] }, 'default-workspace'), [
-    { kind: 'root', workspaceId: 'default-workspace', label: '此计算机' }
+    { kind: 'project', workspaceId: 'default-workspace', label: '默认工作区' }
   ]);
   assert.deepEqual(entries({ items: [project] }, 'p1'), [
     { kind: 'project', workspaceId: 'p1', label: '图标包项目移动端' }
   ]);
-  assert.deepEqual(entries({ items: [root] }, 'missing'), [
-    { kind: 'root', workspaceId: 'default-workspace', label: '此计算机' }
-  ]);
+  assert.deepEqual(entries({ items: [root] }, 'missing'), []);
+  assert.deepEqual(entries({ items: [root, project] }, undefined), []);
   assert.deepEqual(entries({ items: [{ workspaceId: 'p2', path: 'D:/code/no-title' }] }, 'p2'), [
     { kind: 'project', workspaceId: 'p2', label: 'D:/code/no-title' }
   ]);
   assert.deepEqual(entries({ items: [] }, 'missing'), []);
+});
+
+test('hero workspace separates project picker and more settings', async () => {
+  const bundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
+  const hero = bundle.match(/function makeHeroWorkspace\(ctx\) \{[\s\S]*?\n\}/)?.[0];
+  assert.ok(hero, 'hero workspace factory is shipped');
+  assert.match(hero, /anchor:\s*projectAnchor,\s*label:\s*'选择项目'/);
+  assert.match(hero, /ref:\s*moreAnchor[\s\S]*?'aria-label':\s*'更多设置'[\s\S]*?'aria-haspopup':\s*'dialog'/);
+  assert.doesNotMatch(hero, /'aria-label':\s*'更多项目'|此计算机/);
+});
+
+test('hero workspace recognizes only the expanded Forge trigger and its linked native portal', async () => {
+  const { isInsideHeroForgePortal } = await loadClientExports('isInsideHeroForgePortal: typeof isInsideHeroForgePortal === "function" && isInsideHeroForgePortal');
+  assert.equal(typeof isInsideHeroForgePortal, 'function', 'bundle includes scoped Forge portal ownership');
+  const body = { children: [] };
+  const node = (parentElement, style = {}, attributes = {}) => ({
+    parentElement, style: { getPropertyValue: () => '', ...style },
+    hasAttribute: key => Object.hasOwn(attributes, key), getAttribute: key => attributes[key] ?? null
+  });
+  const forge = node(null);
+  const anchor = node(forge, { anchorName: '--dsh-menu-trigger-r25' });
+  let trigger = node(anchor);
+  forge.querySelector = selector => selector.includes('[aria-expanded="true"]') ? trigger : null;
+  const menu = node(body, { positionAnchor: '--dsh-menu-trigger-r25', getPropertyValue: () => '--dsh-menu-r26' }, { 'data-menu-material': '', role: 'menu' });
+  const backing = node(body, { getPropertyValue: () => '--dsh-menu-r26' }, { 'data-menu-backing': '' });
+  const otherMenu = node(body, { positionAnchor: '--dsh-menu-trigger-r99', getPropertyValue: () => '--dsh-menu-r99' }, { 'data-menu-material': '', role: 'menu' });
+  const otherBacking = node(body, { getPropertyValue: () => '--dsh-menu-r99' }, { 'data-menu-backing': '' });
+  body.children = [otherMenu, otherBacking, menu, backing];
+
+  assert.equal(isInsideHeroForgePortal(node(menu), forge, body), true);
+  assert.equal(isInsideHeroForgePortal(backing, forge, body), true);
+  assert.equal(isInsideHeroForgePortal(node(otherMenu), forge, body), false);
+  assert.equal(isInsideHeroForgePortal(otherBacking, forge, body), false);
+  body.children.push(node(body, { positionAnchor: '--dsh-menu-trigger-r25' }, { 'data-menu-material': '', role: 'menu' }));
+  assert.equal(isInsideHeroForgePortal(menu, forge, body), false, 'an ambiguous match never claims ownership');
+  body.children.pop();
+  trigger = null;
+  assert.equal(isInsideHeroForgePortal(menu, forge, body), false);
 });
 
 test('composer context and new chat use verified sprite consumers', async () => {
@@ -1335,4 +1678,444 @@ test('danger-full-access permission trigger uses the reference label', async () 
   assert.equal(permissionCopy({ value: 'danger-full-access', name: 'Full Access' }).title, '完全访问');
   assert.equal(permissionCopy({ value: 'danger-full-access', name: 'Full access' }).title, '完全访问');
   assert.equal(permissionCopy({ value: 'danger-full-access', name: 'Custom Host Name' }).title, 'Custom Host Name');
+});
+
+test('Option distinguishes commands from both boolean selection states', async () => {
+  const { Option } = await loadClientExports('Option');
+  assert.equal(Option({ title: '编辑' }).props.role, 'menuitem');
+  assert.equal(Option({ title: '编辑' }).props['aria-checked'], undefined);
+  for (const selected of [false, true]) {
+    const { props } = Option({ title: 'Model', selected });
+    assert.equal(props.role, 'menuitemradio');
+    assert.equal(props['aria-checked'], selected);
+  }
+});
+
+async function workspaceOverlayFixture(t) {
+  const asar = openModelPickerAsar(asarPath);
+  const routes = new Map();
+  try {
+    const prefix = 'dsh/node_modules/@deepseek-ai/dsh-web-frontend/dist/assets/';
+    const asset = pattern => {
+      const key = [...asar.files.keys()].find(name => name.startsWith(prefix) && pattern.test(path.basename(name)));
+      assert.ok(key, String(pattern));
+      return { name: path.basename(key), body: asar.read(key) };
+    };
+    const host = asset(/^index-.*\.js$/).body.toString('utf8');
+    const boot = host.match(/(?:const|let|var)\s+([$\w]+)=globalThis\.dshDesktopBoot/);
+    const table = host.match(/function ([$\w]+)\(\)\{return\{react:/);
+    assert.ok(boot && table, 'host module table must be discoverable');
+    routes.set('/host.js', ['text/javascript', host.slice(0, boot.index) + '\nwindow.fixtureModules=' + table[1] + '();']);
+    const vendor = asset(/^vendor-.*\.js$/);
+    routes.set('/' + vendor.name, ['text/javascript', vendor.body]);
+    routes.set('/host.css', ['text/css', asset(/^index-.*\.css$/).body]);
+    routes.set('/vendor.css', ['text/css', asset(/^vendor-.*\.css$/).body]);
+  } finally { asar.close(); }
+
+  const bundle = (await readFile(new URL('../lib/client.js', import.meta.url), 'utf8'))
+    .replace('    return module.exports;', 'module.exports.fixture = { makeWorkspaceTree, CSS_TEXT }; return module.exports;');
+  routes.set('/plugin.js', ['text/javascript', bundle]);
+  routes.set('/', ['text/html', `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/host.css"><link rel="stylesheet" href="/vendor.css"></head><body data-dsh-codex-style="fixture" data-dsc-color-scheme="light" style="margin:0"><div id="fixture" style="width:min(320px, 100vw); margin-top:40px"></div><script type="module">
+import '/host.js';
+let plugin;
+window.__ModuleLoader__={load:d=>{plugin=d.factory(Object.assign(id=>{if(!(id in fixtureModules))throw Error('Missing '+id);return fixtureModules[id];},{asset:x=>'/fixture-asset/'+x}));}};
+await import('/plugin.js');
+const React=fixtureModules.react,h=React.createElement;
+const {makeWorkspaceTree,CSS_TEXT}=plugin.fixture;
+const style=document.createElement('style');style.textContent=CSS_TEXT;document.head.append(style);
+const store=value=>{
+  const listeners=new Set();
+  return {getSnapshot:()=>value,subscribe:listener=>{listeners.add(listener);return ()=>listeners.delete(listener);},
+    set:next=>{value=next;for(const listener of listeners)listener();}};
+};
+const a={workspaceId:'a',title:'项目 A',sessionIds:[]};
+const b={workspaceId:'b',title:'项目 B，带非常长的中文名称'.repeat(4),path:'C:/test/project-b/'+'a-long-path/'.repeat(12),sessionIds:['s1','s2']};
+const catalog=store({phase:'ready',ids:['s1','s2'],byId:{
+  s1:{id:'s1',title:'会话摘要 Alpha',updatedAt:100,retainedBy:{mainView:1}},
+  s2:{id:'s2',title:'会话摘要 Beta',updatedAt:200}
+}});
+const calls=window.calls={reveal:[],order:[],delete:[],rename:[]};
+const workspaces=store({phase:'ready',items:[a,b],archivedSessionIds:[],pinnedSessionIds:[]});
+const pendingDeletes=[];
+const ctx={
+  sessions:{list:catalog},uiSession:{sessionStatus:store(new Map([['s1',{pendingInteraction:true}]]))},
+  layout:{panelInfo:store({activePanelId:null})},uiWorkspace:{},
+  workspaces:{list:workspaces,insertBefore:async (...args)=>calls.order.push(args),
+    rename:async (...args)=>calls.rename.push(args),
+    delete:id=>{
+      calls.delete.push(id);
+      return new Promise((resolve,reject)=>pendingDeletes.push((result,rejection)=>{
+        if(rejection){reject(new Error(rejection));return;}
+        if(result.ok){
+          const snapshot=workspaces.getSnapshot();
+          workspaces.set({...snapshot,items:snapshot.items.filter(item=>item.workspaceId!==id)});
+        }
+        resolve(result);
+      }));
+    }},
+  remote:{session:{openWorkspacePath:async args=>{calls.reveal.push(args);return {ok:true};}}}
+};
+const WorkspaceTree=makeWorkspaceTree(ctx,store(new Set()),{show(){}});
+const root=fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture'));
+window.overlayFixture={ctx, a, b, finishDelete:result=>pendingDeletes.shift()(result), rejectDelete:message=>pendingDeletes.shift()(null,message),
+  updateWorkspaceItems:items=>workspaces.set({...workspaces.getSnapshot(),items}),
+  render:active=>root.render(h(WorkspaceTree,{active})), unmount:()=>root.unmount()};
+overlayFixture.render(true);
+</script></body></html>`]);
+
+  const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 900, height: 640 }, reducedMotion: 'reduce' });
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route('**/*', route => {
+    const item = routes.get(new URL(route.request().url()).pathname);
+    if (!item) return route.fulfill({ status: 404, body: 'not found' });
+    return route.fulfill({ status: 200, contentType: item[0], body: item[1] });
+  });
+  await page.goto('http://workspace-overlays.fixture/');
+  const project = title => page.locator('.dsc-project').filter({ hasText: title });
+  const trigger = title => project(title).getByRole('button', { name: '项目菜单', exact: true });
+  try { await trigger('项目 A').waitFor(); }
+  catch (error) { throw new Error('workspace fixture failed to mount: ' + errors.join(' | '), { cause: error }); }
+  const menu = page.getByRole('menu', { name: '项目菜单', exact: true });
+  const open = async title => { const button = trigger(title); await button.focus(); await button.press('Enter'); await menu.waitFor(); };
+  t.after(() => assert.deepEqual(errors, []));
+  return { page, project, trigger, menu, open };
+}
+
+test('project commands use menuitem semantics and forward the specific path and valid order', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, trigger, menu, open } = await workspaceOverlayFixture(t);
+  await open('项目 A');
+  const edit = menu.getByRole('menuitem', { name: '编辑', exact: true });
+  assert.equal(await edit.getAttribute('aria-checked'), null);
+  assert.equal(await menu.getByText('在文件资源管理器中显示', { exact: true }).count(), 0);
+  const firstUp = menu.getByRole('menuitem', { name: '上移', exact: true });
+  assert.equal(await firstUp.getAttribute('aria-disabled'), 'true');
+  await firstUp.evaluate(button => button.click());
+  assert.deepEqual(await page.evaluate(() => calls.order), []);
+  await page.keyboard.press('Escape');
+  assert.equal(await trigger('项目 A').evaluate(button => button === document.activeElement), true);
+
+  await open('项目 B');
+  const down = menu.getByRole('menuitem', { name: '下移', exact: true });
+  const up = menu.getByRole('menuitem', { name: '上移', exact: true });
+  assert.equal(await down.getAttribute('aria-disabled'), 'true');
+  assert.notEqual(await up.locator('path').getAttribute('d'), await down.locator('path').getAttribute('d'));
+  await down.evaluate(button => button.click());
+  assert.deepEqual(await page.evaluate(() => calls.order), []);
+  await up.click();
+  assert.deepEqual(await page.evaluate(() => calls.order), [['b', 'a']]);
+
+  await open('项目 B');
+  const reveal = menu.getByRole('menuitem', { name: '在文件资源管理器中显示', exact: true });
+  assert.equal(await menu.getByRole('separator').count(), 2);
+  await reveal.click();
+  assert.deepEqual(await page.evaluate(() => calls.reveal), [{ path: 'C:/test/project-b/' + 'a-long-path/'.repeat(12), action: 'reveal' }]);
+  await page.evaluate(() => { delete overlayFixture.ctx.remote.session.openWorkspacePath; });
+  await open('项目 B');
+  await reveal.click();
+  await page.getByRole('alert').filter({ hasText: '当前宿主不支持' }).waitFor();
+});
+
+test('intrinsic project Popover keeps the anchor, flips and scrolls at viewport edges', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, trigger, menu, open } = await workspaceOverlayFixture(t);
+  const a = trigger('项目 A');
+  await open('项目 A');
+  const row = menu.locator('.dsc-option').first();
+  assert.deepEqual(await row.evaluate(button => {
+    const style = getComputedStyle(button);
+    return [button.offsetHeight, style.fontSize, button.querySelector('svg').getBoundingClientRect().width];
+  }), [24, '13px', 16]);
+  assert.equal(await menu.evaluate(node => node.style.width), 'max-content');
+  assert.equal(await menu.evaluate(node => node.offsetWidth), 160);
+  assert.ok((await menu.boundingBox()).y >= (await a.boundingBox()).y + (await a.boundingBox()).height);
+  await row.hover();
+  assert.equal(await row.evaluate(button => getComputedStyle(button).backgroundColor), 'rgb(241, 241, 241)');
+  await page.keyboard.press('Home');
+  assert.equal(await row.evaluate(button => button === document.activeElement), true);
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), '下移');
+  await page.keyboard.press('End');
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), '移除项目');
+  await page.keyboard.press('ArrowUp');
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), '下移');
+  await page.keyboard.press('Escape');
+  await menu.waitFor({ state: 'detached' });
+  assert.equal(await a.evaluate(button => button === document.activeElement), true);
+
+  await page.setViewportSize({ width: 340, height: 270 });
+  const b = trigger('项目 B');
+  const moveTrigger = (left, top) => b.evaluate((button, [left, top]) => {
+    Object.assign(button.style, { position: 'fixed', width: '24px', left: left + 'px', top: top + 'px' });
+    window.dispatchEvent(new Event('resize'));
+  }, [left, top]);
+  await moveTrigger(309, 222);
+  await open('项目 B');
+  await page.waitForFunction(() => {
+    const m = document.querySelector('[aria-label="项目菜单"][role="menu"]')?.getBoundingClientRect();
+    return m && m.right <= innerWidth - 12 && m.bottom < 222 && m.top >= 12;
+  });
+  assert.ok((await menu.boundingBox()).width > 160, 'content grows beyond the minimum');
+  await moveTrigger(0, 0);
+  await page.waitForFunction(() => {
+    const m = document.querySelector('[aria-label="项目菜单"][role="menu"]')?.getBoundingClientRect();
+    return m && m.left === 12 && m.top >= 24 && m.bottom <= innerHeight - 12;
+  });
+  await page.setViewportSize({ width: 162, height: 132 });
+  await moveTrigger(6, 52);
+  await page.waitForFunction(() => {
+    const m = document.querySelector('[aria-label="项目菜单"][role="menu"]'), r = m?.getBoundingClientRect();
+    return r && r.left >= 12 && r.right <= innerWidth - 12 && r.top >= 12 && r.bottom <= innerHeight - 12 && m.scrollHeight > m.clientHeight;
+  });
+  await page.keyboard.press('Escape');
+
+  await page.setViewportSize({ width: 900, height: 640 });
+  const thread = page.locator('.dsc-thread').filter({ hasText: '会话摘要 Alpha' }).first();
+  await thread.evaluate(node => node.addEventListener('contextmenu', event => {
+    window.contextPoint = [event.clientX, event.clientY];
+  }, { once: true }));
+  await thread.click({ button: 'right', position: { x: 60, y: 9 } });
+  const threadMenu = page.getByRole('menu', { name: '对话菜单', exact: true });
+  await threadMenu.waitFor();
+  assert.deepEqual(await threadMenu.evaluate(node => [parseFloat(node.style.left), parseFloat(node.style.top)]),
+    await page.evaluate(() => contextPoint), 'placement is the pointer position before the entry animation');
+  assert.equal(await threadMenu.getByRole('menuitem').count(), 4);
+  await page.keyboard.press('Escape');
+  await threadMenu.waitFor({ state: 'detached' });
+  await thread.getByRole('button', { name: /会话摘要 Alpha/ }).press('Shift+F10');
+  await threadMenu.waitFor();
+});
+
+test('project and thread hover cards keep separate content and share the light surface', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, project } = await workspaceOverlayFixture(t);
+  const card = page.getByRole('dialog', { name: '项目详情' });
+  await project('项目 A').hover();
+  await card.getByText('0 次聊天').waitFor();
+  assert.equal(await card.getByRole('img', { name: '未置顶' }).count(), 1);
+  assert.equal(await card.locator('.dsc-row-pop__sep').count(), 1);
+  assert.equal(await card.locator('.dsc-row-pop__line--path').count(), 0);
+  assert.deepEqual(await card.evaluate(node => {
+    const s = getComputedStyle(node);
+    return [node.offsetWidth, s.borderWidth, s.backgroundColor, s.boxShadow.includes('0.5px')];
+  }), [338, '0px', 'rgb(255, 255, 255)', true]);
+
+  await project('项目 B').hover();
+  await card.getByText('2 次聊天').waitFor();
+  assert.equal(await card.getByText('0 次聊天').count(), 0);
+  assert.equal(await card.locator('.dsc-row-pop__sep').count(), 2);
+  for (const selector of ['.dsc-row-pop__name > span', '.dsc-row-pop__path']) {
+    assert.equal(await card.locator(selector).evaluate(node =>
+      node.scrollWidth > node.clientWidth && getComputedStyle(node).textOverflow === 'ellipsis'), true, selector);
+  }
+  const pathButton = card.locator('.dsc-row-pop__line--path');
+  await pathButton.hover();
+  // Staying on a control in the card must outlast the row's 140ms leave delay.
+  await page.waitForTimeout(180);
+  assert.equal(await pathButton.isVisible(), true);
+  await pathButton.click();
+  assert.deepEqual(await page.evaluate(() => calls.reveal), [{ path: 'C:/test/project-b/' + 'a-long-path/'.repeat(12), action: 'reveal' }]);
+  await card.waitFor({ state: 'detached' });
+
+  const thread = page.locator('.dsc-thread').filter({ hasText: '会话摘要 Alpha' }).first();
+  await thread.hover();
+  const threadCard = page.getByRole('dialog', { name: '对话详情' });
+  await threadCard.getByText('会话摘要 Alpha', { exact: true }).waitFor();
+  assert.equal(await threadCard.getByText('等待处理', { exact: true }).count(), 1);
+  assert.equal(await threadCard.getByText(/项目 B/).count(), 1);
+  assert.equal(await threadCard.getByRole('button', { name: '编辑项目' }).count(), 0);
+  assert.deepEqual(await threadCard.evaluate(node => [node.offsetWidth, getComputedStyle(node).borderWidth]), [470, '0px']);
+  await page.evaluate(() => window.dispatchEvent(new Event('scroll')));
+  await threadCard.waitFor({ state: 'detached' });
+
+  await project('项目 B').hover();
+  await card.getByRole('button', { name: '编辑项目' }).click();
+  const edit = page.getByRole('dialog', { name: '编辑项目' });
+  await edit.waitFor();
+  assert.equal(await edit.getByRole('textbox', { name: '项目名称' }).inputValue(), await page.evaluate(() => overlayFixture.b.title));
+  await page.keyboard.press('Escape');
+  await edit.waitFor({ state: 'detached' });
+});
+
+test('pending hover is canceled by a project menu and an open card is removed on unload', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, project, open, menu } = await workspaceOverlayFixture(t);
+  const card = page.getByRole('dialog', { name: '项目详情' });
+  await project('项目 A').hover();
+  await open('项目 A');
+  await page.keyboard.press('Escape');
+  await menu.waitFor({ state: 'detached' });
+  await page.waitForTimeout(350);
+  assert.equal(await card.count(), 0);
+
+  await page.mouse.move(700, 560);
+  await project('项目 A').hover();
+  await card.waitFor();
+  await page.evaluate(() => overlayFixture.unmount());
+  await card.waitFor({ state: 'detached' });
+});
+
+for (const entry of ['menu', 'edit']) {
+  test(`project removal from ${entry} requires confirmation, keeps failures retryable and targets only that project`, { skip: modelPickerBrowserSkip }, async t => {
+    const { page, project, trigger, menu, open } = await workspaceOverlayFixture(t);
+    const inEditor = entry === 'edit';
+    const projectId = inEditor ? 'a' : 'b';
+    const projectLabel = inEditor ? '项目 A' : '项目 B';
+    const projectTitle = await page.evaluate(id => overlayFixture[id].title, projectId);
+    const nativeDialogs = [];
+    page.on('dialog', async dialog => { nativeDialogs.push(dialog.type()); await dialog.dismiss(); });
+    const edit = page.getByRole('dialog', { name: '编辑项目', exact: true });
+    const removeFromEdit = edit.getByRole('button', { name: '移除本地项目' });
+    const dialog = page.getByRole('dialog', { name: '移除项目', exact: true });
+    const cancel = dialog.getByRole('button', { name: '取消' });
+    const confirm = dialog.getByRole('button', { name: '移除项目', exact: true });
+    const mask = page.locator('.dsc-modal__mask');
+    const draft = edit.getByRole('textbox', { name: '项目名称' });
+    const deleteCalls = () => page.evaluate(() => calls.delete);
+    const maskClick = () => mask.click({ position: { x: 10, y: 10 } });
+    const isFocused = async loc => assert.equal(await loc.evaluate(node => document.activeElement === node), true);
+
+    if (inEditor) {
+      await open(projectLabel);
+      await menu.getByRole('menuitem', { name: '编辑' }).click();
+      await draft.fill('尚未保存的项目名称');
+    }
+    const showConfirmation = async () => {
+      if (inEditor) await removeFromEdit.press('Enter');
+      else {
+        await open(projectLabel);
+        await menu.getByRole('menuitem', { name: '移除项目' }).click();
+      }
+      assert.deepEqual(nativeDialogs, [], 'the entry must not open a system confirm');
+      await dialog.waitFor();
+      assert.equal(await edit.count(), 0);
+      assert.equal(await menu.count(), 0);
+      const description = await dialog.textContent();
+      assert.ok(description.includes(projectTitle), 'show the actual project name, not the edit draft');
+      assert.match(description, /对话会保留在“最近”中/);
+      await isFocused(cancel);
+    };
+
+    for (const dismiss of [() => cancel.press('Enter'), () => page.keyboard.press('Escape'), maskClick]) {
+      await showConfirmation();
+      assert.deepEqual(await deleteCalls(), []);
+      await page.keyboard.press('Shift+Tab');
+      await isFocused(confirm);
+      await page.keyboard.press('Tab');
+      await isFocused(cancel);
+      await dismiss();
+      await dialog.waitFor({ state: 'detached' });
+      assert.deepEqual(await deleteCalls(), []);
+      if (inEditor) {
+        assert.equal(await draft.inputValue(), '尚未保存的项目名称');
+        await isFocused(removeFromEdit);
+      } else await isFocused(trigger(projectLabel));
+    }
+
+    await showConfirmation();
+    // Submit twice before React can paint the disabled buttons.
+    await dialog.evaluate(form => { form.requestSubmit(); form.requestSubmit(); });
+    assert.deepEqual(await deleteCalls(), [projectId]);
+    assert.equal(await dialog.getAttribute('aria-busy'), 'true');
+    assert.equal(await cancel.isDisabled(), true);
+    await page.keyboard.press('Escape');
+    await maskClick();
+    assert.equal(await dialog.isVisible(), true);
+    assert.deepEqual(await deleteCalls(), [projectId]);
+    await page.keyboard.press('Tab');
+    await isFocused(dialog);
+
+    await page.evaluate(reject => {
+      if (reject) overlayFixture.rejectDelete('宿主暂时拒绝移除');
+      else overlayFixture.finishDelete({ ok: false, error: { message: '宿主暂时拒绝移除' } });
+    }, inEditor);
+    await dialog.getByRole('alert').filter({ hasText: '宿主暂时拒绝移除' }).waitFor();
+    await isFocused(cancel);
+    await confirm.press('Enter');
+    assert.deepEqual(await deleteCalls(), [projectId, projectId]);
+    await page.evaluate(() => overlayFixture.finishDelete({ ok: true }));
+    await dialog.waitFor({ state: 'detached' });
+    await project(projectLabel).waitFor({ state: 'detached' });
+    assert.equal(await project(inEditor ? '项目 B' : '项目 A').count(), 1);
+    assert.equal(await edit.count(), 0);
+    assert.deepEqual(await page.evaluate(() => calls.rename), []);
+  });
+}
+
+test('project removal cancellation does not focus a trigger removed by the host', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, trigger, menu, open } = await workspaceOverlayFixture(t);
+  await open('项目 A');
+  await menu.getByRole('menuitem', { name: '移除项目' }).press('Enter');
+  const dialog = page.getByRole('dialog', { name: '移除项目', exact: true });
+  await dialog.waitFor();
+  const anchor = trigger('项目 A');
+  await anchor.evaluate(button => {
+    button.focus = () => { calls.staleFocus = true; };
+    overlayFixture.updateWorkspaceItems([overlayFixture.b]);
+  });
+  await anchor.waitFor({ state: 'detached' });
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => [calls.delete, Boolean(calls.staleFocus)]), [[], false]);
+});
+
+test('reopening removal while the sidebar request is pending does not delete twice', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, project, menu, open } = await workspaceOverlayFixture(t);
+  const dialog = page.getByRole('dialog', { name: '移除项目', exact: true });
+  const edit = page.getByRole('dialog', { name: '编辑项目', exact: true });
+  const submit = () => dialog.getByRole('button', { name: '移除项目', exact: true }).press('Enter');
+  const deletes = () => page.evaluate(() => calls.delete);
+
+  await open('项目 A');
+  await menu.getByRole('menuitem', { name: '移除项目' }).press('Enter');
+  await submit();
+  assert.deepEqual(await deletes(), ['a']);
+  // Closing a floating sidebar makes the tree inactive without cancelling the host request.
+  await page.evaluate(() => overlayFixture.render(false));
+  await dialog.waitFor({ state: 'detached' });
+  await page.evaluate(() => overlayFixture.render(true));
+  await open('项目 A');
+  await menu.getByRole('menuitem', { name: '编辑' }).press('Enter');
+  await edit.getByRole('button', { name: '移除本地项目' }).press('Enter');
+  await dialog.waitFor();
+  await dialog.evaluate(form => form.requestSubmit());
+  assert.deepEqual(await deletes(), ['a']);
+  assert.equal(await dialog.getAttribute('aria-busy'), 'true');
+  assert.equal(await dialog.getByRole('button', { name: '取消' }).isDisabled(), true);
+
+  await page.evaluate(() => overlayFixture.rejectDelete('宿主暂时拒绝移除'));
+  await dialog.getByRole('alert').filter({ hasText: '宿主暂时拒绝移除' }).waitFor();
+  await submit();
+  assert.deepEqual(await deletes(), ['a', 'a']);
+  await page.evaluate(() => overlayFixture.finishDelete({ ok: true }));
+  await dialog.waitFor({ state: 'detached' });
+  await project('项目 A').waitFor({ state: 'detached' });
+  assert.equal(await project('项目 B').count(), 1);
+});
+
+test('project hover cards keep the next project reachable when only the old width fits', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, project } = await workspaceOverlayFixture(t);
+  const first = project('项目 A');
+  const second = project('项目 B');
+  const rowRight = await first.evaluate(node => Math.round(node.getBoundingClientRect().right));
+  // 329px between the right of the 5px gap and the 8px viewport margin:
+  // enough for the old 321px card, not for the new 338px design width.
+  const width = rowRight + 5 + 329 + 8;
+  await page.setViewportSize({ width, height: 640 });
+  const card = page.getByRole('dialog', { name: '项目详情' });
+  await first.hover({ position: { x: 32, y: 12 } });
+  await card.getByText('0 次聊天').waitFor();
+
+  assert.equal(await second.evaluate(node => {
+    const row = node.getBoundingClientRect();
+    return node.contains(document.elementFromPoint(row.left + 32, row.top + 12));
+  }), true, 'the open card must not cover the next project');
+  const box = await card.boundingBox();
+  assert.equal(box.x, rowRight + 5);
+  assert.equal(box.width, 329);
+  assert.equal(width - box.x - box.width, 8);
+
+  await second.hover({ position: { x: 32, y: 12 } });
+  await card.getByText('2 次聊天').waitFor();
+  assert.equal(await card.getByText('0 次聊天').count(), 0);
 });
