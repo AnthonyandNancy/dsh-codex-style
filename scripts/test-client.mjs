@@ -3882,6 +3882,40 @@ window.root=fixtureModules['react-dom/client'].createRoot(document.getElementByI
   await page.waitForFunction(() => document.querySelector('[data-dsc-todo-trigger]').textContent === '第 2 步 / 共 3 步');
   await page.evaluate(() => tasks.set([{ content: 'Updated task', status: 'completed' }]));
   await page.waitForFunction(() => document.querySelector('[data-dsc-todo-popover]').textContent.includes('Updated task'));
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.evaluate(() => tasks.set([
+    { content: '确认本轮修改范围', status: 'completed' },
+    { content: '检查原始状态和测试结果', status: 'completed' },
+    { content: '复核当前浮层定位', status: 'completed' },
+    { content: '确认三种任务状态正常渲染', status: 'completed' },
+    { content: '用较长的任务标题验证这一行在任务列表的可用宽度内自然换行，同时保持原有的任务行布局', status: 'completed' },
+    { content: '验证最后一项运行时没有滚动条', status: 'in_progress' },
+  ]));
+  await panel.locator('li:last-child[data-status="in_progress"]').waitFor({ state: 'visible' });
+  const frames = await panel.locator('ul').evaluate(async list => {
+    const icon = list.lastElementChild.querySelector('.dsc-todo-glyph svg');
+    const spin = icon.getAnimations().find(animation => animation.animationName === 'dsc-todo-spin');
+    if (!spin) throw new Error('Expected the real Todo spinner animation');
+    spin.pause();
+    await spin.ready;
+    const frames = [];
+    for (const time of [0, 250]) {
+      spin.currentTime = time;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      frames.push({
+        time,
+        overflow: list.scrollHeight - list.clientHeight,
+        fadeBottom: list.hasAttribute('data-fade-bottom'),
+        wrapped: list.children[4].offsetHeight > list.lastElementChild.offsetHeight,
+      });
+    }
+    return frames;
+  });
+  for (const { time, overflow, fadeBottom, wrapped } of frames) {
+    assert.equal(wrapped, true, 'the penultimate task wraps');
+    assert.equal(overflow, 0, `short Todo has no scroll range at ${time}ms`);
+    assert.equal(fadeBottom, false, `short Todo has no bottom fade at ${time}ms`);
+  }
   await page.setViewportSize({ width: 280, height: 380 });
   await page.evaluate(() => tasks.set(Array.from({ length: 30 }, (_, i) => ({ content: 'Long task '.repeat(30) + i, status: i === 0 ? 'in_progress' : 'pending' }))));
   await page.waitForFunction(() => document.querySelector('[data-dsc-todo-popover] li')?.textContent.includes('Long task'));
