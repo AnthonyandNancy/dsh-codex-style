@@ -1112,7 +1112,6 @@ test('model picker keeps original effort popup and widens heading hit area', { s
   assert.ok(cssLineEnd > cssStart, 'generated CSS_TEXT literal must terminate');
   assert.ok(bundle.slice(cssStart, cssLineEnd).length > 100, 'generated CSS_TEXT must not be empty');
   assert.ok(!bundle.includes('.dsc-model-root'), 'generated CSS must not include a root menu');
-  assert.ok(bundle.includes('.dsc-reasoning-heading { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 0 20px 10px; text-align: center; }'), 'generated CSS must keep the original heading style');
   const html = `<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/host.css"><link rel="stylesheet" href="/vendor.css"></head><body data-dsh-codex-style="fixture" style="margin:0;background:#181818;color:#eee;font:14px/24px 'Segoe UI',sans-serif"><div id="fixture" style="padding:120px 24px"></div><script type="module">
 import '/host.js';
 window.loaded={};
@@ -1120,7 +1119,7 @@ window.__ModuleLoader__={load:d=>loaded[d.id]=d.factory(Object.assign(id=>{if(!(
 await import('/plugin.js');
 const React=fixtureModules.react,h=React.createElement,P=loaded['@xinxing1708/dsh-codex-style'].fixture;
 const style=document.createElement('style');style.textContent=P.CSS_TEXT;document.head.append(style);
-const snapshot={current:{provider:'p',model:'m',reasoningEffort:'max'},groups:[{id:'p',name:'Provider',models:[{id:'m',name:'Test Model',reasoning:{defaultEffort:'medium',efforts:[{id:'low',name:'Low'},{id:'high',name:'High'},{id:'max',name:'Max'}]}},{id:'other',name:'Other Model',reasoning:{defaultEffort:'medium',efforts:[{id:'low',name:'Low'},{id:'max',name:'Max'}]}}]}],failures:[],status:'ready',pending:false,error:null};
+const snapshot={current:{provider:'p',model:'m',reasoningEffort:'max'},groups:[{id:'p',name:'Provider',models:[{id:'m',name:'Test Model',reasoning:{defaultEffort:'medium',efforts:[{id:'low',name:'Low'},{id:'medium',name:'Medium'},{id:'high',name:'High'},{id:'max',name:'Max'}]}},{id:'other',name:'Other Model',reasoning:{defaultEffort:'medium',efforts:[{id:'low',name:'Low'},{id:'medium',name:'Medium'},{id:'max',name:'Max'}]}}]}],failures:[],status:'ready',pending:false,error:null};
 const store={value:snapshot,listeners:new Set(),getSnapshot(){return this.value},subscribe(fn){this.listeners.add(fn);return()=>this.listeners.delete(fn)},set(next){this.value=next;for(const fn of this.listeners)fn()}};
 const directory={store,load:async()=>{},select:async selection=>{window.__selectCalls=(window.__selectCalls||[]).concat([selection]);store.set({...store.getSnapshot(),current:selection});return {ok:true,value:undefined}}};
 const ctx={sessions:{subagentAddress:()=>undefined}};
@@ -1172,10 +1171,21 @@ window.ready=true;
     { fontSize: '14px', lineHeight: '22px' },
     { fontSize: '14px', lineHeight: '22px' }
   ], 'model trigger and its text children use the 14px/22px plugin baseline');
-  await page.locator('.dsc-model-trigger').click();
+  const trigger = page.locator('.dsc-model-trigger');
+  const effort = page.locator('.dsc-reasoning-pop');
+  const list = page.locator('.dsc-model-panel');
+  const heading = effort.locator('.dsc-reasoning-heading');
+  const reset = effort.getByRole('button', { name: '重置为默认推理强度' });
+  const popover = page.locator('.dsc-reasoning-pop, .dsc-model-panel');
+  const closePicker = async () => {
+    if (!await popover.count()) return;
+    await page.keyboard.press('Escape');
+    await popover.waitFor({ state: 'detached' });
+    assert.ok(await trigger.evaluate(el => document.activeElement === el), 'Escape returns focus to the model trigger');
+  };
+  await trigger.click();
   await page.waitForSelector('.dsc-reasoning-heading');
   assert.equal(await page.locator('.dsc-model-root').count(), 0, 'no intermediate root menu');
-  assert.equal(await page.locator('.dsc-reasoning-heading').evaluate(node => node.tagName), 'DIV', 'original heading container is preserved');
   assert.match(await page.locator('.dsc-reasoning-heading').textContent(), /Max.*Test Model/s, 'heading contains both effort and model name');
   assert.equal(await page.locator('.dsc-reasoning-reset').count(), 1, 'reset remains independent');
   await page.locator('.dsc-reasoning-heading strong', { hasText: 'Max' }).click();
@@ -1196,6 +1206,146 @@ window.ready=true;
   await page.waitForSelector('.dsc-reasoning-heading');
   await page.locator('.dsc-reasoning-model').click();
   await page.waitForSelector('.dsc-model-panel');
+  await closePicker();
+  await page.evaluate(() => { window.__setSnapshot({}); window.__selectCalls = []; });
+
+  const clear = 'rgba(0, 0, 0, 0)';
+  const readBg = locator => locator.evaluate(el => getComputedStyle(el).backgroundColor);
+  const themeTint = scheme => scheme === 'light' ? 'rgba(0, 0, 0, 0.06)' : 'rgba(255, 255, 255, 0.08)';
+  const openInTheme = async scheme => {
+    await page.evaluate(value => { document.body.dataset.dscColorScheme = value; }, scheme);
+    await trigger.click();
+    await effort.waitFor({ state: 'visible' });
+    await page.mouse.move(890, 750);
+  };
+  const checkSurface = async panel => {
+    await panel.waitFor({ state: 'visible' });
+    await panel.evaluate(el => Promise.allSettled(el.getAnimations().map(a => a.finished)));
+    const box = await panel.boundingBox(), anchor = await trigger.boundingBox();
+    assert.ok(box && anchor);
+    const gap = box.y >= anchor.y + anchor.height
+      ? box.y - anchor.y - anchor.height : anchor.y - box.y - box.height;
+    assert.ok(Math.abs(box.width - 254) < 1, 'picker outer width: expected 254, got ' + box.width);
+    assert.ok(Math.abs(gap - 5) < 1, 'picker anchor gap: expected 5, got ' + gap);
+    const style = await panel.evaluate(el => {
+      const { borderTopWidth, boxShadow } = getComputedStyle(el);
+      return { borderTopWidth, boxShadow };
+    });
+    assert.equal(style.borderTopWidth, '0px');
+    assert.match(style.boxShadow, /0px 0px 0px 0\.5px/);
+    assert.match(style.boxShadow, /0px 8px 16px -4px/);
+    return box;
+  };
+
+  await t.test('model picker shares the popover surface and insets list hover independently of selection', async () => {
+    try {
+      for (const scheme of ['dark', 'light']) {
+        await openInTheme(scheme);
+        await checkSurface(effort);
+        await heading.locator('strong').click();
+        const listBox = await checkSurface(list);
+        const selected = list.getByRole('menuitemradio', { name: 'Test Model', exact: true });
+        const other = list.getByRole('menuitemradio', { name: 'Other Model', exact: true });
+        const row = await selected.boundingBox();
+        assert.ok(row && Math.abs(row.height - 28) < 1, 'single-line row is 28px high');
+        assert.ok(Math.abs(row.x - listBox.x - 4) < 1 && Math.abs(listBox.x + listBox.width - row.x - row.width - 4) < 1,
+          'row has a 4px gutter on both sides');
+        await page.mouse.move(890, 750);
+        assert.equal(await readBg(selected), clear);
+        await selected.hover();
+        assert.equal(await readBg(selected), themeTint(scheme));
+        await other.hover();
+        assert.equal(await readBg(other), themeTint(scheme));
+        assert.equal(await readBg(selected), clear);
+        assert.equal(await selected.getAttribute('aria-checked'), 'true');
+        assert.equal(await other.getAttribute('aria-checked'), 'false');
+        assert.equal(await selected.locator('svg').count(), 1, 'selected row keeps its check');
+        assert.equal(await other.locator('svg').count(), 0, 'hover does not add a check');
+        await closePicker();
+      }
+    } finally { await closePicker(); }
+  });
+
+  await t.test('model picker highlights the paired heading and supports keyboard navigation', async () => {
+    try {
+      const face = heading.locator('.dsc-reasoning-heading-content');
+      for (const scheme of ['dark', 'light']) {
+        await openInTheme(scheme);
+        assert.equal(await face.count(), 1, 'both labels share one highlight surface');
+        for (const label of [heading.locator('strong'), heading.locator('.dsc-reasoning-model')]) {
+          await label.hover();
+          assert.equal(await readBg(face), themeTint(scheme));
+          assert.equal(await readBg(heading), clear, 'the full-width click target is not highlighted');
+        }
+        await reset.hover();
+        assert.equal(await readBg(face), clear, 'hovering reset does not highlight the heading');
+        assert.equal(await readBg(reset.locator('.dsc-reasoning-reset-face')), themeTint(scheme));
+        await page.mouse.move(890, 750);
+        await reset.focus();
+        await page.keyboard.press('Tab');
+        assert.ok(await heading.evaluate(el => document.activeElement === el && el.matches(':focus-visible')),
+          'heading is a single keyboard stop after reset');
+        assert.equal(await face.evaluate(el => getComputedStyle(el).outlineWidth), '2px');
+        await heading.press(scheme === 'light' ? 'Space' : 'Enter');
+        await list.waitFor({ state: 'visible' });
+        assert.deepEqual(await page.evaluate(() => window.__selectCalls), [], 'keyboard activation only navigates');
+        await closePicker();
+      }
+    } finally { await closePicker(); }
+  });
+
+  await t.test('model picker keeps slider geometry aligned with pointer and keyboard selection', async () => {
+    try {
+      await openInTheme('light');
+      const slider = effort.getByRole('slider');
+      const thumb = slider.locator('.dsc-thumb');
+      const track = slider.locator('.dsc-slider-track');
+      const centerX = box => box.x + box.width / 2;
+      const trackBox = await track.boundingBox();
+      const thumbBox = await thumb.boundingBox();
+      assert.ok(thumbBox && trackBox);
+      assert.equal(trackBox.height, 24);
+      assert.deepEqual([thumbBox.width, thumbBox.height], [24, 24], 'resting thumb matches the track height');
+      assert.doesNotMatch(await thumb.evaluate(el => getComputedStyle(el).boxShadow), /0px 0px 0px 2px/, 'no resting blue ring');
+
+      const calls = () => page.evaluate(() => window.__selectCalls.map(value => value.reasoningEffort));
+      await slider.press('Home');
+      assert.deepEqual(await calls(), ['low']);
+      await slider.press('End');
+      assert.deepEqual(await calls(), ['low', 'max']);
+
+      const stops = slider.locator('.dsc-tick');
+      const high = await stops.nth(2).boundingBox();
+      assert.ok(high, 'the high stop has a hit target, even when Max hides its paint');
+      await page.mouse.click(centerX(high), high.y + high.height / 2);
+      assert.deepEqual(await calls(), ['low', 'max', 'high']);
+      await page.mouse.move(890, 750);
+      await thumb.evaluate(el => Promise.allSettled(el.parentElement.getAnimations().map(a => a.finished)));
+      const landed = await thumb.boundingBox();
+      const fill = await slider.locator('.dsc-slider-fill').boundingBox();
+      assert.ok(landed && fill);
+      assert.ok(Math.abs(centerX(landed) - centerX(high)) < 1, 'thumb center lands on the chosen stop');
+      assert.ok(Math.abs(fill.x + fill.width - centerX(landed)) < 1, 'fill reaches the thumb center');
+
+      await slider.evaluate(el => el.addEventListener('pointerdown', event => {
+        el.dataset.fixturePointerId = String(event.pointerId);
+      }, { once: true }));
+      await page.mouse.move(trackBox.x + 12, trackBox.y + trackBox.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(trackBox.x + trackBox.width - 12, trackBox.y + trackBox.height / 2, { steps: 4 });
+      assert.equal(await slider.getAttribute('aria-valuetext'), 'Max', 'drag previews before committing');
+      await slider.dispatchEvent('pointercancel', { pointerId: Number(await slider.getAttribute('data-fixture-pointer-id')), pointerType: 'mouse' });
+      await page.mouse.up();
+      assert.equal(await slider.getAttribute('aria-valuetext'), 'High', 'cancel restores the committed selection');
+      assert.deepEqual(await calls(), ['low', 'max', 'high'], 'cancel does not submit');
+
+      await reset.click();
+      await effort.getByRole('slider', { value: { text: 'Medium' } }).waitFor();
+      assert.deepEqual(await page.evaluate(() => window.__selectCalls.at(-1)), { provider: 'p', model: 'm', reasoningEffort: 'medium' });
+      assert.deepEqual(await calls(), ['low', 'max', 'high', 'medium'], 'reset submits exactly once');
+    } finally { await closePicker(); }
+  });
+
   assert.deepEqual(errors, [], 'model picker browser fixture has no page errors');
 });
 
@@ -1289,8 +1439,10 @@ window.ready=true;
   await page.evaluate(() => window.__setSnapshot({ pending: true }));
   await page.locator('.dsc-model-trigger').click();
   await page.waitForSelector('.dsc-reasoning-heading');
-  await page.locator('.dsc-reasoning-heading strong').dispatchEvent('click');
-  assert.equal(await page.locator('.dsc-model-panel').count(), 0, 'pending heading does not switch panes');
+  const pendingHeading = page.locator('.dsc-reasoning-heading');
+  await pendingHeading.locator('strong').dispatchEvent('click');
+  await pendingHeading.press('Enter');
+  assert.equal(await page.locator('.dsc-model-panel').count(), 0, 'pending heading ignores click and Enter');
   assert.deepEqual(await page.evaluate(() => window.__selectCalls || []), [], 'pending never submits a selection');
   assert.deepEqual(errors, [], 'model picker boundary fixture has no page errors');
 });
