@@ -570,14 +570,7 @@ body[data-dsh-codex-chrome]:has(.dsc-desktop-update) .dsc-independent-rail { pad
 .dsc-desktop-update-tip .dsc-update-progress { margin-top: 5px; }
 .dsc-desktop-update:hover .dsc-desktop-update-tip, .dsc-desktop-update:focus-within .dsc-desktop-update-tip { opacity: 1; transform: translate(0, -50%); }
 @media (prefers-reduced-motion: reduce) { .dsc-desktop-update-ring, .dsc-desktop-update-tip { transition: none; } }
-.dsc-app-menu { padding: 5px; }
 .dsc-menu-separator { height: 1px; margin: 4px 6px; background: var(--cx-border-l1); }
-.dsc-app-menu .dsc-account-row { display: flex; align-items: center; gap: 9px; width: 100%; padding: 8px; text-align: left; border-radius: var(--cx-radius-md); }
-.dsc-account-row:hover { background: var(--cx-active); }
-.dsc-account-row > img, .dsc-account-avatar { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--cx-active); object-fit: cover; }
-.dsc-account-row > span:last-child { display: flex; flex-direction: column; min-width: 0; }
-.dsc-account-row strong { font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dsc-account-row small { font-size: 11px; color: var(--cx-text-3); }
 /* 齿轮菜单上方的第三方入口分组：宿主 footer.action 原生节点原样呈现；关闭后标记/变量全部移除。 */
 body[data-dsh-codex-chrome] [data-dsc-app-footer-base] { display: flex !important; flex-direction: column; }
 body[data-dsh-codex-chrome] [data-dsc-app-footer-host] {
@@ -756,6 +749,46 @@ body[data-dsh-codex-chrome] [data-conversation-content][data-content-phase="hero
 .dsc-notification-panel button:focus-visible { outline-offset: -2px; }
 .dsc-notification-panel .dsc-error { overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: reduce) { .dsc-menu.dsc-notification-panel { animation: none; } }
+/* 齿轮菜单独用半透明表面，保留共享边缘、阴影及其它菜单的样式。 */
+.dsc-gear-launcher .dsc-gear-button,
+.dsc-menu.dsc-app-menu { -webkit-app-region: no-drag; }
+.dsc-gear-launcher .dsc-gear-button:focus-visible { outline-offset: -2px; }
+.dsc-menu.dsc-app-menu {
+  box-sizing: border-box; padding: 6px; overflow-x: hidden;
+  background: var(--cx-popover-fill);
+  animation: dsc-view-menu-fade-in 150ms cubic-bezier(0.19, 1, 0.22, 1) both;
+}
+@supports ((backdrop-filter: blur(8px)) or (-webkit-backdrop-filter: blur(8px))) and (background: color-mix(in srgb, white 90%, transparent)) {
+  .dsc-menu.dsc-app-menu {
+    background: color-mix(in srgb, var(--cx-popover-fill) 90%, transparent);
+    -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+  }
+}
+.dsc-app-menu__identity {
+  height: 28px; padding: 0 8px; overflow: hidden;
+  color: var(--cx-text-3); font-size: 13px; line-height: 28px;
+  text-overflow: ellipsis; white-space: nowrap;
+}
+.dsc-menu.dsc-app-menu > .dsc-menu-separator {
+  height: 1px; margin: 4px 0; background: var(--cx-overlay-edge);
+}
+.dsc-menu.dsc-app-menu .dsc-app-menu__row {
+  display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center;
+  text-align: left; gap: 8px; width: 100%; height: 28px; padding: 0 8px;
+  font-size: 13px; line-height: 20px; border-radius: 8px;
+}
+.dsc-menu.dsc-app-menu .dsc-app-menu__row--link { grid-template-columns: minmax(0, 1fr) 12px; }
+.dsc-menu.dsc-app-menu .dsc-app-menu__row:is(:hover, :focus-visible, [aria-expanded=true]) {
+  background: var(--cx-hover);
+}
+.dsc-menu.dsc-app-menu .dsc-app-menu__row:focus-visible { outline-offset: -2px; }
+.dsc-app-menu__label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dsc-app-menu__keys { display: flex; gap: 2px; color: var(--cx-text-3); font: 11px/1 var(--cx-font-sans); white-space: nowrap; }
+.dsc-app-menu__glyph, .dsc-app-menu__glyph svg { display: block; width: 16px; height: 16px; }
+.dsc-app-menu__chevron, .dsc-app-menu__chevron svg { display: block; width: 12px; height: 12px; }
+@media (prefers-reduced-motion: reduce) {
+  .dsc-menu.dsc-app-menu { animation: none; }
+}
 .dsc-menu-heading { font-size: 12px; color: var(--cx-text-3); padding: 5px 8px 8px; }
 .dsc-option { width: 100%; display: flex; gap: 9px; align-items: center; text-align: left; padding: 7px 8px; border-radius: 7px; min-height: 32px; }
 .dsc-option:hover, .dsc-option:focus-visible { background: #ffffff12; }

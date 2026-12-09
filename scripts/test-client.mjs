@@ -1553,6 +1553,7 @@ test('footer group plan stays out of the way with zero entries or drawer layout'
   assert.deepEqual([plan.left, plan.width, plan.bottom, plan.maxHeight], [12, 240, 504, 388]);
   const short = footerActionPlan({ entries: 1, menuRect: { left: 12, top: 200, width: 240 }, viewportHeight: 240 });
   assert.deepEqual([short.bottom, short.maxHeight], [44, 188]);
+  assert.equal(footerActionPlan({ entries: 1, menuRect: { left: 48, top: 40, width: 228 }, viewportHeight: 200 }), null);
   assert.equal(footerActionPlan({ entries: 2, menuRect: { left: 4, top: 100, width: 0 }, viewportHeight: 900 }), null);
 });
 
@@ -2814,7 +2815,7 @@ async function chromeMenuFixture(t, mode) {
     host = host.slice(0, boot.index) + '\nwindow.fixtureModules=' + table[1] + '();';
   } finally { asar.close(); }
   const bundle = (await readFile(new URL('../lib/client.js', import.meta.url), 'utf8'))
-    .replace('    return module.exports;', 'module.exports.fixture = { makeHeroWorkspace, Popover, CSS_TEXT }; return module.exports;');
+    .replace('    return module.exports;', 'module.exports.fixture = { makeHeroWorkspace, makeGearLauncher, Popover, CSS_TEXT }; return module.exports;');
   const html = `<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"></head>
 <body data-dsh-codex-style="fixture"><div id="fixture"></div><script type="module">
 import '/host.js';
@@ -2823,8 +2824,8 @@ window.__ModuleLoader__ = {load: d => {
   plugin = d.factory(Object.assign(id => fixtureModules[id], {asset: x => '/fixture-asset/' + x}));
 }};
 await import('/plugin.js');
-const {makeHeroWorkspace, Popover, CSS_TEXT} = plugin.fixture;
-const {createElement: h, useRef, useState} = fixtureModules.react;
+const {makeHeroWorkspace, makeGearLauncher, Popover, CSS_TEXT} = plugin.fixture;
+const {createElement: h, useEffect, useRef, useState} = fixtureModules.react;
 const style = document.createElement('style');
 style.textContent = CSS_TEXT;
 document.head.append(style);
@@ -2854,7 +2855,76 @@ function View() {
     open && h(Popover, {anchor, label: '视图选项', onClose: () => setOpen(false), placement: 'bottom-start', localKeys: true},
       h('button', {role: 'menuitem'}, '整理侧边栏')));
 }
-const Fixture = location.hash === '#hero' ? Hero : View;
+const gearCalls = {profile: [], settings: [], footer: [], external: []};
+const profileRequests = [];
+const footerSubscriptions = new Set();
+let footerEntryCount = 0;
+let profileReply = {ok: true, value: {status: 'ready', value: {name: '测试账号', avatarUrl: '/unused-avatar'}}};
+const GearLauncher = makeGearLauncher({
+  modules: {manifest: {release: {version: '0.2.2-rc.5'}}},
+  locale: {getSnapshot: () => ({active: 'zh-CN'})},
+  remote: {account: {getProfile: client => {
+    gearCalls.profile.push(client);
+    if (profileReply === 'reject') return Promise.reject(new Error('profile unavailable'));
+    if (profileReply === 'defer') return new Promise(resolve => profileRequests.push(resolve));
+    return Promise.resolve(profileReply);
+  }}},
+  slots: {
+    entriesOfSlot: name => name === 'sidebar.footer.action' ? Array(footerEntryCount).fill({}) : [],
+    subscribe: (name, listener) => {
+      if (name !== 'sidebar.footer.action') throw new Error('unexpected slot: ' + name);
+      footerSubscriptions.add(listener);
+      return () => footerSubscriptions.delete(listener);
+    }
+  }
+});
+function Gear() {
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [footer, setFooter] = useState({entries: 0, items: 0});
+  const [footerDialog, setFooterDialog] = useState(false);
+  const footerDialogControl = useRef(null);
+  useEffect(() => { if (footerDialog) footerDialogControl.current?.focus(); }, [footerDialog]);
+  useEffect(() => {
+    footerEntryCount = footer.entries;
+    for (const listener of footerSubscriptions) listener();
+  }, [footer]);
+  const [shortcut, setShortcut] = useState({keys: ['Ctrl', '+', ','], aria: 'Control+,'});
+  const hostSettings = useRef(null);
+  useEffect(() => { if (settingsOpen) hostSettings.current?.focus(); }, [settingsOpen]);
+  window.gearFixture = {
+    setShortcut, setSettingsOpen, calls: gearCalls,
+    setFooter: ({entries = 0, items = entries, hidden = false, drawer = false, opensDialog = false} = {}) => setFooter({entries, items, hidden, drawer, opensDialog}),
+    setProfileReply: value => { profileReply = value; },
+    resolveProfile: (index, value) => profileRequests[index](value)
+  };
+  return h(fixtureModules.react.Fragment, null,
+    h('button', {style: {position: 'fixed', top: 8, right: 8}}, '菜单外部'),
+    h('div', {'data-slot': 'sidebar', 'data-sidebar-drawer': footer.drawer ? '' : undefined},
+      h('div', null, h('div', {'data-test-footer-host': ''},
+        h('div', {'data-slot': 'sidebar.footer.action'},
+          Array.from({length: footer.items}, (_, index) => h('div', {key: index, hidden: footer.hidden},
+            h('button', {onClick: () => {
+              gearCalls.footer.push(index);
+              if (footer.opensDialog) setFooterDialog(true);
+            }}, '第三方入口 ' + (index + 1)))))))),
+    footerDialog && h('div', {role: 'dialog', 'aria-label': '第三方独立浮层'},
+      h('button', {ref: footerDialogControl, onKeyDown: e => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setFooterDialog(false);
+        }
+      }}, '第三方独立控件')),
+    settingsOpen && h('button', {ref: hostSettings}, '宿主设置面板'),
+    h(GearLauncher, {settingsOpen, settingsShortcut: shortcut, openSettings: (...args) => {
+      gearCalls.settings.push(args);
+      setSettingsOpen(true);
+    }}));
+}
+const Fixture = location.hash === '#gear' ? Gear : location.hash === '#hero' ? Hero : View;
+if (Fixture === Gear) {
+  document.body.dataset.dshCodexChrome = 'fixture';
+  window.open = (...args) => { gearCalls.external.push(args); return null; };
+}
 fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture')).render(h(Fixture));
 </script></body></html>`;
   const routes = new Map([
@@ -2871,9 +2941,448 @@ fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture')
     const asset = routes.get(new URL(route.request().url()).pathname);
     return asset ? route.fulfill({ contentType: asset[0], body: asset[1] }) : route.fulfill({ status: 404 });
   });
+  const avatarRequests = [];
+  if (mode === 'gear') page.on('request', request => {
+    if (new URL(request.url()).pathname === '/unused-avatar') avatarRequests.push(request.url());
+  });
   await page.goto('http://chrome-menu.fixture/#' + mode);
+  if (mode === 'gear') {
+    await page.waitForFunction(() => window.gearFixture);
+    t.after(() => assert.deepEqual(avatarRequests, [], 'the launcher does not request a profile avatar'));
+  }
   return page;
 }
+
+test('settings launcher: uses host profile and shortcut', { skip: modelPickerBrowserSkip }, async t => {
+  const page = await chromeMenuFixture(t, 'gear');
+  const gear = page.locator('.dsc-gear-button');
+  const menu = page.locator('.dsc-app-menu');
+  await gear.press('Enter');
+  await menu.getByText('测试账号', { exact: true }).waitFor();
+  assert.equal(await menu.getByRole('menuitem', { name: /测试账号/ }).count(), 0, 'identity is not a command');
+  assert.equal(await menu.locator('img').count(), 0);
+  const id = await gear.getAttribute('aria-controls');
+  assert.ok(id);
+  assert.equal(await menu.getAttribute('id'), id);
+  assert.deepEqual(await page.evaluate(() => window.gearFixture.calls.profile.map(({version, locale}) => [version, locale])), [['0.2.2-rc.5', 'zh-CN']]);
+  const settings = menu.getByRole('menuitem', { name: '设置', exact: true });
+  assert.equal(await settings.getAttribute('aria-keyshortcuts'), 'Control+,');
+  await page.evaluate(() => window.gearFixture.setShortcut({ keys: ['Ctrl', '+', 'K'], aria: 'Control+K' }));
+  await page.waitForFunction(() => document.querySelector('.dsc-app-menu [aria-keyshortcuts="Control+K"]'));
+  assert.deepEqual(await settings.locator('kbd span').allTextContents(), ['Ctrl', '+', 'K']);
+  await page.evaluate(() => window.gearFixture.setShortcut(undefined));
+  await settings.locator('kbd').waitFor({ state: 'detached' });
+  assert.equal(await settings.getAttribute('aria-keyshortcuts'), null);
+
+  await page.evaluate(() => window.gearFixture.setSettingsOpen(true));
+  await menu.waitFor({ state: 'detached' });
+  assert.equal(await gear.getAttribute('aria-expanded'), 'false');
+  assert.equal(await gear.getAttribute('aria-controls'), null);
+  await page.waitForFunction(() => document.activeElement?.textContent === '宿主设置面板');
+  assert.deepEqual(await page.evaluate(() => window.gearFixture.calls.settings), []);
+
+  await page.evaluate(() => window.gearFixture.setSettingsOpen(false));
+  await gear.click();
+  await settings.click();
+  await menu.waitFor({ state: 'detached' });
+  await page.waitForFunction(() => document.activeElement?.textContent === '宿主设置面板');
+  assert.deepEqual(await page.evaluate(() => window.gearFixture.calls.settings), [[]]);
+});
+
+test('settings launcher: uses host profile and shortcut when profile requests fail or arrive late', { skip: modelPickerBrowserSkip }, async t => {
+  const page = await chromeMenuFixture(t, 'gear');
+  const gear = page.locator('.dsc-gear-button');
+  const menu = page.locator('.dsc-app-menu');
+  const identity = menu.locator('.dsc-app-menu__identity');
+  let started = 0;
+  const openWith = async reply => {
+    await page.evaluate(reply => window.gearFixture.setProfileReply(reply), reply);
+    await gear.press('Space');
+    await page.waitForFunction(length => window.gearFixture.calls.profile.length === length, ++started);
+    await identity.waitFor();
+    assert.equal(await identity.textContent(), '账号', 'an earlier identity is never shown');
+  };
+  const close = async () => {
+    await page.keyboard.press('Escape');
+    await menu.waitFor({ state: 'detached' });
+    assert.equal(await gear.evaluate(node => node === document.activeElement), true);
+  };
+  for (const reply of [{ok: false}, {ok: true, value: {status: 'pending'}}, 'reject']) {
+    await openWith(reply);
+    assert.equal(await menu.getByRole('menuitem', {name: '设置', exact: true}).isEnabled(), true);
+    await close();
+  }
+
+  await openWith('defer');
+  await close();
+  await openWith('defer');
+  const resolveProfile = (index, name) => page.evaluate(({index, name}) => window.gearFixture.resolveProfile(index, {ok: true, value: {status: 'ready', value: {name}}}), {index, name});
+  const longName = '很长的账号名称'.repeat(12);
+  await resolveProfile(1, longName);
+  await menu.getByText(longName, { exact: true }).waitFor();
+  await resolveProfile(0, '已经过期的账号');
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await identity.textContent(), longName, 'late profile resolution cannot replace the current identity');
+  await close();
+});
+
+test('settings launcher: fits beside the gear', { skip: modelPickerBrowserSkip }, async t => {
+  const page = await chromeMenuFixture(t, 'gear');
+  const gear = page.locator('.dsc-gear-button');
+  const menu = page.locator('.dsc-app-menu');
+  const group = page.locator('[data-dsc-app-footer-host]');
+  const setting = menu.getByRole('menuitem', {name: '设置', exact: true});
+  const assertNear = (a, b, message) => assert.ok(Math.abs(a - b) <= 1, message + ': ' + a + ' vs ' + b);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 900, height: 600 });
+  await gear.click();
+  await menu.waitFor();
+  await menu.evaluate(node => Promise.all(node.getAnimations().map(animation => animation.finished)));
+  let panel = await menu.boundingBox();
+  let trigger = await gear.boundingBox();
+  assertNear(panel.x, trigger.x + trigger.width + 4, 'menu opens beside the gear');
+  assertNear(panel.y + panel.height, trigger.y + trigger.height - 2, 'bottom edges align');
+  assertNear(panel.width, 228, 'width includes menu padding');
+  assert.equal(await group.count(), 0);
+
+  const setFooter = options => page.evaluate(options => window.gearFixture.setFooter(options), options);
+  await setFooter({entries: 2, items: 1, hidden: true});
+  await page.locator('[data-slot="sidebar.footer.action"] > [hidden]').waitFor({state: 'attached'});
+  assert.equal(await group.count(), 0, 'hidden contribution does not activate the footer');
+  await setFooter({entries: 2});
+  await group.waitFor();
+  const first = group.getByRole('button', {name: '第三方入口 1'});
+  await group.getByRole('button', {name: '第三方入口 2'}).waitFor();
+  assert.equal(await first.evaluate(node => node.tabIndex), -1);
+  await first.click();
+  assert.deepEqual(await page.evaluate(() => window.gearFixture.calls.footer), [0]);
+  assert.equal(await menu.isVisible(), true, 'native entry is inside the pointer boundary');
+  const assertFooterAligns = async () => {
+    const rect = await group.boundingBox();
+    const root = await menu.boundingBox();
+    assertNear(rect.x, root.x, 'footer follows menu left');
+    assertNear(rect.width, root.width, 'footer follows menu width');
+    assertNear(rect.y + rect.height + 4, root.y, 'footer keeps the gap');
+  };
+  await assertFooterAligns();
+
+  await page.setViewportSize({ width: 265, height: 470 });
+  await page.waitForFunction(() => document.querySelector('[data-dsc-app-footer-host]')?.getBoundingClientRect().left === 8);
+  await assertFooterAligns();
+  await setFooter({entries: 1, drawer: true});
+  await group.waitFor({state: 'detached'});
+  assert.equal(await page.getByText('第三方入口 1', {exact: true}).evaluate(node => node.tabIndex), 0);
+  await setFooter({entries: 1});
+  await group.waitFor();
+
+  await page.setViewportSize({ width: 200, height: 126 });
+  await group.waitFor({state: 'detached'});
+  await page.waitForFunction(() => document.querySelector('.dsc-app-menu')?.style.width === '184px');
+  panel = await menu.boundingBox();
+  trigger = await gear.boundingBox();
+  assert.ok(panel.x >= 8 && panel.x + panel.width <= 192, 'short menu stays inside both horizontal insets');
+  assert.ok(panel.y >= 8 && panel.y + panel.height <= trigger.y - 8, 'short menu is above the trigger');
+  assert.ok(await menu.evaluate(node => node.scrollHeight > node.clientHeight), 'short menu scrolls internally');
+  await setting.focus();
+  await setting.scrollIntoViewIfNeeded();
+  const row = await setting.boundingBox();
+  assert.ok(row.y >= panel.y - 1 && row.y + row.height <= panel.y + panel.height + 1);
+
+  await page.setViewportSize({ width: 900, height: 600 });
+  await group.waitFor();
+  await assertFooterAligns();
+  assert.ok(Math.abs((await menu.boundingBox()).height - panel.height) > 1, 'growing the viewport restores the natural height');
+
+  await page.setViewportSize({ width: 200, height: 96 });
+  await menu.waitFor({state: 'detached'});
+  assert.equal(await gear.getAttribute('aria-expanded'), 'false');
+  assert.equal(await gear.evaluate(node => node === document.activeElement), true, 'an unfit menu returns keyboard focus');
+  assert.equal(await page.locator('[data-test-footer-host]').evaluate(node => node.style.getPropertyValue('--dsc-app-footer-left')), '');
+});
+
+test('settings launcher: keeps help and footer focus separate', { skip: modelPickerBrowserSkip }, async t => {
+  const page = await chromeMenuFixture(t, 'gear');
+  const gear = page.locator('.dsc-gear-button');
+  const menu = page.getByRole('menu', { name: '设置与账号' });
+  const help = menu.getByRole('menuitem', { name: '帮助', exact: true });
+  const child = page.getByRole('menu', { name: '帮助', exact: true });
+  const dsh = child.getByRole('menuitem', { name: 'DSH 文档' });
+  const plugin = child.getByRole('menuitem', { name: '插件说明' });
+  const outside = page.getByRole('button', { name: '菜单外部' });
+  const waitFocus = async locator => {
+    const element = await locator.elementHandle();
+    await page.waitForFunction(element => document.activeElement === element, element);
+    await element.dispose();
+  };
+  const closed = async () => {
+    await child.waitFor({ state: 'detached' });
+    await menu.waitFor({ state: 'detached' });
+  };
+  await page.setViewportSize({ width: 900, height: 600 });
+  await gear.press('Enter');
+  await menu.waitFor();
+  assert.equal(await help.count(), 1, 'the application menu exposes Help');
+  await help.press('ArrowRight');
+  await waitFocus(dsh);
+  assert.equal(await help.getAttribute('aria-expanded'), 'true');
+  assert.equal(await child.getAttribute('id'), await help.getAttribute('aria-controls'));
+  const parentRect = await menu.boundingBox();
+  const childRect = await child.boundingBox();
+  assert.ok(Math.abs(childRect.x - parentRect.x - parentRect.width - 4) <= 1, 'submenu opens to the right of the main panel');
+  await page.keyboard.press('ArrowDown');
+  await waitFocus(plugin);
+  await page.keyboard.press('ArrowDown');
+  await waitFocus(dsh);
+  await page.keyboard.press('End');
+  await waitFocus(plugin);
+  await page.keyboard.press('Home');
+  await waitFocus(dsh);
+  await page.keyboard.press('ArrowLeft');
+  await child.waitFor({ state: 'detached' });
+  await waitFocus(help);
+  assert.equal(await help.getAttribute('aria-expanded'), 'false');
+  await help.press('Enter');
+  await waitFocus(dsh);
+  await page.keyboard.press('Escape');
+  await child.waitFor({ state: 'detached' });
+  await waitFocus(help);
+  await page.keyboard.press('Escape');
+  await closed();
+  await waitFocus(gear);
+
+  await page.setViewportSize({ width: 320, height: 190 });
+  await gear.click();
+  await help.click();
+  await waitFocus(dsh);
+  const narrow = await child.boundingBox();
+  assert.ok(narrow.x >= 8 && narrow.x + narrow.width <= 312, 'child stays inside a narrow viewport');
+  await child.evaluate(node => Promise.all(node.getAnimations().map(animation => animation.finished)));
+  const settled = await child.boundingBox();
+  assert.ok(settled.y >= 8 && settled.y + settled.height <= 182, 'child stays inside a short viewport');
+  await page.keyboard.press('Shift+Tab');
+  await closed();
+  await waitFocus(outside);
+
+  await gear.click();
+  await help.click();
+  await dsh.click();
+  await closed();
+  await waitFocus(gear);
+  await gear.click();
+  await help.click();
+  await plugin.click();
+  await closed();
+  assert.deepEqual(await page.evaluate(() => window.gearFixture.calls.external), [
+    ['https://github.com/deepseek-ai/deepseek-harness#readme', '_blank', 'noopener,noreferrer'],
+    ['https://github.com/AnthonyandNancy/dsh-codex-style#readme', '_blank', 'noopener,noreferrer']
+  ]);
+
+  await gear.click();
+  await help.click();
+  await waitFocus(dsh);
+  await page.keyboard.press('Tab');
+  await closed();
+  assert.equal(await page.evaluate(() => document.activeElement?.matches('.dsc-gear-button, [role="menuitem"]')), false);
+
+  await gear.click();
+  await help.click();
+  await waitFocus(dsh);
+  await outside.click();
+  await closed();
+  await waitFocus(outside);
+
+  await page.setViewportSize({ width: 900, height: 600 });
+  await page.evaluate(() => window.gearFixture.setFooter({ entries: 1, opensDialog: true }));
+  await gear.click();
+  const native = page.locator('[data-dsc-app-footer-host]').getByRole('button', { name: '第三方入口 1' });
+  await native.waitFor();
+  await help.press('Home');
+  await waitFocus(native);
+  await help.click();
+  await waitFocus(dsh);
+  await page.keyboard.press('End');
+  await waitFocus(plugin);
+  await page.keyboard.press('Home');
+  await waitFocus(dsh);
+  await native.click();
+  const nativeDialog = page.getByRole('dialog', { name: '第三方独立浮层' });
+  await waitFocus(nativeDialog.getByRole('button'));
+  await page.keyboard.press('Escape');
+  await nativeDialog.waitFor({ state: 'detached' });
+  assert.equal(await menu.isVisible(), true, 'Escape belongs to the focused third-party dialog');
+  assert.equal(await child.isVisible(), true, 'the footer is inside the submenu pointer boundary');
+  assert.deepEqual(await page.evaluate(() => window.gearFixture.calls.footer), [0]);
+  await gear.click();
+  await closed();
+});
+
+test('settings launcher: recovers focus when a native footer action is removed', { skip: modelPickerBrowserSkip }, async t => {
+  const page = await chromeMenuFixture(t, 'gear');
+  const gear = page.locator('.dsc-gear-button');
+  const menu = page.getByRole('menu', { name: '设置与账号' });
+  const group = page.locator('[data-dsc-app-footer-host]');
+  const first = group.getByRole('button', { name: '第三方入口 1' });
+  const second = group.getByRole('button', { name: '第三方入口 2' });
+  const setFooter = options => page.evaluate(options => window.gearFixture.setFooter(options), options);
+  await page.setViewportSize({ width: 900, height: 600 });
+  await setFooter({ entries: 2, opensDialog: true });
+  await gear.press('Enter');
+  await second.waitFor();
+  await second.focus();
+  assert.equal(await second.evaluate(node => node === document.activeElement), true);
+
+  await setFooter({ entries: 1 });
+  await second.waitFor({ state: 'detached' });
+  await page.waitForFunction(() => document.activeElement?.matches('.dsc-gear-button'), null, { timeout: 2000 });
+  assert.equal(await menu.isVisible(), true, 'removing a focused action does not close the main menu');
+  assert.equal(await first.evaluate(node => node.tabIndex), -1, 'the remaining native action stays in the group');
+
+  await setFooter({ entries: 2, opensDialog: true });
+  await second.click();
+  const dialogButton = page.getByRole('dialog', { name: '第三方独立浮层' }).getByRole('button');
+  await page.waitForFunction(() => document.activeElement?.textContent === '第三方独立控件');
+  await setFooter({ entries: 0 });
+  await group.waitFor({ state: 'detached' });
+  assert.equal(await dialogButton.evaluate(node => node === document.activeElement), true, 'footer cleanup does not reclaim focus from its dialog');
+  assert.equal(await menu.isVisible(), true);
+});
+
+test('settings launcher: restores focus from help when the main menu no longer fits', { skip: modelPickerBrowserSkip }, async t => {
+  const page = await chromeMenuFixture(t, 'gear');
+  const gear = page.locator('.dsc-gear-button');
+  const outside = page.getByRole('button', { name: '菜单外部' });
+  const menu = page.getByRole('menu', { name: '设置与账号' });
+  const child = page.getByRole('menu', { name: '帮助', exact: true });
+  for (const keepOutsideFocus of [false, true]) {
+    await page.setViewportSize({ width: 900, height: 600 });
+    await gear.press('Enter');
+    await menu.getByRole('menuitem', { name: '帮助', exact: true }).press('ArrowRight');
+    await page.waitForFunction(() => document.activeElement?.textContent === 'DSH 文档');
+    if (keepOutsideFocus) await outside.focus();
+    await page.setViewportSize({ width: 200, height: 96 });
+    await menu.waitFor({ state: 'detached' });
+    await child.waitFor({ state: 'detached' });
+    const target = keepOutsideFocus ? outside : gear;
+    assert.equal(await target.evaluate(node => node === document.activeElement), true,
+      keepOutsideFocus ? 'closing on resize leaves an external control focused' : 'closing on resize from Help returns focus to the gear');
+  }
+});
+
+test('settings launcher: brings the help row back into view on ArrowLeft', { skip: modelPickerBrowserSkip }, async t => {
+  const page = await chromeMenuFixture(t, 'gear');
+  const menu = page.getByRole('menu', { name: '设置与账号' });
+  const help = menu.getByRole('menuitem', { name: '帮助', exact: true });
+  const child = page.getByRole('menu', { name: '帮助', exact: true });
+  const helpFits = () => help.evaluate(node => {
+    const row = node.getBoundingClientRect();
+    const panel = node.parentElement.getBoundingClientRect();
+    return row.top >= panel.top && row.bottom <= panel.bottom;
+  });
+  await page.setViewportSize({ width: 200, height: 126 });
+  await page.locator('.dsc-gear-button').press('Enter');
+  await help.press('ArrowRight');
+  await page.waitForFunction(() => document.activeElement?.textContent === 'DSH 文档');
+  await menu.evaluate(node => { node.scrollTop = 0; });
+  assert.equal(await helpFits(), false, 'scrolling the parent back to the top clips its Help row');
+  await page.keyboard.press('ArrowLeft');
+  await child.waitFor({ state: 'detached' });
+  assert.equal(await help.evaluate(node => node === document.activeElement), true);
+  assert.equal(await helpFits(), true, 'returning focus scrolls the Help row into view');
+});
+
+test('settings launcher: keeps compact geometry and theme isolation', { skip: modelPickerBrowserSkip }, async t => {
+  const page = await chromeMenuFixture(t, 'gear');
+  const gear = page.locator('.dsc-gear-button');
+  const menu = page.getByRole('menu', { name: '设置与账号' });
+  const help = menu.getByRole('menuitem', { name: '帮助', exact: true });
+  const identity = menu.locator('.dsc-app-menu__identity');
+  await page.setViewportSize({ width: 900, height: 600 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.evaluate(() => {
+    document.body.dataset.dscColorScheme = 'dark';
+    const ordinary = document.createElement('div');
+    ordinary.className = 'dsc-ui dsc-menu';
+    ordinary.id = 'ordinary-surface';
+    ordinary.hidden = true;
+    document.body.append(ordinary);
+  });
+  await gear.press('Enter');
+  await menu.waitFor();
+  const metrics = await menu.evaluate(node => {
+    const css = getComputedStyle(node);
+    const button = document.querySelector('.dsc-gear-button');
+    const glyph = (parent, query) => {
+      const {width, height} = parent.querySelector(query).getBoundingClientRect();
+      return [width, height];
+    };
+    return {
+      width: node.getBoundingClientRect().width,
+      padding: [css.paddingTop, css.paddingRight, css.paddingBottom, css.paddingLeft],
+      heights: [...node.querySelectorAll('.dsc-app-menu__identity, [role="menuitem"]')].map(row => row.getBoundingClientRect().height),
+      lineHeights: [...node.querySelectorAll('[role="separator"]')].map(line => line.getBoundingClientRect().height),
+      button: glyph(button.parentElement, 'button'),
+      gear: glyph(button, 'svg'),
+      leading: [...node.querySelectorAll('[role="menuitem"]')].map(row => glyph(row, '.dsc-app-menu__glyph:is(svg), .dsc-app-menu__glyph svg')),
+      chevron: glyph(node, '.dsc-app-menu__chevron svg')
+    };
+  });
+  assert.deepEqual(metrics.heights, [28, 28, 28], 'identity and commands all use compact desktop rows');
+  assert.deepEqual(metrics.padding, ['6px', '6px', '6px', '6px']);
+  assert.deepEqual(metrics.lineHeights, [1, 1]);
+  assert.equal(metrics.width, 228);
+  assert.deepEqual(metrics.button, [36, 36]);
+  assert.deepEqual(metrics.gear, [16, 16]);
+  assert.deepEqual(metrics.leading, [[16, 16], [16, 16]]);
+  assert.deepEqual(metrics.chevron, [12, 12]);
+
+  const surface = locator => locator.evaluate(node => {
+    const {backgroundColor, backdropFilter, boxShadow, transform, animationName, animationDuration} = getComputedStyle(node);
+    return {backgroundColor, backdropFilter, boxShadow, transform, animationName, animationDuration};
+  });
+  const ordinary = page.locator('#ordinary-surface');
+  const dark = await surface(menu);
+  assert.equal(dark.transform, 'none', 'entrance never moves the anchored surface');
+  assert.equal(dark.animationName, 'dsc-view-menu-fade-in');
+  assert.equal(dark.animationDuration, '0.15s');
+  assert.equal(dark.boxShadow, (await surface(ordinary)).boxShadow, 'no second outline or shadow on the app menu');
+  const supportsBlur = await page.evaluate(() => CSS.supports('backdrop-filter', 'blur(8px)') && CSS.supports('background', 'color-mix(in srgb, white 90%, transparent)'));
+  if (supportsBlur) {
+    assert.equal(dark.backdropFilter, 'blur(8px)');
+    assert.notEqual(dark.backgroundColor, (await surface(ordinary)).backgroundColor);
+  }
+  assert.equal((await surface(ordinary)).backdropFilter, 'none', 'frosted surface does not affect other menus');
+  await page.evaluate(() => { document.body.dataset.dscColorScheme = 'light'; });
+  const light = await surface(menu);
+  assert.notEqual(light.backgroundColor, dark.backgroundColor, 'an open menu follows a host theme change');
+  assert.equal(light.boxShadow, (await surface(ordinary)).boxShadow);
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  assert.equal((await surface(menu)).animationName, 'none');
+  await help.press('ArrowRight');
+  const child = page.getByRole('menu', { name: '帮助', exact: true });
+  await child.waitFor();
+  assert.equal((await surface(child)).animationName, 'none');
+  assert.equal((await surface(child)).backgroundColor, light.backgroundColor);
+  await page.keyboard.press('Escape');
+  await child.waitFor({ state: 'detached' });
+  assert.equal(await help.evaluate(node => getComputedStyle(node).outlineOffset), '-2px');
+  await page.keyboard.press('Escape');
+  await menu.waitFor({ state: 'detached' });
+  assert.equal(await gear.evaluate(node => getComputedStyle(node).outlineOffset), '-2px');
+
+  await page.setViewportSize({ width: 320, height: 190 });
+  const longName = '需要在菜单边界内截断的长账号名称'.repeat(8);
+  await page.evaluate(name => window.gearFixture.setProfileReply({ok: true, value: {status: 'ready', value: {name}}}), longName);
+  await gear.press('Enter');
+  await menu.getByText(longName, { exact: true }).waitFor();
+  const clipping = await identity.evaluate(node => {
+    const panel = node.parentElement.getBoundingClientRect();
+    const keys = node.parentElement.querySelector('kbd').getBoundingClientRect();
+    return {overflow: node.scrollWidth > node.clientWidth, textOverflow: getComputedStyle(node).textOverflow,
+      keyInside: keys.width > 0 && keys.left >= panel.left && keys.right <= panel.right};
+  });
+  assert.deepEqual(clipping, {overflow: true, textOverflow: 'ellipsis', keyInside: true});
+});
 
 test('chrome menus: Shift+Tab exits More and reaches the preset', { skip: modelPickerBrowserSkip }, async t => {
   const page = await chromeMenuFixture(t, 'hero');

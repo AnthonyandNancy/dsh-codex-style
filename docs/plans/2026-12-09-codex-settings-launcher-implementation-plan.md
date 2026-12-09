@@ -1,9 +1,9 @@
 # Implementation Plan
 
 - **主题：** 按图二还原 DSH 左下角设置齿轮与弹出菜单。
-- **状态：** 待审批。本阶段只新增、校验本计划，不改源码、测试或构建产物。
+- **状态：** 已按批准的四步计划实施并完成定向回归；Windows 桌面验收项见第 5 节。实施在 `codex/settings-launcher` 的独立工作树完成；第 4 节记录该工作树的原始变更。在目标分支合并时，这份计划已存在，故合并只更新其内容。
 - **调查基线：** `codex/codex-design-five-fixes` @ `c43fc45`；已核对宿主 DSH `0.2.2-rc.5`。下文路径均相对内层 Git 仓库根目录。
-- **执行方式：** 获批后使用 Superpowers 的 `executing-plans` 与 `test-driven-development`，按步骤先验证预期失败，再改最小实现、重建并验证通过。本文代码块是获批后使用的实现指引，不是已实施代码。
+- **执行方式：** 获批后使用 Superpowers 的 `executing-plans` 与 `test-driven-development`，按步骤先验证预期失败，再改最小实现、重建并验证通过。本文代码块保留为实施指引；实际交付以工作树 diff 和执行日志为准。
 - **技术栈：** 现有 React `h` / hooks / portal、Cordis 4.0.5、DSH 槽位、作用域 CSS、Node.js ≥20、`node:test` 和仓库现有 ASAR / Playwright / Chromium 夹具。
 
 ## 1. Goal
@@ -36,7 +36,7 @@
 
 ## 3. Implementation Steps
 
-**执行门禁：** 收到明确批准后，从内层仓库检查 `git status --short --branch`、`git log -1 --oneline` 与已有工作；不覆盖既存改动。每个步骤按清单执行。**每个文件首次产生内容变更时立即登记第 4 节**，不要等到项目末尾；每一步验证后追加 `Execution Log`。仅在列定范围内修改，不重构或提前抽象。发现方案不成立、影响范围扩大或需要额外文件时，先写 `Plan Adjustment` 并暂停，等待用户批准；不先改后报。不自动提交、合并或发布。
+**执行门禁：** 收到明确批准后，从内层仓库检查 `git status --short --branch`、`git log -1 --oneline` 与已有工作；不覆盖既存改动。每个步骤按清单执行。**编码结束后按实际 diff 一次性登记第 4 节**；每一步验证后先在会话中报告结果，收尾时汇总到 `Execution Log`。仅在列定范围内修改，不重构或提前抽象。发现方案不成立、影响范围扩大或需要额外文件时，先写 `Plan Adjustment` 并暂停，等待用户批准；不先改后报。不自动提交、合并或发布。
 
 ### Step 1
 
@@ -50,8 +50,8 @@
 
 #### Change
 
-- [ ] 在 `chromeMenuFixture` 的 bundle 测试导出中加 `makeGearLauncher`，新增 `#gear` 模式，复用现有 ASAR 模块表、路由和 Chromium，不复制产品组件。给 launcher 以下宿主桩：版本 `0.2.2-rc.5`、语言 `zh-CN`、记录参数的 `getProfile`（初始返回 `{ ok: true, value: { status: 'ready', value: { name: '测试账号', avatarUrl: '/unused-avatar' } } }`）、空 `entriesOfSlot`/可释放 `subscribe`。仅 `#gear` 模式设置 `body.dataset.dshCodexChrome = 'fixture'`，以启用真实的宿主侧栏隐藏和 footer 呈现规则。Gear fixture 初始传 `settingsOpen: false` 和 `settingsShortcut: { keys: ['Ctrl', '+', ','], aria: 'Control+,' }`；通过 `window.gearFixture` 暴露 `setShortcut(value)`、`setSettingsOpen(value)`、`setProfileReply(value)`、`calls`。`calls.settings` 收集实际调用的参数数组，设置回调记录后把 fixture 的 `settingsOpen` 设为 true。放置一个窗口右上方的外部按钮。产品只用真实 props，无测试专用状态。
-- [ ] 先写下列浏览器断言，再跑本步定向用例；旧版应因账号仍为可交互卡且无键位而失败，不接受找不到 React、浏览器跳过或夹具装载错误。
+- [x] 在 `chromeMenuFixture` 的 bundle 测试导出中加 `makeGearLauncher`，新增 `#gear` 模式，复用现有 ASAR 模块表、路由和 Chromium，不复制产品组件。给 launcher 以下宿主桩：版本 `0.2.2-rc.5`、语言 `zh-CN`、记录参数的 `getProfile`（初始返回 `{ ok: true, value: { status: 'ready', value: { name: '测试账号', avatarUrl: '/unused-avatar' } } }`）、空 `entriesOfSlot`/可释放 `subscribe`。仅 `#gear` 模式设置 `body.dataset.dshCodexChrome = 'fixture'`，以启用真实的宿主侧栏隐藏和 footer 呈现规则。Gear fixture 初始传 `settingsOpen: false` 和 `settingsShortcut: { keys: ['Ctrl', '+', ','], aria: 'Control+,' }`；通过 `window.gearFixture` 暴露 `setShortcut(value)`、`setSettingsOpen(value)`、`setProfileReply(value)`、`calls`。`calls.settings` 收集实际调用的参数数组，设置回调记录后把 fixture 的 `settingsOpen` 设为 true。放置一个窗口右上方的外部按钮。产品只用真实 props，无测试专用状态。
+- [x] 先写下列浏览器断言，再跑本步定向用例；旧版应因账号仍为可交互卡且无键位而失败，不接受找不到 React、浏览器跳过或夹具装载错误。
 
 ~~~js
 const page = await chromeMenuFixture(t, 'gear');
@@ -73,8 +73,8 @@ await menu.waitFor({ state: 'detached' });
 assert.deepEqual(await page.evaluate(() => window.gearFixture.calls.settings), [[]]);
 ~~~
 
-- [ ] 在组件中读入 `settingsShortcut`，移除头像、联系方式及失败/加载副文案。只存有效非空名称；每次关闭清除上次名称，慢请求在清理后不得写入，新一轮读取失败或未登录时标题为「账号」。原 `settings.launcher` 依赖和注册保持不动。保留 `useHostFooterActions(ctx, open, menuRef, anchor)` 和 `settingsOpen` 关闭机制；主菜单暂保留现有位置，下一步单独更换。
-- [ ] 关键替换逻辑（保留 launcher 已有的 `anchor`、`menuRef` 和外层 portal）；设置和标题都是稳定尺寸，键位只有宿主实际传入时才渲染。使用导航提示的同类做法，逐个显示宿主给出的键帽（Windows 的 `+` 已在数组中），不按平台重新拼接。
+- [x] 在组件中读入 `settingsShortcut`，移除头像、联系方式及失败/加载副文案。只存有效非空名称；每次关闭清除上次名称，慢请求在清理后不得写入，新一轮读取失败或未登录时标题为「账号」。原 `settings.launcher` 依赖和注册保持不动。保留 `useHostFooterActions(ctx, open, menuRef, anchor)` 和 `settingsOpen` 关闭机制；主菜单暂保留现有位置，下一步单独更换。
+- [x] 关键替换逻辑（保留 launcher 已有的 `anchor`、`menuRef` 和外层 portal）；设置和标题都是稳定尺寸，键位只有宿主实际传入时才渲染。使用导航提示的同类做法，逐个显示宿主给出的键帽（Windows 的 `+` 已在数组中），不按平台重新拼接。
 
 ~~~js
 const [profileName, setProfileName] = useState(null);
@@ -141,8 +141,8 @@ node --test --test-name-pattern='settings launcher: uses host profile and shortc
 
 #### Change
 
-- [ ] 先增加浏览器几何断言：900×600 等定位可见并等待既有入场动画结束后，断言 `Math.abs(panel.x - (gear.x + gear.width) - 4) <= 1`、`Math.abs(panel.y + panel.height - (gear.y + gear.height - 2)) <= 1`、`Math.abs(panel.width - 228) <= 1`；再缩到 200×126，断言整框横向仍在 8px 安全区、底边不超过 `gear.y - 9 + 1` 且可使用滚动访问行。原版顶部位置必须使第一个几何断言失败。
-- [ ] 在 `Popover` 中仅当 `fitAnchorViewport` 且数值宽度，且 `placement` 为 `right-end / right-start` 时用下列分支。主面板显式传 `placement: 'right-end', gap: 4, fitAnchorViewport: true`，不修改任一旧调用方。右侧放不下则尝试左侧，仍不行则上移；不会用固定 100px 下限撑出视口。新增函数只服务这两个层级，不改共享布局算法的其他分支。
+- [x] 先增加浏览器几何断言：900×600 等定位可见并等待既有入场动画结束后，断言 `Math.abs(panel.x - (gear.x + gear.width) - 4) <= 1`、`Math.abs(panel.y + panel.height - (gear.y + gear.height - 2)) <= 1`、`Math.abs(panel.width - 228) <= 1`；再缩到 200×126，断言整框横向仍在 8px 安全区、底边不超过 `gear.y - 9 + 1` 且可使用滚动访问行。原版顶部位置必须使第一个几何断言失败。
+- [x] 在 `Popover` 中仅当 `fitAnchorViewport` 且数值宽度，且 `placement` 为 `right-end / right-start` 时用下列分支。主面板显式传 `placement: 'right-end', gap: 4, fitAnchorViewport: true`，不修改任一旧调用方。右侧放不下则尝试左侧，仍不行则上移；不会用固定 100px 下限撑出视口。新增函数只服务这两个层级，不改共享布局算法的其他分支。
 
 ~~~js
 function fitSideMenuPosition({ box, side, width, height, vw, vh, placement, gap, anchorGap }) {
@@ -169,7 +169,7 @@ function fitSideMenuPosition({ box, side, width, height, vw, vh, placement, gap,
 ~~~
 
 在 `place()` 中、其他宽度处理前传入 `box`、`sideAlignRef?.current?.getBoundingClientRect() ?? box`、`panel.scrollHeight + panel.offsetHeight - panel.clientHeight`（自然高度）、视口高宽、`gap ?? 4` 和现有 `anchorGap`。返回 null 时走已有 `onClose()`；有结果则仅在 `left / top / width / maxHeight` 或隐藏状态变化时写位置。该分支首次渲染的 inline 样式用 `position: 'fixed'`、`boxSizing: 'border-box'`、`width: 'min(' + width + 'px, max(0px, 100vw - 16px))'` 再展开 `position` 状态，隐藏测量完成后再显示。只对适配的侧向分支用 `focus({ preventScroll: false })`，让短窗时首次焦点能将当前行滚进可见区；其他分支保留 `true`。沿用并清理原有 ResizeObserver、子面板的 sideAlignRef 观察、scroll/resize 监听。未来帮助层使用同一函数的左侧/贴右回退，避免窄窗要求两块面板同时平铺。
-- [ ] footer 只读取已定位且非隐藏的主面板矩形；保留原来的窗口与面板观察，在 `useHostFooterActions` 中用 `MutationObserver(schedule)` 监听该面板自己的 `style` 提交并在清理断开，解决只移动未改尺寸、或不播放动画的情况。位置没有足够的上方空间时，不激活一个被裁掉的分组；不改 footer 样式的既有最小可用高度规则、不搬第三方节点。
+- [x] footer 只读取已定位且非隐藏的主面板矩形；保留原来的窗口与面板观察，在 `useHostFooterActions` 中用 `MutationObserver(schedule)` 监听该面板自己的 `style` 提交并在清理断开，解决只移动未改尺寸、或不播放动画的情况。位置没有足够的上方空间时，不激活一个被裁掉的分组；不改 footer 样式的既有最小可用高度规则、不搬第三方节点。
 
 ~~~js
 // readPanelRect：初始 visibility:hidden 时不发布分组。
@@ -182,7 +182,7 @@ if (maxHeight < 48) return null;
 return { left: Math.max(8, Math.round(menuRect.left)), width: Math.max(0, Math.round(menuRect.width)), bottom, maxHeight };
 ~~~
 
-- [ ] 在 `footer group plan stays out of the way with zero entries or drawer layout` 中加入 `footerActionPlan({ entries: 1, menuRect: { left: 48, top: 40, width: 228 }, viewportHeight: 200 }) === null`，保留原来 388/188px 断言。Gear 夹具加可变条目数与 `[data-slot="sidebar"] > div > div > [data-slot="sidebar.footer.action"]`，注册变化时通知 `subscribe` 监听器；断言显示真实按钮、同宽同左边、组底距面板顶约 4px、resize 后重算及清理，不能代发 click。
+- [x] 在 `footer group plan stays out of the way with zero entries or drawer layout` 中加入 `footerActionPlan({ entries: 1, menuRect: { left: 48, top: 40, width: 228 }, viewportHeight: 200 }) === null`，保留原来 388/188px 断言。Gear 夹具加可变条目数与 `[data-slot="sidebar"] > div > div > [data-slot="sidebar.footer.action"]`，注册变化时通知 `subscribe` 监听器；断言显示真实按钮、同宽同左边、组底距面板顶约 4px、resize 后重算及清理，不能代发 click。
 
 #### Reason
 
@@ -214,8 +214,8 @@ node --test --test-name-pattern='settings launcher: fits beside the gear|footer 
 
 #### Change
 
-- [ ] 先写 Playwright 测试：聚焦「帮助」按 ArrowRight，断言有两条真实目的地；子菜单的 ArrowDown 在两项之间循环；ArrowLeft 或 Escape 先关闭子菜单并回「帮助」，再 Escape 关闭主菜单并聚焦齿轮。再用鼠标打开，点击子项后仅一次调用外链，并收起两层；外点关闭两层不抢目标按钮焦点。用 `window.open = (...args) => { window.gearFixture.calls.external.push(args); return null; }` 在该 fixture 记录调用，不联网。旧版应在检查「帮助」存在时失败。
-- [ ] `Popover` 增加可选 `pointerRoots = []`，以 `useRef` 保存最近值；保留原 `extraRoots` 和所有键盘默认规则。仅 document 的 `pointerdown` 命中使用两个列表，引用通过既有 `isInsideMenuTarget` 解包。菜单项仍用按钮，复用现有 `menuFocusItems`，不改焦点选择器。
+- [x] 先写 Playwright 测试：聚焦「帮助」按 ArrowRight，断言有两条真实目的地；子菜单的 ArrowDown 在两项之间循环；ArrowLeft 或 Escape 先关闭子菜单并回「帮助」，再 Escape 关闭主菜单并聚焦齿轮。再用鼠标打开，点击子项后仅一次调用外链，并收起两层；外点关闭两层不抢目标按钮焦点。用 `window.open = (...args) => { window.gearFixture.calls.external.push(args); return null; }` 在该 fixture 记录调用，不联网。旧版应在检查「帮助」存在时失败。
+- [x] `Popover` 增加可选 `pointerRoots = []`，以 `useRef` 保存最近值；保留原 `extraRoots` 和所有键盘默认规则。仅 document 的 `pointerdown` 命中使用两个列表，引用通过既有 `isInsideMenuTarget` 解包。菜单项仍用按钮，复用现有 `menuFocusItems`，不改焦点选择器。
 
 ~~~js
 const pointerExtras = useRef(pointerRoots);
@@ -227,7 +227,7 @@ const pointer = e => {
 };
 ~~~
 
-- [ ] 在 `GearLauncher` 用单个本地 `pane`（`null | 'root' | 'help'`）替换 `open` 布尔，派生 `open = pane !== null && !settingsOpen` 与 `helpOpen = open && pane === 'help'`，保留 Step 1 的请求逻辑并在 `closeMenus` 中改为 `setPane(null)`。Gear 单击在 root / closed 之间切换（子菜单开着也能一键关两层）。帮助项增加 16px 本地问号轮廓及 `siteChevronRight`，按钮有 `aria-haspopup="menu"`、`aria-expanded` 和有效 `aria-controls`；标题、第一道线、设置命令、第二道线、帮助项按序。没有智能伙伴占位项。主面板继续让 `extraRoots: footerRoot ? [footerRoot] : []`；下列属性只作为该面板的新增选项：
+- [x] 在 `GearLauncher` 用单个本地 `pane`（`null | 'root' | 'help'`）替换 `open` 布尔，派生 `open = pane !== null && !settingsOpen` 与 `helpOpen = open && pane === 'help'`，保留 Step 1 的请求逻辑并在 `closeMenus` 中改为 `setPane(null)`。Gear 单击在 root / closed 之间切换（子菜单开着也能一键关两层）。帮助项增加 16px 本地问号轮廓及 `siteChevronRight`，按钮有 `aria-haspopup="menu"`、`aria-expanded` 和有效 `aria-controls`；标题、第一道线、设置命令、第二道线、帮助项按序。没有智能伙伴占位项。主面板继续让 `extraRoots: footerRoot ? [footerRoot] : []`；下列属性只作为该面板的新增选项：
 
 ~~~js
 const helpAnchor = useRef(null);
@@ -261,8 +261,8 @@ const helpRow = h('button', {
 h(PrototypeIcon, { name: 'siteChevronRight', className: 'dsc-app-menu__chevron' }));
 ~~~
 
-- [ ] 帮助子层放在原 launcher portal 的主面板之后。以 `helpAnchor` 为纵向锚点、`menuRef` 为横向参考；显式 `right-start`、`fitAnchorViewport`、`localKeys`。子层只处理自己的方向键及帮助锚点 Escape，父层 defer 防止先关闭整层。点击 footer 或任一级内部不算外点；第三方独立弹窗不是任何菜单焦点域，保留其 Escape。子层 Tab 时退出双层并让浏览器从齿轮继续正常 Tab，不做焦点圈套。
-- [ ] 将 `https://github.com/AnthonyandNancy/dsh-codex-style` 提为 `src/client.js` 中的 `PLUGIN_SUPPORT_URL`，旧 `PluginSupportSection` 保持同一 href；帮助使用其 `#readme`。沿用宿主支持外链的 `noopener,noreferrer` 方式，在用户点击命令按钮时同步打开固定 HTTPS 地址，不读取/附带账号或设备参数。
+- [x] 帮助子层放在原 launcher portal 的主面板之后。以 `helpAnchor` 为纵向锚点、`menuRef` 为横向参考；显式 `right-start`、`fitAnchorViewport`、`localKeys`。子层只处理自己的方向键及帮助锚点 Escape，父层 defer 防止先关闭整层。点击 footer 或任一级内部不算外点；第三方独立弹窗不是任何菜单焦点域，保留其 Escape。子层 Tab 时退出双层并让浏览器从齿轮继续正常 Tab，不做焦点圈套。
+- [x] 将 `https://github.com/AnthonyandNancy/dsh-codex-style` 提为 `src/client.js` 中的 `PLUGIN_SUPPORT_URL`，旧 `PluginSupportSection` 保持同一 href；帮助使用其 `#readme`。沿用宿主支持外链的 `noopener,noreferrer` 方式，在用户点击命令按钮时同步打开固定 HTTPS 地址，不读取/附带账号或设备参数。
 
 ~~~js
 const helpMenu = helpOpen && h(Popover, {
@@ -328,8 +328,8 @@ assert.deepEqual(await page.evaluate(() => window.gearFixture.calls.external), [
 
 #### Change
 
-- [ ] 先用真实 CSS 在浏览器断言面板 padding 为 6px、身份标题与命令行均为 28px、gear 按钮 36px、SVG 16px、子菜单箭头 12px，使用 `innerWidth / getBoundingClientRect` 按同尺度计算。切换 body 的浅深标记和 `page.emulateMedia({ reducedMotion: 'reduce' })`，断言 `backgroundColor` 随标记变化、`transform` 稳态不移动、减弱动态后的 `animationName` 为 `none`。旧 CSS 应因局部行高或动效断言失败；保留共有样式验证测试。
-- [ ] 移除无消费者的 `.dsc-account-row / .dsc-account-avatar` 规则和旧 `.dsc-app-menu { padding: 5px; }`。在共享菜单规则附近添加只命中自家面板的样式。保持外层 8px/12px 和 36px 按钮，保留现有展开态提示抑制与亮色 tooltip 规则，给按钮与面板 `no-drag`。复用本地 `settings / siteChevronRight`，16/12px 尺寸分别由 CSS 保证；不修改共享 tokens 也不把半透明效果扩散到第三方分组。
+- [x] 先用真实 CSS 在浏览器断言面板 padding 为 6px、身份标题与命令行均为 28px、gear 按钮 36px、SVG 16px、子菜单箭头 12px，使用 `innerWidth / getBoundingClientRect` 按同尺度计算。切换 body 的浅深标记和 `page.emulateMedia({ reducedMotion: 'reduce' })`，断言 `backgroundColor` 随标记变化、`transform` 稳态不移动、减弱动态后的 `animationName` 为 `none`。旧 CSS 应因局部行高或动效断言失败；保留共有样式验证测试。
+- [x] 移除无消费者的 `.dsc-account-row / .dsc-account-avatar` 规则和旧 `.dsc-app-menu { padding: 5px; }`。在共享菜单规则附近添加只命中自家面板的样式。保持外层 8px/12px 和 36px 按钮，保留现有展开态提示抑制与亮色 tooltip 规则，给按钮与面板 `no-drag`。复用本地 `settings / siteChevronRight`，16/12px 尺寸分别由 CSS 保证；不修改共享 tokens 也不把半透明效果扩散到第三方分组。
 
 ~~~css
 .dsc-gear-launcher .dsc-gear-button,
@@ -373,8 +373,8 @@ assert.deepEqual(await page.evaluate(() => window.gearFixture.calls.external), [
 }
 ~~~
 
-- [ ] `test-theme.mjs` 保留 gear SVG 断言；用 `assert.doesNotMatch(css, /\.dsc-account-(?:row|avatar)\b/)` 及 `assert.match(css, /\.dsc-menu\.dsc-app-menu\s*\{[^}]*padding:\s*6px[^}]*background:\s*var\(--cx-popover-fill\)/)` 代替头像断言，再断言两种图标尺寸、28px 行、单层 `--cx-elevation-menu` 仍由共享默认提供。验证本地 SVG 用 `currentColor`、不另加 icon 库。字体、透明度与光学尺寸仅在本作用域以图二叠图微调；无法在已列定范围内满足时使用调整门禁。
-- [ ] 使用现有 `npm run build` 重生成 `lib/client.js`。逐步重建用于测试真实 bundle；最终检查其他 `lib/` 文件没有内容变化，且未出现意外的新文件。按第 5 节运行完整验证，再按实际 diff 对账，并在日志列出相邻模块未更改的事实。
+- [x] `test-theme.mjs` 保留 gear SVG 断言；用 `assert.doesNotMatch(css, /\.dsc-account-(?:row|avatar)\b/)` 及 `assert.match(css, /\.dsc-menu\.dsc-app-menu\s*\{[^}]*padding:\s*6px[^}]*background:\s*var\(--cx-popover-fill\)/)` 代替头像断言，再断言两种图标尺寸、28px 行、单层 `--cx-elevation-menu` 仍由共享默认提供。验证本地 SVG 用 `currentColor`、不另加 icon 库。字体、透明度与光学尺寸仅在本作用域以图二叠图微调；无法在已列定范围内满足时使用调整门禁。
+- [x] 使用现有 `npm run build` 重生成 `lib/client.js`。逐步重建用于测试真实 bundle；最终检查其他 `lib/` 文件没有内容变化，且未出现意外的新文件。按第 5 节运行完整验证，再按实际 diff 对账，并在日志列出相邻模块未更改的事实。
 
 #### Reason
 
@@ -397,22 +397,29 @@ node --test scripts/test-theme.mjs scripts/test-icon-assets.mjs
 
 ## 4. Changed Files Tracking
 
-这里只记录已发生的内容修改；待修改范围见第 2 节。Phase 3 每实际新增、修改或删除一个文件时立即更新此表，保留同一路径一条最终 Action，并在各 Step 的日志记录这次变更。
+编码结束后按 `git diff --name-status HEAD` 和 `git ls-files --others --exclude-standard` 对账。共新增 1 个计划文件、修改 6 个文件，无删除。
 
-| File | Action | Reason |
+| File | Action | Change |
 | ---- | ------ | ------ |
-| `docs/plans/2026-12-09-codex-settings-launcher-implementation-plan.md` | Add | 将 Mini Plan 转成待审批的执行文档；尚未修改代码。 |
+| `docs/plans/2026-12-09-codex-settings-launcher-implementation-plan.md` | Add | 保存批准的执行计划、实际变更范围与验证记录。 |
+| `src/chrome.js` | Modify | 重做设置及帮助菜单；保留宿主设置回调和原生 footer 节点，补足窄窗与动态分组回焦。 |
+| `src/client.js` | Modify | 增加显式启用的侧向菜单定位和独立指针范围；复用插件支持外链。 |
+| `src/style.css` | Modify | 移除头像样式；仅在齿轮及两级菜单应用紧凑布局、半透明表面和减弱动态样式。 |
+| `scripts/test-client.mjs` | Modify | 扩展 ASAR/Playwright 夹具，覆盖宿主参数、定位、原生条目及两级焦点。 |
+| `scripts/test-theme.mjs` | Modify | 更新局部几何、图标和共享表面隔离断言。 |
+| `lib/client.js` | Modify | 从本工作树的源码重建；`lib/` 其他文件无变更。 |
 
 ## 5. Verification Checklist
 
-- [ ] **主流程：** 点击或 Enter/Space 打开，触发器展开态与焦点正确。点击「设置」只走一次无参原生回调，不把账号当分区打开；原生快捷键打开时菜单关闭。验证默认、改绑、取消绑定的键帽与 `aria-keyshortcuts`；不引入重复全局快捷键。
-- [ ] **帮助与关闭：** 帮助使用点击/Enter/ArrowRight；ArrowUp/Down、Home/End 只在当前菜单域循环；ArrowLeft/Escape 逐级回焦；Tab 不会困在 portal；外点收起不抢外部焦点。两条外链实际打开，且未显示无 DSH 动作的原版菜单项。
-- [ ] **相关流程：** footer 零项、动态出现/消失、隐藏、原事件只调用一次、自有弹窗 Escape、抽屉跳过、rail 仅重叠区域放行、离开后还原。验证设置页/归档、左侧栏折叠/展开、独立蓝色更新按钮及悬停提示、会话/项目/权限/模型/视图/摘要浮层，不能因新 CSS 或定位选项变化。
-- [ ] **边界：** 未登录、非 ready、失败、慢响应、长名称、快速关/开、卸载；短窄窗口不越界，面板或 footer 放不下时按 Step 2 明确回退，不留下可点击的幽灵层或失焦。比较浅色、深色、自定义主题热切换、减弱动态、多个 DPI/Windows 缩放；按菜单相对齿轮的位置与各有效行比对，不把缺失的智能伙伴行计作样式偏差。
-- [ ] **Test：** Node 20+。重点浏览器用例必须实际执行；按本机情况设 `DSC_PLAYWRIGHT_PATH` 或 `CODEX_PLAYWRIGHT_MODULE`、`DSH_BROWSER_EXECUTABLE`。缺依赖或目标用例跳过，记录阻塞，不算通过。
-- [ ] **Build：** `npm run build` 退出 0，构建后的 `lib/client.js` 与批准的源文件相符，不手改生成物。
-- [ ] **Lint / Typecheck：** `npm run` 核对现有脚本，调查时没有独立 lint 或 typecheck；分别记为不适用（若基线新增此类脚本，先核查其适用范围再执行）。另做 JS 语法及 Git whitespace 检查，不把它们当成类型检查通过。
-- [ ] **交付核对：** 逐项完成后以 `git status --short --branch`、`git diff --name-status` 对账。最终报告按 `Implementation Result / Changed Files / Completed Steps / Verification Result / Remaining Risks / Final Summary` 给出实际变更、验证统计与未覆盖项。
+- [x] **主流程（夹具）：** 点击或 Enter 打开、展开态、无参设置回调仅一次，宿主 `settingsOpen` 关闭菜单并接管焦点；默认、改绑、解绑和 `aria-keyshortcuts` 已测。未新增全局快捷键；真机 Space 和实际快捷键见待验收项。
+- [x] **帮助与关闭（夹具）：** 点击、Enter、ArrowRight 进入；方向键与 Home/End 按层处理，ArrowLeft/Escape 逐级返回，正反 Tab 正常退出，外点不抢焦点。两条 HTTPS 目标和 `window.open` 参数已验证，不渲染没有宿主动作的智能伙伴项。
+- [x] **相关流程（自动化）：** 原生 footer 零项、动态出现/移除、隐藏、原事件、独立弹窗、抽屉跳过、rail 让行规则与还原；归档设置订阅、更新按钮的宿主转发和提示映射，以及相邻项目、模型、视图和摘要菜单回归。
+- [x] **边界与主题（夹具）：** 账号回退、异常、慢响应、长名称、短窄边界和滚动回焦；浅深切换、减弱动态、共享表面隔离通过。以 DPR 1 截图核对有效行，未用空行补齐智能伙伴。
+- [ ] **Windows 原生桌面待验收：** 未安装或启用试验版插件到用户当前 DSH 配置。仍需在同一 Windows 缩放和宿主背景下对照字体、色值和图标，核对多个 DPI；手动验证齿轮 Space、真实设置快捷键、两条外链跳转、侧栏开合/更新入口，以及卸载时的宿主表现。不宣称像素级一致。
+- [x] **Test（已执行）：** Chrome + Playwright + DSH ASAR 下运行定向和全量回归，执行结果及未通过项见日志。
+- [x] **Build：** `npm run build` 退出 0；在 `lib/` 中仅 `client.js` 有差异。
+- [x] **Lint / Typecheck：** 两者均无独立脚本，不适用；另做 JS 语法和 Git whitespace 检查。
+- [x] **交付核对：** 已按工作树实际 diff 对账。报告按 `Implementation Result / Changed Files / Completed Plan Steps / Verification / Notes / Final Summary` 分列实测结果和待验收项。
 
 获批后的最终命令（Git Bash；不在计划评审阶段运行 build 或写入测试）：
 
@@ -432,8 +439,50 @@ git status --short --branch
 
 ## Plan Adjustment
 
-目前无调整。遇到原方案不成立、影响扩大或超范围修改时，先在这里按「原计划 / 新发现 / 调整理由 / 新增修改范围」记录证据并暂停，待用户明确确认后再继续。
+- **原计划：** 在当前分支基线上建立独立工作树，运行浏览器测试和全量回归。
+- **已批准的验证调整：** 默认 `msedge` 渠道在本机未安装，改用已安装的 Chrome（`DSC_BROWSER_CHANNEL=chrome`）。未改动的串行基线为 429 通过、1 失败、0 跳过；`scripts/test-body-work-steps.mjs` 的展开动画时序断言在基线和单测复跑中均曾失败。按用户确认记录为既有、超出本功能范围的问题，继续实施，不修改或跳过该测试。
+- **修改范围：** 无新增范围。评审指出的两级菜单缩窗、移除聚焦 footer 项及短窗回焦问题由第 2、3 步的现有文件处理。拆出了仅侧向适配使用的 `onUnfit` 回调，以免尺寸关闭和外部点击共用回焦逻辑。
 
 ## Execution Log
 
-暂无编码步骤完成；等待计划审批。每完成一步追加 `### Step N Completed`，其下记录 **Modified**（路径）、**Changes**、**Reason** 和 **Verification**（运行的命令、预期红测、实际通过/失败/跳过及手工结果）。
+### Step 1 Completed
+
+- **Changed:** `src/chrome.js`、`scripts/test-client.mjs`、`lib/client.js`。
+- **Summary:** 使用宿主账号名和非交互标题；从宿主接收实际键位，仍无参调用 `openSettings()`。请求失败回退到「账号」，忽略过期响应。
+- **Verification:** 旧 bundle 两项测试均按预期失败；构建后 2 通过、0 失败、0 跳过。
+
+### Step 2 Completed
+
+- **Changed:** `src/client.js`、`src/chrome.js`、`scripts/test-client.mjs`、`lib/client.js`。
+- **Summary:** 保持右侧底对齐，窄窗回退到齿轮上方；从已定位的面板边界布局第三方原生分组，空间不足则恢复原样。
+- **Verification:** 旧 bundle 未在齿轮右侧展开，旧分组算法在空间不足时仍返回布局。构建后 13 通过、0 失败、0 跳过。覆盖正常和短窗、缩放恢复、滚动、零项、隐藏、多项、抽屉与清理。
+
+### Step 3 Completed
+
+- **Changed:** `src/chrome.js`、`src/client.js`、`scripts/test-client.mjs`、`lib/client.js`。
+- **Summary:** 帮助子菜单打开 DSH 文档及插件 README。子菜单独立处理方向键；第三方浮层保留自己的 Escape，外点不抢焦点。
+- **Verification:** 旧 bundle 无「帮助」；构建后 15 通过、0 失败、0 跳过。正反 Tab、逐级退出、窄窗及两条 `window.open` 调用参数在夹具通过。另用 `curl` 确认两个 GitHub 目的地均返回 HTTP 200；未在原生桌面手点打开外部浏览器。
+
+### Step 4 Completed
+
+- **Changed:** `src/style.css`、`scripts/test-client.mjs`、`scripts/test-theme.mjs`、`lib/client.js`。
+- **Summary:** 紧凑行、分隔线、键位、图标与两级面板样式局部生效，复用共享圆角和阴影。未修改共享令牌、图标清单、导航、更新、归档、依赖或构建配置。
+- **Verification:** 旧 CSS 在行高和头像断言上失败；构建后 5 项设置浏览器用例及 30 项主题/图标用例通过，0 失败、0 跳过。Windows 上的 Chrome 夹具截图（DPR 1）测得按钮 36×36、面板 228×114、距齿轮 4px、底边高 2px。和图二对齐比较时，「设置」与「帮助」文字纵向位置接近；标题相差约一行，符合省略「显示智能伙伴」的结构。标题字色、字形与原图仍有差异，夹具背景/字体环境也不等同于桌面宿主。
+
+### 评审复验
+
+- 先以浏览器用例复现，再修正三个焦点问题：从帮助缩窗关闭回到齿轮、聚焦的第三方入口移除后回焦且不抢独立浮层焦点、短窗 ArrowLeft 返回时把帮助行滚入可见区。修改仅涉及已批准的源码、测试和构建产物。
+- 重构建后运行设置、帮助、footer 和相邻菜单测试：19 通过、0 失败、0 跳过。最终定向回归（`test-client`、`test-theme`、`test-icon-assets`，串行）132 通过、0 失败、0 跳过。
+- Node `v24.19.0`、npm `11.17.0`、DSH `0.2.2-rc.5` 的 ASAR、Playwright 与已安装的 Chrome。最终 `npm run build` 成功（client 828544 bytes，navigation 260 bytes）；五个 JS/测试/产物文件的 `node --check` 和 `git diff --check HEAD` 通过。没有独立 lint / typecheck 脚本。
+
+### 全量回归
+
+| 运行 | 通过 | 失败 | 跳过 | 结果 |
+| ---- | ----: | ----: | ----: | ---- |
+| 无改动基线，Chrome 串行 | 429 | 1 | 0 | `test-body-work-steps.mjs` 的局部展开动画时序断言失败。 |
+| 评审修正前，`npm test` | 434 | 1 | 0 | `test-body-smoothing.mjs:346` 在 500ms 观察点仅显示 886/4104px；该用例直接加载未修改的正文实现，不加载菜单 bundle。 |
+| 评审修正前，串行复跑 | 434 | 1 | 0 | 上一行的 Markdown 用例通过，基线的局部展开动画断言再次失败。 |
+| 最终构建，定向串行回归 | 132 | 0 | 0 | 8 项设置入口浏览器用例均执行；更新、归档和邻接菜单回归通过。 |
+| 最终构建，`npm test` | 438 | 0 | 0 | 正常并发运行退出 0，未跳过用例；未修改正文实现或测试。 |
+
+最终日志目录（本机 Git Bash）：`/tmp/dsc-settings-reviewed.ZgCgeES8`。早期时序波动保留在记录中，不视为本次修复。

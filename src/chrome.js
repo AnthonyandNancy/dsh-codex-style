@@ -1012,13 +1012,10 @@ function footerActionPlan({ entries, drawer, menuRect, viewportHeight }) {
   if (!menuRect || !(menuRect.width > 0)) return null;
   const height = Number(viewportHeight) > 0 ? Number(viewportHeight) : 0;
   const bottom = Math.max(8, Math.round(Math.max(0, height - menuRect.top) + 4));
-  return {
-    left: Math.max(8, Math.round(menuRect.left)),
-    width: Math.max(0, Math.round(menuRect.width)),
-    bottom,
-    // 面板底边距视口底部 bottom，上方可用高度 = 视口高 - bottom - 顶部 8px 安全距。
-    maxHeight: Math.max(48, height - bottom - 8)
-  };
+  // 面板底边距视口底部 bottom，上方至少留得下 48px 的独立分组。
+  const maxHeight = height - bottom - 8;
+  if (maxHeight < 48) return null;
+  return { left: Math.max(8, Math.round(menuRect.left)), width: Math.max(0, Math.round(menuRect.width)), bottom, maxHeight };
 }
 // 注册数大于 0 不代表已有可渲染入口：Cordis 无 inventory、插件返回 null、
 // 渲染失败留下的 data-slot-error 空占位、display:none 的入口都可能是空的。
@@ -1250,18 +1247,37 @@ function useHostFooterActions(ctx, open, menuRef, anchorRef) {
   useLayoutEffect(() => {
     if (!open || typeof document === 'undefined') { setGroupRoot(null); return undefined; }
     let frame = 0;
+    let lastFooterFocus = null;
     const presenter = createFooterActionPresenter({
       document,
       window,
       readEntries: () => {
         try { return ctx.slots.entriesOfSlot('sidebar.footer.action').length; } catch (_error) { return 0; }
       },
-      readPanelRect: () => (menuRef.current && typeof menuRef.current.getBoundingClientRect === 'function' ? menuRef.current.getBoundingClientRect() : null),
+      readPanelRect: () => {
+        const panel = menuRef.current;
+        return panel && panel.style.visibility !== 'hidden' ? panel.getBoundingClientRect() : null;
+      },
       onRoot: element => { setGroupRoot(previous => (previous === element ? previous : element)); }
     });
+    // 宿主移除按钮时 activeElement 可能先退回 body，再通知槽位观察器。
+    const rememberFocus = e => { lastFooterFocus = presenter.root()?.contains(e.target) ? e.target : null; };
+    document.addEventListener('focusin', rememberFocus, true);
     const schedule = () => {
       if (frame) return;
-      frame = requestAnimationFrame(() => { frame = 0; disconnectContent.refresh?.(); presenter.sync(); });
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        disconnectContent.refresh?.();
+        const before = document.activeElement;
+        const focused = presenter.root()?.contains(before) ? before : lastFooterFocus;
+        presenter.sync();
+        const active = document.activeElement;
+        if (focused && (active === focused || active === document.body) &&
+            (!presenter.root()?.contains(focused) || !focused.getClientRects().length)) {
+          lastFooterFocus = null;
+          anchorRef.current?.focus({ preventScroll: true });
+        }
+      });
     };
     const disconnectContent = watchFooterActionSlot(schedule, document);
     presenter.sync();
@@ -1272,19 +1288,23 @@ function useHostFooterActions(ctx, open, menuRef, anchorRef) {
     try {
       if (ctx.slots && typeof ctx.slots.subscribe === 'function') unsubscribe = ctx.slots.subscribe('sidebar.footer.action', schedule);
     } catch (_error) { unsubscribe = () => {}; }
-    const size = menuRef.current && typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null;
-    if (size && menuRef.current) size.observe(menuRef.current);
     const panel = menuRef.current;
+    const size = panel && typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null;
+    size?.observe(panel);
+    const movement = panel && typeof MutationObserver === 'function' ? new MutationObserver(schedule) : null;
+    movement?.observe(panel, { attributes: true, attributeFilter: ['style'] });
     if (panel && typeof panel.addEventListener === 'function') panel.addEventListener('animationend', schedule);
     window.addEventListener('resize', schedule);
     return () => {
       if (frame) { cancelAnimationFrame(frame); frame = 0; }
       if (observer) observer.disconnect();
       disconnectContent();
-      if (size) size.disconnect();
+      size?.disconnect();
+      movement?.disconnect();
       if (panel && typeof panel.removeEventListener === 'function') panel.removeEventListener('animationend', schedule);
       unsubscribe();
       window.removeEventListener('resize', schedule);
+      document.removeEventListener('focusin', rememberFocus, true);
       const host = presenter.root();
       if (host && typeof host.contains === 'function' && host.contains(document.activeElement)) anchorRef.current?.focus();
       presenter.dispose();
@@ -1295,35 +1315,119 @@ function useHostFooterActions(ctx, open, menuRef, anchorRef) {
 }
 
 function makeGearLauncher(ctx) {
-  return function GearLauncher({ openSettings, settingsOpen }) {
-    const [open, setOpen] = useState(false);
-    const [profile, setProfile] = useState(null);
-    const [failed, setFailed] = useState(false);
-    const [avatarFailed, setAvatarFailed] = useState(false);
+  return function GearLauncher({ openSettings, settingsOpen, settingsShortcut }) {
+    const [pane, setPane] = useState(null);
+    const [profileName, setProfileName] = useState(null);
     const anchor = useRef(null);
     const menuRef = useRef(null);
+    const helpAnchor = useRef(null);
+    const helpPanel = useRef(null);
+    const menuId = useId();
+    const helpId = useId();
+    const open = pane !== null && !settingsOpen;
+    const helpOpen = open && pane === 'help';
     const footerRoot = useHostFooterActions(ctx, open, menuRef, anchor);
-    useEffect(() => { if (settingsOpen) setOpen(false); }, [settingsOpen]);
+    const closeMenus = useCallback(() => { setPane(null); setProfileName(null); }, []);
+    const closeOnUnfit = useCallback(() => {
+      if (isInsideMenuTarget(document.activeElement, menuRef.current, [helpPanel])) anchor.current?.focus({ preventScroll: true });
+      closeMenus();
+    }, [closeMenus]);
+    const closeHelp = useCallback(() => setPane(current => current === 'help' ? 'root' : current), []);
+    const deferHelpEscape = useCallback(e => isInsideMenuTarget(e.target, helpPanel.current, [helpAnchor]), []);
+    useEffect(() => { if (settingsOpen) closeMenus(); }, [settingsOpen, closeMenus]);
     useEffect(() => {
       if (!open) return;
       let active = true;
-      setProfile(null); setFailed(false); setAvatarFailed(false);
-      const version = ctx.modules.manifest.release?.version;
-      if (!version) { setFailed(true); return; }
-      const client = { version, locale: ctx.locale.getSnapshot().active, timezoneOffsetSeconds: -new Date().getTimezoneOffset() * 60 };
-      ctx.remote.account.getProfile(client).then(result => {
-        if (!result.ok) throw result.error;
-        if (active) { setProfile(result.value?.status === 'ready' ? result.value.value : null); setFailed(result.value?.status !== 'ready'); }
-      }).catch(() => { if (active) setFailed(true); });
+      const readName = async () => {
+        try {
+          const version = ctx.modules.manifest.release?.version;
+          if (!version) return;
+          const client = { version, locale: ctx.locale.getSnapshot().active, timezoneOffsetSeconds: -new Date().getTimezoneOffset() * 60 };
+          const result = await ctx.remote.account.getProfile(client);
+          if (!active || !result.ok || result.value?.status !== 'ready') return;
+          const name = result.value.value?.name;
+          if (typeof name === 'string' && name.trim()) setProfileName(name.trim());
+        } catch (_error) { /* 默认标题仍可打开原生设置。 */ }
+      };
+      void readName();
       return () => { active = false; };
     }, [open]);
-    const showSettings = () => { setOpen(false); openSettings(); };
+    const keys = settingsShortcut?.keys ?? [];
+    const settingsRow = h('button', {
+      type: 'button', role: 'menuitem', className: 'dsc-app-menu__row',
+      'aria-keyshortcuts': keys.length ? settingsShortcut?.aria : undefined,
+      onClick: () => { closeMenus(); openSettings(); }
+    }, h(PrototypeIcon, { name: 'settings', className: 'dsc-app-menu__glyph' }),
+      h('span', { className: 'dsc-app-menu__label' }, '设置'),
+      keys.length > 0 && h('kbd', { className: 'dsc-app-menu__keys', 'aria-hidden': true },
+        keys.map((key, index) => h('span', { key: index }, key))));
+    const helpGlyph = h('svg', {
+      className: 'dsc-app-menu__glyph', viewBox: '0 0 16 16', width: 16, height: 16,
+      fill: 'none', stroke: 'currentColor', strokeWidth: 1.25, strokeLinecap: 'round', 'aria-hidden': true
+    }, h('circle', { cx: 8, cy: 8, r: 6.25 }),
+      h('path', { d: 'M6.25 6.25a1.75 1.75 0 1 1 2.75 1.45C8.4 8.1 8 8.5 8 9.2' }),
+      h('circle', { cx: 8, cy: 11.2, r: .65, fill: 'currentColor', stroke: 'none' }));
+    const helpRow = h('button', {
+      ref: helpAnchor, type: 'button', role: 'menuitem', className: 'dsc-app-menu__row',
+      'aria-haspopup': 'menu', 'aria-expanded': helpOpen, 'aria-controls': helpOpen ? helpId : undefined,
+      onClick: () => setPane(current => current === 'help' ? 'root' : 'help'),
+      onKeyDown: e => {
+        if (e.key !== 'ArrowRight') return;
+        e.preventDefault();
+        if (helpOpen) helpPanel.current?.querySelector('button')?.focus();
+        else setPane('help');
+      }
+    }, helpGlyph, h('span', { className: 'dsc-app-menu__label' }, '帮助'),
+      h(PrototypeIcon, { name: 'siteChevronRight', className: 'dsc-site-icon dsc-app-menu__chevron' }));
+    const helpMenu = helpOpen && h(Popover, {
+      id: helpId, anchor: helpAnchor, panelRef: helpPanel, sideAlignRef: menuRef, width: 180,
+      placement: 'right-start', gap: 4, fitAnchorViewport: true, localKeys: true,
+      label: '帮助', className: 'dsc-app-menu dsc-app-menu--help',
+      pointerRoots: [menuRef, anchor, footerRoot], onClose: closeMenus, onUnfit: closeOnUnfit, onEscape: closeHelp
+    }, [
+      ['DSH 文档', 'https://github.com/deepseek-ai/deepseek-harness#readme'],
+      ['插件说明', PLUGIN_SUPPORT_URL + '#readme']
+    ].map(([label, url]) => h('button', {
+      key: url, type: 'button', role: 'menuitem', className: 'dsc-app-menu__row dsc-app-menu__row--link',
+      onKeyDown: e => {
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          e.stopPropagation();
+          closeHelp();
+          helpAnchor.current?.focus();
+        } else if (e.key === 'Tab') {
+          closeMenus();
+          anchor.current?.focus({ preventScroll: true });
+        }
+      },
+      onClick: () => {
+        closeMenus();
+        anchor.current?.focus({ preventScroll: true });
+        window.open(url, '_blank', 'noopener,noreferrer');
+      }
+    }, h('span', { className: 'dsc-app-menu__label' }, label),
+      h(Icon, { name: 'arrowUpRight', size: 12 }))));
     return createPortal(h('div', { className: 'dsc-ui dsc-gear-launcher' },
-      h('button', { ref: anchor, type: 'button', className: 'dsc-gear-button', 'aria-label': '设置', 'aria-haspopup': 'menu', 'aria-expanded': open, onClick: () => setOpen(!open) }, h(PrototypeIcon, { name: 'settings' })),
-      open && h(Popover, { anchor, onClose: () => setOpen(false), label: '设置与账号', width: 228, className: 'dsc-app-menu', panelRef: menuRef, extraRoots: footerRoot ? [footerRoot] : [] },
-        h('button', { type: 'button', className: 'dsc-account-row', role: 'menuitem', onClick: showSettings, title: '在账号子页面中管理' }, profile?.avatarUrl && !avatarFailed ? h('img', { src: profile.avatarUrl, alt: '', onError: () => setAvatarFailed(true) }) : h('span', { className: 'dsc-account-avatar' }, h(Icon, { name: 'chat' })), h('span', null, h('strong', null, profile?.name || profile?.contact || '账号'), h('small', null, profile ? '账号与设置' : failed ? '打开账号设置' : '正在读取账号…'))),
+      h('button', {
+        ref: anchor, type: 'button', className: 'dsc-gear-button', 'aria-label': '设置',
+        'aria-haspopup': 'menu', 'aria-expanded': open, 'aria-controls': open ? menuId : undefined,
+        onClick: () => {
+          if (open) closeMenus();
+          else if (!settingsOpen) { setProfileName(null); setPane('root'); }
+        }
+      }, h(PrototypeIcon, { name: 'settings' })),
+      open && h(Popover, {
+        id: menuId, anchor, onClose: closeMenus, onUnfit: closeOnUnfit, label: '设置与账号', width: 228,
+        placement: 'right-end', gap: 4, fitAnchorViewport: true,
+        className: 'dsc-app-menu', panelRef: menuRef, extraRoots: footerRoot ? [footerRoot] : [],
+        pointerRoots: helpOpen ? [helpPanel] : [], deferEscape: helpOpen ? deferHelpEscape : undefined
+      },
+        h('div', { className: 'dsc-app-menu__identity', role: 'presentation' }, profileName ?? '账号'),
         h('div', { className: 'dsc-menu-separator', role: 'separator' }),
-        h(Option, { title: '设置', icon: 'settings', onClick: showSettings }))), document.body);
+        settingsRow,
+        h('div', { className: 'dsc-menu-separator', role: 'separator' }),
+        helpRow),
+      helpMenu), document.body);
   };
 }
 
