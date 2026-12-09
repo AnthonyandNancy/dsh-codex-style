@@ -17,6 +17,8 @@
     "./navigation/locale/*.json": "./locale/navigation/*.json",
     "./image-annotations": "./lib/image-annotations.js",
     "./image-annotations/locale/*.json": "./locale/image-annotations/*.json",
+    "./session-summary": "./lib/session-summary.js",
+    "./session-summary/locale/*.json": "./locale/session-summary/*.json",
     "./package.json": "./package.json"
   },
   "scripts": {

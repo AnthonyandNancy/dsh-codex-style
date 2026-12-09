@@ -1,0 +1,35 @@
+{
+  "meta": {
+    "title": "会话摘要（可选）",
+    "description": "在会话头部显示交付文件、子智能体和已加载来源。默认开启，需同时启用 Codex 界面组件。"
+  },
+  "ui": {
+    "title": "会话摘要",
+    "outputs": "输出内容",
+    "createOutput": "创建输出内容",
+    "outputDraftPrompt": "请根据当前会话整理一份交付内容。",
+    "subagents": "子智能体",
+    "running": "运行中",
+    "completed": "已完成",
+    "unknownStatus": "状态未知",
+    "sources": "来源",
+    "addSource": "前往输入框添加附件",
+    "imageAttachment": "图片附件",
+    "webSearch": "网页搜索",
+    "viewAll": "查看全部",
+    "sourceDetails": "来源详情",
+    "back": "返回",
+    "loading": "加载中…",
+    "unavailable": "当前不可用",
+    "partialHistory": "仅显示已加载的历史",
+    "partialCatalog": "子智能体信息可能不完整",
+    "truncatedWeb": "部分网页结果已截断",
+    "emptyOutputs": "暂无交付文件",
+    "emptySubagents": "暂无子智能体",
+    "emptySources": "暂无来源",
+    "opening": "正在打开…",
+    "openUnavailable": "当前宿主不支持原生打开",
+    "openError": "打开失败，再次点击重试",
+    "draftBlocked": "当前无法准备输出草稿"
+  }
+}

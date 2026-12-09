@@ -10,6 +10,7 @@ import { load as parseYaml } from 'js-yaml';
 const source = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const manifest = JSON.parse(await readFile(join(source, 'package.json'), 'utf8'));
 const installer = join(source, 'scripts/install.mjs');
+const summaryFiles = ['lib/session-summary.js', 'locale/session-summary/en.json', 'locale/session-summary/zh.json'];
 const lock = "lockfileVersion: '9.0'\n\nimporters:\n\n  .:\n    dependencies:\n      fixture:\n        specifier: 1.0.0\n        version: 1.0.0\n";
 async function fixture(t, { layout = 'legacy', withLock = true, version = '0.2.1-rc.3', dependencies = true, patchText = '[]\n', writeRuntime = true } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'dsh-codex-install-test-'));
@@ -206,21 +207,26 @@ test('invalid explicit runtime does not silently use another installation', asyn
 });
 test('rollback preserves subsequent user edits', async t => {
   const f = await fixture(t, { withLock: false }); const a = JSON.parse(f.success());
-  const file = join(f.profile, 'cordis.patch.yml'); await writeFile(file, '# user edit\n');
-  assert.notEqual(f.run(a.rollback).status, 0); assert.equal(await readFile(file, 'utf8'), '# user edit\n');
+  const file = join(f.profile, 'cordis.patch.yml');
+  const edited = await readFile(file, 'utf8') + '- id: codex-style-session-summary\n  disabled: true\n';
+  await writeFile(file, edited);
+  assert.notEqual(f.run(a.rollback).status, 0);
+  assert.equal(await readFile(file, 'utf8'), edited);
 });
 
 for (const disabled of [true, false]) test(`upgrade preserves optional switches and inert legacy overrides; disabled=${disabled}`, async t => {
   const f = await fixture(t);
   const patch = join(f.profile, 'cordis.patch.yml');
-  const saved = `- id: codex-style-work-guidelines\n  disabled: ${!disabled}\n- id: codex-style-body\n  disabled: ${disabled}\n- id: codex-style-header\n  disabled: ${!disabled}\n- id: codex-style-navigation\n  disabled: ${!disabled}\n- id: codex-style-image-annotations\n  disabled: ${disabled}\n`;
+  const saved = `- id: codex-style-work-guidelines\n  disabled: ${!disabled}\n- id: codex-style-body\n  disabled: ${disabled}\n- id: codex-style-header\n  disabled: ${!disabled}\n- id: codex-style-navigation\n  disabled: ${!disabled}\n- id: codex-style-image-annotations\n  disabled: ${disabled}\n- id: codex-style-session-summary\n  disabled: ${disabled}\n`;
   await writeFile(patch, saved);
   const a = JSON.parse(f.success());
-  for (const file of ['lib/behavior.js', 'prompts/work-guidelines.md', 'locale/behavior/en.json', 'locale/behavior/zh.json', 'lib/body.js', 'locale/body/en.json', 'locale/body/zh.json', 'lib/header.js', 'locale/header/en.json', 'locale/header/zh.json', 'lib/navigation.js', 'locale/navigation/en.json', 'locale/navigation/zh.json', 'lib/skills-host.js', 'lib/image-annotations.js', 'lib/image-annotations-host.js', 'locale/image-annotations/en.json', 'locale/image-annotations/zh.json']) {
+  for (const file of ['lib/behavior.js', 'prompts/work-guidelines.md', 'locale/behavior/en.json', 'locale/behavior/zh.json', 'lib/body.js', 'locale/body/en.json', 'locale/body/zh.json', 'lib/header.js', 'locale/header/en.json', 'locale/header/zh.json', 'lib/navigation.js', 'locale/navigation/en.json', 'locale/navigation/zh.json', 'lib/skills-host.js', 'lib/image-annotations.js', 'lib/image-annotations-host.js', 'locale/image-annotations/en.json', 'locale/image-annotations/zh.json', ...summaryFiles]) {
     assert.deepEqual(await readFile(join(a.target, file)), await readFile(join(source, file)));
   }
   assert.ok((await readFile(patch, 'utf8')).startsWith(saved));
   const b = JSON.parse(f.success());
+  for (const file of summaryFiles) assert.deepEqual(await readFile(join(b.target, file)), await readFile(join(source, file)));
+  assert.equal(parseYaml(await readFile(patch, 'utf8')).find(row => row.id === 'codex-style-session-summary')?.disabled, disabled);
   assert.equal(await readFile(patch, 'utf8'), await readFile(join(b.backup, 'cordis.patch.yml'), 'utf8'));
   f.success(b.rollback); f.success(a.rollback);
   assert.equal(await readFile(patch, 'utf8'), saved);
@@ -244,6 +250,10 @@ test('bundle exposes no header/body switches, keeps compatibility entries and op
   assert.equal(defaults.get('codex-style-image-annotations').name, manifest.name + '/image-annotations');
   assert.equal(manifest.exports['./image-annotations'], './lib/image-annotations.js');
   assert.equal(manifest.exports['./image-annotations/locale/*.json'], './locale/image-annotations/*.json');
+  assert.equal(defaults.get('codex-style-session-summary').disabled, false);
+  assert.equal(defaults.get('codex-style-session-summary').name, manifest.name + '/session-summary');
+  assert.equal(manifest.exports['./session-summary'], './lib/session-summary.js');
+  assert.equal(manifest.exports['./session-summary/locale/*.json'], './locale/session-summary/*.json');
 });
 
 /* ------------------- engines.dsh 范围门禁（与宿主语义对齐） ------------------- */

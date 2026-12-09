@@ -10,3 +10,6 @@
     - id: codex-style-image-annotations
       name: '@xinxing1708/dsh-codex-style/image-annotations'
       disabled: false
+    - id: codex-style-session-summary
+      name: '@xinxing1708/dsh-codex-style/session-summary'
+      disabled: false

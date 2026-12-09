@@ -580,11 +580,14 @@ const VIEW_ROW_NARROW = 640; // 与 header.css 的容器查询阈值一致
 
 // 行宽决定宿主渲染几个视图；胶囊最大宽度决定它实际能占多少。
 // 两者分开后，宿主不会因为固定 120px 预算把本可放下的视图提前收进四格菜单。
-function viewRowPlan({ contentWidth, actionsWidth, narrow }) {
+function viewRowPlan({ contentWidth, actionsWidth, narrow, summaryWidth = 0 }) {
   if (!(contentWidth > 0)) return null;
   const used = Number.isFinite(actionsWidth) ? Math.max(0, actionsWidth) : 0;
-  const available = Math.max(0, contentWidth - used - VIEW_ROW_GAP);
-  if (narrow || available < VIEW_ROW_MIN_INLINE) return { mode: 'stacked', width: contentWidth, capsule: null };
+  const summaryReserve = Number.isFinite(summaryWidth) ? Math.max(0, summaryWidth) : 0;
+  const available = Math.max(0, contentWidth - used - VIEW_ROW_GAP - summaryReserve);
+  if (narrow || available < VIEW_ROW_MIN_INLINE) {
+    return { mode: 'stacked', width: contentWidth, capsule: summaryReserve ? Math.max(0, contentWidth - VIEW_MORE_RESERVE - summaryReserve) : null };
+  }
   return {
     mode: 'inline',
     width: contentWidth,
@@ -749,11 +752,16 @@ function createConversationHeaderPresenter({ header, window: win, document: doc,
       }
       // 行宽放到内容宽让宿主尽量多渲染；胶囊用实际剩余空间收缩，避免提前收进四格。
       if (tabsRow) {
+        const summary = [...tabsRow.children].find(node => node.hasAttribute('data-dsc-session-summary-trigger'));
+        const buttonWidth = summary?.getBoundingClientRect().width || 0;
+        const summaryWidth = buttonWidth > 0 ? buttonWidth + (parseFloat(getStyle(tabsRow).columnGap) || 6) : 0;
         const plan = viewRowPlan({
           contentWidth,
           actionsWidth: actions ? Math.max(0, usedRight(actions) - contentLeft) : 0,
-          narrow: contentWidth <= VIEW_ROW_NARROW
+          narrow: contentWidth <= VIEW_ROW_NARROW,
+          summaryWidth
         });
+        observe(summary);
         if (plan?.mode === 'inline') {
           unmark(header, 'data-dsc-header-views-own-row');
           applyProperty(tabsRow, '--dsc-view-row-width', Math.round(plan.width) + 'px');
@@ -761,7 +769,7 @@ function createConversationHeaderPresenter({ header, window: win, document: doc,
         } else {
           mark(header, 'data-dsc-header-views-own-row');
           applyProperty(tabsRow, '--dsc-view-row-width', null);
-          applyProperty(tabs, '--dsc-view-max-width', null);
+          applyProperty(tabs, '--dsc-view-max-width', plan?.capsule == null ? null : Math.round(plan.capsule) + 'px');
         }
       }
       // 白滑块跟随实际选中项；选中项被固定在“更多”菜单时不显示。

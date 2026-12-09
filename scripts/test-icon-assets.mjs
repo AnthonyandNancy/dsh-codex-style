@@ -7,6 +7,7 @@ const icons = JSON.parse(raw);
 const sources = {
   chrome: await readFile(new URL('../src/chrome.js', import.meta.url), 'utf8'),
   client: await readFile(new URL('../src/client.js', import.meta.url), 'utf8'),
+  summary: await readFile(new URL('../src/session-summary.js', import.meta.url), 'utf8'),
 };
 
 const SITE_VIEWBOX = {
@@ -32,7 +33,7 @@ const localPaths = new Set([...sources.client.matchAll(/^  ([a-zA-Z]+): '/gm)].m
 test('icon manifest has unique keys and parses', () => {
   const rawKeys = [...raw.matchAll(/^\s*"([^"]+)"\s*:/gm)].map(match => match[1]);
   assert.equal(new Set(rawKeys).size, rawKeys.length, 'duplicate JSON property names');
-  assert.equal(rawKeys.length, 20);
+  assert.equal(rawKeys.length, 21);
   assert.deepEqual(Object.keys(icons).sort(), rawKeys.sort());
 });
 
@@ -47,6 +48,17 @@ test('sprite-backed site icons keep their source grid and fill mode', () => {
     assert.doesNotMatch(svg, /class=/, `${key} must not carry classes`);
     assert.match(svg, /aria-hidden="true"/, `${key} aria-hidden`);
   }
+});
+
+test('summary uses a local two-dot glyph on the 12px reference grid', () => {
+  const svg = icons.siteSessionSummary;
+  assert.ok(svg, 'summary asset missing');
+  assert.match(svg, /viewBox="0 0 12 12"/);
+  assert.match(svg, /fill="currentColor"/);
+  assert.match(svg, /aria-hidden="true"/);
+  assert.equal([...svg.matchAll(/<circle\b/g)].length, 2);
+  assert.equal([...svg.matchAll(/<rect\b/g)].length, 2);
+  assert.match(sources.summary, /PrototypeIcon, \{ name: 'siteSessionSummary'/);
 });
 
 test('site icons preserve fill rules where the source has holes', () => {
@@ -71,7 +83,7 @@ test('icon manifest rejects active or external content', () => {
 
 test('every literal PrototypeIcon consumer resolves to a manifest key', () => {
   const names = new Set();
-  for (const source of [sources.chrome, sources.client]) {
+  for (const source of Object.values(sources)) {
     for (const match of source.matchAll(/PrototypeIcon, \{ name: '([^']+)'/g)) names.add(match[1]);
     for (const match of source.matchAll(/name: '([a-zA-Z]+)', className: 'dsc-site-icon'/g)) names.add(match[1]);
   }
@@ -81,7 +93,7 @@ test('every literal PrototypeIcon consumer resolves to a manifest key', () => {
 
 test('every literal local Icon consumer resolves to a path', () => {
   const names = new Set();
-  for (const source of [sources.chrome, sources.client]) {
+  for (const source of Object.values(sources)) {
     for (const match of source.matchAll(/(?<![A-Za-z])Icon, \{ name: '([^']+)'/g)) names.add(match[1]);
   }
   for (const name of names) assert.ok(localPaths.has(name), `missing local icon path: ${name}`);

@@ -35,7 +35,15 @@ const bodyCss = await readFile(resolve(root, 'src/body.css'), 'utf8');
 const headerSource = await readFile(resolve(root, 'src/header.js'), 'utf8');
 const headerCss = await readFile(resolve(root, 'src/header.css'), 'utf8');
 const sidebarPinsSource = await readFile(resolve(root, 'src/sidebar-pins.js'), 'utf8');
-const output = `window.__ModuleLoader__.load({\n  id: ${JSON.stringify(manifest.name)},\n  factory: function(require) {\n    'use strict';\n    const CSS_TEXT = ${JSON.stringify(css)};\n    const SKILLS_CSS_TEXT = ${JSON.stringify(skillsCss)};\n    const BODY_CSS_TEXT = ${JSON.stringify(bodyCss)};\n    const HEADER_CSS_TEXT = ${JSON.stringify(headerCss)};\n    const NAVIGATION_CSS_TEXT = ${JSON.stringify(navigationCss)};\n    const IMAGE_ANNOTATIONS_CSS_TEXT = ${JSON.stringify(imageAnnotationsCss + '\n' + imageIntegrationCss)};\n    const PROTOTYPE_ICONS = ${JSON.stringify(icons)};\n    const BRAND_MARK = ${JSON.stringify('data:image/png;base64,' + mark.toString('base64'))};\n    const PLUGIN_VERSION = ${JSON.stringify(manifest.version)};\n    const PLUGIN_PACKAGE = ${JSON.stringify(manifest.name)};\n    const module = { exports: {} };\n    const exports = module.exports;\n${chromeSource}\n${sidebarPinsSource}\n${source}\n${imageAnnotationsSource}\n${imageIntegration}\n${skillsSource}\n${updateSource}\n${bodySource}\n${headerSource}\n${navigationSource}\n    return module.exports;\n  }\n});\n`;
+const [summarySource, summaryCss, summaryHost, summaryEn, summaryZh] = await Promise.all([
+  readFile(resolve(root, 'src/session-summary.js'), 'utf8'),
+  readFile(resolve(root, 'src/session-summary.css'), 'utf8'),
+  readFile(resolve(root, 'src/session-summary.mjs'), 'utf8'),
+  readFile(resolve(root, 'locale/session-summary/en.json'), 'utf8').then(JSON.parse),
+  readFile(resolve(root, 'locale/session-summary/zh.json'), 'utf8').then(JSON.parse)
+]);
+const summaryMessages = { en: summaryEn.ui, zh: summaryZh.ui };
+const output = `window.__ModuleLoader__.load({\n  id: ${JSON.stringify(manifest.name)},\n  factory: function(require) {\n    'use strict';\n    const CSS_TEXT = ${JSON.stringify(css)};\n    const SKILLS_CSS_TEXT = ${JSON.stringify(skillsCss)};\n    const BODY_CSS_TEXT = ${JSON.stringify(bodyCss)};\n    const HEADER_CSS_TEXT = ${JSON.stringify(headerCss)};\n    const NAVIGATION_CSS_TEXT = ${JSON.stringify(navigationCss)};\n    const IMAGE_ANNOTATIONS_CSS_TEXT = ${JSON.stringify(imageAnnotationsCss + '\n' + imageIntegrationCss)};\n    const SESSION_SUMMARY_CSS_TEXT = ${JSON.stringify(summaryCss)};\n    const SESSION_SUMMARY_MESSAGES = ${JSON.stringify(summaryMessages)};\n    const PROTOTYPE_ICONS = ${JSON.stringify(icons)};\n    const BRAND_MARK = ${JSON.stringify('data:image/png;base64,' + mark.toString('base64'))};\n    const PLUGIN_VERSION = ${JSON.stringify(manifest.version)};\n    const PLUGIN_PACKAGE = ${JSON.stringify(manifest.name)};\n    const module = { exports: {} };\n    const exports = module.exports;\n${chromeSource}\n${sidebarPinsSource}\n${source}\n${imageAnnotationsSource}\n${imageIntegration}\n${skillsSource}\n${updateSource}\n${bodySource}\n${headerSource}\n${navigationSource}\n${summarySource}\n    return module.exports;\n  }\n});\n`;
 new Script(output, { filename: 'dsh-codex-style/client.js' });
 await mkdir(resolve(root, 'lib'), { recursive: true });
 await writeFile(resolve(root, 'lib/client.js'), output);
@@ -46,6 +54,7 @@ await writeFile(resolve(root, 'lib/behavior.js'), await readFile(resolve(root, '
 await writeFile(resolve(root, 'lib/body.js'), await readFile(resolve(root, 'src/body.mjs')));
 await writeFile(resolve(root, 'lib/header.js'), await readFile(resolve(root, 'src/header.mjs')));
 await writeFile(resolve(root, 'lib/navigation.js'), navigationHost);
+await writeFile(resolve(root, 'lib/session-summary.js'), summaryHost);
 // src/image-annotations.js 是拼进 client.js 的 UI 源码；这里输出的 lib/image-annotations.js
 // 是 src/image-annotations.mjs 的独立 Host 入口，同名但含义不同。
 await writeFile(resolve(root, 'lib/image-annotations.js'), imageAnnotationsHost);

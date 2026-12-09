@@ -1,6 +1,6 @@
 const React = require('react');
 const { createPortal } = require('react-dom');
-const { Button, IconRefreshOutlineRegular } = require('@deepseek-ai/dsh-client-ui-primitives');
+const { Button, IconRefreshOutlineRegular, IconAgentPresetOutlineRegular, IconGlobeOutlineRegular } = require('@deepseek-ai/dsh-client-ui-primitives');
 const { createSnapshotStore } = require('@deepseek-ai/dsh-client-store');
 const h = React.createElement;
 const { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, useSyncExternalStore, useId } = React;
@@ -20,6 +20,8 @@ const paths = {
   chevron: 'm5 6 3 3 3-3',
   back: 'm10 3-5 5 5 5',
   check: 'm3.5 8 3 3 6-6',
+  file: 'M4.5 1.8h4.3l3.7 3.7v7.3a1.4 1.4 0 0 1-1.4 1.4H4.5a1.4 1.4 0 0 1-1.4-1.4V3.2a1.4 1.4 0 0 1 1.4-1.4ZM8.5 2v3.7h3.7',
+  link: 'm6.5 9.5 3-3M5.8 7.6l-2 2a2 2 0 1 0 2.6 3.1l2.2-2.2m-1.2-5 2.2-2.2a2 2 0 1 1 2.6 3.1l-2 2',
   shield: 'M8 1.8 13 4v4.2c0 2.8-2.3 4.8-5 6-2.7-1.2-5-3.2-5-6V4ZM8 5v3.6m0 2.1v.1',
   pin: 'm5 2 6 0-1 4 2 2H9v5l-1 1V8H4l2-2Z',
   archive: 'M3 5.5v6.3c0 .9.7 1.7 1.7 1.7h6.6c1 0 1.7-.8 1.7-1.7V5.5M2.5 2.5h11v3h-11ZM6.2 8h3.6',
@@ -177,7 +179,7 @@ function menuFocusItems(primary, extras) {
 // 所有浮层位于自己的 portal 根；只读取 anchor 与自己的 DOM，不查宿主私有选择器。
 // placement: 'top' 为默认（上方优先、右缘对齐），'top-start' 为左缘对齐，
 // 'bottom-start' 用于触发器下方、左缘对齐的菜单，'right' 用于行尾菜单。
-function Popover({ anchor, point, onClose, label, width = 300, children, className = '', autoFocus = true, role = 'menu', placement = 'top', extraRoots = [], panelRef }) {
+function Popover({ anchor, point, onClose, label, width = 300, children, className = '', autoFocus = true, role = 'menu', placement = 'top', extraRoots = [], panelRef, keyboardMode = 'menu', fitAnchorViewport = false, id }) {
   const localRef = useRef(null);
   const ref = panelRef || localRef;
   const extras = useRef(extraRoots);
@@ -185,8 +187,31 @@ function Popover({ anchor, point, onClose, label, width = 300, children, classNa
   const [position, setPosition] = useState({ visibility: 'hidden' });
   useLayoutEffect(() => {
     const place = () => {
-      if (!anchor.current || !ref.current) return;
+      if (!ref.current) return;
+      if (fitAnchorViewport && (!anchor.current?.isConnected || !anchor.current.getClientRects().length)) {
+        onClose();
+        return;
+      }
+      if (!anchor.current) return;
       const box = anchor.current.getBoundingClientRect();
+      if (fitAnchorViewport && placement === 'bottom-end') {
+        const inset = 8, gap = 8;
+        const right = window.innerWidth - inset, bottom = window.innerHeight - inset;
+        const w = Math.min(width, Math.max(0, right - inset));
+        const left = Math.max(inset, Math.min(right - w, box.right - w));
+        const belowStart = Math.max(inset, Math.min(bottom, box.bottom + gap));
+        const aboveEnd = Math.max(inset, Math.min(bottom, box.top - gap));
+        const below = Math.max(0, bottom - belowStart);
+        const above = Math.max(0, aboveEnd - inset);
+        const panel = ref.current;
+        const naturalHeight = panel.scrollHeight + panel.offsetHeight - panel.clientHeight;
+        const placeAbove = naturalHeight > below && above > below;
+        const maxHeight = placeAbove ? above : below;
+        const top = placeAbove ? aboveEnd - Math.min(naturalHeight, maxHeight) : belowStart;
+        setPosition(previous => previous.left === left && previous.top === top && previous.width === w && previous.maxHeight === maxHeight
+          ? previous : { position: 'fixed', left, top, width: w, maxHeight });
+        return;
+      }
       const w = Math.min(width, window.innerWidth - 24);
       const size = ref.current.getBoundingClientRect();
       if (point) {
@@ -232,14 +257,22 @@ function Popover({ anchor, point, onClose, label, width = 300, children, classNa
     place();
     const observer = new ResizeObserver(place);
     if (ref.current) observer.observe(ref.current);
+    if (fitAnchorViewport && anchor.current) {
+      observer.observe(anchor.current);
+      // 原生右栏开合可移动锚点，但不一定改变它的 28px 尺寸。
+      const header = anchor.current.closest('header');
+      if (header) observer.observe(header);
+    }
     window.addEventListener('resize', place);
     window.addEventListener('scroll', place, true);
     return () => { observer.disconnect(); window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); };
-  }, [anchor, point, width, placement, panelRef]);
+  }, [anchor, point, width, placement, panelRef, fitAnchorViewport, fitAnchorViewport ? onClose : null]);
   useEffect(() => {
     // 首次定位前菜单 visibility:hidden；等位置就绪再聚焦，冷启动从输入卡打开也能用 Escape。
-    if (autoFocus && position.visibility !== 'hidden') (ref.current?.querySelector('input, [aria-checked="true"], button, [role="slider"]'))?.focus({ preventScroll: true });
-  }, [autoFocus, position.visibility]);
+    if (!autoFocus || position.visibility === 'hidden') return;
+    const target = keyboardMode === 'dialog' ? ref.current : ref.current?.querySelector('input, [aria-checked="true"], button, [role="slider"]');
+    target?.focus({ preventScroll: true });
+  }, [autoFocus, position.visibility, keyboardMode]);
   useEffect(() => {
     const pointer = e => { if (!isInsideMenuTarget(e.target, ref.current, extras.current) && !anchor.current?.contains(e.target)) onClose(); };
     const key = e => {
@@ -250,6 +283,7 @@ function Popover({ anchor, point, onClose, label, width = 300, children, classNa
         if (!within) return;
         e.preventDefault(); e.stopPropagation(); onClose(); anchor.current?.focus(); return;
       }
+      if (keyboardMode === 'dialog') return;
       if (e.key === 'Tab') {
         const active = typeof document !== 'undefined' ? document.activeElement : null;
         const inExtras = (extras.current || []).some(root => root && typeof root.contains === 'function' && root.contains(active));
@@ -271,8 +305,9 @@ function Popover({ anchor, point, onClose, label, width = 300, children, classNa
     document.addEventListener('pointerdown', pointer, true);
     document.addEventListener('keydown', key, true);
     return () => { document.removeEventListener('pointerdown', pointer, true); document.removeEventListener('keydown', key, true); };
-  }, [anchor, onClose, autoFocus]);
-  return createPortal(h('div', { ref, className: 'dsc-ui dsc-menu ' + className, style: position, role, 'aria-label': label }, children), document.body);
+  }, [anchor, onClose, autoFocus, keyboardMode]);
+  return createPortal(h('div', { ref, id, tabIndex: keyboardMode === 'dialog' ? -1 : undefined,
+    className: 'dsc-ui dsc-menu ' + className, style: position, role, 'aria-label': label }, children), document.body);
 }
 
 // 行悬停详情卡：按原型实测放置（右侧、与行顶对齐），不复用菜单的向上翻转定位。
