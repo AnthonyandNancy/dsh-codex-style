@@ -1,8 +1,8 @@
 # Implementation Plan
 
 - **主题：** 将 DSH 对话轮次末尾的产出文件区按图二还原为 Codex 桌面端的「网站」卡和「已编辑文件」卡。
-- **状态：** 待审批。本轮只新增、校验本文件，不改源码、测试或构建产物。
-- **基线：** 插件 `codex/codex-design-five-fixes` @ `c43fc45`；安装版 DSH `0.2.2-rc.5`；本机 Codex 应用包 `26.1120.50957`。除明确标注为「宿主」的路径外，均相对内层插件 Git 仓库。
+- **状态：** `codex/output-files-panel` 独立工作树已完成 Step 1；停在 Step 2 的宿主源码门禁。
+- **基线：** 插件 `codex/codex-design-five-fixes` @ `8f9253b`（原调查基线 `c43fc45`）；安装版 DSH `0.2.2-rc.5`；本机 Codex 应用包 `26.1120.50957`。除明确标注为「宿主」的路径外，均相对内层插件 Git 仓库。
 - **执行方式：** 获批后使用 Superpowers `executing-plans` 和 `test-driven-development`，逐步执行、先验失败再验通过。本文的代码示例是执行指引，不是已写入源码的实现。
 - **技术栈：** React `h` / hooks、Cordis、DSH session 槽、作用域 CSS、Node.js ≥20、`node:test`、Playwright；宿主侧沿用现有 TypeScript / Vitest。
 
@@ -30,7 +30,7 @@
 
 ## 3. Implementation Steps
 
-**执行纪律：** 收到明确批准后才进入 Coding；先从内层仓库复查 `git status --short --branch`、`git log -1 --oneline` 及源仓指引。只改下列步骤列明的文件和组件，沿用现有代码风格，不做额外重构、不提前抽象、不改变现有状态归属。文件第一次产生内容变更后立即更新第 4 节，验证结束即追加 `Execution Log`。方案与事实不符、影响扩大或需要额外文件时，先记录 `Plan Adjustment` 并暂停等待批准，不先改后报。无单独授权不提交、合并或发布。
+**执行纪律：** 收到明确批准后才进入 Coding；先从内层仓库复查 `git status --short --branch`、`git log -1 --oneline` 及源仓指引。只改下列步骤列明的文件和组件，沿用现有代码风格，不做额外重构、不提前抽象、不改变现有状态归属。每步验证结束后追加 `Execution Log`；本轮 Coding 停止时再按实际差异统一更新第 4 节，不逐文件登记。方案与事实不符、影响扩大或需要额外文件时，先记录 `Plan Adjustment` 并暂停等待批准，不先改后报。无单独授权不提交、合并或发布。
 
 ### Step 1
 
@@ -44,7 +44,7 @@
 
 #### Change
 
-- [ ] 先在测试中通过原有 VM 夹具导出实际发行 CSS，跑定向用例。旧版应报缺少作用域规则，不能因读取路径或依赖失败形成假红。
+- [x] 先在测试中通过原有 VM 夹具导出实际发行 CSS，跑定向用例。旧版应报缺少作用域规则，不能因读取路径或依赖失败形成假红。
 
 ~~~js
 test('deliverables: native skin stays in the turn tail', async () => {
@@ -60,7 +60,7 @@ test('deliverables: native skin stays in the turn tail', async () => {
 });
 ~~~
 
-- [ ] 按以下局部规则对齐背景、细描边、边角和原生交付卡外高。保留宿主 hover 的使用位置及菜单／焦点样式；`--changes-fill` 和 `--deliverable-fill` 只覆盖 rc.5 卡面已消费的局部变量，不把它们当跨版本 DOM 合同。
+- [x] 按以下局部规则对齐背景、细描边、边角和原生交付卡外高。保留宿主 hover 的使用位置及菜单／焦点样式；`--changes-fill` 和 `--deliverable-fill` 只覆盖 rc.5 卡面已消费的局部变量，不把它们当跨版本 DOM 合同。
 
 ~~~css
 body[data-dsh-codex-style] [data-slot="conversation.chat.turnTail"] [data-changed-files] {
@@ -79,7 +79,7 @@ body[data-dsh-codex-style] [data-slot="conversation.chat.turnTail"] [data-presen
 }
 ~~~
 
-- [ ] 重建并通过定向测试；在已安装 rc.5 对照深浅主题确认卡面匹配方向。无稳定后代锚点的统计列、按钮布局、灰蓝图标差异留到 Step 3。不加哈希选择器或 CSS 假折叠，不调整整个 `[data-turn-tail]` 的间距。
+- [x] 重建并通过定向测试；用已安装 rc.5 的原生渲染包在隔离浏览器夹具对照深浅主题（覆盖范围见执行记录）。无稳定后代锚点的统计列、按钮布局、灰蓝图标差异留到 Step 3。不加哈希选择器或 CSS 假折叠，不调整整个 `[data-turn-tail]` 的间距。
 
 #### Reason
 
@@ -220,7 +220,7 @@ function CodexDeliverables(props) {
 
 - [ ] `CodexChangesContents` 用宿主 `header.button`/`header.withPreview` 与各行 `button`/`withPreview`，卡面和显式操作用并列真实按钮、不嵌套。`查看变更` 调同一个首项回调，文件行用原索引；使用真实 `ul/li` 和 `PathLabel`，窄宽从左裁剪、保留文件名和扩展名，计数区 `flex: none`、`font-variant-numeric: tabular-nums`。折叠按钮仅在 `fold !== null` 渲染，`aria-expanded` 从同一快照来，关闭时显示真实 `remaining`，打开时显示「收起」；同一按钮保留焦点。测试必须验证第四行未挂载，而非不可见。
 - [ ] `CodexWebsiteCard` 将 `previewButton`、`actions`、`phaseNotice` 放进独立可达区，点击卡面打开授权的原生预览，应用／定位不串到卡面；网页名有可信标题则用标题，否则用本地化「网页预览」，次行是「网站」。以宿主交付 key 保持身份；effect 随 `readMetadata` 换源或卸载取消，清理 favicon object URL，失败时保持回退图标，不把文件名或技能提示编成 URL。普通交付继续原生视图。
-- [ ] `assets/icons.json` 只加欠缺的两枚本地 24px 通用字形 `deliverableWebsite`（浅蓝地球回退）和 `deliverableDiff`（单色方框加减），`PrototypeIcon` 复用已有 SVG 管线；复用 `siteChevronRight` 作方向提示。更新图标测试精确键清单／数量（28→30）及引用、24px、惰性 SVG 检查。样式仅从 `[data-dsc-deliverables]` 进入自有子树；给网站卡和变更卡约 10px 间距、40px 图标块、约 64px 卡头，桌面行约 36px，保留粗指针最小 44px、焦点环、轻 hover 和隐藏完整路径的可访问说明。不要修改右栏差异语法色或原生预览浮层门户。
+- [ ] `assets/icons.json` 只加欠缺的两枚本地 24px 通用字形 `deliverableWebsite`（浅蓝地球回退）和 `deliverableDiff`（单色方框加减），`PrototypeIcon` 复用已有 SVG 管线；复用 `siteChevronRight` 作方向提示。更新图标测试精确键清单／数量（29→31，保留 `notificationBell`）及引用、24px、惰性 SVG 检查。样式仅从 `[data-dsc-deliverables]` 进入自有子树；给网站卡和变更卡约 10px 间距、40px 图标块、约 64px 卡头，桌面行约 36px，保留粗指针最小 44px、焦点环、轻 hover 和隐藏完整路径的可访问说明。不要修改右栏差异语法色或原生预览浮层门户。
 - [ ] **撤销验收门禁：** 开始编写撤销按钮前，证实目标宿主已有针对本轮的授权动作，含可用性、执行中、冲突／失败、重应用状态。没有该合同，不渲染占位、不发写请求；保留 Step 3 的浏览及交付验证，标记图二「可撤销」态受阻。若这要求扩宿主路径、接口或新增数据，写 `Plan Adjustment` 等批准后才实施，不将宿主撤销能力建设视为本文已授权。
 
 #### Reason
@@ -239,9 +239,12 @@ function CodexDeliverables(props) {
 
 以下是**实际记录**，不是拟改清单。上述每个 Step 的 Target 是拟改范围；产物只有真实差异时才登记。执行时按 `Add / Modify / Delete` 更新，并注明是插件还是已确认的宿主根目录。
 
-| File | Action | Reason |
+| File | Action | Change |
 | ---- | ------ | ------ |
-| `docs/plans/2026-12-09-codex-output-files-panel-implementation-plan.md` | Add | 从已确认的 Mini Plan 建立待审批的执行、门禁、验证和变更记录。 |
+| `src/style.css` | Modify | 在启用样式的对话轮次尾槽内调整原生变更卡和交付卡的背景、描边和圆角，交付卡最小高度为 64px。 |
+| `scripts/test-client.mjs` | Modify | 新增针对实际发行 CSS 的回归测试，验证两种卡片规则限定在轮次尾槽内。 |
+| `lib/client.js` | Modify | 通过构建将更新后的 CSS 编入发行包。 |
+| `docs/plans/2026-12-09-codex-output-files-panel-implementation-plan.md` | Modify | 在当前分支已跟踪的计划中补充获批调整、实际改动、验证和暂停原因。 |
 
 ## 5. Verification Checklist
 
@@ -256,8 +259,37 @@ function CodexDeliverables(props) {
 
 ## Plan Adjustment
 
-尚无调整。若需改变执行范围，先在此记录**原计划 / 新发现（证据） / 调整原因 / 新增文件和范围**，暂停并等待确认；宿主源码与真实撤销能力是已知门禁，不以假设越过。
+- **原计划：** 从 `c43fc45` 执行；Step 3 在 28 枚图标基础上增加两枚（28→30）。
+- **新发现：** 基础分支 `codex/codex-design-five-fixes` 已合入通知功能，`8f9253b` 的 `assets/icons.json` 和 `scripts/test-icon-assets.mjs` 都包含 `notificationBell`，基线为 29 枚。
+- **调整原因：** 按用户确认，从 `8f9253b` 建立 `codex/output-files-panel` 工作树，保留通知图标；Step 3 的期望数量改为 29→31，组装及交付方案不变。
+- **新增文件和范围：** 无；Step 1 不改图标文件。宿主源码和真实撤销能力仍是原计划的执行门禁。
 
 ## Execution Log
 
-未进入 Coding。计划阶段只新增和校验本 Markdown，不运行产品构建或测试。获批后，每完成一个步骤追加 `### Step N Completed`，并分别记录 **Modified**（实际路径）、**Changes**、**Reason**、**Verification**（命令、结果、未运行／跳过原因）；未达门禁的步骤不标 Completed。结束时按用户要求报告 Changed Files、Completed Steps、Verification Result、Remaining Risks 与 Final Summary。
+### Step 1 Completed
+
+**Modified**
+
+- `src/style.css`
+- `scripts/test-client.mjs`
+- `lib/client.js`（生成）
+
+**Changes**
+
+- 两条卡面规则仅匹配 `body[data-dsh-codex-style]` 中的 `conversation.chat.turnTail`，复用现有明暗色、圆角与描边令牌。
+- 测试读取生成 bundle，未替换宿主渲染，不改变默认四行、摘要索引、悬停加载或动作链路。
+
+**Reason**
+
+在现有 rc.5 上改善卡面，同时保留原生结构和回退能力；解锁宿主入口前不模拟三行折叠、网站或撤销。
+
+**Verification**
+
+- 工作树基线 `npm test`：453 通过，0 失败，0 跳过。定向红测按预期报 `missing scoped output card: data-changed-files`；执行 `npm run build` 后，`node --test --test-name-pattern="^deliverables: native skin" scripts/test-client.mjs` 通过。
+- 使用 rc.5 `DSH_ASAR`、Playwright 和 Chrome 运行改后 `npm test`：454 通过，0 失败，0 跳过。`npm run build` 与 `git diff --check` 通过。插件无独立 lint、typecheck 脚本，未运行；未修改宿主，未运行宿主构建、Vitest、lint 或 typecheck。
+- rc.5 原生渲染包隔离验收通过：浅／深色 × 760／320px 内容宽度都实测到白／`#111111` 卡面、12px 圆角、1px 描边、64px 交付卡；检查了相应截图。轮次尾槽仍由原生条目持有，关闭插件恢复 60px 交付卡，槽外对照与消息操作不受两条规则影响。
+- 隔离验收覆盖折叠 4→5→4、卡头／文件行原始 review 索引、悬停延迟及 Esc、二进制／过大、单文件、空／失效摘要、关闭代码工作工具、无桌面和未交付 HTML。点击交付卡送达原始 `openFile` 路径，默认应用、指定应用及定位走原始 `seq/index` 的原生请求。只验证了原生前端和路由参数，右栏与 HTTP 回应由隔离夹具记录；没有启动真实系统应用、资源管理器或渲染实际 HTML 右栏，也未完成同态的原版桌面逐像素对比。
+
+### Step 2 — Blocked
+
+已安装 rc.5 可用于隔离验收，但未确认有明确授权、合同匹配且可构建的宿主源码；本地宿主参考树为 `dsh-v0.2.2-rc.1`。按原计划停止，不修改安装包、参考树或插件之外的代码。用户确认不修改 DSH 源码或安装包，因此暂停 Step 2 / Step 3；网站卡、三行结构、独立「查看变更」均未开始，真实轮次撤销／重应用能力仍待宿主提供。本次仅将 Step 1 样式适配和执行记录纳入本地合并，不发布。

@@ -11,6 +11,21 @@ html[data-windows-titlebar] body[data-dsh-codex-chrome] [data-dsc-frame] [data-s
 body[data-dsh-codex-style] [data-conversation-region="composer"] { --dsh-composer-card-max-width: calc(var(--cx-composer-stack-w) - 32px); --dsh-composer-side-clearance: 0px; --dsh-composer-dock-inset: 8px; }
 /* data-slot 与公开 data-* 标记作为外观边界；编辑器、输入状态和动作仍由宿主持有。 */
 body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] { --dsw-specific-input-major: var(--cx-composer-fill); --dsw-radius-panel: var(--cx-radius-composer); --dsw-alias-border-l2: var(--cx-border-strong); --dsw-elevation-soft: var(--cx-composer-shadow); }
+/* 轮次尾部产出卡只覆盖外观，保留宿主折叠、预览及文件动作。 */
+body[data-dsh-codex-style] [data-slot="conversation.chat.turnTail"] [data-changed-files] {
+  --changes-fill: var(--cx-surface);
+  --changes-hover: color-mix(in srgb, var(--cx-surface), var(--cx-text) 3%);
+  background: var(--cx-surface);
+  border: 1px solid var(--cx-border-l2);
+  border-radius: var(--cx-radius-xl);
+}
+body[data-dsh-codex-style] [data-slot="conversation.chat.turnTail"] [data-presented-file] {
+  --deliverable-fill: var(--cx-surface);
+  --deliverable-hover: color-mix(in srgb, var(--cx-surface), var(--cx-text) 3%);
+  min-block-size: 64px;
+  border: 1px solid var(--cx-border-l2);
+  border-radius: var(--cx-radius-xl);
+}
 /* Todo owns its surface; Goal and Queue keep their existing dock tokens. */
 body[data-dsh-codex-style] .dsc-todo-dock { display: flex; justify-content: center; min-width: 0; padding: 0 0 4px; animation: dsc-todo-enter 150ms ease-out both; }
 body[data-dsh-codex-style] [data-dsc-todo-trigger] { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; margin: -6px 0; padding: 6px 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; color: var(--cx-text-2); font: 13px/20px var(--cx-font-sans); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; }

@@ -49,6 +49,18 @@ async function loadClientExports(source, globals = {}, modules = {}) {
   return plugin.fixture;
 }
 
+test('deliverables: native skin stays in the turn tail', async () => {
+  const { CSS_TEXT } = await loadClientExports('CSS_TEXT');
+  const tail = 'body[data-dsh-codex-style] [data-slot="conversation.chat.turnTail"] ';
+  for (const marker of ['data-changed-files', 'data-presented-file']) {
+    const selector = tail + '[' + marker + '] {';
+    const start = CSS_TEXT.indexOf(selector);
+    assert.notEqual(start, -1, 'missing scoped output card: ' + marker);
+    const rule = CSS_TEXT.slice(start, CSS_TEXT.indexOf('}', start));
+    assert.match(rule, /border-radius:\s*var\(--cx-radius-xl\)/);
+  }
+});
+
 test('notification client mount supplies a strict codec for the rc.5 markRead input', async () => {
   // The installed Client Gateway rejects src-json for generated Remote inputs,
   // even for a namespace whose Host implementation accepts raw JSON.
