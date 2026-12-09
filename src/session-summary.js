@@ -100,6 +100,24 @@ function summaryWebResult(result) {
   return { search: false, truncated: meta.truncated, sources: [{ url: meta.url }] };
 }
 
+function summaryImageAttachmentName(name) {
+  const displayName = imageAnnotationIntegrationStripCarrier(name);
+  // The local attachment store clips names to 255 UTF-16 code units.
+  if (displayName !== name || name.length !== 255) return displayName;
+  const marker = imageAnnotationIntegrationCarrierMarker;
+  const start = name.lastIndexOf(marker);
+  if (start <= 0) return name;
+  const tail = name.slice(start + marker.length);
+  const shape = 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx__.';
+  // Require at least the UUID version digit, then match every surviving character.
+  if (tail.length < 15 || tail.length > shape.length) return name;
+  for (let i = 0; i < tail.length; i++) {
+    const part = shape[i], char = tail[i];
+    if (!(part === 'x' ? /[0-9a-f]/.test(char) : part === 'y' ? /[89ab]/.test(char) : char === part)) return name;
+  }
+  return name.slice(0, start);
+}
+
 function collectSummaryChatFacts(chat) {
   const attachments = new Map(), webSources = new Map();
   const messages = [];
@@ -125,7 +143,7 @@ function collectSummaryChatFacts(chat) {
       if ((block?.type !== 'file' && block?.type !== 'image') || !summaryText(id)) continue;
       const rawName = block.attachment.name;
       const displayName = summaryText(rawName) && block.type === 'image'
-        ? imageAnnotationIntegrationStripCarrier(rawName) : rawName;
+        ? summaryImageAttachmentName(rawName) : rawName;
       const name = summaryText(displayName) ? displayName : undefined;
       const previous = attachments.get(id);
       if (!previous) attachments.set(id, { id, type: block.type, name });

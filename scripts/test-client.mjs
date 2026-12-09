@@ -5090,6 +5090,50 @@ test('summary source names agree in preview and detail', { skip: modelPickerBrow
   assert.deepEqual(errors, []);
 });
 
+test('summary source names hide only recognizable clipped image annotation carriers', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, panel, waitForPanel, errors, requests, changeRequests } = await summaryBrowser(t);
+  const limit = 255;
+  const marker = '.__dsc_ia_';
+  const token = '01234567-89ab-4cde-8fab-0123456789ab';
+  const carrier = base => base + marker + token + '__.png';
+  const uuidClippedBase = '长截图' + 'a'.repeat(207);
+  const extensionClippedBase = '长截图' + 'b'.repeat(203);
+  const uuidClipped = carrier(uuidClippedBase).slice(0, limit);
+  const extensionClipped = carrier(extensionClippedBase).slice(0, limit);
+  assert.equal(uuidClipped.slice(uuidClippedBase.length), marker + token.slice(0, 35));
+  assert.equal(extensionClipped.slice(extensionClippedBase.length), marker + token + '__.');
+  const ordinarySuffix = marker + '01234567-89ab-5';
+  const ordinaryImage = 'x'.repeat(limit - ordinarySuffix.length) + ordinarySuffix;
+  const belowLimit = uuidClipped.slice(0, -1);
+  const shortSuffix = marker + '01234567';
+  const ambiguousImage = 'z'.repeat(limit - shortSuffix.length) + shortSuffix;
+  const cases = [
+    ['image', uuidClipped, uuidClippedBase],
+    ['image', extensionClipped, extensionClippedBase],
+    ['image', ordinaryImage, ordinaryImage],
+    ['image', belowLimit, belowLimit],
+    ['image', ambiguousImage, ambiguousImage],
+    ['file', uuidClipped, uuidClipped]
+  ];
+  const content = cases.map(([type, name], index) => ({ type, attachment: { attachmentId: 'clip-' + index, name } }));
+  const expected = cases.map(([, , name]) => [name, name]);
+  const labelPairs = root => root.locator('.dsc-summary-row[title]').evaluateAll(rows =>
+    rows.map(row => [row.querySelector('.dsc-summary-label').textContent, row.title]));
+  await waitForPanel();
+  await page.evaluate(content => window.setSummaryNodes([{ kind: 'user', anchorSeq: 4, data: { content } }]), content);
+  const overview = panel.getByRole('region', { name: '来源', exact: true });
+  const viewAll = overview.getByRole('button', { name: '查看全部' });
+  await viewAll.waitFor();
+  const preview = await labelPairs(overview);
+  await viewAll.click();
+  const details = panel.getByRole('region', { name: '来源详情' });
+  await details.waitFor();
+  assert.deepEqual({ preview, detail: await labelPairs(details) }, { preview: expected.slice(0, 3), detail: expected });
+  assert.deepEqual(requests, []);
+  assert.deepEqual(changeRequests, []);
+  assert.deepEqual(errors, []);
+});
+
 test('summary renders only nonempty sections', { skip: modelPickerBrowserSkip }, async t => {
   const { page, panel, toggle, waitForPanel, errors, requests, changeRequests } = await summaryBrowser(t, {
     changesResponse: route => route.fulfill({ json: { turn: 3, total: 7, files: [], added: 3, deleted: 1 } })
