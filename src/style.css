@@ -257,9 +257,33 @@ body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] [data-compose
 body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] [data-composer-placeholder] { left: 12px; line-height: calc(20px + var(--dsh-content-font-delta, 0px)); }
 body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] [data-composer-card]:not([data-content-phase="hero"] *):has([data-composer-input][contenteditable="true"]:not([aria-disabled="true"], [aria-haspopup="menu"])) [data-composer-placeholder] { opacity: .5; }
 body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] [data-composer-dock] { display: flex; box-sizing: border-box; min-height: 20px; padding-top: 2px; }
+/* 本实例验证通过才收起被圆环覆盖的旧读数；宿主保有原节点。 */
+body[data-dsh-codex-style] [data-composer-dock] [data-dsc-context-retired] { display: none; }
+body[data-dsh-codex-style] [data-composer-dock][data-dsc-context-empty]:not(:has(
+  > :not([data-dsc-context-retired], [data-slot="conversation.composer.dock"]),
+  > [data-slot="conversation.composer.dock"] > :not([data-dsc-context-retired])
+)) { display: none; }
+/* React 可以先替换旧读数节点，再通知局部观察器；未验证的新节点优先于插件圆环。 */
+body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] > :has(
+  > [data-composer-dock] > [data-slot="conversation.composer.dock"] >
+    :is([data-composer-stat="activity"], [data-composer-stat="usage"]):not([data-dsc-context-retired]),
+  > [data-composer-dock] > span[style*="--dsh-context-"]:not([data-dsc-context-retired])
+) > [data-composer-card] [data-dsc-composer-context-trigger]:not([data-dsc-context-measuring]) { display: none; }
+body[data-dsh-codex-style] [data-dsc-composer-context-trigger]:is(:not([hidden]), [data-dsc-context-measuring]) {
+  display: inline-grid; place-items: center; box-sizing: border-box; flex: none;
+  width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px;
+  color: var(--cx-text-2); background: transparent; cursor: pointer;
+}
+body[data-dsh-codex-style] [data-dsc-composer-context-trigger]:is(:hover, [aria-expanded="true"]) {
+  color: var(--cx-text); background: var(--cx-hover);
+}
+body[data-dsh-codex-style] [data-dsc-composer-context-trigger]:focus-visible {
+  outline: 2px solid var(--cx-focus); outline-offset: 1px;
+}
+.dsc-composer-context-ring-track { opacity: .35; }
 /* “+”沿用原生命令入口；悬停圆底与提示颜色按用户 Codex 截图校准。 */
 body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] [data-composer-card] button[aria-haspopup="listbox"]:hover:not(:disabled) { background: #454545; }
-body[data-dsh-codex-style]:has([data-slot="conversation.composer.bar"] [data-composer-card] button[aria-haspopup="listbox"]:is(:hover,:focus-visible):not(:disabled)) [role="tooltip"] { background: #2d2d2d; color: #dfdfdf; }
+body[data-dsh-codex-style]:has([data-slot="conversation.composer.bar"] [data-composer-card] button[aria-haspopup="listbox"]:is(:hover,:focus-visible):not(:disabled)) [role="tooltip"]:not(:where(.dsc-composer-context-preview)) { background: #2d2d2d; color: #dfdfdf; }
 /* 顶部工作区/模式只改触发器轮廓，菜单和宿主动作继续沿用。 */
 body[data-dsh-codex-style] :is([data-slot="conversation.hero.workspace"],[data-slot="conversation.hero.agentPreset"]) button { border-radius: 999px; corner-shape: round; }
 /* 所有提交状态共享占位；保留原提交/中断回调、Tooltip 和快捷键。 */
@@ -774,6 +798,49 @@ body[data-dsh-codex-chrome] [data-conversation-content][data-content-phase="hero
   .dsc-pin-context-menu,
   body[data-dsh-codex-chrome] [data-dsc-app-footer-host] { border-radius: calc(var(--cx-radius-2xl) * 1.25); corner-shape: superellipse(1.5); }
 }
+/* 圆环预览独立于摘要；摘要和详情共用同一浮层表面。 */
+.dsc-menu.dsc-composer-context-preview {
+  box-sizing: border-box; padding: 7px 10px; border-radius: 13px; corner-shape: round;
+  color: #a6a6a6; background: #050505; text-align: center; font-size: 12px; line-height: 16px;
+  box-shadow: 0 0 0 .5px #ffffff14, var(--cx-shadow-lg);
+  overflow-wrap: anywhere; -webkit-app-region: no-drag;
+}
+.dsc-composer-context-summary { display: flex; flex-direction: column; gap: 2px; }
+.dsc-composer-context-summary [data-dsc-context-line="tokens"] { color: #f2f2f2; }
+.dsc-menu.dsc-composer-context-details {
+  box-sizing: border-box; padding: 6px;
+  border-radius: 12px; font-size: 12px; line-height: 17px;
+  scrollbar-width: thin; overscroll-behavior: contain; -webkit-app-region: no-drag;
+}
+.dsc-composer-context-details [data-dsc-context-panel] { animation: dsc-context-layer-in 100ms var(--cx-ease-out) both; }
+@keyframes dsc-context-layer-in { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .dsc-menu:is(.dsc-composer-context-preview, .dsc-composer-context-details),
+  .dsc-menu.dsc-composer-context-details.dsc-menu-closing,
+  .dsc-composer-context-details [data-dsc-context-panel] { animation: none; }
+}
+.dsc-context-heading { margin: 0; padding: 5px 8px; font-size: 12px; font-weight: 600; }
+.dsc-composer-context-details [data-dsc-context-row] {
+  display: grid; grid-template-columns: minmax(0, 1fr) fit-content(68%) 11px; gap: 6px; align-items: center;
+  width: 100%; min-height: 28px; padding: 5px 8px; text-align: start; border-radius: 6px;
+}
+.dsc-composer-context-details button[data-dsc-context-row]:hover,
+.dsc-composer-context-details button[data-dsc-context-back]:hover { background: var(--cx-hover); }
+.dsc-composer-context-details button:focus-visible { outline-offset: -2px; }
+.dsc-context-label, .dsc-composer-context-breakdown dt { color: var(--cx-text-2); overflow-wrap: anywhere; }
+.dsc-context-value, .dsc-composer-context-breakdown dd { text-align: end; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.dsc-context-chevron { color: var(--cx-text-3); transform: rotate(180deg); }
+.dsc-context-detail-header { display: flex; align-items: center; min-height: 27px; gap: 3px; }
+.dsc-context-detail-header .dsc-context-heading { flex: 1; padding-inline-start: 2px; }
+.dsc-context-detail-header .dsc-context-value { padding-inline-end: 8px; }
+.dsc-composer-context-details [data-dsc-context-back] {
+  display: grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border-radius: 6px;
+}
+.dsc-composer-context-breakdown {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto); gap: 6px 10px;
+  margin: 4px 0 0; padding: 7px 8px 5px; border-top: 1px solid var(--cx-border-l2);
+}
+.dsc-composer-context-breakdown dd { margin: 0; }
 /* 只收紧视图选项的两个层级；淡入不位移，避免影响子面板对齐。 */
 .dsc-menu.dsc-view-menu {
   box-sizing: border-box; min-width: 0; padding: 4px 6px;
@@ -1336,10 +1403,10 @@ body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-update-progress {
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] :is(.dsc-update-progress-fill, .dsc-thread-completion) { background: var(--cx-accent); }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-update-message[data-state=update] { color: var(--cx-accent); }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-update-message[data-state=error] { color: var(--cx-danger); }
-body[data-dsh-codex-style][data-dsc-color-scheme="light"] :is([role="tooltip"], .dsc-row-tooltip, .dsc-ui.dsc-workspace-tooltip, .dsc-desktop-update-tip),
+body[data-dsh-codex-style][data-dsc-color-scheme="light"] :is([role="tooltip"]:not(:where(.dsc-composer-context-preview)), .dsc-row-tooltip, .dsc-ui.dsc-workspace-tooltip, .dsc-desktop-update-tip),
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-gear-button::after { background: #0d0d0d; color: #fff; border-color: #ffffff14; }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-desktop-update-tip strong { color: #fff; }
-body[data-dsh-codex-style][data-dsc-color-scheme="light"]:has([data-slot="conversation.composer.bar"] [data-composer-card] button[aria-haspopup="listbox"]:is(:hover,:focus-visible):not(:disabled)) [role="tooltip"] { background: #0d0d0d; color: #fff; }
+body[data-dsh-codex-style][data-dsc-color-scheme="light"]:has([data-slot="conversation.composer.bar"] [data-composer-card] button[aria-haspopup="listbox"]:is(:hover,:focus-visible):not(:disabled)) [role="tooltip"]:not(:where(.dsc-composer-context-preview)) { background: #0d0d0d; color: #fff; }
 /* 回到底部沿用宿主节点与点击；仅把横向锚点改为插件输入卡的视觉宽度。 */
 body[data-dsh-codex-style] [data-conversation-scroll] :has(> button:is([aria-label="回到底部"], [aria-label="Back to bottom"])) { justify-content: center; padding-right: 0; }
 body[data-dsh-codex-style] [data-conversation-scroll] :has(> button:is([aria-label="回到底部"], [aria-label="Back to bottom"])) > button { transform: translateX(calc(var(--dsc-composer-visual-width, 0px) / 2 - 17px)); }
