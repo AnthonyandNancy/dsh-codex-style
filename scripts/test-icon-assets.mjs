@@ -6,6 +6,7 @@ const raw = await readFile(new URL('../assets/icons.json', import.meta.url), 'ut
 const icons = JSON.parse(raw);
 const sources = {
   chrome: await readFile(new URL('../src/chrome.js', import.meta.url), 'utf8'),
+  todo: await readFile(new URL('../src/todo.js', import.meta.url), 'utf8'),
   client: await readFile(new URL('../src/client.js', import.meta.url), 'utf8'),
 };
 
@@ -32,7 +33,7 @@ const localPaths = new Set([...sources.client.matchAll(/^  ([a-zA-Z]+): '/gm)].m
 test('icon manifest has unique keys and parses', () => {
   const rawKeys = [...raw.matchAll(/^\s*"([^"]+)"\s*:/gm)].map(match => match[1]);
   assert.equal(new Set(rawKeys).size, rawKeys.length, 'duplicate JSON property names');
-  assert.equal(rawKeys.length, 20);
+  assert.equal(rawKeys.length, 23);
   assert.deepEqual(Object.keys(icons).sort(), rawKeys.sort());
 });
 
@@ -71,7 +72,7 @@ test('icon manifest rejects active or external content', () => {
 
 test('every literal PrototypeIcon consumer resolves to a manifest key', () => {
   const names = new Set();
-  for (const source of [sources.chrome, sources.client]) {
+  for (const source of Object.values(sources)) {
     for (const match of source.matchAll(/PrototypeIcon, \{ name: '([^']+)'/g)) names.add(match[1]);
     for (const match of source.matchAll(/name: '([a-zA-Z]+)', className: 'dsc-site-icon'/g)) names.add(match[1]);
   }
@@ -81,7 +82,7 @@ test('every literal PrototypeIcon consumer resolves to a manifest key', () => {
 
 test('every literal local Icon consumer resolves to a path', () => {
   const names = new Set();
-  for (const source of [sources.chrome, sources.client]) {
+  for (const source of Object.values(sources)) {
     for (const match of source.matchAll(/(?<![A-Za-z])Icon, \{ name: '([^']+)'/g)) names.add(match[1]);
   }
   for (const name of names) assert.ok(localPaths.has(name), `missing local icon path: ${name}`);
@@ -98,4 +99,13 @@ test('plugins and more have no invented filled variants', () => {
   assert.equal(icons.siteMoreFill, undefined);
   assert.match(sources.chrome, /'sitePlugins', 'sitePlugins'/);
   assert.match(sources.chrome, /'siteMore', 'siteMore'/);
+});
+
+test('Todo status icons use local currentColor artwork on the 16px grid', () => {
+  for (const name of ['todoPending', 'todoInProgress', 'todoCompleted']) {
+    assert.ok(icons[name], `${name} missing`);
+    assert.match(icons[name], /viewBox="0 0 16 16"/);
+    assert.match(icons[name], /stroke="currentColor"/);
+    assert.match(icons[name], /aria-hidden="true"/);
+  }
 });

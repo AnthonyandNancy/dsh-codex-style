@@ -48,6 +48,56 @@ async function loadClientExports(source) {
   return plugin.fixture;
 }
 
+test('Todo progress is derived from the current task snapshot', async () => {
+  const { progress } = await loadClientExports("progress: typeof deriveTodoProgress === 'function' ? deriveTodoProgress : null");
+  assert.equal(typeof progress, 'function', 'bundle must provide the Todo progress projection');
+  const derive = (...statuses) => progress(Object.freeze(statuses.map(status => Object.freeze({ status }))));
+  assert.equal(progress(undefined), null);
+  assert.equal(derive(), null);
+  assert.deepEqual({ ...derive('pending', 'in_progress', 'completed', 'completed') }, { step: 2, total: 4, percent: 50 });
+  assert.deepEqual({ ...derive('completed', 'pending', 'pending') }, { step: 2, total: 3, percent: 100 / 3 });
+  assert.deepEqual({ ...derive('completed', 'completed') }, { step: 2, total: 2, percent: 100 });
+  assert.deepEqual({ ...derive('in_progress', 'in_progress', 'pending') }, { step: 1, total: 3, percent: 0 });
+});
+
+test('Todo registers a single same-id dock override and leaves Goal and Queue alone on disposal', async t => {
+  const { apply, mount } = await loadClientExports("apply, mount: typeof mountCodexTodo === 'function' ? mountCodexTodo : null");
+  const injections = [];
+  apply({ inject: (dependencies, callback) => injections.push({ dependencies, callback }), effect() {}, slots: { inject() {} } });
+  const registration = injections.find(row => row.callback === mount);
+  assert.ok(registration, 'main client must inject the Todo presentation');
+  assert.deepEqual(Array.from(registration.dependencies), ['slots', 'locale']);
+
+  const ctx = new Context();
+  t.after(() => ctx.fiber.dispose());
+  const name = 'conversation.input.dock';
+  const original = [
+    { id: 'todo', order: 0 }, { id: 'todo', order: 0, priority: -7 },
+    { id: 'goal', order: 10, priority: -80 }, { id: 'queue', order: 20 }
+  ].map(options => ({ options }));
+  const entries = new Set(original);
+  class Slots extends Service {
+    constructor(scope) { super(scope, 'slots'); }
+    entries(slot) { assert.equal(slot, name); return [...entries]; }
+    inject(slot, callback) { assert.equal(slot, name); return this.ctx.effect(callback); }
+    register(options, component) {
+      const entry = { options, component }; entries.add(entry);
+      return () => entries.delete(entry);
+    }
+  }
+  await ctx.plugin(Slots).await();
+  ctx.provide('locale', {});
+  const presentation = ctx.inject(registration.dependencies, registration.callback);
+  await presentation.await();
+  assert.equal(entries.size, original.length + 1);
+  const override = [...entries].at(-1);
+  assert.deepEqual({ ...override.options }, { name, id: 'todo', order: 0, priority: -8, locale: 'conversation' });
+  assert.equal(typeof override.component, 'function');
+  assert.deepEqual([...entries].slice(0, original.length), original);
+  await presentation.dispose();
+  assert.deepEqual([...entries], original);
+});
+
 // 加载实际发行 bundle；DOM 呈现另用原生前端隔离检查，这里只验证服务生命周期。
 async function modelRegistration() {
   let plugin;
@@ -1335,4 +1385,111 @@ test('danger-full-access permission trigger uses the reference label', async () 
   assert.equal(permissionCopy({ value: 'danger-full-access', name: 'Full Access' }).title, '完全访问');
   assert.equal(permissionCopy({ value: 'danger-full-access', name: 'Full access' }).title, '完全访问');
   assert.equal(permissionCopy({ value: 'danger-full-access', name: 'Custom Host Name' }).title, 'Custom Host Name');
+});
+
+// Runs the shipped Todo against the installed host's React, never a copied component.
+test('Todo portal preserves dock geometry, focus, updates and theme surfaces', { skip: modelPickerBrowserSkip }, async t => {
+  const asar = openModelPickerAsar(asarPath);
+  const prefix = 'dsh/node_modules/@deepseek-ai/dsh-web-frontend/dist/assets/';
+  const asset = pattern => [...asar.files.keys()].find(key => key.startsWith(prefix) && pattern.test(path.basename(key)));
+  let host, vendor, vendorName;
+  try {
+    host = asar.read(asset(/^index-.*\.js$/)).toString('utf8');
+    const boot = host.match(/(?:const|let|var)\s+([$\w]+)=globalThis\.dshDesktopBoot/);
+    const table = host.match(/function ([$\w]+)\(\)\{return\{react:/);
+    assert.ok(boot && table);
+    host = host.slice(0, boot.index) + `\nwindow.fixtureModules=${table[1]}();`;
+    vendorName = path.basename(asset(/^vendor-.*\.js$/));
+    vendor = asar.read(prefix + vendorName);
+  } finally { asar.close(); }
+  const bundle = (await readFile(new URL('../lib/client.js', import.meta.url), 'utf8'))
+    .replace('    return module.exports;', 'module.exports.fixture = { makeCodexTodoDock, CSS_TEXT }; return module.exports;');
+  const html = `<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"></head><body data-dsh-codex-style="fixture" data-dsc-color-scheme="dark"><div style="position:absolute;left:40px;right:40px;bottom:40px"><div id="fixture" data-slot="conversation.input.dock" style="overflow:hidden"></div><button id="after">Composer</button></div><script type="module">
+import '/host.js';
+window.__ModuleLoader__={load:d=>window.plugin=d.factory(id=>fixtureModules[id])};
+await import('/plugin.js');
+const P=plugin.fixture,R=fixtureModules.react,h=R.createElement;
+const css=document.createElement('style');css.textContent=P.CSS_TEXT;document.head.append(css);
+const store=value=>({value,listeners:new Set(),getSnapshot(){return this.value},subscribe(fn){this.listeners.add(fn);return()=>this.listeners.delete(fn)},set(v){this.value=v;for(const fn of this.listeners)fn()}});
+window.locale=store({active:'en'});window.tasks=store([{content:'Waiting task',status:'pending'},{content:'Running task',status:'in_progress'},{content:'Done task',status:'completed'}]);
+window.address=store('one');
+const Dock=P.makeCodexTodoDock({locale});
+function useProjection(key){if(key!=='todos')throw Error('Unexpected projection');return R.useSyncExternalStore(fn=>tasks.subscribe(fn),()=>tasks.getSnapshot())}
+function App(){const sessionId=R.useSyncExternalStore(fn=>address.subscribe(fn),()=>address.getSnapshot());return h(Dock,{sessionId,useProjection,t:key=>({'todo.title':'Tasks','todo.status.pending':'Pending','todo.status.in_progress':'In progress','todo.status.completed':'Completed'})[key]})}
+window.root=fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture'));root.render(h(App));window.ready=true;
+</script></body></html>`;
+  const routes = new Map([['/', ['text/html', html]], ['/host.js', ['text/javascript', host]], ['/plugin.js', ['text/javascript', bundle]], ['/' + vendorName, ['text/javascript', vendor]]]);
+  const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 760, height: 650 } });
+  page.setDefaultTimeout(4000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route('http://todo.test/**', route => {
+    const value = routes.get(new URL(route.request().url()).pathname);
+    return value ? route.fulfill({ contentType: value[0], body: value[1] }) : route.fulfill({ status: 404 });
+  });
+  await page.goto('http://todo.test/');
+  await page.waitForFunction(() => window.ready);
+  const trigger = page.locator('[data-dsc-todo-trigger]'), panel = page.locator('[data-dsc-todo-popover]');
+  assert.equal(await trigger.textContent(), 'Step 2 / 3');
+  assert.equal(await trigger.getAttribute('aria-expanded'), 'false');
+  assert.equal(await trigger.evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)');
+  const before = await page.locator('#fixture').boundingBox();
+  await trigger.hover(); await panel.waitFor({ state: 'visible' });
+  assert.equal(await panel.evaluate(el => el.parentElement === document.body), true);
+  assert.deepEqual(await page.locator('#fixture').boundingBox(), before);
+  assert.equal(await panel.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(45, 45, 45)');
+  assert.equal(await panel.locator('li').count(), 3);
+  assert.equal(await panel.locator('[data-status="completed"] .dsc-todo-text').evaluate(el => getComputedStyle(el).textDecorationLine), 'none');
+  const a = await trigger.boundingBox(), b = await panel.boundingBox();
+  assert.ok(Math.abs(a.y - b.y - b.height - 8) < 1);
+  await page.mouse.move(a.x + a.width / 2, a.y - 4);
+  await page.waitForTimeout(180);
+  assert.equal(await panel.isVisible(), true, 'pointer can cross the gap');
+  await panel.hover();
+  await trigger.focus(); await trigger.press('Tab');
+  assert.equal(await panel.locator('ul').evaluate(el => el === document.activeElement), true);
+  await page.keyboard.press('Escape'); await panel.waitFor({ state: 'detached' });
+  assert.equal(await trigger.evaluate(el => el === document.activeElement), true);
+  await page.waitForTimeout(180);
+  assert.equal(await panel.count(), 0, 'Escape must not reopen through restored focus');
+  await trigger.press('Tab'); assert.equal(await page.locator('#after').evaluate(el => el === document.activeElement), true);
+  await trigger.focus(); await panel.waitFor({ state: 'visible' });
+  await page.evaluate(() => { document.body.dataset.dscColorScheme = 'light'; locale.set({ active: 'zh' }); });
+  assert.equal(await panel.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(26, 28, 31)');
+  await page.waitForFunction(() => document.querySelector('[data-dsc-todo-trigger]').textContent === '第 2 步 / 共 3 步');
+  await page.evaluate(() => tasks.set([{ content: 'Updated task', status: 'completed' }]));
+  await page.waitForFunction(() => document.querySelector('[data-dsc-todo-popover]').textContent.includes('Updated task'));
+  await page.setViewportSize({ width: 280, height: 380 });
+  await page.evaluate(() => tasks.set(Array.from({ length: 30 }, (_, i) => ({ content: 'Long task '.repeat(30) + i, status: i === 0 ? 'in_progress' : 'pending' }))));
+  await page.waitForFunction(() => document.querySelector('[data-dsc-todo-popover] li')?.textContent.includes('Long task'));
+  const narrow = await panel.boundingBox();
+  assert.ok(narrow.x >= 19 && narrow.x + narrow.width <= 261, 'panel stays within narrow viewport');
+  assert.equal(await panel.locator('ul').evaluate(el => el.scrollWidth <= el.clientWidth + 1), true, 'long tasks wrap');
+  assert.equal(await panel.locator('ul').getAttribute('data-fade-bottom'), 'true');
+  await panel.locator('ul').evaluate(el => { el.scrollTop = el.scrollHeight; el.dispatchEvent(new Event('scroll', { bubbles: true })); });
+  await page.waitForFunction(() => document.querySelector('.dsc-todo-list')?.dataset.fadeTop === 'true');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  assert.equal(await panel.locator('[data-status="in_progress"] svg').evaluate(el => getComputedStyle(el).animationName), 'none');
+  assert.equal(await trigger.locator('.dsc-todo-ring-fill').evaluate(el => getComputedStyle(el).transitionDuration), '0s');
+  await trigger.press('Tab');
+  assert.equal(await panel.locator('ul').evaluate(el => el === document.activeElement), true);
+  await page.keyboard.press('Tab');
+  assert.equal(await page.locator('#after').evaluate(el => el === document.activeElement), true);
+  await panel.waitFor({ state: 'detached' });
+  await trigger.focus(); await panel.waitFor({ state: 'visible' });
+  await page.evaluate(() => address.set('two'));
+  await panel.waitFor({ state: 'detached' });
+  await page.evaluate(() => tasks.set([])); await trigger.waitFor({ state: 'detached' });
+  await page.evaluate(() => tasks.set([{ content: 'Restored task', status: 'pending' }]));
+  await trigger.waitFor({ state: 'visible' });
+  await trigger.hover(); await panel.waitFor({ state: 'visible' });
+  await page.mouse.move(1, 1); await panel.waitFor({ state: 'detached' });
+  await trigger.focus(); await panel.waitFor({ state: 'visible' });
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await panel.waitFor({ state: 'detached' });
+  await page.evaluate(() => root.unmount());
+  assert.equal(await panel.count(), 0);
+  assert.deepEqual(errors, []);
 });
