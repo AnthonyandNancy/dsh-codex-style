@@ -416,3 +416,26 @@ test('Todo surface and motion remain local to the task presentation', async () =
   assert.match(css, /dsc-todo-spin 2s linear infinite/);
   assert.match(css, /prefers-reduced-motion:\s*reduce/);
 });
+
+test('Codex queue visual rules are isolated', async () => {
+  const bundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
+  const css = JSON.parse(bundle.match(/\bconst\s+CSS_TEXT\s*=\s*("(?:\\.|[^"\\])*")\s*;/)[1]);
+  const base = 'body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-dsc-queue-dock]';
+  const chrome = base.replace('body[data-dsh-codex-style]', 'body[data-dsh-codex-style][data-dsh-codex-chrome]');
+  const declarations = selector => css.split(selector + ' {')[1]?.split('}')[0];
+  const dock = declarations(base);
+  assert.ok(dock, 'the Codex queue has its own themed composer rule');
+  assert.match(dock, /--dsh-composer-card-max-width/);
+  assert.match(dock, /--dsh-composer-side-clearance/);
+  assert.match(dock, /--dsh-composer-stack-gap/);
+  assert.doesNotMatch(dock, /--dsc-composer-visual-width/);
+  assert.match(declarations(chrome), /100% - 32px/);
+  assert.match(declarations(base + ' .dsc-queue-preview'), /min-inline-size:\s*0/);
+  assert.match(declarations('body[data-dsh-codex-style] .dsc-queue-menu'), /background:\s*var\(--cx-popover-fill\)/);
+  for (const [, selector] of css.matchAll(/(?:^|[;}])\s*([^{}]*dsc-queue[^{}]*)\{/g)) {
+    for (const rule of selector.split(',\n')) {
+      assert.ok(rule.includes('body[data-dsh-codex-style]'), `unscoped queue rule: ${rule}`);
+      assert.doesNotMatch(rule, /\[data-(?:queue-dock|goal-bar|dsc-todo-trigger|composer-card)\]/);
+    }
+  }
+});

@@ -7,6 +7,7 @@ const icons = JSON.parse(raw);
 const sources = {
   chrome: await readFile(new URL('../src/chrome.js', import.meta.url), 'utf8'),
   todo: await readFile(new URL('../src/todo.js', import.meta.url), 'utf8'),
+  queue: await readFile(new URL('../src/queue.js', import.meta.url), 'utf8'),
   client: await readFile(new URL('../src/client.js', import.meta.url), 'utf8'),
   summary: await readFile(new URL('../src/session-summary.js', import.meta.url), 'utf8'),
 };
@@ -35,7 +36,7 @@ const localPaths = new Set([...sources.client.matchAll(/^  ([a-zA-Z]+): '/gm)].m
 test('icon manifest has unique keys and parses', () => {
   const rawKeys = [...raw.matchAll(/^\s*"([^"]+)"\s*:/gm)].map(match => match[1]);
   assert.equal(new Set(rawKeys).size, rawKeys.length, 'duplicate JSON property names');
-  assert.equal(rawKeys.length, 25);
+  assert.equal(rawKeys.length, 27);
   assert.deepEqual(Object.keys(icons).sort(), rawKeys.sort());
 });
 
@@ -120,5 +121,16 @@ test('Todo status icons use local currentColor artwork on the 16px grid', () => 
     assert.match(icons[name], /viewBox="0 0 16 16"/);
     assert.match(icons[name], /stroke="currentColor"/);
     assert.match(icons[name], /aria-hidden="true"/);
+  }
+});
+
+test('Codex queue icons match their local reference grid', () => {
+  for (const name of ['queueLead', 'queueSteer']) {
+    const svg = icons[name];
+    assert.ok(svg, `${name} missing`);
+    assert.match(svg, /viewBox="0 0 20 20"/);
+    assert.match(svg, /stroke="currentColor"/);
+    assert.match(svg, /aria-hidden="true"/);
+    assert.ok(sources.queue.includes("PrototypeIcon, { name: '" + name + "'"), `${name} is used by the queue`);
   }
 });

@@ -50,7 +50,7 @@ body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-goal-bar]
 body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-goal-bar] button { width: var(--cx-dock-action-size); height: var(--cx-dock-action-size); border-radius: var(--cx-dock-pill-radius); }
 body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-goal-bar] button svg { width: var(--cx-dock-glyph-size); height: var(--cx-dock-glyph-size); }
 body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-goal-bar] > div:has(> textarea) { height: auto; min-height: 36px; align-items: flex-end; }
-/* Queue 只统一外层表面与操作密度；行结构、展开、编辑和 steer 仍由宿主所有。 */
+/* 原生 Queue 回退：只统一表面与操作密度，不改变宿主行结构与行为。 */
 body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-queue-dock] > div {
   border-radius: var(--cx-dock-radius) var(--cx-dock-radius) 0 0; background: var(--cx-dock-surface);
   box-shadow: inset 0 0 0 0.5px var(--cx-dock-stroke); backdrop-filter: none;
@@ -58,6 +58,112 @@ body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-queue-doc
 body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-queue-dock] button[aria-expanded] { height: 32px; padding: 4px 10px; font-size: 13px; line-height: 20px; }
 body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-queue-dock] li button { width: var(--cx-dock-action-size); height: var(--cx-dock-action-size); }
 body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-queue-dock] li button svg { width: var(--cx-dock-glyph-size); height: var(--cx-dock-glyph-size); }
+/* 队列只补偿自身与后继输入卡的接缝；宽度跟随当前会话卡片。 */
+body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-dsc-queue-dock] {
+  --dsc-queue-inset: 14px;
+  --dsc-queue-tuck: 2px;
+  box-sizing: border-box; flex: none; min-inline-size: 0;
+  inline-size: max(0px, calc(100% - 2 * var(--dsh-composer-side-clearance, 0px) - 2 * var(--dsc-queue-inset)));
+  max-inline-size: max(0px, calc(var(--dsh-composer-card-max-width) - 2 * var(--dsc-queue-inset)));
+  margin: 0 auto calc(0px - var(--dsh-composer-stack-gap, 6px) - var(--dsc-queue-tuck));
+  padding-block: 1px;
+  border-radius: var(--cx-dock-radius) var(--cx-dock-radius) 0 0;
+  background: var(--cx-dock-surface); color: var(--cx-text-2);
+  box-shadow: inset 0 0 0 0.5px var(--cx-dock-stroke);
+  font: 13px/20px var(--cx-font-sans);
+}
+/* Chrome 的现有 stack 已设 gap: 0；只保留重叠量。 */
+body[data-dsh-codex-style][data-dsh-codex-chrome] [data-slot="conversation.input.dock"] [data-dsc-queue-dock] {
+  inline-size: max(0px, calc(100% - 32px - 2 * var(--dsc-queue-inset)));
+  margin-block-end: calc(0px - var(--dsc-queue-tuck));
+}
+body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-dsc-queue-dock] .dsc-queue-list {
+  list-style: none; margin: 0; padding: 0;
+  max-block-size: 180px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+}
+body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-dsc-queue-dock] :is(.dsc-queue-header, .dsc-queue-row) {
+  box-sizing: border-box; display: flex; align-items: center; gap: 8px;
+  min-inline-size: 0; min-block-size: var(--cx-dock-row-h); padding: 2px 10px;
+}
+body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-dsc-queue-dock] .dsc-queue-header {
+  inline-size: 100%; border: 0; border-radius: var(--cx-dock-radius) var(--cx-dock-radius) 0 0;
+  background: transparent; color: inherit; text-align: start; font: inherit;
+}
+body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-dsc-queue-dock] .dsc-queue-lead {
+  display: inline-flex; flex: none; align-items: center; justify-content: center; color: var(--cx-text-3);
+}
+body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-dsc-queue-dock] .dsc-queue-preview {
+  flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-dsc-queue-dock] .dsc-queue-status {
+  flex: none; color: var(--cx-text-2); white-space: nowrap;
+}
+body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-dsc-queue-dock] .dsc-queue-actions {
+  /* 保留前导图标与预览空间，只缩短引导文案，不缩小按钮热区。 */
+  flex: 0 1 auto; display: flex; align-items: center; min-inline-size: 0;
+  max-inline-size: max(calc(3 * var(--cx-dock-action-size)), calc(100% - 4em));
+}
+body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-dsc-queue-dock] .dsc-queue-action {
+  box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; flex: none; gap: 4px;
+  min-inline-size: var(--cx-dock-action-size); block-size: var(--cx-dock-action-size);
+  margin: 0; padding: 0; border: 0; border-radius: var(--cx-radius-sm);
+  background: transparent; color: var(--cx-text-3); font: inherit; white-space: nowrap;
+}
+body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-dsc-queue-dock] .dsc-queue-steer {
+  flex-shrink: 1; padding-inline: 6px; color: var(--cx-text-2);
+}
+body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-dsc-queue-dock] .dsc-queue-steer > .dsc-proto-icon {
+  flex: none;
+}
+body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-dsc-queue-dock] .dsc-queue-steer-label {
+  min-inline-size: 0; overflow: hidden; text-overflow: ellipsis;
+}
+body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-dsc-queue-dock] :is(.dsc-queue-lead, .dsc-queue-action svg) {
+  inline-size: var(--cx-dock-glyph-size); block-size: var(--cx-dock-glyph-size);
+}
+body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-dsc-queue-dock] :is(.dsc-queue-action, .dsc-queue-header):not(:disabled) {
+  cursor: pointer;
+}
+body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-dsc-queue-dock] :is(.dsc-queue-action, .dsc-queue-header):not(:disabled):is(:hover, :focus-visible, .dsc-queue-action[aria-expanded="true"]) {
+  background: var(--cx-active); color: var(--cx-text);
+}
+body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-dsc-queue-dock] :is(.dsc-queue-action, .dsc-queue-header):focus-visible {
+  outline: 2px solid var(--cx-focus); outline-offset: -2px;
+}
+body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-dsc-queue-dock] .dsc-queue-action:disabled {
+  opacity: .55; cursor: default;
+}
+body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-dsc-queue-dock] .dsc-queue-attachments {
+  display: flex; align-items: center; gap: 4px; flex: 0 1 auto;
+  min-inline-size: 0; max-inline-size: 50%; overflow: hidden;
+}
+body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-dsc-queue-dock] .dsc-queue-thumb {
+  flex: none; inline-size: 22px; block-size: 22px; border-radius: var(--cx-radius-xs);
+  background: var(--cx-dock-surface-raised); object-fit: cover;
+}
+body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-dsc-queue-dock] .dsc-queue-file {
+  display: inline-flex; align-items: center; gap: 4px; min-inline-size: 0; padding-inline: 4px;
+  border-radius: var(--cx-radius-xs); background: var(--cx-dock-surface-raised);
+}
+body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-dsc-queue-dock] .dsc-queue-file-name {
+  min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-dsc-queue-dock] .dsc-queue-file-size {
+  flex: none; font-size: 11px; white-space: nowrap;
+}
+body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-dsc-queue-dock] .dsc-queue-editor {
+  flex: 1; min-inline-size: 0; font: inherit;
+}
+body[data-dsh-codex-style] .dsc-queue-menu {
+  box-sizing: border-box; min-inline-size: min(156px, calc(100vw - 16px));
+  max-inline-size: min(290px, calc(100vw - 16px)); padding: 4px; border: 0;
+  border-radius: var(--cx-radius-xl); background: var(--cx-popover-fill); color: var(--cx-text);
+  box-shadow: var(--cx-elevation-menu); backdrop-filter: none;
+  --dsw-alias-label-primary: var(--cx-text); --dsw-alias-interactive-bg-hover: var(--cx-active);
+}
+body[data-dsh-codex-style] .dsc-queue-menu [role="menuitem"] {
+  white-space: normal; text-align: start;
+}
 /* 单行卡片按截图为 736×98；输入区保留自然增高，发送/停止不改变工具行高度。 */
 body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] > :has(> [data-composer-card]) { width: 100%; padding: 0; }
 body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] [data-composer-card] { min-height: var(--cx-composer-h); }
