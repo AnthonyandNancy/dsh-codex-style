@@ -342,7 +342,21 @@ body[data-dsh-codex-chrome] [data-dsc-extension-nav] [data-dsc-extension-glyph] 
 .dsc-sidebar .dsc-brand { min-width: 0; gap: 6px; }
 .dsc-sidebar .dsc-brand__mark { height: 19px; max-width: 25px; }
 .dsc-sidebar .dsc-brand__badge { font-size: 8px; padding: 3px 4px 2px; }
-.dsc-sidebar .dsc-sidebar__header-actions { margin-left: auto; }
+.dsc-sidebar .dsc-sidebar__header-actions { flex: none; margin-left: auto; }
+.dsc-sidebar__header-actions .dsc-icon-button {
+  box-sizing: border-box; flex: none; width: 24px; height: 24px; padding: 0;
+  border-radius: var(--cx-radius-sm); -webkit-app-region: no-drag;
+}
+.dsc-ui .dsc-sidebar__header-actions .dsc-icon-button:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  background: var(--cx-hover); color: var(--cx-sidebar-text);
+}
+.dsc-notification-trigger { position: relative; }
+.dsc-notification-indicator {
+  position: absolute; inset: 2px 2px auto auto;
+  width: 5px; height: 5px; border-radius: 50%; corner-shape: round;
+  background: var(--dsc-notification-indicator, #4c9bfe); pointer-events: none;
+}
+body[data-dsc-color-scheme="light"] .dsc-notification-trigger { --dsc-notification-indicator: #007acc; }
 /* 用户截图灰度：品牌字标与徽章浅底压低亮度，鲸鱼标识仅以透明度匹配；不改全局正文。 */
 .dsc-sidebar .dsc-brand__mark { opacity: .72; }
 .dsc-sidebar .dsc-brand__wordmark { color: var(--cx-sidebar-text); }
@@ -530,7 +544,7 @@ body[data-dsh-codex-chrome] [data-conversation-content][data-content-phase="hero
 .dsc-thread-main:focus-visible .dsc-thread-title[data-overflow=true] .dsc-thread-title-text { animation: dsc-title-scroll var(--dsc-title-duration) linear 250ms infinite alternate; }
 @keyframes dsc-title-scroll { from { transform: translateX(0); } to { transform: translateX(var(--dsc-title-shift)); } }
 .dsc-thread-time { position: absolute; right: 9px; font-size: 10px; color: var(--cx-sidebar-muted); transition: opacity 120ms ease; }
-.dsc-thread-completion { position: absolute; right: 9px; top: 50%; width: 8px; height: 8px; border-radius: 50%; background: #4c9bfe; transform: translateY(-50%); pointer-events: none; }
+.dsc-thread-completion { position: absolute; right: 9px; top: 50%; width: 8px; height: 8px; border-radius: 50%; corner-shape: round; background: #4c9bfe; transform: translateY(-50%); pointer-events: none; }
 .dsc-thread-running { position: absolute; right: 9px; top: 50%; display: grid; place-items: center; width: 12px; height: 12px; color: var(--cx-sidebar-muted); transform: translateY(-50%); pointer-events: none; }
 .dsc-running-spinner { animation: dsc-session-spin 1.9s linear infinite; }
 .dsc-thread:hover .dsc-thread-time, .dsc-thread:has(:focus-visible) .dsc-thread-time { display: none; }
@@ -583,6 +597,36 @@ body[data-dsh-codex-chrome] [data-conversation-content][data-content-phase="hero
   animation-name: dsc-view-menu-fade-in;
 }
 @keyframes dsc-view-menu-fade-in { from { opacity: 0; } to { opacity: 1; } }
+/* 收件箱复用 Popover 表面；只让消息列表滚动。 */
+.dsc-menu.dsc-notification-panel {
+  display: flex; flex-direction: column; box-sizing: border-box;
+  padding: 6px; overflow: hidden; border-radius: 12px; corner-shape: round;
+  color: var(--cx-text); font: 14px/20px var(--cx-font-sans);
+  animation-name: dsc-view-menu-fade-in; -webkit-app-region: no-drag;
+}
+.dsc-notification-panel h2 { flex: none; margin: 0; padding: 7px 8px 8px; font: inherit; font-weight: 600; }
+.dsc-notification-state { margin: 0; padding: 8px; color: var(--cx-text-2); font-size: 12px; }
+.dsc-notification-list {
+  display: flex; flex-direction: column; gap: 2px; min-height: 0;
+  margin: 0; padding: 0; list-style: none; overflow: auto;
+  overscroll-behavior: contain; scrollbar-width: thin;
+}
+.dsc-notification-row { min-width: 0; flex: none; }
+.dsc-notification-panel :is(.dsc-notification-open, .dsc-notification-stale) {
+  display: grid; gap: 2px; box-sizing: border-box; min-width: 0; width: 100%;
+  padding: 7px 8px; text-align: left; border-radius: var(--cx-radius-md);
+}
+.dsc-notification-line { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0; }
+.dsc-notification-row[data-unread="true"] .dsc-notification-line:first-child > span:first-child { font-weight: 600; }
+.dsc-notification-time { flex: none; color: var(--cx-text-2); font-size: 12px; }
+.dsc-notification-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--cx-text-2); font-size: 12px; }
+.dsc-notification-panel button.dsc-notification-read {
+  flex: none; padding: 2px 5px; border-radius: var(--cx-radius-sm); color: var(--cx-accent-soft); font-size: 12px;
+}
+.dsc-notification-panel button:is(:hover, :focus-visible):not([aria-disabled="true"]) { background: var(--cx-hover); }
+.dsc-notification-panel button:focus-visible { outline-offset: -2px; }
+.dsc-notification-panel .dsc-error { overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: reduce) { .dsc-menu.dsc-notification-panel { animation: none; } }
 .dsc-menu-heading { font-size: 12px; color: var(--cx-text-3); padding: 5px 8px 8px; }
 .dsc-option { width: 100%; display: flex; gap: 9px; align-items: center; text-align: left; padding: 7px 8px; border-radius: 7px; min-height: 32px; }
 .dsc-option:hover, .dsc-option:focus-visible { background: #ffffff12; }

@@ -49,6 +49,42 @@ async function loadClientExports(source, globals = {}, modules = {}) {
   return plugin.fixture;
 }
 
+test('notification client mount supplies a strict codec for the rc.5 markRead input', async () => {
+  // The installed Client Gateway rejects src-json for generated Remote inputs,
+  // even for a namespace whose Host implementation accepts raw JSON.
+  const requestSchema = {};
+  const field = { min() { return this; }, max() { return this; }, int() { return this; } };
+  const { mountNotificationsRemote } = await loadClientExports('mountNotificationsRemote', {}, { zod: {
+    z: { string: () => field, number: () => field, object: shape => {
+      assert.deepEqual(Object.keys(shape), ['sessionId', 'seq']);
+      return { strict: () => requestSchema };
+    } }
+  } });
+  const dispose = () => {};
+  const result = await mountNotificationsRemote({ remote: {
+    $mount(contribution) {
+      assert.deepEqual(Array.from(contribution.descriptors, descriptor => descriptor.method), ['watch', 'markRead']);
+      const [watch, markRead] = contribution.descriptors;
+      assert.equal(watch.namespace, 'codexStyleNotifications');
+      assert.equal(watch.mode, 'stream');
+      assert.equal(watch.parameters.length, 0);
+      assert.equal(watch.cancellation.parameter, 'signal');
+      assert.equal(markRead.namespace, watch.namespace);
+      assert.equal(markRead.mode, undefined);
+      assert.equal(markRead.parameters.length, 1);
+      const [request] = markRead.parameters;
+      assert.equal(request.name, 'request');
+      assert.equal(request.wire, 'request');
+      assert.equal(request.source, 'json');
+      assert.equal(request.codec.mode, 'strict', 'rc.5 Client Gateway requires a strict input codec');
+      assert.match(request.codec.typeSymbol, /#.+/);
+      assert.equal(request.codec.create(), requestSchema);
+      return Promise.resolve(dispose);
+    }
+  } });
+  assert.equal(result, dispose);
+});
+
 test('plugin support credits anthony and links to the current repository', async () => {
   const { PluginSupportSection } = await loadClientExports('PluginSupportSection');
   const pkg = { name: '@xinxing1708/dsh-codex-style' };
@@ -2034,7 +2070,7 @@ test('chrome menus: Escape from the view launcher closes its open menu', { skip:
   assert.equal(await trigger.evaluate(node => node === document.activeElement), true);
 });
 
-async function archiveSettingsBrowser(t) {
+async function archiveSettingsBrowser(t, deviceScaleFactor = 1) {
   const asar = openModelPickerAsar(asarPath);
   const routes = new Map();
   try {
@@ -2052,7 +2088,7 @@ async function archiveSettingsBrowser(t) {
   } finally { asar.close(); }
   const bundle = (await readFile(new URL('../lib/client.js', import.meta.url), 'utf8')).replace(
     '    return module.exports;',
-    'module.exports.fixture = { registerArchiveSettings, makeSidebarChrome, createSidebarPresentation, createArchiveFlow, createArchiveNotice, CSS_TEXT }; return module.exports;'
+    'module.exports.fixture = { registerArchiveSettings, makeSidebarChrome, createSidebarPresentation, createArchiveFlow, createArchiveNotice, createSystemNotificationsFormSource: typeof createSystemNotificationsFormSource === "function" && createSystemNotificationsFormSource, createNotificationSource: typeof createNotificationSource === "function" && createNotificationSource, CSS_TEXT }; return module.exports;'
   );
   const html = `<!doctype html><html lang="zh"><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/host.css"><link rel="stylesheet" href="/vendor.css"></head>
 <body data-dsh-codex-style="fixture" data-dsc-color-scheme="light"><main id="fixture"></main><script type="module">
@@ -2060,7 +2096,7 @@ import '/host.js';
 let plugin;
 window.__ModuleLoader__={load:d=>plugin=d.factory(Object.assign(id=>{if(!(id in fixtureModules))throw Error('Missing '+id);return fixtureModules[id];},{asset:x=>'/fixture-asset/'+x}))};
 await import('/plugin.js');
-const {registerArchiveSettings,makeSidebarChrome,createSidebarPresentation,createArchiveFlow,createArchiveNotice,CSS_TEXT}=plugin.fixture;
+const {registerArchiveSettings,makeSidebarChrome,createSidebarPresentation,createArchiveFlow,createArchiveNotice,createSystemNotificationsFormSource,createNotificationSource,CSS_TEXT}=plugin.fixture;
 const React=fixtureModules.react,h=React.createElement;
 const {Switch}=fixtureModules['@deepseek-ai/dsh-client-ui-primitives'];
 const {createSnapshotStore}=fixtureModules['@deepseek-ai/dsh-client-store'];
@@ -2104,20 +2140,116 @@ window.mountArchiveView=id=>{
 window.applyArchiveMode=(id,mode)=>views[id].actions.setArchivedFilter(mode);
 window.archiveSubscribers=()=>[views.first.count(),views.next.count()];
 const allSessions=[{id:'ordinary',title:'普通对话',updatedAt:200},{id:'archived',title:'已归档样本',updatedAt:100}];
+const notificationSessions=new Map();
+let selectedNotification;
 const ctx={slots,effect(){},locale:createSnapshotStore('zh'),
-  layout:{panelInfo:createSnapshotStore({activePanelId:null})},
-  sessions:{list:createSnapshotStore({phase:'ready',ids:allSessions.map(s=>s.id),byId:Object.fromEntries(allSessions.map(s=>[s.id,s]))})},
-  workspaces:{list:createSnapshotStore({items:[],archivedSessionIds:['archived'],pinnedSessionIds:[]})},
+  layout:{panelInfo:createSnapshotStore({activePanelId:null}),selectPanel(id){this.panelInfo.set({activePanelId:id})}},
+  sessions:{
+    list:createSnapshotStore({phase:'ready',ids:allSessions.map(s=>s.id),byId:Object.fromEntries(allSessions.map(s=>[s.id,s]))}),
+    retainInfo(id){return {getSnapshot:()=>({retainedBy:selectedNotification===id ? {mainView:1} : {}})}},
+    async using(id,{source,signal},act){
+      if(source!=='workspaceOperation') throw Error('Unexpected retain source '+source);
+      const {binding,opening}=notificationSessions.get(id);
+      signal.throwIfAborted();
+      await new Promise((resolve,reject)=>{
+        const onAbort=()=>reject(signal.reason);
+        signal.addEventListener('abort',onAbort,{once:true});
+        opening.then(()=>{signal.removeEventListener('abort',onAbort);resolve()});
+      });
+      signal.throwIfAborted();
+      return act({binding});
+    }
+  },
+  workspaces:{list:createSnapshotStore({phase:'ready',items:[],archivedSessionIds:['archived'],pinnedSessionIds:[]})},
   uiSession:{sessionStatus:createSnapshotStore(new Map())},
-  uiWorkspace:{archiveSession:id=>window.archiveMutations.push(['archive',id]),unarchiveSession:id=>window.archiveMutations.push(['unarchive',id])}
+  uiWorkspace:{openSession(id){
+    window.notificationNavigation.push(id);
+    if (window.failNotificationNavigation) throw Error('无法打开测试会话');
+    const session=createSnapshotStore({openState:window.holdNotificationNavigation ? 'loading' : 'open'});
+    const opening=window.holdNotificationNavigation ? new Promise(resolve=>{
+      window.finishNotificationNavigation=accept=>{
+        session.set(accept ? {openState:'open'} : {openState:'error',openError:{message:'宿主拒绝打开测试会话'}});
+        resolve(); // rc.5 reports Remote failures in the binding snapshot even if ready settles.
+      };
+    }) : Promise.resolve();
+    notificationSessions.set(id,{binding:{session},opening});
+    selectedNotification=id;
+    ctx.layout.selectPanel(null);
+    // Native openSession returns void before history is opened.
+  },archiveSession:id=>window.archiveMutations.push(['archive',id]),unarchiveSession:id=>window.archiveMutations.push(['unarchive',id])}
 };
 const sidebar=createSidebarPresentation(),archiveFallback=createSnapshotStore(undefined);
 sidebar.pins={store:createSnapshotStore({available:false,unpinned:[]})};
-const releaseConfig=registerArchiveSettings(ctx,archiveFallback);
+let bindForms, releaseForms;
+ctx.inject=(names,bind)=>{ if(names.length===1&&names[0]==='configForms') bindForms=bind; };
+window.notificationWrites=[];
+const notificationSnapshot=createSnapshotStore({status:'loading',value:undefined,writable:false,revision:0});
+window.setNotificationSnapshot=next=>notificationSnapshot.set(next);
+window.dropNotificationForm=()=>{releaseForms?.();releaseForms=undefined};
+window.mountNotificationForm=()=>{
+  window.dropNotificationForm();
+  bindForms?.({effect:mount=>{releaseForms=mount()},configForms:{get:entry=>{
+    if(entry!=='ui-skin-codex-style') throw Error('Unexpected entry: '+entry);
+    return {...notificationSnapshot,set:(field,value)=>{
+      window.notificationWrites.push([field,value]);
+      return new Promise((resolve,reject)=>{window.finishNotificationWrite=result=>result==='throw'?reject(Error('fixture write refused')):resolve(result)});
+    }};
+  }}});
+};
+const formSource=createSystemNotificationsFormSource ? createSystemNotificationsFormSource(ctx) : undefined;
+window.mountNotificationForm();
+const releaseConfig=registerArchiveSettings(ctx,archiveFallback,formSource);
 const Settings=slots.entriesOfSlot(config).find(entry=>entry.options.key===key).component;
 const notice=createArchiveNotice(id=>ctx.uiWorkspace.unarchiveSession(id));
 const archive=createArchiveFlow(ctx,notice);
-const Sidebar=makeSidebarChrome(ctx,sidebar,archive,archiveFallback);
+const notifications=createNotificationSource ? createNotificationSource() : undefined;
+const listeners=new Set();
+const feeds=[];
+const mail={
+  watch(){
+    const frames=[];
+    let receive;
+    const send=frame=>{
+      if(receive){const resolve=receive;receive=null;resolve(frame)} else frames.push(frame);
+    };
+    const feed={disposed:0,push:value=>send({value,done:false}),finish:()=>send({done:true})};
+    feeds.push(feed);
+    return {
+      dispose(){feed.disposed++;},
+      [Symbol.asyncIterator](){return {next:()=>frames.length ? Promise.resolve(frames.shift()) : new Promise(resolve=>{receive=resolve})};}
+    };
+  },
+  markRead(request){
+    window.notificationReadCalls.push(request);
+    return new Promise(resolve=>{window.finishNotificationRead=accept=>resolve(accept
+      ? {ok:true,value:{read:true}}
+      : {ok:false,error:{message:'标读被宿主拒绝'}})});
+  }
+};
+let stopFeed;
+window.mountNotificationFeed=()=>{
+  stopFeed=notifications?.start({remote:{codexStyleNotifications:mail},on(name,fn){
+    if(name!=='connection/reset') throw Error('Unexpected event '+name);
+    listeners.add(fn);
+    return ()=>listeners.delete(fn);
+  }});
+};
+window.dropNotificationFeed=()=>{stopFeed?.();stopFeed=undefined};
+window.resetNotificationFeed=()=>listeners.forEach(fn=>fn());
+window.notificationReadCalls=[];
+window.notificationNavigation=[];
+window.notificationFeedCounts=()=>feeds.map(feed=>feed.disposed);
+window.pushNotifications=(rows,index=feeds.length-1)=>feeds[index]?.push(rows);
+window.finishNotificationFeed=()=>feeds.at(-1)?.finish();
+window.setNotificationDirectory=(phase,title='普通对话')=>{
+  const previous=ctx.sessions.list.getSnapshot();
+  ctx.sessions.list.set({...previous,phase,byId:{...previous.byId,ordinary:{...previous.byId.ordinary,title}}});
+};
+window.setNotificationArchives=(phase,archivedSessionIds)=>ctx.workspaces.list.set({...ctx.workspaces.list.getSnapshot(),phase,archivedSessionIds});
+window.showNotificationPreview=()=>sidebar.show('home');
+window.selectNotificationSidePage=id=>ctx.layout.selectPanel(id);
+window.mountNotificationFeed();
+const Sidebar=makeSidebarChrome(ctx,sidebar,archive,archiveFallback,notifications);
 function Fixture(){
   const [detail,setDetail]=React.useState(true);
   window.showArchiveDetail=setDetail;
@@ -2131,14 +2263,14 @@ function Fixture(){
       h('section',{'aria-label':'包含的组件'},h(Switch,{label:'现有组件',checked:true,onChange(){}})))));
 }
 const root=fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture'));
-window.unmountArchiveFixture=()=>{root.unmount();window.dropArchiveView();releaseConfig();releaseOverride();releaseRoot();archive.dispose();notice.dispose();sidebar.dispose()};
+window.unmountArchiveFixture=()=>{root.unmount();window.dropNotificationFeed();window.dropNotificationForm();window.dropArchiveView();releaseConfig();releaseOverride();releaseRoot();archive.dispose();notice.dispose();sidebar.dispose()};
 root.render(h(Fixture));
 </script></body></html>`;
   routes.set('/fixture/', ['text/html', html]);
   routes.set('/plugin.js', ['text/javascript', bundle]);
   const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 900, height: 660 } });
+  const page = await browser.newPage({ viewport: { width: 900, height: 660 }, deviceScaleFactor });
   page.setDefaultTimeout(5000);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -2242,6 +2374,266 @@ test('archived settings follows the real switch and host view subscription', { s
   await state(true);
   await page.evaluate(() => window.unmountArchiveFixture());
   assert.deepEqual(await page.evaluate(() => window.archiveSubscribers()), [0, 0]);
+  assert.deepEqual(errors, []);
+});
+
+test('notifications settings uses the accepted Host snapshot and ignores replaced form saves', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, toggle, errors } = await archiveSettingsBrowser(t);
+  const control = page.getByRole('switch', { name: '系统通知', exact: true });
+  const state = (checked, disabled) => page.waitForFunction(({ checked, disabled }) => {
+    const node = document.querySelector('[role="switch"][aria-label="系统通知"]');
+    return node?.getAttribute('aria-checked') === String(checked) && node.disabled === disabled;
+  }, { checked, disabled });
+  const configure = (status, notifications, writable = false, revision = 1) => page.evaluate(
+    ({ status, notifications, writable, revision }) => setNotificationSnapshot({ status, value: { notifications }, writable, revision }),
+    { status, notifications, writable, revision });
+  await control.waitFor();
+  await state(false, true);
+  await configure('unavailable', undefined);
+  await state(false, true);
+  await configure('ready', true);
+  await state(true, true);
+  await configure('ready', true, true);
+  await state(true, false);
+  assert.equal(await control.evaluate(node => getComputedStyle(node).width), '28px');
+  await page.getByText('会话完成时显示系统通知。关闭后仍可在侧栏查看消息。').waitFor();
+  await control.click();
+  await state(true, true);
+  assert.deepEqual(await page.evaluate(() => notificationWrites), [['notifications', false]]);
+  await page.evaluate(() => finishNotificationWrite(false));
+  await state(true, false);
+  await page.getByRole('alert').filter({ hasText: '无法更改系统通知' }).waitFor();
+  await control.click();
+  await page.evaluate(() => finishNotificationWrite('throw'));
+  await state(true, false);
+  await page.getByRole('alert').filter({ hasText: 'fixture write refused' }).waitFor();
+
+  await control.click();
+  await state(true, true);
+  await configure('ready', false, true, 2);
+  await page.evaluate(() => finishNotificationWrite(true));
+  await state(false, false);
+  assert.equal(await page.getByRole('alert').count(), 0);
+
+  await control.click();
+  await state(false, true);
+  await page.evaluate(() => {
+    window.dropNotificationForm();
+    window.mountNotificationForm();
+  });
+  await state(false, false);
+  await page.evaluate(() => finishNotificationWrite(false));
+  assert.equal(await page.getByRole('alert').count(), 0, 'a replaced form cannot set a current error');
+  assert.deepEqual(await page.evaluate(() => notificationWrites), [
+    ['notifications', false], ['notifications', false], ['notifications', false], ['notifications', true]
+  ]);
+  await toggle.waitFor();
+  assert.deepEqual(await page.evaluate(() => archiveWrites), []);
+  await page.evaluate(() => unmountArchiveFixture());
+  assert.deepEqual(errors, []);
+});
+
+test('sidebar notifications opens without marking read and keeps sidebar overlays exclusive', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await archiveSettingsBrowser(t);
+  const bell = page.getByRole('button', { name: /^通知/ });
+  const search = page.getByRole('button', { name: '搜索对话与项目' });
+  const panel = page.getByRole('dialog', { name: '通知', exact: true });
+  const readCalls = () => page.evaluate(() => window.notificationReadCalls);
+  await bell.waitFor();
+  assert.ok((await bell.boundingBox()).x < (await search.boundingBox()).x);
+  assert.equal((await bell.boundingBox()).width, 24);
+  assert.equal((await search.boundingBox()).height, 24);
+  assert.equal(await bell.getAttribute('aria-haspopup'), 'dialog');
+  await bell.focus();
+  await page.keyboard.press('Enter');
+  await panel.getByText('正在加载通知…').waitFor();
+  assert.equal(await bell.getAttribute('aria-controls'), await panel.getAttribute('id'));
+  await page.evaluate(() => pushNotifications([]));
+  await panel.getByText('暂无通知').waitFor();
+  await page.evaluate(() => pushNotifications([{ sessionId: 'ordinary', seq: 4, time: Date.now(), read: false }]));
+  const ordinary = panel.getByRole('button', { name: '打开会话：普通对话' });
+  await ordinary.waitFor();
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '通知');
+  await page.keyboard.press('Tab');
+  assert.equal(await ordinary.evaluate(el => el === document.activeElement), true);
+  assert.deepEqual(await readCalls(), []);
+  await page.keyboard.press('Escape');
+  await panel.waitFor({ state: 'hidden' });
+  assert.equal(await bell.getAttribute('aria-expanded'), 'false');
+  assert.equal(await bell.evaluate(el => el === document.activeElement), true);
+  assert.equal(await bell.getAttribute('aria-label'), '通知，1 条未读');
+  const dot = bell.locator('.dsc-notification-indicator');
+  assert.deepEqual(await dot.evaluate(el => {
+    const css = getComputedStyle(el);
+    return [css.width, css.height, css.backgroundColor, css.borderRadius, css.pointerEvents];
+  }), ['5px', '5px', 'rgb(0, 122, 204)', '50%', 'none']);
+
+  await page.evaluate(() => mountArchiveView('first'));
+  const view = page.getByRole('button', { name: '视图选项' });
+  await bell.click();
+  await search.click();
+  await panel.waitFor({ state: 'hidden' });
+  const field = page.getByRole('textbox', { name: '搜索标题或项目' });
+  await field.fill('普通');
+  await bell.click();
+  await field.waitFor({ state: 'hidden' });
+  // The anchored dialog can cover this lower toolbar. Switch using keyboard rather than clicking through it.
+  await bell.focus();
+  for (let i = 0; i < 8 && !await view.evaluate(el => el === document.activeElement); i++) await page.keyboard.press('Tab');
+  assert.equal(await view.evaluate(el => el === document.activeElement), true);
+  await page.keyboard.press('Enter');
+  await page.getByRole('menu', { name: '视图选项' }).waitFor();
+  await panel.waitFor({ state: 'hidden' });
+  await bell.click();
+  await panel.waitFor();
+  await page.getByRole('menu', { name: '视图选项' }).waitFor({ state: 'hidden' });
+  await page.locator('#before-archive-setting').click();
+  await panel.waitFor({ state: 'hidden' });
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'before-archive-setting');
+  await bell.click();
+  await panel.waitFor();
+  await page.evaluate(() => selectNotificationSidePage('plugins'));
+  await panel.waitFor({ state: 'hidden' });
+  await page.evaluate(() => selectNotificationSidePage(null));
+  await bell.click();
+  await panel.waitFor();
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await panel.waitFor({ state: 'hidden' });
+  assert.deepEqual(await readCalls(), []);
+  await page.evaluate(() => unmountArchiveFixture());
+  assert.deepEqual(await page.evaluate(() => notificationFeedCounts()), [1]);
+  assert.deepEqual(errors, []);
+});
+
+test('sidebar notifications waits for the archive baseline before offering navigation', { skip: modelPickerBrowserSkip }, async t => {
+  const { page } = await archiveSettingsBrowser(t);
+  const panel = page.getByRole('dialog', { name: '通知', exact: true });
+  await page.getByRole('button', { name: /^通知/ }).click();
+  await page.evaluate(() => {
+    setNotificationArchives('pending', []);
+    pushNotifications([{ sessionId: 'archived', seq: 5, time: 200, read: false }]);
+  });
+  const row = panel.getByRole('listitem');
+  await row.waitFor();
+  assert.equal(await row.getByRole('button').count(), 0, 'an empty non-authoritative archive set does not make the session navigable');
+  assert.match(await row.innerText(), /正在加载会话/);
+  await page.evaluate(() => setNotificationArchives('ready', ['archived']));
+  await row.getByRole('button', { name: '标为已读' }).waitFor();
+  assert.equal(await row.getByRole('button', { name: /^打开会话/ }).count(), 0);
+});
+
+test('sidebar notifications marks only successful navigation or a stale target and resets its stream', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await archiveSettingsBrowser(t);
+  const bell = page.getByRole('button', { name: /^通知/ });
+  const panel = page.getByRole('dialog', { name: '通知', exact: true });
+  const ordinary = panel.getByRole('button', { name: '打开会话：普通对话' });
+  const counts = () => page.evaluate(() => ({
+    reads: notificationReadCalls, opened: notificationNavigation, archive: archiveMutations
+  }));
+  const frame = [
+    { sessionId: 'ordinary', seq: 4, time: 300, read: false },
+    { sessionId: 'archived', seq: 5, time: 200, read: false },
+    { sessionId: 'missing', seq: 1, time: 100, read: false }
+  ];
+  await bell.click();
+  await page.evaluate(rows => { setNotificationDirectory('loading'); pushNotifications(rows); }, frame);
+  await panel.getByText('正在加载会话…').first().waitFor();
+  assert.equal(await panel.getByText('会话不可用').count(), 0);
+  assert.equal(await panel.getByRole('button').count(), 0);
+  await page.evaluate(() => { setNotificationDirectory('ready'); window.failNotificationNavigation=true; });
+  await ordinary.click();
+  await panel.getByRole('alert').filter({ hasText: '无法打开测试会话' }).waitFor();
+  assert.deepEqual(await counts(), { reads: [], opened: ['ordinary'], archive: [] });
+
+  await page.evaluate(() => { window.failNotificationNavigation=false; window.holdNotificationNavigation=true; });
+  await ordinary.click();
+  assert.equal(await ordinary.isDisabled(), true);
+  assert.deepEqual((await counts()).reads, [], 'void selection is not proof that history opened');
+  await page.evaluate(() => finishNotificationNavigation(false));
+  await panel.getByRole('alert').filter({ hasText: '宿主拒绝打开测试会话' }).waitFor();
+  assert.deepEqual((await counts()).reads, [], 'asynchronous Host refusal must leave the row unread');
+  await ordinary.click();
+  await page.evaluate(() => finishNotificationNavigation(true));
+  await page.waitForFunction(() => notificationReadCalls.length === 1);
+  await page.keyboard.press('Escape');
+  await panel.waitFor({ state: 'hidden' });
+  await bell.click();
+  await ordinary.waitFor();
+  assert.equal(await ordinary.isDisabled(), true, 'closing the portal does not release a pending row action');
+  await page.evaluate(() => finishNotificationRead(false));
+  await panel.getByRole('alert').filter({ hasText: '标读被宿主拒绝' }).waitFor();
+  assert.equal(await bell.getAttribute('aria-label'), '通知，3 条未读');
+
+  const staleRows = panel.getByRole('listitem').filter({ hasText: '会话不可用' });
+  assert.equal(await staleRows.count(), 2);
+  await staleRows.first().getByRole('button', { name: '标为已读' }).click();
+  await page.evaluate(() => finishNotificationRead(true));
+  assert.equal(await bell.getAttribute('aria-label'), '通知，3 条未读', 'write ack is not an inbox snapshot');
+  await page.evaluate(rows => pushNotifications(rows.map(item => ({ ...item, read: item.sessionId === 'archived' }))), frame);
+  await page.getByRole('button', { name: '通知，2 条未读' }).waitFor();
+  assert.deepEqual(await counts(), {
+    reads: [{ sessionId: 'ordinary', seq: 4 }, { sessionId: 'archived', seq: 5 }], opened: ['ordinary', 'ordinary', 'ordinary'], archive: []
+  });
+
+  await staleRows.last().getByRole('button', { name: '标为已读' }).click();
+  await page.evaluate(rows => { resetNotificationFeed(); pushNotifications(rows,0); finishNotificationRead(false); }, frame);
+  await panel.getByText('正在加载通知…').waitFor();
+  assert.equal(await panel.getByRole('listitem').count(), 0, 'late previous stream cannot repopulate');
+  assert.deepEqual(await page.evaluate(() => notificationFeedCounts()), [1, 0]);
+  await page.evaluate(rows => pushNotifications(rows.map(item => ({ ...item, read: true }))), frame);
+  await ordinary.waitFor();
+  assert.equal(await bell.getAttribute('aria-label'), '通知');
+  assert.equal(await bell.locator('.dsc-notification-indicator').count(), 0);
+  assert.equal(await panel.getByRole('listitem').count(), 3);
+  assert.equal(await panel.getByRole('alert').count(), 0);
+  await page.evaluate(() => finishNotificationFeed());
+  await panel.getByText('通知暂不可用').waitFor();
+  assert.equal(await panel.getByRole('listitem').count(), 0);
+  await page.evaluate(() => unmountArchiveFixture());
+  assert.deepEqual(await page.evaluate(() => notificationFeedCounts()), [1, 1]);
+  assert.deepEqual(errors, []);
+});
+
+test('sidebar notifications stays interactive in a floating sidebar and fits a narrow viewport', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await archiveSettingsBrowser(t, 1.5);
+  const shell = page.locator('#dsc-sidebar-card');
+  const bell = page.getByRole('button', { name: /^通知/ });
+  const panel = page.getByRole('dialog', { name: '通知', exact: true });
+  await page.setViewportSize({ width: 292, height: 300 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.evaluate(() => {
+    document.body.dataset.dscColorScheme='dark';
+    document.querySelector('#archive-frame').setAttribute('data-sidebar-collapsed','');
+  });
+  await page.locator('#dsc-sidebar-card[data-open="false"]').waitFor({ state: 'attached' });
+  await page.evaluate(() => {
+    showNotificationPreview();
+    setNotificationDirectory('ready','极长的无空格会话标题'.repeat(18));
+    pushNotifications(Array.from({length:20},(_,seq)=>({sessionId:'ordinary',seq,time:Date.now()-seq,read:false})));
+  });
+  await page.locator('#dsc-sidebar-card[data-mode="floating"][data-open="true"]').waitFor();
+  await bell.click();
+  await panel.getByRole('listitem').first().waitFor();
+  const measurements = await panel.evaluate(node => {
+    const box = node.getBoundingClientRect(), styles = getComputedStyle(node), list = node.querySelector('ul');
+    return { inside: box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight,
+      scrolling: list.scrollHeight > list.clientHeight, horizontalOverflow: list.scrollWidth > list.clientWidth,
+      background: styles.backgroundColor, radius: styles.borderRadius, animation: styles.animationName,
+      ratio: devicePixelRatio };
+  });
+  assert.deepEqual(measurements, { inside:true, scrolling:true, horizontalOverflow:false, background:'rgb(45, 45, 45)', radius:'12px', animation:'none', ratio:1.5 });
+  await panel.locator('h2').hover();
+  await panel.locator('h2').click();
+  await panel.locator('ul').evaluate(list => { list.scrollTop = list.scrollHeight; });
+  await page.waitForFunction(() => document.querySelector('.dsc-notification-panel ul')?.scrollTop > 0);
+  assert.equal(await shell.getAttribute('data-open'), 'true', 'pointer inside the portal is not an outside click');
+  await page.keyboard.press('Escape');
+  await panel.waitFor({ state: 'hidden' });
+  assert.equal(await bell.evaluate(el => el === document.activeElement), true);
+  assert.equal(await shell.getAttribute('data-open'), 'true', 'one Escape closes only the inbox');
+  await page.keyboard.press('Escape');
+  await page.locator('#dsc-sidebar-card[data-open="false"]').waitFor({ state: 'attached' });
+  await page.evaluate(() => unmountArchiveFixture());
   assert.deepEqual(errors, []);
 });
 
@@ -3046,7 +3438,7 @@ test('Option distinguishes commands from both boolean selection states', async (
   }
 });
 
-async function workspaceOverlayFixture(t, { showArchiveSettings = false } = {}) {
+async function workspaceOverlayFixture(t, { showArchiveSettings = false, withHostCorners = false } = {}) {
   const asar = openModelPickerAsar(asarPath);
   const routes = new Map();
   try {
@@ -3065,12 +3457,13 @@ async function workspaceOverlayFixture(t, { showArchiveSettings = false } = {}) 
     routes.set('/' + vendor.name, ['text/javascript', vendor.body]);
     routes.set('/host.css', ['text/css', asset(/^index-.*\.css$/).body]);
     routes.set('/vendor.css', ['text/css', asset(/^vendor-.*\.css$/).body]);
+    if (withHostCorners) routes.set('/host-corners.css', ['text/css', asar.read('dsh/node_modules/@deepseek-ai/dsh-client-ui-theme/src/styles/corner-shape.css')]);
   } finally { asar.close(); }
 
   const bundle = (await readFile(new URL('../lib/client.js', import.meta.url), 'utf8'))
     .replace('    return module.exports;', 'module.exports.fixture = { makeWorkspaceTree, CSS_TEXT, createArchiveFlow, createArchiveNotice, ArchiveNotice, ArchiveConfirmation, ArchiveSettingsSection, useWorkspaceView, useArchiveVisibility }; return module.exports;');
   routes.set('/plugin.js', ['text/javascript', bundle]);
-  routes.set('/', ['text/html', `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/host.css"><link rel="stylesheet" href="/vendor.css"></head><body data-dsh-codex-style="fixture" data-dsc-color-scheme="light" style="margin:0"><div id="fixture" style="width:min(320px, 100vw); margin-top:40px"></div><script type="module">
+  routes.set('/', ['text/html', `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/host.css"><link rel="stylesheet" href="/vendor.css">${withHostCorners ? '<link rel="stylesheet" href="/host-corners.css">' : ''}</head><body data-dsh-codex-style="fixture" data-dsc-color-scheme="light" style="margin:0"><div id="fixture" style="width:min(320px, 100vw); margin-top:40px"></div><script type="module">
 import '/host.js';
 let plugin;
 window.__ModuleLoader__={load:d=>{plugin=d.factory(Object.assign(id=>{if(!(id in fixtureModules))throw Error('Missing '+id);return fixtureModules[id];},{asset:x=>'/fixture-asset/'+x}));}};
@@ -3146,7 +3539,8 @@ ctx.uiWorkspace={
 };
 const notice=createArchiveNotice(id=>ctx.uiWorkspace.unarchiveSession(id));
 const archive=createArchiveFlow(ctx,notice);
-const WorkspaceTree=makeWorkspaceTree(ctx,store(new Set()),archive);
+const completions=store(new Set());
+const WorkspaceTree=makeWorkspaceTree(ctx,completions,archive);
 function FixtureTree({active}){
   const {mode:archivedFilter}=useArchiveVisibility(useWorkspaceView(ctx),archiveFallback);
   return h(WorkspaceTree,{active,archivedFilter});
@@ -3154,6 +3548,7 @@ function FixtureTree({active}){
 const root=fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture'));
 window.overlayFixture={ctx, a, b, finishDelete:result=>pendingDeletes.shift()(result), rejectDelete:message=>pendingDeletes.shift()(null,message),
   updateWorkspaceItems:items=>workspaces.set({...workspaces.getSnapshot(),items}),
+  setCompletions:ids=>completions.set(new Set(ids)),
   setArchiveActivity:activity=>{archiveActivity=activity;}, archiveFromElsewhere,
   deferArchiveRefusal:()=>{deferRefusal=true;}, releaseArchiveRefusal:()=>{releaseRefusal();releaseRefusal=undefined;},
   archivePending:()=>archive.confirmation.getSnapshot()?.sessionId, resetArchive:archive.reset,
@@ -3201,6 +3596,43 @@ async function clickArchive(row) {
 }
 const activeArchiveDialog = page => page.getByRole('dialog', { name: '停止并归档此聊天？', exact: true });
 const archiveCalls = page => page.evaluate(() => calls.archive);
+
+test('session completion dot: host corner shape', { skip: modelPickerBrowserSkip }, async t => {
+  const { page } = await workspaceOverlayFixture(t, { withHostCorners: true });
+  const row = archiveRow(page, '会话摘要 Beta');
+  const dot = row.getByRole('img', { name: '对话已完成，未读' });
+  await page.evaluate(() => overlayFixture.setCompletions(['s2']));
+  await dot.waitFor();
+  const styles = () => dot.evaluate(node => {
+    const style = getComputedStyle(node);
+    const corner = style.getPropertyValue('corner-shape');
+    // Chromium may serialize the round keyword as its equivalent superellipse(1).
+    return [style.width, style.height, style.borderRadius, corner === 'superellipse(1)' ? 'round' : corner, style.right, style.opacity];
+  });
+  assert.deepEqual(await styles(), ['8px', '8px', '50%', 'round', '9px', '1']);
+
+  await row.hover();
+  assert.equal((await styles()).at(-1), '0', 'hover gives way to row actions');
+  await row.getByRole('button', { name: '归档聊天' }).waitFor();
+  await page.mouse.move(800, 20);
+  await page.keyboard.press('Tab');
+  await row.locator('.dsc-thread-main').focus();
+  assert.equal(await row.locator('.dsc-thread-main').evaluate(node => node.matches(':focus-visible')), true);
+  assert.equal((await styles()).at(-1), '0', 'keyboard focus gives way to row actions');
+  await row.locator('.dsc-thread-main').blur();
+  assert.equal((await styles()).at(-1), '1');
+
+  const setStatus = state => page.evaluate(value => {
+    overlayFixture.ctx.uiSession.sessionStatus.set(new Map([['s2', value]]));
+  }, state);
+  await setStatus({ running: true });
+  await row.getByRole('img', { name: '对话进行中' }).waitFor();
+  assert.equal(await dot.count(), 0);
+  await setStatus({ running: true, pendingInteraction: true });
+  await row.locator('.dsc-state[data-state=pending]').waitFor();
+  assert.equal(await dot.count(), 0);
+  assert.equal(await row.getByRole('img', { name: '对话进行中' }).count(), 0);
+});
 
 test('archive dialog: a held Enter from the row is not consent', { skip: modelPickerBrowserSkip }, async t => {
   const { page } = await workspaceOverlayFixture(t);

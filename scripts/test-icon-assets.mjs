@@ -35,13 +35,13 @@ const localPaths = new Set([...sources.client.matchAll(/^  ([a-zA-Z]+): '/gm)].m
 test('icon manifest has unique keys and parses', () => {
   const rawKeys = [...raw.matchAll(/^\s*"([^"]+)"\s*:/gm)].map(match => match[1]);
   assert.equal(new Set(rawKeys).size, rawKeys.length, 'duplicate JSON property names');
-  assert.equal(rawKeys.length, 26);
+  assert.equal(rawKeys.length, 27);
   assert.deepEqual(Object.keys(icons).sort(), rawKeys.sort());
   assert.deepEqual(rawKeys, [
     ...Object.keys(SITE_VIEWBOX),
     'home', 'tasks', 'plugins', 'settings', 'newChat', 'more',
     'siteSessionSummary', 'todoPending', 'todoInProgress', 'todoCompleted',
-    'siteArchiveDialogClose'
+    'siteArchiveDialogClose', 'notificationBell'
   ].sort());
 });
 
@@ -78,6 +78,15 @@ test('archive confirmation uses a local cross glyph on the 21px grid', () => {
   assert.doesNotMatch(svg, /\bstroke=/);
   assert.equal([...svg.matchAll(/<rect\b/g)].length, 2);
   assert.match(sources.client, /PrototypeIcon, \{ name: 'siteArchiveDialogClose'/);
+});
+
+test('notification bell is a local decorative outline on the 20px grid', () => {
+  const svg = icons.notificationBell;
+  assert.ok(svg, 'notificationBell asset missing');
+  assert.match(svg, /viewBox="0 0 20 20"/);
+  assert.match(svg, /width="20" height="20"/);
+  assert.match(svg, /aria-hidden="true"/);
+  assert.match(sources.chrome, /PrototypeIcon, \{ name: 'notificationBell'/);
 });
 
 test('site icons preserve fill rules where the source has holes', () => {

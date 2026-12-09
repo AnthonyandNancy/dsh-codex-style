@@ -1,9 +1,9 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, realpath, lstat, rm } from 'node:fs/promises';
+import { cp, mkdtemp, mkdir, writeFile, readFile, realpath, lstat, rm } from 'node:fs/promises';
 import { closeSync, existsSync, openSync, readSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { resolve, join, dirname } from 'node:path';
+import { resolve, join, dirname, basename, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { load as parseYaml } from 'js-yaml';
@@ -11,6 +11,7 @@ const source = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const manifest = JSON.parse(await readFile(join(source, 'package.json'), 'utf8'));
 const installer = join(source, 'scripts/install.mjs');
 const summaryFiles = ['lib/session-summary.js', 'locale/session-summary/en.json', 'locale/session-summary/zh.json'];
+const notificationFiles = ['lib/notifications-host.js', 'lib/notifications/toast.ps1'];
 const lock = "lockfileVersion: '9.0'\n\nimporters:\n\n  .:\n    dependencies:\n      fixture:\n        specifier: 1.0.0\n        version: 1.0.0\n";
 async function fixture(t, { layout = 'legacy', withLock = true, version = '0.2.1-rc.3', dependencies = true, patchText = '[]\n', writeRuntime = true } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'dsh-codex-install-test-'));
@@ -230,6 +231,60 @@ for (const disabled of [true, false]) test(`upgrade preserves optional switches 
   assert.equal(await readFile(patch, 'utf8'), await readFile(join(b.backup, 'cordis.patch.yml'), 'utf8'));
   f.success(b.rollback); f.success(a.rollback);
   assert.equal(await readFile(patch, 'utf8'), saved);
+});
+
+for (const missing of notificationFiles) {
+  test('notifications install rejects missing ' + missing + ' before writing anything', async t => {
+    const f = await fixture(t);
+    const copied = join(f.root, 'package-copy');
+    await mkdir(copied);
+    const missingSource = join(source, missing);
+    for (const file of ['package.json', ...manifest.files]) {
+      await cp(join(source, file), join(copied, file), {
+        recursive: true,
+        filter: candidate => candidate !== missingSource
+      });
+    }
+    const r = f.run(join(copied, 'scripts/install.mjs'));
+    assert.notEqual(r.status, 0, 'missing notification artifacts must prevent installation');
+    assert.ok(r.stderr.includes(join(copied, missing)), r.stderr);
+    await f.restored();
+    for (const path of [join(f.profile, 'node_modules'), join(f.home, 'dsh-codex-style'), join(f.home, 'codex-style-backups')]) {
+      await assert.rejects(lstat(path), { code: 'ENOENT' }, path);
+    }
+  });
+}
+
+test('notifications install copies both artifacts and keeps the deployed Toast path relative', async t => {
+  const f = await fixture(t);
+  const installed = JSON.parse(f.success());
+  for (const file of notificationFiles) {
+    assert.deepEqual(await readFile(join(installed.target, file)), await readFile(join(source, file)));
+  }
+  const hostPath = join(installed.target, notificationFiles[0]);
+  const host = await readFile(hostPath, 'utf8');
+  const script = host.match(/new URL\(['"](\.\/[^'"]+)['"],\s*import\.meta\.url\)/)?.[1];
+  assert.equal(script, './notifications/toast.ps1');
+  assert.equal(fileURLToPath(new URL(script, pathToFileURL(hostPath))), join(installed.target, notificationFiles[1]));
+  f.success(installed.rollback);
+  await f.restored();
+});
+
+test('npm pack includes both notification artifacts and no source or test copies', () => {
+  const args = ['pack', '--dry-run', '--ignore-scripts', '--json'];
+  const npm = process.env.npm_execpath;
+  const cli = npm && basename(npm) === 'npm-cli.js' ? npm
+    : process.platform === 'win32' ? join(dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js') : null;
+  const r = cli
+    ? spawnSync(process.execPath, [cli, ...args], { cwd: source, encoding: 'utf8', timeout: 30000 })
+    : spawnSync('npm', args, { cwd: source, encoding: 'utf8', timeout: 30000 });
+  assert.ifError(r.error);
+  assert.equal(r.status, 0, r.stderr);
+  const files = new Set(JSON.parse(r.stdout)[0].files.map(row => row.path.split(sep).join('/')));
+  for (const file of notificationFiles) assert.ok(files.has(file), file);
+  for (const file of ['src/notifications-host.mjs', 'src/notifications/toast.ps1', 'scripts/test-notifications-host.mjs']) {
+    assert.equal(files.has(file), false, file);
+  }
 });
 
 test('bundle exposes no header/body switches, keeps compatibility entries and optional defaults', async () => {

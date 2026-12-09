@@ -1,6 +1,7 @@
 // 保留官方 sidebar/settings/composer 的所有者；导航在 shell.overlay 独立挂载。
 // 二级侧栏复用同一内容与真实动作；收起态只改变呈现方式，不导航或展开宿主列。
 const DEFAULT_SIDEBAR_WIDTH = 352;
+const SIDEBAR_NOTIFICATION_PANEL_ID = 'dsc-sidebar-notifications';
 // 「更多」是插件自有 main 面板；与技能页同模式，点击即切换布局页面，
 // 历史、右侧内容与轨道高亮全部由 activePanelId 推导，不再使用侧栏局部状态。
 const MORE_PANEL_ID = 'codex-style-more';
@@ -367,7 +368,7 @@ function useArchiveVisibility({ ready, store, snapshot }, archiveFallback) {
   return { mode, write };
 }
 
-function makeSidebarChrome(ctx, sidebar, archive, archiveFallback) {
+function makeSidebarChrome(ctx, sidebar, archive, archiveFallback, notifications) {
   const completions = createSessionCompletionTracker(ctx);
   ctx.effect(() => completions.start(), 'codex-style: unread session completions');
   ctx.effect(() => registerMorePage(ctx), 'codex-style: more page');
@@ -380,6 +381,12 @@ function makeSidebarChrome(ctx, sidebar, archive, archiveFallback) {
     const { mode: archivedFilter } = useArchiveVisibility(workspaceView, archiveFallback);
     const canUseViewMenu = typeof view?.actions?.setGroupBy === 'function' && typeof view.actions.setOrderBy === 'function';
     const [searchOpen, setSearchOpen] = useState(false);
+    const [notificationOpen, setNotificationOpen] = useState(false);
+    const inbox = useSource(notifications?.store ?? EMPTY_WORKSPACE_VIEW_SOURCE);
+    const unreadCount = inbox?.items.filter(item => !item.read).length ?? 0;
+    const notificationAnchor = useRef(null);
+    const notificationPanel = useRef(null);
+    const closeNotifications = useCallback(() => setNotificationOpen(false), []);
     const [query, setQuery] = useState('');
     const [error, setError] = useState('');
     const [geometry, setGeometry] = useState(null);
@@ -436,30 +443,52 @@ function makeSidebarChrome(ctx, sidebar, archive, archiveFallback) {
       // 分组切换会重挂工具栏；等 ref 指向新按钮再回焦。
       if (shown && category === 'home') viewAnchor.current?.focus({ preventScroll: true });
     }, [viewMenuOpen, shown, category]);
-    const leaveShell = () => { if (!viewMenuOpen) sidebar.leave(); };
+    const inboxOpen = Boolean(notifications && notificationOpen && shown && category === 'home');
+    useLayoutEffect(() => { if (inboxOpen) sidebar.hold(); }, [inboxOpen]);
+    useEffect(() => { if (!shown || category !== 'home') closeNotifications(); }, [shown, category, closeNotifications]);
+    useEffect(closeNotifications, [selectedCategory, closeNotifications]);
+    const leaveShell = () => { if (!viewMenuOpen && !inboxOpen) sidebar.leave(); };
     useEffect(() => {
-      if (!collapsed || !preview) return;
+      const floating = collapsed && Boolean(preview);
+      if (!floating && !inboxOpen) return;
       const outside = e => {
         if (viewMenuOpen && isInsideMenuTarget(e.target, viewRootPanel, [viewChildPanel, viewAnchor])) return;
+        if (inboxOpen && isInsideMenuTarget(e.target, notificationPanel, [notificationAnchor])) return;
         // React 的 capture 会沿 portal 祖先传播，项目菜单/详情卡也属于侧栏。
         if (insidePointer.current !== e && !e.target.closest?.('[data-dsc-preview-trigger]')) sidebar.hide();
       };
-      const blur = () => sidebar.hide();
+      const blur = () => { closeNotifications(); if (floating) sidebar.hide(); };
       const escape = e => { if (e.key === 'Escape' && !e.defaultPrevented) { sidebar.hide(); e.preventDefault(); } };
-      document.addEventListener('pointerdown', outside);
-      document.addEventListener('keydown', escape);
+      if (floating) {
+        document.addEventListener('pointerdown', outside);
+        document.addEventListener('keydown', escape);
+      }
       window.addEventListener('blur', blur);
       return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape); window.removeEventListener('blur', blur); };
-    }, [collapsed, preview, viewMenuOpen]);
+    }, [collapsed, preview, viewMenuOpen, inboxOpen, closeNotifications]);
     const run = async action => { setError(''); try { await action(); } catch (e) { setError(errorText(e)); } };
     const pick = id => run(() => { ctx.layout.selectPanel(id); sidebar.hide(); });
     const moreAction = action => run(() => {
       action();
       sidebar.hide();
     });
-    const openSearch = () => { if (collapsed) sidebar.show('home'); else pick(null); setSearchOpen(true); };
-    const closeSearch = () => { setSearchOpen(false); setQuery(''); searchAnchor.current?.focus(); };
+    const clearSearch = () => { setSearchOpen(false); setQuery(''); };
+    const closeSearch = () => { clearSearch(); searchAnchor.current?.focus(); };
     const closeView = () => setViewMenu(null);
+    const openSearch = () => {
+      closeNotifications(); closeView();
+      if (collapsed) sidebar.show('home'); else pick(null);
+      setSearchOpen(true);
+    };
+    const toggleNotifications = () => {
+      clearSearch(); closeView();
+      if (!inboxOpen) sidebar.hold();
+      setNotificationOpen(!inboxOpen);
+    };
+    const toggleView = () => {
+      closeNotifications(); clearSearch();
+      setViewMenu(current => current === null ? 'root' : null);
+    };
     const applyView = action => {
       restoreViewFocus.current = true;
       closeView();
@@ -554,11 +583,19 @@ function makeSidebarChrome(ctx, sidebar, archive, archiveFallback) {
     },
       h('aside', { key: category, className: 'dsc-sidebar', 'aria-label': category === 'home' ? '项目与对话' : category === 'tasks' ? '定时任务' : category === 'more' ? '更多' : category === 'skills' ? '技能' : '自定义' },
         h('div', { className: 'dsc-sidebar__header' }, category === 'home' ? h('div', { className: 'dsc-brand' }, h('img', { className: 'dsc-brand__mark', src: BRAND_MARK, alt: '' }), h('span', { className: 'dsc-brand__wordmark' }, 'deepseek'), h('span', { className: 'dsc-brand__badge' }, 'HARNESS')) : h('strong', { className: 'dsc-section-page-title' }, category === 'tasks' ? '定时任务' : category === 'more' ? '更多' : '自定义'),
-          h('div', { className: 'dsc-sidebar__header-actions' }, h('button', { type: 'button', ref: searchAnchor, className: 'dsc-icon-button', title: '搜索对话与项目', 'aria-label': '搜索对话与项目', 'aria-expanded': searchOpen, onClick: openSearch }, h(Icon, { name: 'search' })))),
+          h('div', { className: 'dsc-sidebar__header-actions' },
+            category === 'home' && notifications && h('button', {
+              type: 'button', ref: notificationAnchor, className: 'dsc-icon-button dsc-notification-trigger',
+              title: '通知', 'aria-label': unreadCount ? `通知，${unreadCount} 条未读` : '通知',
+              'aria-haspopup': 'dialog', 'aria-expanded': inboxOpen, 'aria-controls': inboxOpen ? SIDEBAR_NOTIFICATION_PANEL_ID : undefined,
+              onClick: toggleNotifications
+            }, h(PrototypeIcon, { name: 'notificationBell' }),
+              unreadCount > 0 && h('span', { className: 'dsc-notification-indicator', 'aria-hidden': true })),
+            h('button', { type: 'button', ref: searchAnchor, className: 'dsc-icon-button', title: '搜索对话与项目', 'aria-label': '搜索对话与项目', 'aria-expanded': searchOpen, onClick: openSearch }, h(Icon, { name: 'search' })))),
         category === 'home' && h('button', { type: 'button', className: 'dsc-new-chat', title: '新聊天', onClick: () => { setSearchOpen(false); setQuery(''); run(() => { ctx.uiWorkspace.startSession(); sidebar.hide(); }); } }, h(PrototypeIcon, { name: 'siteNewChat', className: 'dsc-site-icon' }), h('span', null, '新聊天')),
         category === 'home' && searchOpen && h('label', { className: 'dsc-search dsc-sidebar-search' }, h(Icon, { name: 'search' }), h('input', { ref: search, value: query, onChange: e => setQuery(e.target.value), onKeyDown: e => { if (e.key === 'Escape') { e.preventDefault(); closeSearch(); } }, placeholder: '搜索标题或项目', 'aria-label': '搜索标题或项目' }), h('button', { type: 'button', onClick: closeSearch, 'aria-label': '关闭搜索' }, '×')),
         h(ErrorLine, { text: error }),
-        category === 'home' ? h(Tree, { query, tools: false, active: shown, onNavigate: sidebar.hide, renderFactorySlot, useRemoteAccess, view: viewState, archivedFilter, viewAnchor, viewMenuOpen, onToggleViewMenu: canUseViewMenu ? () => setViewMenu(current => current === null ? 'root' : null) : undefined, onSessionOrder: typeof view?.actions?.setSessionOrder === 'function' ? (workspaceId, order, initialOrders) => view.actions.setSessionOrder(workspaceId, order, initialOrders) : undefined, onActiveOrders: receiveActiveOrders }) : category === 'more' ? h('div', { className: 'dsc-secondary-nav' },
+        category === 'home' ? h(Tree, { query, tools: false, active: shown, onNavigate: sidebar.hide, renderFactorySlot, useRemoteAccess, view: viewState, archivedFilter, viewAnchor, viewMenuOpen, onToggleViewMenu: canUseViewMenu ? toggleView : undefined, onSessionOrder: typeof view?.actions?.setSessionOrder === 'function' ? (workspaceId, order, initialOrders) => view.actions.setSessionOrder(workspaceId, order, initialOrders) : undefined, onActiveOrders: receiveActiveOrders }) : category === 'more' ? h('div', { className: 'dsc-secondary-nav' },
           h('p', { className: 'dsc-more-hint' }, '点击名称打开页面，点击图钉管理固定。', h('br'), '也可右键导航图标快捷取消固定。'),
           moreRows.length > 0 && [false, true].map(pinned => {
             const rows = moreRows.filter(row => row.pinned === pinned);
@@ -574,7 +611,11 @@ function makeSidebarChrome(ctx, sidebar, archive, archiveFallback) {
           h('button', { type: 'button', className: 'dsc-secondary-item', onClick: () => moreAction(() => ctx.pluginNavigation.openList()) }, h(PrototypeIcon, { name: 'plugins' }), '浏览更多插件'),
           h('button', { type: 'button', className: 'dsc-secondary-item', onClick: () => moreAction(() => ctx.uiWorkspace.startSession(undefined, { agentPreset: 'cordis', prompt: ctx.locale.bind('entryCustomization')('createPrompt.sidebar'), whenDraftExists: 'append' })) }, h(Icon, { name: 'plus' }), '创建你的插件'))
           : h('div', { className: 'dsc-secondary-nav' }, pageRows.map(row => h('button', { key: row.id, type: 'button', className: 'dsc-secondary-item' + (row.id === panel.activePanelId ? ' is-active' : ''), 'aria-current': row.id === panel.activePanelId ? 'page' : undefined, onClick: () => pick(row.id) }, h(Icon, { name: category === 'tasks' ? 'tasks' : row.id === SKILLS_PANEL_ID ? 'skill' : 'plugins' }), row.label)))));
-    return h(React.Fragment, null, h('span', { ref: marker, 'aria-hidden': true }), createPortal(shell, document.body), viewMenuPanel);
+    return h(React.Fragment, null, h('span', { ref: marker, 'aria-hidden': true }), createPortal(shell, document.body), viewMenuPanel,
+      inboxOpen && h(NotificationPanel, {
+        ctx, source: notifications, snapshot: inbox, anchor: notificationAnchor, panelRef: notificationPanel,
+        id: SIDEBAR_NOTIFICATION_PANEL_ID, onClose: closeNotifications, anchorRevision: geometry
+      }));
   };
 }
 
