@@ -2245,6 +2245,184 @@ test('archived settings follows the real switch and host view subscription', { s
   assert.deepEqual(errors, []);
 });
 
+async function headerOpticalBrowser(t) {
+  const routes = new Map();
+  const asar = openModelPickerAsar(asarPath);
+  try {
+    const prefix = 'dsh/node_modules/@deepseek-ai/dsh-web-frontend/dist/assets/';
+    const asset = regex => [...asar.files.keys()].find(key => key.startsWith(prefix) && regex.test(path.basename(key)));
+    const index = asar.read(asset(/^index-.*\.js$/)).toString('utf8');
+    const boot = index.match(/(?:const|let|var)\s+([$\w]+)=globalThis\.dshDesktopBoot/);
+    const table = index.match(/function ([$\w]+)\(\)\{return\{react:/);
+    assert.ok(boot && table, 'host module table must be discoverable');
+    const vendor = asset(/^vendor-.*\.js$/);
+    routes.set('/host.js', ['text/javascript', index.slice(0, boot.index) + '\nwindow.fixtureModules=' + table[1] + '();']);
+    routes.set('/' + path.basename(vendor), ['text/javascript', asar.read(vendor)]);
+    routes.set('/host.css', ['text/css', asar.read(asset(/^index-.*\.css$/))]);
+    routes.set('/vendor.css', ['text/css', asar.read(asset(/^vendor-.*\.css$/))]);
+    const entry = 'dsh/node_modules/@deepseek-ai/dsh-client-ui-conversation/lib/client.js';
+    const host = asar.read(entry).toString('utf8');
+    const exportAnchor = 'exports.Config=Config;';
+    assert.ok(host.includes(exportAnchor), 'host conversation export must be discoverable');
+    routes.set('/conversation.js', ['text/javascript', host.replace(exportAnchor,
+      'exports.fixture={ConversationHeader,ConversationSessionHeader};' + exportAnchor)]);
+  } finally { asar.close(); }
+
+  const raw = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
+  const returnAnchor = '    return module.exports;';
+  assert.ok(raw.includes(returnAnchor), 'plugin bundle export must be discoverable');
+  routes.set('/plugin.js', ['text/javascript', raw.replace(returnAnchor,
+    'module.exports.fixture={makeCollapsedNewChat,headerPresentation,CSS_TEXT,HEADER_CSS_TEXT}; return module.exports;')]);
+
+  async function setup() {
+    await import('/host.js');
+    const modules = { ...window.fixtureModules };
+    const requireModule = Object.assign(id => {
+      if (!(id in modules)) throw Error('Missing ' + id);
+      return modules[id];
+    }, { asset: value => '/fixture-asset/' + value });
+    window.__ModuleLoader__ = { load: definition => {
+      modules[definition.id] = definition.factory(requireModule);
+    } };
+    await import('/conversation.js');
+    await import('/plugin.js');
+    const P = modules['@xinxing1708/dsh-codex-style'].fixture;
+    const C = modules['@deepseek-ai/dsh-client-ui-conversation'].fixture;
+    const React = modules.react, h = React.createElement;
+    const style = document.createElement('style');
+    style.textContent = P.CSS_TEXT + '\n' + P.HEADER_CSS_TEXT;
+    document.head.append(style);
+    const store = initial => {
+      let value = initial;
+      const listeners = new Set();
+      return {
+        getSnapshot: () => value,
+        subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener); },
+        set(next) { value = next; for (const listener of [...listeners]) listener(); }
+      };
+    };
+    const session = { blank: false }, conversation = {};
+    const views = [{ id: 'chat', label: '对话' }, { id: 'trajectory', label: '轨迹' }];
+    const view = { view: 'chat' }, entryPins = [];
+    const catalog = displayTitle => ({ ids: ['a'], byId: { a: {
+      id: 'a', origin: 'user', retainedBy: { mainView: 1 }, cwd: 'C:/repo', displayTitle
+    } } });
+    const sessions = store(catalog('会话归档弹窗调查与方案'));
+    const workspaces = store({ items: [{ workspaceId: 'w', title: 'Workspace', path: 'C:/repo', sessionIds: ['a'] }] });
+    const Leading = P.makeCollapsedNewChat({
+      sessions: { list: sessions }, workspaces: { list: workspaces }, uiWorkspace: { startSession() {} }
+    });
+    const button = (label, width) => h('button', { type: 'button', style: { width, height: 26 } }, label);
+    const useSessions = select => select(React.useSyncExternalStore(sessions.subscribe, sessions.getSnapshot));
+    const renderSlot = (name, props, options) => {
+      const slots = {
+        'conversation.header.leading': () => h(Leading),
+        'conversation.session.header': () => h(C.ConversationSessionHeader, {
+          ...props, sessionId: 'a', useSessions, useConversationViews: select => select(views),
+          useStore: select => select(view), useEntryPins: select => select(entryPins),
+          useEntryActions: () => true, useContextMenu: () => ({ getTriggerProps: () => ({}) }),
+          selectView() {}, setPinned() {}, open() {}, t: key => key, renderSlot,
+          renderFactorySlot: () => button('···', 28)
+        }),
+        'conversation.session.header.actions': () => h(React.Fragment, null,
+          button('极简 + 标准工具', 96), button('1 个后台任务', 100)),
+        'conversation.session.header.corner': () => button('□', 28),
+        'conversation.session.header.lineage': () => options?.fallback
+      };
+      return h('div', { 'data-slot': name, style: { display: 'contents' } }, slots[name]?.());
+    };
+    window.setFixtureTitle = text => sessions.set(catalog(text));
+    window.setFixtureHeader = enabled => {
+      document.body.toggleAttribute('data-dsc-codex-header', enabled);
+      P.headerPresentation.set(enabled);
+    };
+    window.setFixtureHeader(true);
+    modules['react-dom/client'].createRoot(document.getElementById('fixture')).render(h(C.ConversationHeader, {
+      sessionId: 'a', useSession: select => select(session),
+      useConversation: select => select(conversation), renderSlot
+    }));
+  }
+
+  const html = '<!doctype html><html lang="zh-CN" data-platform="win32"><meta charset="utf-8">' +
+    '<link rel="stylesheet" href="/host.css"><link rel="stylesheet" href="/vendor.css">' +
+    '<body data-dsh-codex-style="fixture" data-dsc-color-scheme="light" style="background:#fff">' +
+    '<main id="fixture"></main><script type="module">await (' + setup.toString() + ')()</script>';
+  routes.set('/', ['text/html', html]);
+  const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1501, height: 200 }, deviceScaleFactor: 1 });
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route('**/*', route => {
+    const item = routes.get(new URL(route.request().url()).pathname);
+    return item ? route.fulfill({ contentType: item[0], body: item[1] }) : route.fulfill({ status: 404 });
+  });
+  await page.goto('http://header-optical.fixture/');
+  await page.locator('[data-dsc-header-title]').waitFor().catch(error => {
+    throw Error(error.message + '; page errors: ' + errors.join(' | '));
+  });
+  return { page, errors };
+}
+
+test('conversation header aligns folder ink with the current title', {
+  skip: process.platform === 'win32' ? modelPickerBrowserSkip : 'Windows host title font baseline'
+}, async t => {
+  const { page, errors } = await headerOpticalBrowser(t);
+  const mark = page.locator('[data-conversation-header-leading] .dsc-workspace-mark');
+  const icon = mark.locator('svg');
+  const center = box => box.y + box.height / 2;
+  for (const title of ['会话归档弹窗调查与方案', 'Playwright header alignment', '制定乐从钢铁世界地图四场景 V1.3 实施计划']) {
+    await page.evaluate(text => window.setFixtureTitle(text), title);
+    const label = page.locator('[data-dsc-header-title]').getByText(title, { exact: true });
+    await label.waitFor();
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    });
+    const [markBox, iconBox, titleBox] = await Promise.all([mark.boundingBox(), icon.boundingBox(), label.boundingBox()]);
+    assert.ok(markBox && iconBox && titleBox, 'mark, SVG and current label must have layout boxes');
+    const png = await page.screenshot({ scale: 'css', animations: 'disabled' });
+    const [folderInk, titleInk] = await page.evaluate(async ({ encoded, boxes }) => {
+      const bytes = Uint8Array.from(atob(encoded), value => value.charCodeAt(0));
+      const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+      const canvas = document.createElement('canvas');
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const context = canvas.getContext('2d');
+      context.drawImage(bitmap, 0, 0);
+      bitmap.close();
+      const { data, width, height } = context.getImageData(0, 0, canvas.width, canvas.height);
+      return boxes.map(box => {
+        let left = Infinity, right = -1, top = Infinity, bottom = -1;
+        for (let y = Math.max(0, Math.floor(box.y)); y < Math.min(height, Math.ceil(box.y + box.height)); y++) {
+          for (let x = Math.max(0, Math.floor(box.x)); x < Math.min(width, Math.ceil(box.x + box.width)); x++) {
+            const i = (y * width + x) * 4;
+            const luma = data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114;
+            if (luma >= 192) continue;
+            left = Math.min(left, x); right = Math.max(right, x);
+            top = Math.min(top, y); bottom = Math.max(bottom, y);
+          }
+        }
+        return right < 0 ? null : { width: right - left + 1, height: bottom - top + 1, y: (top + bottom) / 2 };
+      });
+    }, { encoded: png.toString('base64'), boxes: [iconBox, titleBox] });
+    assert.ok(folderInk && titleInk, 'both crops must contain visible ink');
+    assert.ok(Math.abs(folderInk.width - 14) <= 1 && Math.abs(folderInk.height - 12) <= 1,
+      'folder ink must match the reference footprint: ' + JSON.stringify(folderInk));
+    assert.ok(Math.abs(folderInk.y - titleInk.y) <= 1, title + ': ' + JSON.stringify({ folderInk, titleInk }));
+    assert.deepEqual([markBox.width, markBox.height], [22, 22]);
+    assert.deepEqual([iconBox.width, iconBox.height], [16, 16]);
+    assert.ok(Math.abs(center(markBox) - center(titleBox)) <= 0.5, 'row layout must remain centered');
+  }
+  assert.equal(await mark.getAttribute('aria-label'), 'Workspace');
+  await page.evaluate(() => window.setFixtureHeader(false));
+  await page.locator('[data-dsc-conversation-header]').waitFor({ state: 'detached' });
+  assert.equal(await mark.locator('.dsc-site-icon').count(), 0);
+  assert.equal(await icon.getAttribute('viewBox'), '0 0 16 16');
+  assert.deepEqual(errors, []);
+});
+
 async function summaryBrowser(t, { deviceScaleFactor = 1 } = {}) {
   const asar = openModelPickerAsar(asarPath);
   const routes = new Map();

@@ -350,7 +350,10 @@ test('primary controls, hover icons, and header title ship in the generated bund
   assert.match(headerCss, /\[data-dsc-header-title\][^{]*\{[^}]*font-weight:\s*600/);
   assert.match(headerCss, /\[data-dsc-conversation-header\]\s+\[data-conversation-header-leading\]\s*\{[^}]*gap:\s*2px/);
   assert.match(headerCss, /\[data-conversation-header-leading\] \.dsc-workspace-mark\s*\{[^}]*width:\s*22px[^}]*height:\s*22px/);
-  assert.match(headerCss, /\[data-conversation-header-leading\] \.dsc-workspace-mark svg\s*\{[^}]*width:\s*var\(--cx-icon-lg,\s*20px\)[^}]*height:\s*var\(--cx-icon-lg,\s*20px\)/);
+  assert.match(
+    headerCss,
+    /body\[data-dsh-codex-style\]\[data-dsc-codex-header\] \[data-conversation-header-leading\] \.dsc-workspace-mark > \.dsc-site-icon svg\s*\{[^}]*width:\s*var\(--cx-icon-sm,\s*16px\)[^}]*height:\s*var\(--cx-icon-sm,\s*16px\)/,
+  );
 
   // Row-two actions and view tabs share the module's 14px baseline.
   assert.match(headerCss, /\[data-dsc-header-actions\][^{]*\{[^}]*font-size:\s*14px/);
@@ -367,12 +370,6 @@ test('primary controls, hover icons, and header title ship in the generated bund
   assert.match(headerCss, /\[data-dsc-view-switch\]\s*\{[^}]*border:\s*0[^}]*box-shadow:/);
   assert.match(headerCss, /\[data-dsc-view-switch\]\s*\{[^}]*height:\s*28px[^}]*padding:\s*4px/);
   assert.match(headerCss, /\[data-dsc-view-switch\] > \[role="tab"\]\s*\{[^}]*height:\s*20px/);
-
-  // The folder glyph gets a header-scoped optical adjustment; its box stays 22px/20px.
-  assert.match(
-    headerCss,
-    /\[data-conversation-header-leading\] \.dsc-workspace-mark svg\s*\{[^}]*transform:\s*translateY\(-1px\)/,
-  );
 });
 
 test('turn duration label matches the conversation content font size', async () => {
