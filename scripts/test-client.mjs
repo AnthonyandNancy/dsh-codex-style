@@ -997,23 +997,25 @@ test('summary does not substitute empty for missing providers or incomplete hist
   assert.equal(summaryHistoryCoverage(open, true, true), 'ready');
 
   const entries = [
-    { id: 'a', mode: 'continuable', label: 'Label' },
+    { id: 'a', mode: 'continuable', label: 'Label', name: 'reviewer' },
     { id: 'a', mode: 'continuable', label: 'Duplicate' },
     { id: 'b', mode: 'external', name: 'remote' },
-    { id: 'c', mode: 'one-shot' },
+    { id: 'c', mode: 'one-shot', label: 'One-shot task' },
     { id: 'd', mode: 'unknown' },
-    { id: 'e', mode: 'continuable', label: 'Stored' }
+    { id: 'e', mode: 'continuable', label: 'Stored', name: '   ' }
   ];
   const parent = { state: 'ready', values: { subagentCatalog: entries } };
   const snapshot = {
     projectionsBySession: { parent, e: { state: 'migration-required', values: {} } },
     byId: { a: { displayTitle: 'Local title', running: false },
-      b: { running: true }, c: { running: false, projectionValues: { subagentTiming: { lastTurnCompleted: true } } } }
+      b: { running: true }, c: { displayTitle: 'One-shot message title', running: false,
+        projectionValues: { subagentTiming: { lastTurnCompleted: true } } },
+      d: { displayTitle: 'Unknown message title' }, e: { displayTitle: 'Historical message title' } }
   };
   assert.deepEqual(Array.from(selectSummarySubagents('parent', snapshot, new Map([['a', { running: true }]])), row =>
     [row.id, row.title, row.status, row.navigable]), [
-    ['a', 'Local title', 'running', true], ['b', 'remote', 'unknownStatus', false],
-    ['c', 'c', 'completed', true], ['d', 'd', 'unknownStatus', true], ['e', 'Stored', 'unknownStatus', false]
+    ['a', 'reviewer', 'running', true], ['b', 'remote', 'unknownStatus', false],
+    ['c', 'One-shot task', 'completed', true], ['d', 'd', 'unknownStatus', true], ['e', 'Stored', 'unknownStatus', false]
   ]);
   assert.equal(summaryCatalogCoverage({ state: 'ready', values: {} }), 'unavailable');
   assert.equal(summaryCatalogCoverage({ state: 'loading', values: {} }), 'loading');
@@ -5009,9 +5011,9 @@ window.replaceSummaryBinding=(id,file)=>{
 };
 window.resetSummary=()=>{for(const listener of [...resets])listener()};
 window.setSummaryAgents=(rows,state='ready')=>{
-  const subagentCatalog=rows?.map(({id,label,mode})=>({id,label:label??id,mode:mode??'continuable'}));
-  const byId=Object.fromEntries((rows??[]).map(({id,updatedAt,running,completed,active,formatStatus})=>[id,{
-    updatedAt,running,formatStatus,projectionValues:{subagentTiming:{lastTurnCompleted:completed,active}}
+  const subagentCatalog=rows?.map(({id,label,name,mode})=>({id,label,name,mode:mode??'continuable'}));
+  const byId=Object.fromEntries((rows??[]).map(({id,updatedAt,running,completed,active,formatStatus,displayTitle})=>[id,{
+    updatedAt,running,formatStatus,displayTitle,projectionValues:{subagentTiming:{lastTurnCompleted:completed,active}}
   }]));
   list.set({projectionsBySession:{a:{state,values:{subagentCatalog}}},byId});
 };
@@ -5986,6 +5988,9 @@ test('summary subagents keeps navigation and focus scoped during live changes', 
     ...Array.from({ length: 8 }, (_, i) => ({ id: 'r' + i, running: true, completed: true, updatedAt: 90 - i })),
     ...Array.from({ length: 4 }, (_, i) => ({ id: 'd' + i, completed: true, updatedAt: 100 + i }))
   ];
+  Object.assign(rows[0], { name: 'reviewer', label: 'Review changes', displayTitle: 'Message title' });
+  Object.assign(rows[1], { label: 'Check focus', displayTitle: 'Focus message title' });
+  Object.assign(rows.find(row => row.id === 'd0'), { displayTitle: 'Historical message title' });
   const agents = panel.getByRole('region', { name: '子智能体', exact: true });
   const details = panel.getByRole('region', { name: '子智能体详情', exact: true });
   const agent = (root, id) => root.locator('[data-dsc-summary-agent-id="' + id + '"]');
@@ -6009,6 +6014,9 @@ test('summary subagents keeps navigation and focus scoped during live changes', 
   const avatarIdentity = root => agent(root, 'r0').locator('svg.dsc-summary-agent-avatar')
     .evaluate(node => [node.dataset.variant, ...[...node.querySelectorAll('path')].map(path => path.getAttribute('d'))]);
   const runningAvatar = await avatarIdentity(agents);
+  const names = (root, ids) => Promise.all(ids.map(id => agent(root, id).evaluate(node =>
+    [node.querySelector('.dsc-summary-label').textContent, node.title])));
+  const overviewNames = await names(agents, ['r0', 'r1']);
   await agent(agents, 'r0').focus();
   await status(['r0', { running: false }]); // Live false wins over the catalog status.
   await count(5).waitFor();
@@ -6020,6 +6028,10 @@ test('summary subagents keeps navigation and focus scoped during live changes', 
   assert.deepEqual(await details.locator('[data-dsc-summary-agent-id]').evaluateAll(nodes => nodes.map(n => n.dataset.dscSummaryAgentId)),
     ['d3', 'd2', 'd1', 'd0', 'r0', 'r1']);
   assert.deepEqual(await avatarIdentity(details), runningAvatar, 'completion keeps the running avatar identity');
+  assert.deepEqual({ overview: overviewNames, detail: await names(details, ['r0', 'r1', 'd0']) }, {
+    overview: [['reviewer', 'reviewer'], ['Check focus', 'Check focus']],
+    detail: [['reviewer', 'reviewer'], ['Check focus', 'Check focus'], ['d0', 'd0']]
+  });
   await agent(details, 'r0').focus();
   await status(['r0', { running: true }]);
   assert.equal(await active(agent(details, 'r0')), true, 'a still-visible row keeps focus after reordering');
