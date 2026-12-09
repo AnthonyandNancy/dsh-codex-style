@@ -1,7 +1,9 @@
 # Implementation Plan
 
+> **后续：** 以下是原圆环方案的历史执行记录；未解决的来源验证留在该方案内，后续改用宿主投影的实现与验收见[圆环与分层背景信息窗口计划](../superpowers/plans/2026-12-09-codex-composer-context-window.md)。
+
 - **主题：** Codex 风格的输入区上下文圆环与背景信息窗口
-- **状态：** 待审批。本文只规定执行方案；获得明确批准前不修改产品、测试或构建产物。
+- **状态：** 已获批执行；Step 3 因安装版桌面未提供可验证的统计注册来源而阻塞。保留原生界面，未进入 Step 4。
 - **调查基线：** 内层仓库 `codex/codex-design-five-fixes` @ `e7066c2`；已读取 Windows DSH `0.2.2-rc.5` 的安装包源码。本文路径相对于内层仓库。
 - **技术栈：** DSH/Cordis 客户端槽位、React `h()` 和 portal、现有 CSS tokens、Node.js ≥20、`node:test` 和 Playwright/Chromium。
 - **执行方式：** 审批后按 Superpowers `executing-plans` 顺序执行；行为改动按 `test-driven-development` 做红测、最小实现、绿测。保留工作区原有文件。只改下列步骤列出的文件；不自行提交、合并或部署。发现范围变化、合同与计划不符或必须修改额外文件时，先写入 **Plan Adjustment**，停下等待重新批准。
@@ -235,13 +237,20 @@ function hasRemainingComposerDockContent(dock, nativeOutlet, replaced) {
 
 ## 4. Changed Files Tracking
 
-下表仅记**已发生**的改动。执行期间每次新增、修改或删除文件后立即更新；同路径已有行时及时补充本次改动原因。构建改动和测试文件也记入。本文之外当前没有执行改动。
+下表仅记**已发生**的改动，按 `codex/composer-context-ring` 工作树相对 `e7066c2` 的实际文件状态填写。未提交。
 
-| File | Action | Reason |
+| File | Action | Change |
 | --- | --- | --- |
-| `docs/plans/2026-12-09-codex-composer-context-ring-implementation-plan.md` | Add | 本次待审批的执行规格、验收表和执行记录。 |
+| `docs/plans/2026-12-09-codex-composer-context-ring-implementation-plan.md` | Add | 执行规格、变更跟踪与真实桌面阻塞记录。 |
+| `src/composer-context.js` | Add | 会话占用值、圆环注册、原生统计复用及浮层交互草稿；兼容入口未放行。 |
+| `locale/composer-context/en.json` | Add | 英文摘要与详情字典。 |
+| `locale/composer-context/zh.json` | Add | 中文摘要与详情字典。 |
+| `src/client.js` | Modify | 接入会话圆环；为共享 Popover 增加选择性居中定位和 Escape 委托。 |
+| `scripts/build.mjs` | Modify | 将组件和两份字典打进客户端 bundle。 |
+| `scripts/test-client.mjs` | Modify | 占用值、注册、原生统计与浮层的单测和安装版 ASAR 夹具。 |
+| `lib/client.js` | Modify | 构建生成，包含截至 Step 3 暂停点的产品变更。 |
 
-**批准后允许的产品与测试范围（未执行）：** Add `src/composer-context.js`、`locale/composer-context/zh.json`、`locale/composer-context/en.json`；Modify `src/client.js`、`src/style.css`、`scripts/build.mjs`、`scripts/test-client.mjs`、`scripts/test-theme.mjs`、构建生成的 `lib/client.js`；无 Delete。此表之外的文件须走 Plan Adjustment。
+**批准的产品与测试范围：** Add `src/composer-context.js`、`locale/composer-context/zh.json`、`locale/composer-context/en.json`；Modify `src/client.js`、`src/style.css`、`scripts/build.mjs`、`scripts/test-client.mjs`、`scripts/test-theme.mjs`、构建生成的 `lib/client.js`；无 Delete。此表之外的文件须走 Plan Adjustment。
 
 ## 5. Verification Checklist
 
@@ -257,24 +266,29 @@ function hasRemainingComposerDockContent(dock, nativeOutlet, replaced) {
 
 ## Plan Adjustment
 
-当前无调整。发现原计划不准确、影响扩大或要动额外文件时，写明「原计划 / 新发现与证据 / 调整原因 / 新增修改范围」，先停在该步骤，等用户确认后再继续。
+- **原计划：** 用 Step 1 的 ASAR 夹具得到的 `@deepseek-ai/dsh-client-ui-chat` 作为 `activity`／`usage` 胜出条目的来源校验。
+- **新发现与证据：** Windows DSH Desktop `0.2.2-rc.5` 的隔离 profile 中，两条统计及非 Chat 的 `conversation.composer.bar`、`conversation.input.attachments` 同用 `registrant: "WC"`。两条统计其余形状符合预期：顺序 0／1、`chat` locale、React memo、同一 inject、无 store／children。安装版 SlotRegistry 将 Cordis fiber 显示名写进诊断字段；胜出记录不带 fiber 或包 ID。加载器知道包 ID，但没有公开的记录到包 ID 映射；安装版 Chat 客户端也不导出统计组件或注册描述供身份比较。
+- **调整原因：** 用户确认先核实可验证的来源；没有可靠来源则保留原生。目前不能依据共享诊断标签或条目形状确定归属，不能硬编码 `WC`、绕过第三方 winner、改宿主或以复制统计代替复用。
+- **新增修改范围与恢复条件：** 此调整只增加隔离取证和本计划记录。保留原有兼容门，未进入 Step 4。若宿主后续暴露稳定的包来源标识或可比较的原生注册身份，再用桌面真实加载及第三方同 ID 胜出夹具验证，之后继续 Step 3。
 
 ## Execution Log
 
-当前仅创建计划，未开始 Coding，未执行任何产品构建或测试。获批后，每完成一步追加：
+### Step 1 Completed
 
-```markdown
-### Step N Completed
+- **Changed:** 无产品文件；ASAR 取证在独立临时夹具中执行，基线构建未改动跟踪文件。
+- **Summary:** 验证同一 Session binding 的右槽和子槽授权、模型相邻、旧 dock 及原生下钻锚点；核对无占用数据及无会话行为。夹具所得来源标识仅适用于该加载方式，已由上述桌面取证纠正，不能作为桌面来源证据。
+- **Verification:** 基线模型／Todo 定向浏览器测试 6 通过、0 失败、0 跳过；当时全量 342 通过、0 失败、19 跳过。
 
-Modified:
-- 实际文件路径（纯取证步骤记“仅本计划”）
+### Step 2 Completed
 
-Changes:
-- 实际完成的具体改动
+- **Changed:** 新增 `src/composer-context.js` 和两个字典；修改 `src/client.js`、`scripts/build.mjs`、`scripts/test-client.mjs` 和构建生成的 `lib/client.js`。
+- **Summary:** 接入当前会话的占用读数和圆环注册，保持隐藏直到原生统计复用和本地兼容检查通过。
+- **Verification:** 缺少读数函数和右槽注册时观察到红测；构建后 `composer context` 定向测试 4 通过、0 失败、0 跳过，且 `git diff --check` 通过。
 
-Reason:
-- 改动原因及保留的行为
+### Step 3 Blocked
 
-Verification:
-- 实际执行命令、结果、跳过或未覆盖项
-```
+- **Changed:** `src/composer-context.js`、`src/client.js`、`scripts/test-client.mjs`、构建生成的 `lib/client.js`；用户确认来源复核后只更新本计划，不放宽产品来源检查。
+- **Summary:** 统计复用、摘要、详情与归属交互已在 ASAR 夹具实现，真实桌面来源合同不满足。Step 4 的局部 dock 标记和最终样式都未开始。
+- **Verification:** 两个 Step 3 红测先因入口行为缺失而失败。随后 ASAR 定向测试 6 通过、0 失败、0 跳过（夹具启用尚未发布的入口和临时层级规则）。真实桌面用独立 profile 和回环模型生成了 56% 样本；复验即使仅在探针中放开 Step 4 的定位门，来源检查仍拦住新入口，原生两条统计及 56% 环均可见。未在桌面通过新详情和视觉验收。
+- **Regression:** `node --test scripts/test-client.mjs scripts/test-theme.mjs` 为 81 通过、1 失败、0 跳过。齿轮第三方分组的既有断言在整个 bundle 禁止出现 `entry.component`；Step 3 的原生统计复用触发了这条断言。没有改动该断言或齿轮功能。`npm test` 为 344 通过、2 失败、19 跳过；另一失败为工作步骤动画断言（全量报 shell detail，独立复测报 process narration），该测试默认使用未改动的 `src/body.js`、`src/body.css`，不加载本次构建产物。
+- **Build / syntax:** `npm run build` 成功；`git diff --check`、新增文件 UTF-8 与行尾空白检查、`node --check`（组件、客户端源码、构建脚本和 bundle）通过。生成包包含两份字典且生产兼容门仍关闭。仓库未配置独立 lint／typecheck。

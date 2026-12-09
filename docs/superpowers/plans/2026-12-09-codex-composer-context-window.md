@@ -1,106 +1,118 @@
 # Codex 圆环与分层背景信息窗口 Implementation Plan
 
-> 执行使用 `executing-plans` 与 `test-driven-development`，按 Step 顺序在新工作树内执行；每步验证后报告。遇到合同或范围不符，停下等待确认。
+> 在 `codex/composer-context-window` 工作树内按 Step 顺序执行，使用 executing-plans 与 TDD。遇到计划冲突或额外文件需求，先停下报告，不自行扩大范围。
 
-**Goal:** 模型选择器左侧只常驻一枚上下文圆环，悬停见 Codex 三行预览，激活见三项摘要，可逐项进入详情。
+**Goal:** 模型选择器左侧只常驻一枚上下文圆环；悬停看三行预览，激活看摘要，再按需进入上下文、会话步骤或 Token／缓存详情。
 
-**Architecture:** 保留既有 Session 槽位、读取口径及圆环几何。先验证同一输入区已渲染的统计控件能否由局部布局安全呈现，成功才用它们承载摘要和原生下钻；不能可靠隔离时保持原生。
+**Architecture:** 保留 Session 入口和现有 Popover，通过宿主的会话投影与设置快照绘制插件自己的读数和详情。只在当前输入区确认旧读数已完整覆盖、统计槽未发生同 ID 竞争且布局匹配时收起对应原生入口；否则不接管。原生组件仍由宿主管理。
 
-**Tech Stack:** React/Cordis Session slots、CSS、Node.js 20+、`node:test`、Playwright、Windows DSH Desktop `0.2.2-rc.5`。
+**Tech Stack:** React、Cordis Session slots、CSS、Node.js、Playwright、Windows DSH Desktop `0.2.2-rc.5`。
 
-**调查基线：** `codex/codex-design-five-fixes` @ `319ebf3`；创建工作树前重新核对分支。依据 [已确认的设计稿](../specs/2026-12-09-codex-composer-context-window-design.md)。本计划只替代圆环的旧执行路线，不修改旧计划或其它工作树。上一轮已确认 `WC` 是多个条目共用的诊断名，不再尝试以它筛选原生条目。
+**基线：** 当前隔离工作树源自 `codex/codex-design-five-fixes` @ `319ebf3`。沿用主工作区的设计稿 `docs/superpowers/specs/2026-12-09-codex-composer-context-window-design.md` 中的界面、交互和动效，数据与下钻按本计划的 Plan Adjustment 执行。
 
 ## Global Constraints
 
-- 只收纳常驻的上下文用量、会话步骤、Token 用量及缓存命中。Todo、Goal、队列、模型选择与推理强度、发送／停止、附件、权限和顶部会话摘要保持不变。
-- 不复制或移动宿主控件、DOM 或 React 节点；不重注册原生组件，不调用原生 `inject`，不重算统计、不写设置、不改宿主或挂接私有 loader。
-- 宿主裁决不变：未知第三方内容保留，不能分辨第三方同 ID 胜出时不得收起原位内容。共享诊断名、槽位 ID、DOM/CSS 签名、组件形状和注册顺序都不是来源证据。
-- 不新增运行时依赖、Remote、配置、公共组件抽象或全局样式。不得改安装包、日常 profile 或使用凭据。桌面测试只用隔离 profile、临时安装副本及 loopback 数据源。
-- 验证通过前不放行正式替换。不提交、合并、部署或改其他工作树。产品文件超出 Impact Map 须报告 `Additional Change Required`；其他计划冲突同样先暂停。
+- 只改 Codex 插件，不修改 DSH 源码、安装包、日常 profile，也不改 Claude 插件。桌面验收只用独立 profile、隔离安装副本和本地测试数据。
+- 不复制、搬动、重新注册或调用原生统计组件及其私有注入；不绕过槽位裁决，不写设置或计量记录。不新增 RPC、运行时依赖、公共抽象或全局隐藏样式。
+- Todo、Goal、队列、附件、模型选择和推理强度、权限、发送／停止及顶部摘要保持原样。
+- 同 ID 原始注册多于一条、当前胜出记录不匹配、目标标记重复、出现未知结构、现有明细打开或数据未能覆盖可见原生读数时保留原位，不能用 `WC` 或 DOM 形状冒充来源。
+- 不提交、合并或部署；超出下表文件须先报告 `Additional Change Required`。
 
 ## Impact Map
 
-| 范围 | 文件／宿主接口 | 风险与约束 |
+| 文件 | 变更 | 约束 |
 | --- | --- | --- |
-| 生效边界 | `src/composer-context.js`；`conversation.input.right`、`conversation.composer.dock`、`[data-composer-card]` | 按同一输入区实例定位；仅在来源与可用性已确认时收纳，不跨会话、不影响其它同槽条目。 |
-| 用量与设置 | `src/composer-context.js`；`contextPressure`、`contextBreakdown`；已渲染的 Activity/Usage | 上下文估算和累计计量分开。原生控件仍消费其实时投影与精简／详细设置，保持空值、缓存精度与动作。 |
-| 交互与视觉 | `src/composer-context.js`、`src/style.css`、`locale/composer-context/{en,zh}.json`；复用 `src/client.js::Popover` | 同锚点分层、关闭与焦点回退、窄窗和动效；优先用现有 `extraRoots`、`pointerRoots`、`deferEscape`。仅允许新增圆环专用的 opt-in 行为，不改其它调用默认值。 |
-| 回归与打包 | `scripts/test-client.mjs`、`scripts/test-theme.mjs`、构建生成的 `lib/client.js` | 用已安装 ASAR 验证产品判定；保留齿轮的原有约束。构建脚本已嵌入源和两份 locale，不改构建布局与打包清单。 |
-| 记录 | 本计划 | 在工作树执行副本中写最终核验与真实改动；设计稿只是只读参考，不带入其它未提交文档。 |
+| `src/composer-context.js` | 会话读数、兼容判定、窗口层级与本实例标记 | 保留公开 Session 槽、圆环几何及现有上下文计量口径；移除复制统计注册的草稿。 |
+| `src/client.js` | 给现有圆环注入已存在的 `configForms`；仅按需增加 Popover 的退出态 opt-in | 只读 `ui-chat.performanceUsage`；其他浮层默认行为不变。 |
+| `locale/composer-context/en.json`、`locale/composer-context/zh.json` | 摘要和详情文案 | 两份键一致，不改宿主字典。 |
+| `src/style.css` | 仅针对本实例标记收起旧节点和空 dock；圆环、窗口布局及动画 | 未知同槽内容保留原位；不改其他控制或全局浮层。 |
+| `scripts/test-client.mjs`、`scripts/test-theme.mjs` | 数据、交互、回退、动效与样式 | 使用安装版 ASAR 组件；不再通过测试专用替换绕开产品判定，不变更齿轮断言。 |
+| `lib/client.js` | 由 `npm run build` 生成 | 不手改 bundle；其他构建产物无差异。 |
+| 本计划 | 执行结果与改动表 | 结束后按实际差异填写；其余工作区文件保持不动。 |
 
 ## Mini Plan
 
-1. 在隔离工作树核实当前基线，证明或否定同实例原生控件的来源与原位布局合同。
-2. 仅在合同成立时，用原位控件替换旧草稿的重复统计注册；按实例判断可用性并可逆降级。
-3. 实现「预览 → 摘要 → 分项详情」，保留原生动作、读数、设置和逐层返回。
-4. 校准 Codex 样式和动画，完成真实桌面与自动回归，最后更新实际改动表。
+1. 复核隔离基线、原生数据口径、设置和安全收纳前提。
+2. 用红绿测试锁定会话读数及无竞争的槽位判定。
+3. 移除旧复制路径，实现单入口、预览、摘要与自绘详情，同实例可逆收起旧入口。
+4. 校准 Codex 样式和动效，完成安装版桌面验收和回归，登记实际文件。
 
-## Step 1 — 隔离基线与宿主兼容门槛
+## Step 1 — 核对隔离基线与读取合同
 
-**文件：** 只读 `src/composer-context.js`、`src/client.js`、`src/style.css`、`scripts/test-client.mjs`、已安装 ASAR。允许计划执行副本、忽略的依赖和系统临时目录内探针；不改产品或测试文件。
+- [x] `codex/composer-context-window` 已从本分支 `319ebf3` 独立创建；原工作区无产品修改。
+- [x] 运行 `npm ci` 和安装版 ASAR 基线。定向 17 通过／0 失败／0 跳过；全量 458 通过／0 失败／19 跳过（可选正文动态用例缺少显式 Playwright 路径）。旧齿轮失败不再出现。
+- [x] 核对 DSH 实机注册快照、包内 `InputBar`、`StatsPills`、`token-format` 和 `PerformanceUsagePolicy`。当前插件无法识别可靠的包来源或重渲染 sibling Session 槽；可用的边界为当前会话投影、已接受的设置与未折叠的公开注册列表。旧桌面探针未完成下钻；后续新增验收不使用该探针放行。
+- [x] 核对本地 `dsh-claude-style` 的展示方式：宿主节点留在原树，通过样式收起入口，数字来自投影；本计划不沿用它的全局选择器，不复制其源码。已批准在插件内绘制详情，不能证明同 ID 安全时回退原生。
 
-- [ ] 从当前分支的确认 HEAD 创建兄弟工作树 `../worktrees/codex-composer-context-window`、分支 `codex/composer-context-window`。先验目标路径及分支不存在、未处于 linked worktree，不重用旧圆环工作树；将本计划复制到新工作树同路径。保留原目录的全部本地文件。
-- [ ] 初始化锁定依赖（`npm ci`），用安装版 ASAR 跑基线；不预先重建或覆盖来自分支的 bundle。工作树设置 `DSH_ASAR='D:/Program Files/DeepSeekHarness/resources/app.asar'` 与 `TZ=Asia/Singapore`，浏览器用例 timezoneId 同样为 `Asia/Singapore`。如自动探测不可用，配置现有 `DSC_PLAYWRIGHT_PATH` 与 `DSH_BROWSER_EXECUTABLE`。记录退出码、通过、失败、跳过。
+## Step 2 — 数据与无竞争的兼容判定
+
+**文件：** `scripts/test-client.mjs`、`src/composer-context.js`、构建产物 `lib/client.js`。
+
+- [x] 先写 `deriveComposerStats(stats, usage, mode, t)` 红测：详细模式为步骤计数、解码速度、可用耗时；Token 总量含四个互斥桶，缓存命中 500/700 为 71%，999/1000 为 99.9%，近全命中不显示 100%，全命中为 100%；纯输出不显示缓存，精简只留速度／命中且无详情；非法数、缺失投影和零用量不编造读数。
+- [x] 先写 `composerStatsUncontested(slots)` 红测：`slots.entries(COMPOSER_DOCK)` 原始列表中目标各仅一条且为实际胜出者；相同形状／ID 的胜出或被压条目都触发回退，无关 ID 不影响。两目标必须是安装版契约的 order 0／1、默认 priority、chat locale、无 store／children、共用注入引用；这些条件只作兼容判定，不读组件对象、不调用注入、不把任意诊断名当来源。
+- [x] 仅做展示计算。分母为未缓存输入 + 缓存读 + 缓存写；用整数化舍入计算展示精度，普通取整，部分命中会被取为 100 时逐位增加精度。保留会话计量投影为真实来源，不重扫 settled 节点；若投影缺失却有原生回退读数，保留原布局。
+- [x] 在已知安装包环境下运行定向用例：
 
   ```bash
-  node --test --test-name-pattern='composer context|gear third-party group|model picker keeps original|Todo portal preserves' scripts/test-client.mjs
-  npm test
+  npm run build
+  node --test --test-name-pattern='composer context (derives|rejects)|gear third-party group' scripts/test-client.mjs
   ```
 
-  预期定向用例无失败、无目标浏览器跳过；全量可有可选测试跳过。当前分支的齿轮断言已限定在 footer 代码片段，不能沿用上次的全包失败结论。若出现新失败或关键跳过，报告具体失败后暂停。
-- [ ] 在 `0.2.2-rc.5` 的安装版包和隔离 Desktop 核对来源。检查 Chat 的公开导出、SlotRegistry 的 `entriesOfSlot`／`snapshot` 以及可用的客户端模块目录：是否有可把当前 winner 与宿主原生控件关联的独立身份。模块目录或库存若只记录模块是否活跃，而没有连接到槽位条目的身份，则判失败；不通过增加 Remote 或劫持 loader 弥补。验证不可只用给 Chat fiber 显式命名的旧夹具；真实桌面仍应有不放行旧草稿时的统计、旧环及原生弹窗锚点证据。
-- [ ] 若存在独立来源证据，再对照真实 ASAR 夹具的原生基线及第三方同 ID 替换（包括外观和常见字段相同的替换）。只读取实际 winner，记录当前卡、统计 outlet 和原生环的归属；第三方胜出时无法分辨即失败，不更改 winner。
-- [ ] 通过来源检查后，才在隔离 Desktop 用临时局部 CSS 验证原位呈现：记录原统计节点、父节点、按钮和占位前后的几何；不挪 DOM，展开两项原生明细并按 `style.positionAnchor === stat.style.anchorName` 确认对应关系。验证明细和摘要分别可达，返回／Escape 正常，精简／详细更新后节点可以重判；同时验证第二个输入区、未知同槽内容和已有打开的原生对话框不被改变。
-- [ ] **硬门槛：** 来源、原位布局、原生动作、第三方保留四项必须同时成立。任一不成立，停止，不改代码、不打开 `compatible`，报告 `Plan Conflict`，说明哪项失败、证据以及待审批的调整；不能把探针结果或测试放行作为产品兼容。若实际需要补充本计划没有定义的来源接口或改变呈现方式，同样先等待确认。
+  步骤验证：新增 2 项按预期失败；构建后定向 4 通过／0 失败／0 跳过，包含齿轮回归。界面未改变。原生回退读数的布局保护在 Step 3 验证。
 
-## Step 2 — 同实例呈现与可逆回退
+## Step 3 — 单入口、摘要、详情与自动回退
 
-**文件：** `scripts/test-client.mjs`、`src/composer-context.js`、构建生成的 `lib/client.js`。**前置：** Step 1 通过并记录可复验的宿主合同。本步不放行正式替换。
+**文件：** `scripts/test-client.mjs`、`src/composer-context.js`、`src/client.js`、`src/style.css`、两份 locale、构建产物 `lib/client.js`。
 
-- [ ] 用 `bootComposerContextFixture` 替换旧「复制注册」用例。对装卸前后的原生 `entriesOfSlot` 比较对象引用与顺序，验证没有增加 `codex-style.composer-context.stats`，没有以产品代码执行原生注入。两实例及第三方同 ID 用例必须覆盖正反例，使用正式的同实例判定，不以 `compatible=true` 放行。先观察预期红测，再改源。
-- [ ] 保留 `deriveComposerOccupancy`、`ComposerContextRing` 和独立的 Session key；移除 `CHAT_REGISTRANT`、`readNativeComposerStats`、`bindComposerContextStats` 和旧复制子槽位。只使用 Step 1 已证实的来源合同与本实例锚点，不从 ID／样式推断组件身份；原生组件仍由宿主渲染。入口的 register 仍是 `conversation.input.right`、`order: 1000`、`locale: codexStyleComposerContext`。保持此动作由当前绑定消费：
+- [x] 更新安装版 ASAR 夹具，保留真实 Host renderer、InputBar 和 Chat，删除兼容门与 z-index 的测试专用改写。红测断言未接管时仍有原生，接管后原生 DOM 身份不变但旧入口不可见。增加卸载、异 ID、同 ID 竞争（匹配标记的实际胜出和不胜出）、两个输入区、活动模式、已有打开的原生明细、布局损坏、缺失投影的回退覆盖。
+- [x] 移除旧专用子槽位和复制绑定，注册仍为 `conversation.input.right`、`order: 1000`、同一个 locale；按 sessionId 重挂。用 `useProjection('contextPressure' | 'contextBreakdown' | 'sessionStats' | 'tokenUsage')`，以及 `useSource(ctx.configForms.get('ui-chat'))` 的值。只读 accepted 的 `compact` / `detailed`，缺省沿用 detailed，未知模式回退。
+- [x] 本实例判定：右槽须和模型槽实际相邻且模型按钮有布局；只读最近的卡片及其同父 dock、直系统计槽、两项对应根节点和旧环。对照投影对应的摘要／明细是否可用、目标有没有重复或 slot error、旧对话框是否打开。通过时仅标记确定要收起的节点，其他兄弟照常；只有 dock 除这些节点外为空时才消除占位。监听本实例 DOM、模型尺寸与公开注册变化，失效、卸载或离开会话时清掉标记。
+- [x] `closed → preview`：悬停或键盘聚焦显示只读三行预览。激活进入 `summary`，其中行分别指向 `context`、`activity`、`usage`；无详情的行不做按钮。上下文详情含真实用量／容量与估算构成；会话详情含步数及可用耗时；用量详情含缓存命中和四个账单桶的已有数据。精简模式保留静态速度和缓存命中。
+- [x] 使用同一定位锚点和窗口壳体；分项返回或 Escape 回摘要并恢复到对应行，摘要 Escape 回圆环，点外不抢焦点。详情随模式/数据更新而消失时回摘要；会话切换/兼容失效关窗。测试键盘、鼠标、触屏和更新中的状态。
+- [x] `npm run build` 后用安装版 ASAR 执行 `node --test --test-name-pattern='composer context|gear third-party group|model picker keeps original|Todo portal preserves' scripts/test-client.mjs`；关键浏览器用例不能跳过。
 
-  ```js
-  if (!props.sessionId || typeof props.useProjection !== 'function') return null;
-  return h(ComposerContextSeat, { ...props, key: props.sessionId });
-  ```
+步骤验证：生产判定未放行的旧版本缺少入口，新的 ASAR 用例按预期失败。实现后 ASAR 定向 19 通过／0 失败／0 跳过；包括双输入区、同 ID 冲突、原生已打开、缺失投影回退、精简／详细和滚动外部功能回归。以 DOM 快照回归保护收纳与恢复切换不会同时显示两套入口。
 
-- [ ] 用自身 marker 找到最近的 `[data-composer-card]`，只看同父的唯一 `[data-composer-dock]` 及其直系统计 outlet。根据 Step 1 合同输出该实例的可用对象（`{ dock, outlet, activity, usage, nativeMeter }`）或 `null`。`activity/usage` 允许宿主合法缺省；占用有效时要求存在唯一原生环、占用缺失时允许没有环。有 slot error、重复候选、无法证明来源、不可见、尚有原生对话框开着或无法定位时不接管。只跟踪当前 dock、当前工具组和必要的尺寸／注册变化，清理观察器和自身标记，不全页观察。
-- [ ] 构建并跑 `node --test --test-name-pattern='composer context|gear third-party group' scripts/test-client.mjs`；目标用例通过，不撤销齿轮断言，无未列出的产物差异。静态校验不再包含旧复制子槽位，产品入口仍未替换旧布局。
+## Step 4 — Codex 外观、动效与验收
 
-## Step 3 — 预览、摘要和分项详情
+**文件：** `scripts/test-client.mjs`、`scripts/test-theme.mjs`、`src/composer-context.js`、`src/style.css`、必要时 `src/client.js` 的可选退出态、构建产物 `lib/client.js`。
 
-**文件：** `scripts/test-client.mjs`、`src/composer-context.js`、两份 `locale/composer-context/*.json`、必要时仅加性修改 `src/client.js::Popover`、构建生成的 `lib/client.js`。
+- [x] 先断言至少三项可观测样式：圆环 12px 且与模型同排，预览在环上方居中（贴近边缘时允许限制到窗口内），摘要/详情同宽并可限高滚动。减少动态效果关闭位移和切层动画；退出不可聚焦。
+- [x] 样式沿用现有 Codex 浮层、色阶与尺寸；只调整本窗口的细边、内边距、标签与数值对齐及短开合。三行预览沿用深色卡，详情使用对应主题；返回和行激活有可见焦点。退场仅动画视觉层，焦点、ARIA 与 pointer 可达性立即恢复，不靠动画结束事件做交互。
+- [x] 用真实 Desktop 隔离 profile 和当前生产 bundle 验收；不放行 gate、不篡改样式或留安装改动。记录主流程、冲突回退、模式、浅深色和窄窗口验证覆盖情况。
+- [x] 完成 Verification Checklist，最后按实际差异填写 Changed Files Tracking；每步完成按要求报告，阻塞的项目不报完成。
 
-- [ ] 扩展现有 ASAR 测试，以真实宿主节点验证圆环组件层交互，先观察缺摘要／逐层返回的红测；本步不对宿主开启常驻替换，整条产品路径留到 Step 4 验证。对同一环断言：hover 是只读三行 tooltip；Enter 和触屏打开摘要而不是直接显示 `dl`；点每个可用行后只显示对应详情；逐层 Escape 退回各行再回环；点外焦点仍在点击目标。记录旧原生节点身份，从初始到返回必须一致。
-- [ ] 将已存在的 `phase` 区分为 `closed | preview | summary | context | activity | usage`；用同一锚点、同一详情壳体，不新建通用面板框架。预览三行保留图示色阶和只读语义；摘要用「上下文占用」「会话步骤」「Token 用量与缓存命中」，呈现原生读数和对应箭头，无动作的行不用 button。上下文详情使用 `contextBreakdown` 的有效非负字段，标估算，不拿三项之和作占用分子。
-- [ ] 已渲染的原生会话步骤／用量控件只改本实例呈现。用实际触发器布局和 CSS anchor 对应明细，保留原生 React 回调，不模拟计量。通过 `extraRoots`／`pointerRoots` 识别该实例的控件与已验证的原生 portal；`deferEscape` 先给原生子层处理，再在摘要关闭时还焦圆环。不关联其他弹窗；模式变化导致详情消失时回到摘要，从不可达行回退到摘要标题。不可见层级不进入 Tab 顺序。
-- [ ] `npm run build` 后运行 `node --test --test-name-pattern='composer context|model picker keeps original|Todo portal preserves' scripts/test-client.mjs`，确认会话切换、键盘、触屏、无容量、0%、精简／详细及已打开明细的实时变化。未经兼容门槛的环境仍只显示原生。
+### Step 4 验收记录
 
-## Step 4 — Codex 样式、动画与正式替换验证
-
-**文件：** `scripts/test-client.mjs`、`scripts/test-theme.mjs`、`src/composer-context.js`、`src/style.css`、构建生成的 `lib/client.js`。
-
-- [ ] 先断言折叠时唯一入口、模型相邻、原位不留空、安装版 CSS 实际生效、减弱动效不执行位移；保留第三方同槽内容可见、两个输入区独立、卸载和不兼容完整回退。浏览器测试不得用临时 z-index 或测试放行开关。
-- [ ] 在插件样式作用域内标记已接管实例；设置圆环透明默认态、同排命中区与可见焦点，按参考图校准小黑预览及灰白三行。摘要与详情使用同一宽度和基准锚点：紧凑圆角、细边与轻阴影，标签左对齐、等宽数字靠右。浮层优先在上方，空间不足换边、限高、可滚动。保持现有锚点定位与其它菜单层级；只改圆环窗口的局部表面。
-- [ ] 开合用短淡入淡出和小位移，切层保持锚点稳定且不驱动输入框布局；用 `prefers-reduced-motion` 取消位移及切层动画。不等动画事件才处理焦点、关闭或释放控件。
-- [ ] 仅在 Step 1 已核实的真实宿主合同且当前入口可见可用时启用替换。底部只隐藏被同一个窗口覆盖的旧环／对应呈现，控件本身由宿主管理；确认无其他内容后才去掉统计行占位。遇兼容失效、活动模式、当前会话变化、插件停用或未知同 ID 胜出，恢复原生，不留不可达控件或孤立弹窗。
-- [ ] 依照 Verification Checklist 执行；完成前不推送、不改日常配置，不把夹具通过等同于实机验收。
+- **真实 Desktop**：Windows DSH `0.2.2-rc.5`（`3f85d888b1297107937d9bd5b853f7e733e179a4`）。使用复制版宿主、隔离 profile 和回环模型实际产生的测试会话，未绕过接管判定。详细（深色）和精简（浅色）均通过：模型左侧 12 px 图形、三个旧入口不再显示、无空 dock 占位、三行预览、摘要、Escape 逐级返回和焦点恢复；在 `755 × 600` 桌面窗口内仍可打开。
+- **读数对照**：原生 `56%`、`1 轮 1 步 · 432 tok/s`、`145K tok · 缓存命中 97%` 对应插件摘要；详细模式的三类详情均打开，显示估算用量 `~145,018`、容量 `258,000`、构成、耗时及缓存计量。精简模式只保留速度和命中的静态读数，上下文仍可下钻。隔离 profile 禁用插件后，按宿主原生会话树进入测试会话，三个原生入口仍可见。实机用例结束后恢复了测试副本的配置和 bundle。
+- **安装版 ASAR 浏览器**：使用生产判定覆盖同 ID 胜出／未胜出竞争、原生明细已打开、缺失投影和未知布局回退，以及两个输入区、会话切换、卸载、实时详细／精简切换、中英文、浅深色、触屏、`285 × 205` 限高滚动和减少动效。冲突注入、触屏、极窄窗口与实时模式切换未在 Desktop 重复。
+- **审查修正（安装版 ASAR）**：四个新增用例先复现失败，再随修正通过：右槽隐藏或环移到模型右侧时恢复原生入口；摘要中被聚焦的按钮变为静态读数时焦点回摘要，不抢占外部焦点；关闭原生明细后等焦点离开旧入口再接管；鼠标移出窗口时关闭悬停预览，不干扰键盘聚焦。
+- **构建与回归**：`npm run build` 成功；定向 24 通过，client/theme 145 通过，全量 `npm test` 485 通过，三组均 0 失败、0 跳过。第一次全量的 19 项正文平滑用例因环境未安装默认 Edge 而未能启动；设置 `DSC_BROWSER_CHANNEL=chrome` 后全量通过，未跳过或改写用例。
+- **静态检查**：`git diff --check`、变更的 JS/MJS 语法和两份 locale 的 30 个键一致；bundle SHA-256：`101cd796b0443922ba9acdb51fcf886acbaf6d64fa4197fe88327829db1ed76b`。未提交、合并、推送或部署。
 
 ## Verification Checklist
 
-- **主流程：** Windows 隔离 Desktop 记录三行预览、三项摘要、分项导航和两项原生下钻；收起仅一枚环，原生统计内容、精简／详细和缓存精度一致。模型左侧同轴。
-- **关联／边界：** 记录已知、未知、0%、满／超容量、缓存接近全命中、活动模式、模型和会话切换、两个输入区、第三方兄弟／同 ID、原生已打开、卸载。检查模型与发送、权限、附件、Todo／Goal／队列及顶部摘要不变。
-- **视觉和动效：** 与用户 Codex 参考图同尺度比对；中英文、浅深主题、窄窗、滚动、键鼠／触屏、减少动态效果。数值不截断，焦点、原生 portal 和窗口锚点层级正确，无跳位。
-- **Build / Test：** `npm run build` → `node --test scripts/test-client.mjs scripts/test-theme.mjs` → `npm test`。带安装版 `DSH_ASAR` 运行；报告实际结果，关键浏览器用例不能跳过。
-- **Lint / Typecheck：** 项目未配置独立命令。执行 `git diff --check`；运行 `node --check src/composer-context.js`、`node --check src/client.js`、`node --check lib/client.js`；两份 JSON 可解析且键一致，不称为独立 lint/typecheck。
-- **记录：** 每步验证后按用户格式报告；结束后用 Git 实际差异一次性更新下表，记录未覆盖项；不把计划修改误报为产品实现。
+- **主流程：** Desktop 只常驻模型左侧一枚环；悬停预览、点击摘要、三种分项详情、逐级返回。与原读数和 accepted 模式核对；无空 dock 占位。
+- **关联与边界：** ASAR 夹具覆盖未知、0%、超过容量、缓存接近全命中、缺失活动投影、未绑定会话、活动模式、两个输入区、未匹配布局、同 ID 竞争、未知兄弟、初始化和卸载；模型、Todo／Goal／队列与齿轮回归不受影响。
+- **布局与动效：** 中英文、明暗、鼠标、键盘、触屏、窄窗、滚动和减少动效；Codex 参考图同尺度核对，不把裁图像素当成固定规格。
+- **命令：** `DSH_ASAR='D:/Program Files/DeepSeekHarness/resources/app.asar'`、`TZ=Asia/Singapore`；依次 `npm run build`、`node --test scripts/test-client.mjs scripts/test-theme.mjs`、`npm test`。显式指定 `DSC_PLAYWRIGHT_PATH` 时记录实际通过、失败、跳过。
+- **静态验证：** `git diff --check`，`node --check src/composer-context.js`、`node --check src/client.js`、`node --check lib/client.js`；两份 JSON 解析及键一致。项目无独立 lint/typecheck，不冒称已运行。
 
 ## Plan Adjustment
 
-旧计划 Step 3 复制注册依赖可靠的宿主条目来源，真实 Desktop 无法用 `WC` 证明来源，且旧夹具显式命名不等于真实运行。已确认的新路线是先验证同一输入区中原生控件的原位呈现和分层交互，不复制注册。不扩大原始功能或产品文件范围；仍须通过 Step 1 才能改产品代码。后续变更先报告、经确认后记录。
+原计划要求复用现有统计控件及原生下钻，先前复制路径和后续原位呈现均因公开接口缺乏可验证的包来源或复用入口阻塞。用户确认不改 DSH，改为借鉴本地 Claude 插件的投影读取方式，从宿主数据自绘统计摘要和下钻。改变的是统计详情的渲染者，不改变布局目标、交互、宿主计量或生效范围；已接受的精简／详细设置继续生效。只在无同 ID 竞争、当前实例有已知布局且可展示对应信息时收起旧入口。配置只读 `src/client.js` 及插件的现有文件。基线和失败的来源调查如实保留，后续计划变更仍先确认。
 
 ## Changed Files Tracking
 
 | File | Action | Change |
 | --- | --- | --- |
+| `src/composer-context.js` | 修改 | 只读投影派生、同实例接管与几何判定、可逆标记、分层窗口和焦点恢复。 |
+| `src/client.js` | 修改 | 注入配置表的已接受快照；为圆环浮层增加可选的不可交互退场态。 |
+| `src/style.css` | 修改 | 圆环、预览和摘要／详情样式，以及局部隐藏、切层与减少动效。 |
+| `locale/composer-context/en.json` | 修改 | 英文窗口、分项、用量与返回文案。 |
+| `locale/composer-context/zh.json` | 修改 | 与英文同键的中文文案。 |
+| `scripts/test-client.mjs` | 修改 | 投影与槽位合同单测、安装版 ASAR 交互、布局回退与焦点边界回归。 |
+| `scripts/test-theme.mjs` | 修改 | 生成样式的局部隐藏、预览色阶、数字对齐与 tooltip 隔离断言。 |
+| `lib/client.js` | 重新生成 | `npm run build` 输出，未手工编辑。 |
+| `docs/superpowers/plans/2026-12-09-codex-composer-context-window.md` | 新增 | 隔离工作树执行计划、验收记录及实际变更表。 |

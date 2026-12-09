@@ -1,7 +1,7 @@
 # Implementation Plan
 
 - **主题：** Codex 桌面弹层几何与材质对齐
-- **状态：** 待审批。当前只新增本文档；不开始 Coding。
+- **状态：** 已按获批计划在独立工作树执行。验证结果及实机缺项见文末。
 - **基线：** 内层仓库 `dsh-codex-style/`，`codex/codex-design-five-fixes` @ `319ebf3`，插件 `0.5.6`。以下均使用仓库相对路径。
 - **执行方式：** 明确获批后，加载 Superpowers `executing-plans` 和 `test-driven-development`，按步骤执行并记录。技术栈保持 DSH/Cordis、React `h()`、CSS、Node.js ≥ 20、现有 `node:test` 与宿主 Playwright 夹具。
 
@@ -44,9 +44,9 @@
 
 #### Change
 
-- [ ] **确认用户明确批准本文件后**，复查分支、提交、重叠文件差异和工作树；若基线变化改变上述结论或需要其他文件，走 Plan Adjustment。此步不写业务代码。
-- [ ] 使用临时配置或可丢弃测试项目比较 DSH 与原版 Windows。在同一系统 DPI、应用缩放、窗口尺寸、语言和主题下记录排序父子层、两种右键、权限下拉、重命名的改前图。记录盒体（不含阴影）、面板内距、首行文字起点、行高、圆角及材质。截图放在仓库外，不接触实际项目数据。遇原生右键单列平台差异；无法取得某入口的运行证据则注明，并区分参考 WebView 与真机结论。
-- [ ] 复跑已安装包基线。只缺自动探测路径时补 `DSC_PLAYWRIGHT_PATH`／`DSH_BROWSER_EXECUTABLE`；目标浏览器用例跳过不等于通过。
+- [x] **确认用户明确批准本文件后**，复查分支、提交、重叠文件差异和工作树；若基线变化改变上述结论或需要其他文件，走 Plan Adjustment。此步不写业务代码。
+- [x] 使用临时配置或可丢弃测试项目比较 DSH 与原版 Windows。在同一系统 DPI、应用缩放、窗口尺寸、语言和主题下记录排序父子层、两种右键、权限下拉、重命名的改前图。记录盒体（不含阴影）、面板内距、首行文字起点、行高、圆角及材质。截图放在仓库外，不接触实际项目数据。遇原生右键单列平台差异；无法取得某入口的运行证据则注明，并区分参考 WebView 与真机结论。
+- [x] 复跑已安装包基线。只缺自动探测路径时补 `DSC_PLAYWRIGHT_PATH`／`DSH_BROWSER_EXECUTABLE`；目标浏览器用例跳过不等于通过。
 
 #### Reason
 
@@ -82,7 +82,7 @@ node --test --test-name-pattern='ordinary and view menus share|owned overlays ke
 
 #### Change
 
-- [ ] 在 `scripts/test-client.mjs` 的 `workspaceOverlayFixture` 用例附近加入以下测试。前两个辅助函数在本文件内复用，不写进产品。
+- [x] 在 `scripts/test-client.mjs` 的 `workspaceOverlayFixture` 用例附近加入以下测试。前两个辅助函数在本文件内复用，不写进产品。
 
 ```js
 async function readOverlayGeometry(locator) {
@@ -145,7 +145,7 @@ test('thread context menu keeps its own compact geometry', { skip: modelPickerBr
 });
 ```
 
-- [ ] 在 `scripts/test-theme.mjs` 的 `owned overlays keep independent menu, editor, dialog, tooltip and notice elevations` 中，紧接现有 pin/footer 描边循环，加入：
+- [x] 在 `scripts/test-theme.mjs` 的 `owned overlays keep independent menu, editor, dialog, tooltip and notice elevations` 中，紧接现有 pin/footer 描边循环，加入：
 
 ```js
   const pin = css.match(/\.dsc-pin-context-menu\s*\{([^}]*)\}/)[1];
@@ -154,8 +154,8 @@ test('thread context menu keeps its own compact geometry', { skip: modelPickerBr
   assert.match(pinItem, /min-height:\s*28px;\s*padding:\s*0 8px;\s*border-radius:\s*var\(--cx-radius-md\);/);
 ```
 
-- [ ] 执行下方定向命令建立红灯：旧包的会话行圆角为 7px、导航菜单内距为 6px。确认不是测试挂载或 selector 失败。
-- [ ] 仅将会话 `Popover` 的 `className` 从 `'dsc-command-menu'` 改为 `'dsc-command-menu dsc-thread-context-menu'`。项目语义、参数和通用 CSS 保持不变。在命令菜单规则后加入以下专用样式：
+- [x] 执行下方定向命令建立红灯：旧包的会话行圆角为 7px、导航菜单内距为 6px。确认不是测试挂载或 selector 失败。
+- [x] 仅将会话 `Popover` 的 `className` 从 `'dsc-command-menu'` 改为 `'dsc-command-menu dsc-thread-context-menu'`。项目语义、参数和通用 CSS 保持不变。在命令菜单规则后加入以下专用样式：
 
 ```css
 .dsc-menu.dsc-thread-context-menu {
@@ -176,7 +176,7 @@ test('thread context menu keeps its own compact geometry', { skip: modelPickerBr
 }
 ```
 
-- [ ] 在导航菜单原规则里分别替换下列声明，其他声明不动：
+- [x] 在导航菜单原规则里分别替换下列声明，其他声明不动：
 
 ```diff
  .dsc-pin-context-menu
@@ -218,7 +218,7 @@ node --test --test-name-pattern='thread context menu keeps its own compact geome
 
 #### Change
 
-- [ ] 将 `test-theme.mjs` 同一测试中权限菜单的两条旧断言替换为：
+- [x] 将 `test-theme.mjs` 同一测试中权限菜单的两条旧断言替换为：
 
 ```js
   const permissionRules = [...css.matchAll(/\.dsc-menu\.dsc-permission-menu\s*\{([^}]*)\}/g)]
@@ -229,7 +229,7 @@ node --test --test-name-pattern='thread context menu keeps its own compact geome
   for (const rule of permissionRules) assert.doesNotMatch(rule, /box-shadow|backdrop-filter/);
 ```
 
-- [ ] 在 `scripts/test-client.mjs` 加以下用例，用测试页自己的会话绑定模拟一次失败，并复用 Step 2 定义的测量函数：
+- [x] 在 `scripts/test-client.mjs` 加以下用例，用测试页自己的会话绑定模拟一次失败，并复用 Step 2 定义的测量函数：
 
 ```js
 test('thread rename uses compact geometry without changing submit behavior', { skip: modelPickerBrowserSkip }, async t => {
@@ -274,8 +274,8 @@ test('thread rename uses compact geometry without changing submit behavior', { s
 });
 ```
 
-- [ ] 建立红灯：直接用下方的第二条命令；旧包无权限专用规则、重命名仍宽 520px。
-- [ ] 把原 `.dsc-permission-menu { padding: 4px; }` 替换成以下规则。保持 322px 配置宽度和说明行原样，不改 `PermissionRiskDialog`：
+- [x] 建立红灯：直接用下方的第二条命令；旧包无权限专用规则、重命名仍宽 520px。
+- [x] 把原 `.dsc-permission-menu { padding: 4px; }` 替换成以下规则。保持 322px 配置宽度和说明行原样，不改 `PermissionRiskDialog`：
 
 ```css
 .dsc-menu.dsc-permission-menu { padding: 4px; border-radius: var(--cx-radius-xl); }
@@ -284,7 +284,7 @@ test('thread rename uses compact geometry without changing submit behavior', { s
 }
 ```
 
-- [ ] 只在 `RenameThreadDialog` 的 `form` 将 `className` 改为 `'dsc-modal__panel dsc-modal__panel--rename-thread'`。在共享模态规则之后加专用类。沿用模态层遮罩与描边，紧凑表单按同名原版的轻投影使用现有 `--cx-shadow-lg`。外层已有 24px 安全区，百分比限制以内层可用空间为准。
+- [x] 只在 `RenameThreadDialog` 的 `form` 将 `className` 改为 `'dsc-modal__panel dsc-modal__panel--rename-thread'`。在共享模态规则之后加专用类。沿用模态层遮罩与描边，紧凑表单按同名原版的轻投影使用现有 `--cx-shadow-lg`。外层已有 24px 安全区，百分比限制以内层可用空间为准。
 
 ```css
 .dsc-modal__panel--rename-thread {
@@ -342,7 +342,7 @@ node --test --test-name-pattern='thread rename uses compact geometry|thread cont
 
 #### Change
 
-- [ ] 在 `scripts/test-client.mjs` 加以下已正常工作的样板回归（预期在原基线也通过；不是缺陷红灯）：
+- [x] 在 `scripts/test-client.mjs` 加以下已正常工作的样板回归（预期在原基线也通过；不是缺陷红灯）：
 
 ```js
 test('native sidebar sort menus retain their baseline geometry', { skip: modelPickerBrowserSkip }, async t => {
@@ -377,7 +377,7 @@ test('native sidebar sort menus retain their baseline geometry', { skip: modelPi
 });
 ```
 
-- [ ] 完成第 5 节检测；对照 Step 1 的条件采改后图，逐项记录差异和未测项。用 `git status` 与 `git diff` 核对只改获批文件，不将其他生成物、截图或未跟踪文件夹纳入变更。
+- [x] 完成第 5 节检测；对照 Step 1 的条件采改后图，逐项记录差异和未测项。用 `git status` 与 `git diff` 核对只改获批文件，不将其他生成物、截图或未跟踪文件夹纳入变更。
 
 #### Reason
 
@@ -402,34 +402,82 @@ git status --short --branch
 
 ## 4. Changed Files Tracking
 
-只记录实际已改的文件；每修改一个文件，立即在本表添加或更新其 Step、原因。允许写入的边界见第 2 节。生成物只由 `npm run build` 更新；若出现其他文件的内容差异，暂停并记录调整，不顺手覆盖。
+相对 `319ebf3` 的实际变更。允许写入的边界见第 2 节；生成物只由 `npm run build` 更新。
 
-| File | Action | Reason |
+| File | Action | Change |
 | ---- | ------ | ------ |
-| `docs/plans/2026-12-09-codex-overlay-geometry-implementation-plan.md` | Add | Phase 1：把已确认的 Mini Plan 写成待审批执行文档。 |
+| `src/client.js` | Modify | Step 2–3：仅给会话右键 Popover 和会话重命名表单加专用类，不改交互。 |
+| `src/style.css` | Modify | Step 2–3：局部调整会话、导航右键、权限下拉和会话重命名的样式。 |
+| `scripts/test-client.mjs` | Modify | Step 2–4：会话右键与项目菜单隔离、紧凑改名与短窗重试、排序父子层基线回归。 |
+| `scripts/test-theme.mjs` | Modify | Step 2–3：锁定导航右键行几何及权限下拉专用圆角，保留原有表面隔离断言。 |
+| `lib/client.js` | Modify | 由构建生成，仅更新内嵌 CSS 和两处新增类名。 |
+| `docs/plans/2026-12-09-codex-overlay-geometry-implementation-plan.md` | Add | 获批计划及本次工作树的实际执行、证据和缺项。 |
 
 ## 5. Verification Checklist
 
-- [ ] **主流程｜会话右键：** 鼠标、Shift+F10、菜单键均打开；命令仍为重命名、置顶／取消置顶、分叉、归档／取消归档。核对指针定位、方向键、外点、Escape 回焦及活动归档确认。
-- [ ] **主流程｜导航右键：** 默认和键盘焦点态对照排序行几何；取消／外点不写宿主，取消固定只作用于目标，关闭后回原锚点或现有回退位置。
-- [ ] **主流程｜权限：** 选中态、说明展开和换行、风险取消不提交；不能就绪或锁定时行为不变。权限确认框不继承下拉 CSS。
-- [ ] **主流程｜改名：** 输入自动选中、空白校验、Tab 循环、IME 回车不误提交、取消无写入、失败保留草稿、精确目标重试成功。
-- [ ] **关联流程：** 排序父子面板几何保持基线，Escape 先子后父；手动排序／最近更新仍交宿主。项目「更多」仍按内容定宽，项目编辑／移除不变；齿轮不抢第三方自身浮层的 Escape。抽检模型／推理、Hero 项目选择、通知、摘要、上下文圆环、技能、批注、Todo／Queue 与过去的隔离回归。
-- [ ] **边界与视觉：** 深浅色及打开中切换、四边碰撞、278×135 CSS px 的短窄夹具（真机按其最小可用尺寸）、长中文名称／说明、减少动效、无 squircle 和无滤镜回退。用同 DPI／缩放前后图对齐盒体不含阴影、圆角、内距、首行基线、描边及材质；记录原版是否系统菜单。极限行为仅经夹具观测时明确标注。
-- [ ] **Test：** 记录两轮红／绿、定向、全量的命令、退出码、通过／失败／跳过数；明确哪些是浏览器或桌面实测。
-- [ ] **Build：** `npm run build` 退出码 0，检查生成包只出现 `lib/client.js` 的预期内容差异。
-- [ ] **Lint：** 无独立脚本（N/A）；另以 `git diff --check`、`git diff --cached --check` 检查补丁格式，不声称等价于 lint。
-- [ ] **Typecheck：** 无独立脚本（N/A）；不增加脚本、TypeScript 或依赖。
+- [x] **主流程｜会话右键：** DSH 深浅主题验证鼠标、Shift+F10、合成菜单键、方向键、外点和 Escape 回焦；四项命令及定位逻辑未变。活动会话归档确认与边界回焦由浏览器夹具覆盖。
+- [x] **主流程｜导航右键：** DSH 验证指针和键盘入口、Escape 回原锚点、外点后仍固定、一次取消固定只移除测试导航项。与排序样板有相同的 28px 行高、`0 8px` 行内距和 8px 行圆角；关闭及锚点失效时的回退逻辑未改。
+- [x] **主流程｜权限：** DSH 验证选中态、说明和风险确认取消；浏览器夹具验证未就绪、锁定、长说明换行与取消无提交。原生 `<dialog>` 确认框不继承下拉样式。
+- [x] **主流程｜改名：** DSH 验证初始全选、空白校验、Tab 循环、取消不改名、合成 IME 回车不提交及保存；浏览器夹具验证失败保留草稿、短窗滚动并重试到同一会话。
+- [x] **关联流程：** 排序父子层几何保持基线，Escape 先关子层再回启动按钮；宿主视图夹具验证手动排序／最近更新选择均可往返。项目「更多」按内容定宽，编辑／移除、禁用排序选项和挂起时防重复移除通过既有回归；齿轮／帮助不抢第三方浮层的 Escape。模型／推理、Hero 项目选择、通知、摘要、上下文圆环、技能、批注、Todo／Queue 由定向或全量套件抽检，不等同于逐项实机验收。
+- [x] **本地边界与视觉：** DSH 同视口、DPR、缩放下留存浅深色前后图；浏览器夹具验证弹层开启时切换主题、会话菜单四角、278×135 CSS px 改名滚动、长中文项目／会话名称和权限说明。减少动效下菜单根动画 `dsc-pop-in` 与改前一致，行无动画；旧 Chromium 验证无 squircle 圆角回退，模拟关闭材质 `@supports` 验证深浅色不透明回退。
+- [ ] **未覆盖的实机项：** Windows Codex 同版本同入口对照及 native / WebView 分流、高 DPI、实际 Windows IME 候选确认、系统最小窗口尺寸。项目菜单没有改前实机配对图；导航锚点消失后的回焦未单独实测。前后记录的首行文字坐标是容器左上角偏移，不是字体基线；导航右键未采到该偏移。
+- [x] **Test：** 两轮红／绿、定向、首次全量与复跑均记录退出码和计数，见各步骤。
+- [x] **Build：** `npm run build` 退出码 0，生成物只有 `lib/client.js` 内容变化，排除内嵌 CSS 和两处类名后与基线一致。
+- [x] **Lint：** 无独立脚本（N/A）；`git diff --check`、`git diff --cached --check` 检查补丁格式，不等同于 lint。
+- [x] **Typecheck：** 无独立脚本（N/A）；未增加脚本、TypeScript 或依赖。
 
 ## Plan Adjustment
 
-无调整，待审批。若影响范围扩大、原计划不准确，或必须修改未列出的文件，**先停止 Coding**。在本节追加：**原计划**（步骤与原范围）、**新发现**（代码／复现证据）、**为什么需要调整**、**新增修改范围**（文件、行为、验证）；明确标为待审批。用户确认修订前不继续。
+无调整，按获批范围执行。若影响范围扩大、原计划不准确，或必须修改未列出的文件，**先停止 Coding**。在本节追加：**原计划**（步骤与原范围）、**新发现**（代码／复现证据）、**为什么需要调整**、**新增修改范围**（文件、行为、验证）；明确标为待审批。用户确认修订前不继续。
 
 ## Execution Log
 
-尚未开始执行。获批后记录实际工作树、基线与验收环境。每完成一步立即追加 `### Step N Completed`（用实际步骤编号），依序记录：
+- **工作树：** `D:/code/ai/dsh-codex-style/worktrees/codex-overlay-geometry`，分支 `codex/overlay-geometry`，基于 `codex/codex-design-five-fixes` 的 `319ebf3`。保持源工作树和其他并行工作树原样。
+- **环境：** Windows、Node `v24.19.0`、`TZ=Asia/Singapore`。用本机已安装 DSH `0.2.2-rc.5` 的 `D:/Program Files/DeepSeekHarness/resources/app.asar` 作为 `DSH_ASAR`；`DSC_PLAYWRIGHT_PATH` 指向 `$HOME/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright`，`DSC_BROWSER_CHANNEL=chromium`。未新增依赖。
+- **证据目录：** `C:/Users/guojl/AppData/Local/Temp/dsc-overlay-geometry.cfAvV3Lv/`，不入库。实机使用隔离 DSH 配置、临时项目和本地合成模型；前后均为 1280×820 CSS px、DPR 1、100% 应用缩放，分别采浅色、深色。各采样目录含 PNG 与 `results.json`。
 
-- **Modified:** 实际文件；纯验证步骤注明无产品文件变更。
-- **Changes:** 具体变更或测量结论。
-- **Reason:** 变更理由。
-- **Verification:** 实际命令、退出码、测试计数、截图证据及未覆盖情况。
+### Step 1 Completed
+
+- **Modified:** 工作树内复制获批计划；无产品变更。
+- **Changes:** 核对基线和文件边界；采 `before-light/`、`before-dark/`。Windows Codex `26.1120.50957` 隔离启动等待 25 秒超时，未获得同入口运行证据；包内有 Electron 原生和 WebView 两条路径，无法据此判定该入口实际分流。仅使用已恢复的标记和样式作为参考。
+- **Reason:** 将本地 DSH 基线、原版静态参考与原版运行证据分开。
+- **Verification:** `npm ci --no-audit --no-fund` 退出码 0，锁文件无差异。第 1 步定向命令退出码 0，11 通过／0 失败／0 跳过；`npm test` 退出码 0，477／0／0（`baseline-full.log`）。启用 Playwright 后曾因默认 Edge 不存在导致浏览器用例启动失败，用现有 Chromium 通道复跑，不改测试或安装新依赖。
+
+### Step 2 Completed
+
+- **Modified:** `src/client.js`、`src/style.css`、`scripts/test-client.mjs`、`scripts/test-theme.mjs`、`lib/client.js`。
+- **Changes:** 会话菜单加专用类，保留 228px 宽、6px 面板内距和 24px 行高，行圆角改为 12/15px，支持时启用 90% 面色和 8px 模糊。导航右键保留独立外壳，采用排序样板的内距与行几何。定位、回焦和命令未改。
+- **Reason:** 会话菜单采用 WebView 同类样式，导航只借用已认可的行密度，不把材质套到项目菜单。
+- **Verification:** 第 2 步定向命令旧包退出码 1，4 通过／2 失败／0 跳过（旧会话行 7px、导航面板内距 6px）；`npm run build` 退出码 0 后同命令退出码 0，6／0／0（`step2-red.log`、`step2-green.log`）。`step2-dark/` 验证几何和键盘、外点、取消固定行为，最终双主题数值见下表。
+
+### Step 3 Completed
+
+- **Modified:** `src/client.js`、`src/style.css`、`scripts/test-client.mjs`、`scripts/test-theme.mjs`、`lib/client.js`。
+- **Changes:** 权限下拉只覆盖 12/15px 圆角，保留 322px 宽度配置及 4px 内距。会话改名加专用紧凑表单规则，420px 标准宽度、20px 内距、16/20px 圆角，支持时取 90% 面色与 24px 模糊；短窗内部滚动。未改权限确认、公共模态及保存合同。
+- **Reason:** 让两个不同入口按各自参考收紧，不影响共享下拉或模态。
+- **Verification:** 第 3 步定向命令旧包退出码 1，4 通过／2 失败／0 跳过（旧改名 520px 宽、权限无专用规则）；构建退出码 0 后同命令退出码 0，6／0／0（`step3-red.log`、`step3-green.log`）。短窗夹具验证两次请求均为 `['s1', 'workspaceOperation', '修改后的对话']`。DSH 浅深主题最终探针的 `unavailable` 均为空，验证改名保存、取消、合成 IME、权限帮助和风险取消。
+
+### Step 4 Completed
+
+- **Modified:** `scripts/test-client.mjs` 新增真实排序父子层基线回归，补本执行记录；无新增产品修改。
+- **Changes:** 在真实 `makeSidebarChrome` 夹具中切换深浅主题，断言父子层的宽高、内距、首行几何、圆角和不透明表面，显式聚焦子项后检查两级 Escape 与回焦。仓库外探针对照全部四行和双向排序选择，未扩大随包测试范围。
+- **Reason:** 防止四处专用样式影响用户认可的排序面板及其他无关弹层。
+- **Verification:** `npm run build` 退出码 0，client 868035 bytes、navigation 260 bytes。`node --test scripts/test-client.mjs scripts/test-theme.mjs scripts/test-sidebar-recents.mjs scripts/test-sidebar-pins.mjs` 退出码 0，210 通过／0 失败／0 跳过（`final-targeted.log`）。首次 `npm test` 退出码 1，479／1／0（`final-full.log`）：未改动的 Windows 通知队列用例耗时 6.27 秒，断言 `18 !== 1`；可能触发其依赖的 5 秒派发期限，未直接记录中止信号。确认通知源、用例与产物均无差异，`node --test scripts/test-notifications-host.mjs` 退出码 0，12／0／0；不改代码重跑 `npm test` 退出码 0，480／0／0（`final-notifications-recheck.log`、`final-full-recheck.log`）。两个 Git diff 格式检查退出码 0，`git status --short --branch` 只见白名单文件；未暂存、提交、发布或合并。
+- **补充夹具：** Chromium 133.0.6943.16 不支持 `corner-shape`，对排序、会话和改名执行定向用例，退出码 0，3／0／0（`fallback-chromium133.log`）。现代 Chromium 模拟略过两处材质查询，验证深浅色不透明面色、无模糊、单层描边（`fallback-filter.log`，退出码 0）。`overlay-boundary-qa.log` 退出码 0：两个排序菜单四行前后一致；278×135 下会话菜单夹在四角且位置前后一致；权限夹具 278px 视口下菜单 254px，长说明和帮助换行，取消无调用。
+
+#### DSH 桌面前后对照
+
+尺寸均为 CSS px，不含阴影；行内距为上下／左右。以下数值来自浅深两主题的 PNG 与计算样式。首行文字坐标是相对面板左上角的偏移。
+
+| 表面 | 改前 → 改后 | 保留／材料变化 |
+| --- | --- | --- |
+| 会话右键 | 228×108 → 228×108；行圆角 7 → 15 | 内距 6，行高 24、行内距 0/8、外圆角 20、首行偏移 (38, 8)；不透明 → 90% 面色及 8 模糊，单层 0.5 描边。 |
+| 导航右键 | 184×46 → 184×36；内距 6 → 4/6；行高 34 → 28、行内距 6/8 → 0/8、行圆角 6 → 8 | 原点 (25, 106)、外圆角 20、不透明面色及阴影不变。 |
+| 权限下拉 | 322×212 → 322×212；外圆角 20 → 15 | 内距 4、首选项测得高 65、文字偏移 (36, 36)、面色及阴影不变。 |
+| 会话重命名 | 520×200 → 420×192；内距 24 → 20；外圆角 16 → 20 | 仍居中，不透明 → 90% 面色及 24 模糊，单层 0.5 描边。 |
+| 排序父／子 | 各 182×64 → 182×64 | 内距 4/6、行高 28、行内距 0/8、行圆角 8、外圆角 20、首行偏移 (38, 8)。两主题均不透明、无模糊；父／子位置不变。 |
+| 原生权限风险确认 | 520×379 → 520×379 | 内距 20、外圆角 20、面色及阴影不变。 |
+| 项目「更多」 | 改前未取得桌面图；改后 195×146 | 内距 6、行高 24、行内距 0/8、行圆角 7、不透明无模糊。内容定宽、独立材质和行为另由夹具验证。 |
+
+浅色改前探针部分面板的 Y 坐标在入场动画尚未结束时采到，不将这几像素的偏移视为定位改变。排序子项显式聚焦、项目行先 hover 后，改后实机探针可完成全部已记录路径。上述对照是 DSH 改前／改后，不是 Windows Codex 原版同入口像素验收。
