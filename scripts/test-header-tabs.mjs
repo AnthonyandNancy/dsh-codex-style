@@ -164,6 +164,53 @@ test('viewRowPlan lets the host render views while the capsule fits the real fre
   assert.equal(viewRowPlan({ contentWidth: 800, actionsWidth: Number.NaN, narrow: false }).mode, 'inline');
 });
 
+test('viewRowPlan reserves space for summary without shrinking the measured host row', async () => {
+  const { viewRowPlan } = await fixture();
+  const input = { contentWidth: 800, actionsWidth: 400, narrow: false };
+  const plain = viewRowPlan(input);
+  const summary = viewRowPlan({ ...input, summaryWidth: 34 });
+  assert.equal(summary.width, plain.width);
+  assert.equal(summary.capsule, plain.capsule - 34);
+  assert.equal(viewRowPlan({ contentWidth: 600, actionsWidth: 400, narrow: true, summaryWidth: 34 }).mode, 'stacked');
+});
+
+test('header presenter reserves and restores only the current View row summary width', async t => {
+  const f = presenterFixture();
+  const presenter = await f.presenter;
+  t.after(() => presenter.dispose());
+  const summary = fakeNode({ tag: 'button', attrs: { 'data-dsc-session-summary-trigger': '' }, rect: { left: 400, top: 30, width: 28, height: 28 } });
+  f.viewRow.children.push(summary);
+  summary.parentElement = f.viewRow;
+  presenter.sync();
+  assert.equal(f.viewRow.style.getPropertyValue('--dsc-view-row-width'), '820px');
+  assert.equal(f.tabs.style.getPropertyValue('--dsc-view-max-width'), '392px');
+  assert.equal(f.tabs.style.getPropertyValue('--dsc-view-count'), '4');
+  assert.equal(f.tabs.style.getPropertyValue('--dsc-view-left'), '3.00px');
+
+  f.header.clientWidth = 628;
+  presenter.sync();
+  assert.equal(f.header.hasAttribute('data-dsc-header-views-own-row'), true);
+  assert.equal(f.tabs.style.getPropertyValue('--dsc-view-max-width'), '526px');
+  f.viewRow.children.pop();
+  summary.parentElement = null;
+  summary.isConnected = false;
+  presenter.sync();
+  assert.equal(f.tabs.style.getPropertyValue('--dsc-view-max-width'), '');
+
+  const originalQuery = f.header.querySelector;
+  const replacementTabs = fakeNode({ attrs: { 'data-conversation-tabs': '' } });
+  const replacementRow = fakeNode({ children: [replacementTabs] });
+  replacementRow.parentElement = f.header;
+  f.viewRow.isConnected = false;
+  f.tabs.isConnected = false;
+  f.header.querySelector = selector => selector === '[data-conversation-tabs]' ? replacementTabs : originalQuery(selector);
+  presenter.sync();
+  assert.equal(f.viewRow.hasAttribute('data-dsc-header-view-row'), false);
+  assert.equal(f.tabs.style.getPropertyValue('--dsc-view-count'), '9');
+  assert.equal(replacementRow.hasAttribute('data-dsc-header-view-row'), true);
+  assert.equal(replacementTabs.style.getPropertyValue('--dsc-view-max-width'), '');
+});
+
 test('viewSliderBox maps a tab rect into the tablist padding box', async () => {
   const { viewSliderBox } = await fixture();
   const regular = viewSliderBox({ tabsLeft: 100, tabsBorderLeft: 1, tabLeft: 111, tabWidth: 45 });

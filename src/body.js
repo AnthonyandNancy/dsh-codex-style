@@ -1579,13 +1579,14 @@ function mountCodexPresentation(ctx) {
   ctx.inject(['slots'], mountCodexBody);
 }
 
-// 只有前进后退、图片批注仍按独立子组件清单启停。
+// 前进后退、图片批注和会话摘要按独立子组件清单启停。
 function watchCodexPresentation(ctx) {
   let disposed = false;
   let revision = 0;
   const effects = [
     { path: '/navigation', name: 'codex-style-navigation-presentation', apply: mountCodexNavigation, inject: ['slots', 'layout', 'sessions', 'uiWorkspace', 'shortcuts'] },
-    { path: '/image-annotations', name: 'codex-style-image-annotations-presentation', apply: mountCodexImageAnnotations, inject: ['slots', 'sessions', 'uiSession', 'conversation', 'remote'] }
+    { path: '/image-annotations', name: 'codex-style-image-annotations-presentation', apply: mountCodexImageAnnotations, inject: ['slots', 'sessions', 'uiSession', 'conversation', 'remote'] },
+    { path: '/session-summary', name: 'codex-style-session-summary-presentation', apply: mountCodexSessionSummary, inject: ['slots', 'sessions', 'uiConversation', 'sidebarRight', 'uiWorkspace', 'conversation', 'locale'] }
   ];
   const setEnabled = (effect, enabled) => {
     if (enabled && !effect.feature) effect.feature = ctx.plugin({ name: effect.name, apply: effect.apply, inject: effect.inject });
