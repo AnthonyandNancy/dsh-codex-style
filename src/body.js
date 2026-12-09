@@ -1579,15 +1579,21 @@ function mountCodexPresentation(ctx) {
   ctx.inject(['slots'], mountCodexBody);
 }
 
-// 前进后退、图片批注和会话摘要按独立子组件清单启停。
+// 前进后退、图片批注按子组件启停；摘要子组件的开关只决定默认展开状态。
 function watchCodexPresentation(ctx) {
   let disposed = false;
   let revision = 0;
   const effects = [
     { path: '/navigation', name: 'codex-style-navigation-presentation', apply: mountCodexNavigation, inject: ['slots', 'layout', 'sessions', 'uiWorkspace', 'shortcuts'] },
-    { path: '/image-annotations', name: 'codex-style-image-annotations-presentation', apply: mountCodexImageAnnotations, inject: ['slots', 'sessions', 'uiSession', 'conversation', 'remote'] },
-    { path: '/session-summary', name: 'codex-style-session-summary-presentation', apply: mountCodexSessionSummary, inject: ['slots', 'sessions', 'uiConversation', 'sidebarRight', 'uiWorkspace', 'conversation', 'locale'] }
+    { path: '/image-annotations', name: 'codex-style-image-annotations-presentation', apply: mountCodexImageAnnotations, inject: ['slots', 'sessions', 'uiSession', 'conversation', 'remote'] }
   ];
+  const summaryDefaultOpen = createSnapshotStore(false);
+  const summary = {
+    path: '/session-summary',
+    name: 'codex-style-session-summary-presentation',
+    apply: scope => mountCodexSessionSummary(scope, summaryDefaultOpen),
+    inject: ['slots', 'sessions', 'uiConversation', 'sidebarRight', 'uiWorkspace', 'conversation', 'locale']
+  };
   const setEnabled = (effect, enabled) => {
     if (enabled && !effect.feature) effect.feature = ctx.plugin({ name: effect.name, apply: effect.apply, inject: effect.inject });
     else if (!enabled && effect.feature) { effect.feature.dispose(); effect.feature = undefined; }
@@ -1598,7 +1604,12 @@ function watchCodexPresentation(ctx) {
       const result = await ctx.remote.pluginInventory.list();
       if (disposed || request !== revision) return;
       if (!result.ok) throw new Error(result.error?.message || '无法读取呈现组件状态');
-      for (const effect of effects) setEnabled(effect, result.value.entries.some(row => row.moduleName === PLUGIN_PACKAGE + effect.path && row.enabled && row.fiberPhase === 'active'));
+      const { entries } = result.value;
+      for (const effect of effects) setEnabled(effect, entries.some(row => row.moduleName === PLUGIN_PACKAGE + effect.path && row.enabled && row.fiberPhase === 'active'));
+      // Disabled rows still describe an installed summary; preserve the last successful state on read errors.
+      const summaryRow = entries.find(row => row.moduleName === PLUGIN_PACKAGE + summary.path);
+      if (summaryRow) summaryDefaultOpen.set(summaryRow.enabled === true);
+      setEnabled(summary, Boolean(summaryRow));
     } catch (error) {
       if (disposed || request !== revision) return;
       for (const effect of effects) setEnabled(effect, false);
@@ -1608,5 +1619,9 @@ function watchCodexPresentation(ctx) {
   const offChanged = ctx.remote.$on('plugin-manager/changed', refresh);
   const offReset = ctx.on('connection/reset', refresh);
   refresh();
-  return () => { disposed = true; revision++; offChanged(); offReset(); for (const effect of effects) setEnabled(effect, false); };
+  return () => {
+    disposed = true; revision++; offChanged(); offReset();
+    for (const effect of effects) setEnabled(effect, false);
+    setEnabled(summary, false);
+  };
 }
