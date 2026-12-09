@@ -1,6 +1,6 @@
 const React = require('react');
 const { createPortal } = require('react-dom');
-const { Button, IconRefreshOutlineRegular, IconAgentPresetOutlineRegular, IconGlobeOutlineRegular } = require('@deepseek-ai/dsh-client-ui-primitives');
+const { Button, Switch, IconRefreshOutlineRegular, IconAgentPresetOutlineRegular, IconGlobeOutlineRegular } = require('@deepseek-ai/dsh-client-ui-primitives');
 const { createSnapshotStore } = require('@deepseek-ai/dsh-client-store');
 const h = React.createElement;
 const { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, useSyncExternalStore, useId } = React;
@@ -42,6 +42,35 @@ function PluginSupportSection({ subject }) {
     h('p', null, '如果您认为插件使用体验不错，可以到github点一颗star支持我'),
     h('a', { href: 'https://github.com/xinxing1708/DSH-Codex-Style', target: '_blank', rel: 'noopener noreferrer' },
       'GitHub · xinxing1708/DSH-Codex-Style', h(Icon, { name: 'arrowUpRight', size: 14 })));
+}
+function registerArchiveSettings(ctx, archiveFallback) {
+  if (!Switch) return undefined;
+  return ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
+    name: 'plugins.bundle.config',
+    key: PLUGIN_PACKAGE
+  }, function PluginArchiveSettings({ view } = {}) {
+    if (view !== 'page') return null;
+    return h(ArchiveSettingsSection, { ctx, archiveFallback });
+  }));
+}
+function ArchiveSettingsSection({ ctx, archiveFallback }) {
+  const { mode, write } = useArchiveVisibility(useWorkspaceView(ctx), archiveFallback);
+  const [message, setMessage] = useState('');
+  const titleId = useId();
+  const label = '显示已归档对话';
+  const onChange = async next => {
+    if (!write) return;
+    setMessage('');
+    try { await write(next ? 'show' : 'default'); }
+    catch (error) { setMessage('无法更改归档显示：' + errorText(error)); }
+  };
+  return h('section', { className: 'dsc-archive-settings', 'aria-labelledby': titleId },
+    h('h4', { id: titleId }, '设置'),
+    h('div', { className: 'dsc-archive-settings__card' },
+      h('div', { className: 'dsc-archive-settings__row' },
+        h('span', { className: 'dsc-archive-settings__label' }, label),
+        h(Switch, { checked: mode !== 'default', disabled: !write, label, className: 'dsc-archive-settings__switch', onChange })),
+      h(ErrorLine, { text: message })));
 }
 // 以页面时间轴零点对齐，错开开始、等待恢复和重新挂载的运行圈保持同一转角。
 function syncSessionSpinner(svg) {
@@ -805,7 +834,7 @@ function makeWorkspaceTree(ctx, completionStore, archiveNotice) {
     }
   });
   return function WorkspaceTree({
-    query = '', tools = true, active = true, onNavigate, renderFactorySlot, useRemoteAccess, view,
+    query = '', tools = true, active = true, onNavigate, renderFactorySlot, useRemoteAccess, view, archivedFilter = 'default',
     viewAnchor, viewMenuOpen = false, onToggleViewMenu, onSessionOrder, onActiveOrders
   }) {
     const catalog = useSource(ctx.sessions.list);
@@ -820,7 +849,6 @@ function makeWorkspaceTree(ctx, completionStore, archiveNotice) {
     const [recentLimit, setRecentLimit] = useState(SESSION_PAGE_SIZE);
     const [projectsOpen, setProjectsOpen] = useState(true);
     const [recentOpen, setRecentOpen] = useState(true);
-    const [showArchived, setShowArchived] = useState(false);
     const [sessionDrag, setSessionDrag] = useState(null);
     const [message, setMessage] = useState('');
     const [adding, setAdding] = useState(false);
@@ -854,7 +882,6 @@ function makeWorkspaceTree(ctx, completionStore, archiveNotice) {
     const run = async action => { setMessage(''); try { await action(); } catch (e) { if (alive.current) setMessage(errorText(e)); } };
     const archived = useMemo(() => new Set(workspaces.archivedSessionIds), [workspaces.archivedSessionIds]);
     const pinned = useMemo(() => new Set(workspaces.pinnedSessionIds), [workspaces.pinnedSessionIds]);
-    const archivedFilter = view?.archivedFilter ?? (showArchived ? 'show' : 'default');
     const onlyArchived = archivedFilter === 'only';
     const showArchivedRows = archivedFilter !== 'default';
     const manual = view?.orderBy === 'manual';
@@ -1224,11 +1251,6 @@ function makeWorkspaceTree(ctx, completionStore, archiveNotice) {
                   () => setRecentLimit(limit => limit >= visible.length ? SESSION_PAGE_SIZE : limit + SESSION_PAGE_SIZE)))))),
         !visible.length && catalog.phase === 'ready' && h('div', { className: 'dsc-empty' }, query ? '没有匹配的对话' : '选择项目，开始新对话'),
         catalog.phase !== 'ready' && h('div', { className: 'dsc-empty', role: 'status' }, '正在加载会话…')),
-      h('label', { className: 'dsc-archive-toggle' }, h('input', { type: 'checkbox', checked: archivedFilter !== 'default', onChange: e => {
-        const mode = e.target.checked ? 'show' : 'default';
-        setShowArchived(mode !== 'default');
-        if (view) run(() => view.actions.setArchivedFilter(mode));
-      } }), '显示已归档对话'),
       menu && h(Popover, { anchor: menuAnchor, point: menu.point, onClose: () => setMenu(null), label: '对话菜单', width: 228, className: 'dsc-command-menu' },
         h(Option, { title: '重命名', icon: 'pencil', onClick: () => { const target = menu; setMenu(null); hideHover(); setRenaming(target); } }),
         h(Option, { title: pinned.has(menu.sessionId) ? '取消置顶' : '置顶', icon: 'pin', onClick: () => { const target = menu; setMenu(null); togglePin(target); } }),
@@ -1699,6 +1721,8 @@ function apply(ctx) {
   for (const [name, component] of Object.entries(components)) register(ctx, name, component);
   // 自研插件更新已退役：不再注册详情页更新按钮、更新提醒、Host 更新服务或定时网络查询。
   // 插件版本更新统一由 DSH 原生插件页/市场负责；本插件只保留 DSH 本体更新入口（见下方 desktopUpdates）。
+  const archiveFallback = createSnapshotStore(undefined);
+  registerArchiveSettings(ctx, archiveFallback);
   ctx.slots.inject('plugins.detail.section', () => ctx.slots.register({ name: 'plugins.detail.section', id: 'codex-style:support' }, PluginSupportSection));
   // 等各区域自己的服务就绪；权限 RPC 的命名空间不能由 remote 根服务存在来推断。
   ctx.inject(['sessions', 'uiSession', 'workspaces', 'uiWorkspace', 'layout', 'shortcuts', 'remote', 'locale', 'pluginNavigation', 'modules'], scope => {
@@ -1712,7 +1736,7 @@ function apply(ctx) {
     const archiveNotice = createArchiveNotice(sessionId => scope.uiWorkspace.unarchiveSession(sessionId));
     scope.effect(() => () => archiveNotice.dispose(), 'codex-style: archive notice');
     scope.slots.inject('shell.overlay', () => scope.slots.register({ name: 'shell.overlay', id: 'codex-style:archive-notice' }, () => h(ArchiveNotice, { notice: archiveNotice })));
-    register(scope, 'sidebar.workspaces', makeSidebarChrome(scope, sidebar, archiveNotice));
+    register(scope, 'sidebar.workspaces', makeSidebarChrome(scope, sidebar, archiveNotice, archiveFallback));
     scope.slots.inject('shell.overlay', () => scope.slots.register({ name: 'shell.overlay', id: 'codex-style:shell' }, makeShellChrome(scope, sidebar)));
     register(scope, 'conversation.header.leading', makeCollapsedNewChat(scope));
   });

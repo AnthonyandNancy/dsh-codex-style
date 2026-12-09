@@ -306,9 +306,12 @@ test('primary controls, hover icons, and header title ship in the generated bund
   assert.equal((bundle.match(/'--dsw-alias-brand-primary':\s*'#0D0D0D'/g) || []).length, 2);
   assert.doesNotMatch(bundle, /'--dsw-alias-brand-primary':\s*'#(?:0285ff|2b68cb)'/);
 
-  // Plugin primary buttons and the archive checkbox.
+  // Plugin primary buttons stay monochrome; only the archive settings switch uses Codex blue.
   assert.match(css, /\.dsc-modal__save\s*\{[^}]*background:\s*#0D0D0D/);
-  assert.match(css, /\.dsc-archive-toggle input\s*\{[^}]*accent-color:\s*#0D0D0D/);
+  assert.doesNotMatch(css, /\.dsc-archive-toggle\b/);
+  assert.match(css, /body\[data-dsh-codex-style\] \.dsc-archive-settings button\.dsc-archive-settings__switch\s*\{[^}]*width:\s*28px[^}]*height:\s*16px/);
+  assert.match(css, /\.dsc-archive-settings button\.dsc-archive-settings__switch\[aria-checked="true"\]\s*\{[^}]*background:\s*#3a83f7/);
+  assert.match(css, /\.dsc-archive-settings__switch > span:only-child\s*\{[^}]*width:\s*12px[^}]*height:\s*12px/);
   assert.match(imageCss, /\.dsc-ia-primary\s*\{[^}]*background:\s*#0D0D0D/);
   assert.match(imageCss, /\.dsc-ia-popup-save\s*\{[^}]*background:\s*#0D0D0D/);
   assert.match(imageCss, /\.dsc-ia-popup-send\s*\{[^}]*background:\s*#0D0D0D/);

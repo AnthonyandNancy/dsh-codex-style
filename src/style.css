@@ -518,8 +518,6 @@ body[data-dsh-codex-chrome] [data-conversation-content][data-content-phase="hero
 .dsc-ui .dsc-project-more:hover, .dsc-ui .dsc-project-more:focus-visible { color: var(--cx-sidebar-text); background: #ffffff0d; }
 .dsc-ui .dsc-project-more:focus-visible { outline: 2px solid var(--cx-focus); outline-offset: -2px; }
 .dsc-empty { display: block; color: var(--cx-sidebar-muted); padding: 10px 12px; font-size: 12px; }
-.dsc-archive-toggle { padding: 8px 12px; display: flex; gap: 6px; align-items: center; font-size: 11px; color: var(--cx-sidebar-muted); }
-.dsc-archive-toggle input { accent-color: #0D0D0D; }
 .dsc-thread.is-archived .dsc-thread-main { opacity: .55; }
 .dsc-error { padding: 4px 8px; color: var(--cx-danger); font: 12px/17px var(--cx-font-sans); white-space: normal; max-width: 310px; }
 .dsc-menu { z-index: 10000; padding: 6px; background: var(--cx-popover-fill); border: 0; border-radius: var(--cx-radius-2xl); box-shadow: var(--cx-elevation-menu); overflow: auto; animation: dsc-pop-in 130ms ease both; }
@@ -809,6 +807,56 @@ body[data-dsh-codex-style] .dsc-ui.dsc-model-panel .dsc-option[aria-disabled="tr
    2) 对话正文列与输入框同宽：由插件测量输入框卡片的实际视觉宽度写入 --dsc-composer-visual-width，
       正文列优先取该值，回退到宿主 --dsh-composer-card-max-width（正文 + 32px）。 */
 body[data-dsh-codex-style] [data-conversation-scroll] [class*="_column"] { max-width: var(--dsc-composer-visual-width, var(--dsh-composer-card-max-width)); }
+.dsc-archive-settings {
+  --dsc-archive-track-off: var(--cx-border-l3);
+  color: var(--cx-text);
+  font: 14px/20px var(--cx-font-sans);
+}
+body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-archive-settings {
+  --dsc-archive-track-off: var(--cx-border-l1);
+}
+.dsc-archive-settings > h4 { margin: 0 0 12px; font: inherit; font-weight: 500; }
+.dsc-archive-settings__card {
+  background: var(--cx-nested);
+  border-radius: var(--cx-radius-2xl);
+  box-shadow: inset 0 0 0 .5px var(--cx-border-l1);
+}
+.dsc-archive-settings__row {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 60px;
+  padding: 12px 16px;
+  gap: 16px;
+}
+.dsc-archive-settings__label { min-width: 0; overflow-wrap: anywhere; }
+body[data-dsh-codex-style] .dsc-archive-settings button.dsc-archive-settings__switch {
+  box-sizing: border-box;
+  flex: none;
+  width: 28px;
+  height: 16px;
+  padding: 2px;
+  border-radius: var(--cx-radius-full);
+  background: var(--dsc-archive-track-off);
+  transition: background .15s ease;
+}
+body[data-dsh-codex-style] .dsc-archive-settings button.dsc-archive-settings__switch[aria-checked="true"] { background: #3a83f7; }
+body[data-dsh-codex-style] .dsc-archive-settings button.dsc-archive-settings__switch > span:only-child {
+  width: 12px;
+  height: 12px;
+  background: #fff;
+  transition: transform .15s cubic-bezier(.23, 1, .32, 1);
+}
+body[data-dsh-codex-style] .dsc-archive-settings button.dsc-archive-settings__switch[aria-checked="true"] > span:only-child { transform: translateX(12px); }
+body[data-dsh-codex-style] .dsc-archive-settings button.dsc-archive-settings__switch:focus-visible {
+  outline: 2px solid var(--cx-focus);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  body[data-dsh-codex-style] .dsc-archive-settings button.dsc-archive-settings__switch,
+  body[data-dsh-codex-style] .dsc-archive-settings button.dsc-archive-settings__switch > span:only-child { transition: none; }
+}
 /* 公开详情插槽在来源信息后声明；仅在本插件详情用 flex 顺序把来源信息排在支持提示之后。 */
 body[data-dsh-codex-style] [data-plugin-detail="@xinxing1708/dsh-codex-style"] [data-plugin-source] { order: 1; }
 .dsc-plugin-support { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 16px 0; color: #989898; font-size: 13px; line-height: 20px; }

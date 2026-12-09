@@ -32,11 +32,12 @@ const modelPickerBrowserSkip = !asarPath || !fs.existsSync(asarPath)
     : !browserPath ? 'Chromium unavailable; set DSH_BROWSER_EXECUTABLE' : false;
 
 // 只向测试暴露指定顶层函数；模块装载仍需完整 bundle，避免复制产品实现。
-async function loadClientExports(source, globals = {}) {
+async function loadClientExports(source, globals = {}, modules = {}) {
   let plugin;
   const store = value => ({ getSnapshot: () => value, set: next => { value = next; } });
   const window = { __ModuleLoader__: { load: definition => {
     plugin = definition.factory(name => {
+      if (Object.hasOwn(modules, name)) return modules[name];
       if (name === 'react') return { Component: class {}, createElement };
       if (name === '@deepseek-ai/dsh-client-store') return { createSnapshotStore: store };
       return {};
@@ -47,6 +48,79 @@ async function loadClientExports(source, globals = {}) {
   new Script(bundle).runInNewContext({ window, URL, URLSearchParams, AbortController, console: { warn() {}, error() {} }, ...globals });
   return plugin.fixture;
 }
+
+test('workspace view resolves the shadowed native store', async () => {
+  const { workspaceViewStore } = await loadClientExports('workspaceViewStore');
+  const replacement = { options: { priority: -1 }, store: { create: () => assert.fail('unrelated store') } };
+  const nativeStore = {
+    getSnapshot: () => ({ groupBy: 'workspace', orderBy: 'updated', archivedFilter: 'default' }),
+    subscribe: () => () => {},
+    actions: { setArchivedFilter() {}, setGroupBy() {}, setOrderBy() {} }
+  };
+  const native = {
+    options: {},
+    locale: 'workspace',
+    children: { 'sidebar.workspaces.directoryFlow': { kind: 'single', scope: 'root' } },
+    store: { create: () => nativeStore }
+  };
+  let entries = [replacement, native];
+  const ctx = { slots: {
+    entries: name => { assert.equal(name, 'sidebar.workspaces'); return entries; },
+    entriesOfSlot: () => [replacement]
+  } };
+  const bound = workspaceViewStore(ctx);
+  assert.equal(bound?.ready, true, 'find the native entry even when another entry wins the slot');
+  assert.equal(bound.store, nativeStore);
+  assert.equal(bound.store.getSnapshot().actions, undefined);
+
+  entries = [replacement];
+  assert.equal(workspaceViewStore(ctx).ready, false);
+  const { store: _handle, ...legacyNative } = native;
+  entries = [replacement, legacyNative];
+  assert.equal(workspaceViewStore(ctx).ready, true);
+  assert.equal(workspaceViewStore(ctx).store, undefined);
+
+  const { setArchivedFilter: _archive, ...legacyActions } = nativeStore.actions;
+  const legacyStore = { ...nativeStore, actions: legacyActions };
+  entries = [replacement, { ...native, store: { create: () => legacyStore } }];
+  assert.equal(workspaceViewStore(ctx).store, legacyStore, 'an older view can still group and sort');
+  entries = [replacement, { ...native, store: { create() { throw new Error('not available'); } } }];
+  assert.equal(workspaceViewStore(ctx).ready, false, 'a failed store is not a supported legacy view');
+});
+
+test('archived settings registers only the bundle config page', async () => {
+  const exports = 'registerArchiveSettings, ArchiveSettingsSection';
+  const { registerArchiveSettings, ArchiveSettingsSection } = await loadClientExports(exports, {}, {
+    '@deepseek-ai/dsh-client-ui-primitives': { Switch() {} }
+  });
+  const entries = new Map();
+  const ctx = { slots: {
+    inject(name, mount) {
+      assert.equal(name, 'plugins.bundle.config');
+      return mount();
+    },
+    register({ name, key }, component) {
+      assert.equal(name, 'plugins.bundle.config');
+      assert.equal(entries.has(key), false);
+      entries.set(key, component);
+      return () => entries.delete(key);
+    }
+  } };
+  const archiveFallback = {};
+  const dispose = registerArchiveSettings(ctx, archiveFallback);
+  assert.deepEqual([...entries.keys()], ['@xinxing1708/dsh-codex-style']);
+  const render = entries.get('@xinxing1708/dsh-codex-style');
+  assert.equal(render({ view: 'summary' }), null);
+  const page = render({ view: 'page' });
+  assert.equal(page.type, ArchiveSettingsSection);
+  assert.equal(page.props.ctx, ctx);
+  assert.equal(page.props.archiveFallback, archiveFallback);
+  dispose();
+  assert.equal(entries.size, 0);
+  const withoutSwitch = await loadClientExports('registerArchiveSettings');
+  withoutSwitch.registerArchiveSettings(ctx, archiveFallback);
+  assert.equal(entries.size, 0, 'a legacy host without Switch must not show an empty configuration section');
+});
 
 test('sidebar width seeds the native default without overwriting a drag', async () => {
   const { initializeSidebarWidth } = await loadClientExports('initializeSidebarWidth');
@@ -979,6 +1053,7 @@ test('retired self-update registers no update UI, namespace or network polling',
   const network = [];
   const window = { __ModuleLoader__: { load: definition => { plugin = definition.factory(name => {
     if (name === 'react') return { Component: class {} };
+    if (name === '@deepseek-ai/dsh-client-ui-primitives') return { Switch() {} };
     if (name === '@deepseek-ai/dsh-client-store') return { createSnapshotStore: value => ({ getSnapshot: () => value, set: next => { value = next; } }) };
     return {};
   }); } }, localStorage: { getItem: () => null }, addEventListener() {}, removeEventListener() {} };
@@ -1000,7 +1075,7 @@ test('retired self-update registers no update UI, namespace or network polling',
   const slots = {
     entries: () => [],
     inject: (name, factory) => { slotNames.push(name); try { factory(); } catch { /* 组件渲染由原生前端夹具负责 */ } return () => {}; },
-    register: options => { registered.push(options?.id); return () => {}; }
+    register: options => { registered.push(options); return () => {}; }
   };
   const ctx = {
     inject: (dependencies, callback) => { injections.push(dependencies); return () => {}; },
@@ -1010,9 +1085,13 @@ test('retired self-update registers no update UI, namespace or network polling',
   await new Promise(setImmediate);
   assert.equal(injections.some(dependencies => dependencies.includes('remote.codexStyleUpdates')), false);
   assert.equal(slotNames.includes('plugins.detail.actions'), false);
-  assert.equal(registered.includes('codex-style:check-update'), false);
-  assert.equal(registered.includes('codex-style:update-notice'), false);
-  assert.equal(registered.includes('codex-style:desktop-update'), true);
+  const registeredIds = registered.map(options => options.id);
+  assert.equal(registeredIds.includes('codex-style:check-update'), false);
+  assert.equal(registeredIds.includes('codex-style:update-notice'), false);
+  assert.equal(registeredIds.includes('codex-style:desktop-update'), true);
+  assert.equal(registeredIds.filter(id => id === 'codex-style:support').length, 1);
+  assert.deepEqual(registered.filter(options => options.name === 'plugins.bundle.config').map(options => options.key),
+    ['@xinxing1708/dsh-codex-style']);
   assert.deepEqual(network, []);
 });
 
@@ -1918,6 +1997,215 @@ test('chrome menus: Escape from the view launcher closes its open menu', { skip:
   await page.keyboard.press('Escape');
   assert.equal(await trigger.getAttribute('aria-expanded'), 'false', 'Escape on the launcher closes the docked menu');
   assert.equal(await trigger.evaluate(node => node === document.activeElement), true);
+});
+
+async function archiveSettingsBrowser(t) {
+  const asar = openModelPickerAsar(asarPath);
+  const routes = new Map();
+  try {
+    const prefix = 'dsh/node_modules/@deepseek-ai/dsh-web-frontend/dist/assets/';
+    const asset = pattern => [...asar.files.keys()].find(key => key.startsWith(prefix) && pattern.test(path.basename(key)));
+    const index = asar.read(asset(/^index-.*\.js$/)).toString('utf8');
+    const boot = index.match(/(?:const|let|var)\s+([$\w]+)=globalThis\.dshDesktopBoot/);
+    const table = index.match(/function ([$\w]+)\(\)\{return\{react:/);
+    assert.ok(boot && table, 'host module table must be discoverable');
+    const vendor = asset(/^vendor-.*\.js$/);
+    routes.set('/host.js', ['text/javascript', index.slice(0, boot.index) + '\nwindow.fixtureModules=' + table[1] + '();']);
+    routes.set('/' + path.basename(vendor), ['text/javascript', asar.read(vendor)]);
+    routes.set('/host.css', ['text/css', asar.read(asset(/^index-.*\.css$/))]);
+    routes.set('/vendor.css', ['text/css', asar.read(asset(/^vendor-.*\.css$/))]);
+  } finally { asar.close(); }
+  const bundle = (await readFile(new URL('../lib/client.js', import.meta.url), 'utf8')).replace(
+    '    return module.exports;',
+    'module.exports.fixture = { registerArchiveSettings, makeSidebarChrome, createSidebarPresentation, CSS_TEXT }; return module.exports;'
+  );
+  const html = `<!doctype html><html lang="zh"><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/host.css"><link rel="stylesheet" href="/vendor.css"></head>
+<body data-dsh-codex-style="fixture" data-dsc-color-scheme="light"><main id="fixture"></main><script type="module">
+import '/host.js';
+let plugin;
+window.__ModuleLoader__={load:d=>plugin=d.factory(Object.assign(id=>{if(!(id in fixtureModules))throw Error('Missing '+id);return fixtureModules[id];},{asset:x=>'/fixture-asset/'+x}))};
+await import('/plugin.js');
+const {registerArchiveSettings,makeSidebarChrome,createSidebarPresentation,CSS_TEXT}=plugin.fixture;
+const React=fixtureModules.react,h=React.createElement;
+const {Switch}=fixtureModules['@deepseek-ai/dsh-client-ui-primitives'];
+const {createSnapshotStore}=fixtureModules['@deepseek-ai/dsh-client-store'];
+const {SlotCore}=fixtureModules['@deepseek-ai/dsh-client-ui-slots'];
+const style=document.createElement('style');style.textContent=CSS_TEXT;document.head.append(style);
+const name='sidebar.workspaces', config='plugins.bundle.config', key='@xinxing1708/dsh-codex-style';
+const slots=new SlotCore();
+slots.inject=(_name,mount)=>mount();
+const releaseRoot=slots.register({name:'root',children:{
+  [name]:{kind:'single',scope:'root'},main:{kind:'keyed',scope:'root'},[config]:{kind:'keyed',scope:'root'}
+}},()=>null);
+const releaseOverride=slots.register({name,priority:-1},()=>null);
+window.archiveWrites=[];
+window.archiveMutations=[];
+function viewStore(id,archivedFilter){
+  const source=createSnapshotStore({groupBy:'workspace',orderBy:'updated',archivedFilter}),listeners=new Set();
+  const update=patch=>source.set({...source.getSnapshot(),...patch});
+  return {
+    getSnapshot:source.getSnapshot,
+    subscribe(fn){
+      listeners.add(fn);const stop=source.subscribe(fn);
+      return ()=>{listeners.delete(fn);stop()};
+    },
+    count:()=>listeners.size,
+    actions:{
+      setGroupBy:groupBy=>update({groupBy}),
+      setOrderBy:orderBy=>update({orderBy}),
+      setArchivedFilter:mode=>{window.archiveWrites.push([id,mode]);update({archivedFilter:mode})}
+    }
+  };
+}
+const views={first:viewStore('first','default'),next:viewStore('next','show')};
+let releaseNative;
+window.dropArchiveView=()=>{releaseNative?.();releaseNative=undefined};
+window.mountArchiveView=id=>{
+  window.dropArchiveView();
+  releaseNative=slots.register({name,locale:'workspace',children:{
+    [name+'.directoryFlow']:{kind:'single',scope:'root'}
+  },store:{create:()=>views[id]}},()=>null);
+};
+window.applyArchiveMode=(id,mode)=>views[id].actions.setArchivedFilter(mode);
+window.archiveSubscribers=()=>[views.first.count(),views.next.count()];
+const allSessions=[{id:'ordinary',title:'普通对话',updatedAt:200},{id:'archived',title:'已归档样本',updatedAt:100}];
+const ctx={slots,effect(){},locale:createSnapshotStore('zh'),
+  layout:{panelInfo:createSnapshotStore({activePanelId:null})},
+  sessions:{list:createSnapshotStore({phase:'ready',ids:allSessions.map(s=>s.id),byId:Object.fromEntries(allSessions.map(s=>[s.id,s]))})},
+  workspaces:{list:createSnapshotStore({items:[],archivedSessionIds:['archived'],pinnedSessionIds:[]})},
+  uiSession:{sessionStatus:createSnapshotStore(new Map())},
+  uiWorkspace:{archiveSession:id=>window.archiveMutations.push(['archive',id]),unarchiveSession:id=>window.archiveMutations.push(['unarchive',id])}
+};
+const sidebar=createSidebarPresentation(),archiveFallback=createSnapshotStore(undefined);
+sidebar.pins={store:createSnapshotStore({available:false,unpinned:[]})};
+const releaseConfig=registerArchiveSettings(ctx,archiveFallback);
+const Settings=slots.entriesOfSlot(config).find(entry=>entry.options.key===key).component;
+const Sidebar=makeSidebarChrome(ctx,sidebar,{show(){}},archiveFallback);
+function Fixture(){
+  const [detail,setDetail]=React.useState(true);
+  window.showArchiveDetail=setDetail;
+  return h(React.Fragment,null,
+    h('div',{id:'archive-frame'},h('div',{style:{width:352,height:600}},h('div',{'data-slot':'sidebar'},h(Sidebar)))),
+    h('article',{'data-plugin-detail':key,style:{position:'absolute',inset:'32px 24px auto 380px'}},detail&&h(React.Fragment,null,
+      h('h1',null,'DSH Codex Style'),
+      h('p',{id:'plugin-description'},'插件介绍'),
+      h('button',{type:'button',id:'before-archive-setting'},'介绍后的焦点起点'),
+      h('section',{'data-plugin-config':''},h(Settings,{view:'page'})),
+      h('section',{'aria-label':'包含的组件'},h(Switch,{label:'现有组件',checked:true,onChange(){}})))));
+}
+const root=fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture'));
+window.unmountArchiveFixture=()=>{root.unmount();window.dropArchiveView();releaseConfig();releaseOverride();releaseRoot();sidebar.dispose()};
+root.render(h(Fixture));
+</script></body></html>`;
+  routes.set('/fixture/', ['text/html', html]);
+  routes.set('/plugin.js', ['text/javascript', bundle]);
+  const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 900, height: 660 } });
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route('**/*', route => {
+    const item = routes.get(new URL(route.request().url()).pathname);
+    return item ? route.fulfill({ contentType: item[0], body: item[1] }) : route.fulfill({ status: 404 });
+  });
+  await page.goto('http://archive-settings.fixture/fixture/');
+  const toggle = page.getByRole('switch', { name: '显示已归档对话', exact: true });
+  await toggle.waitFor({ state: 'visible' }).catch(error => { throw Error(error.message + '; page errors: ' + errors.join(' | ')); });
+  return { page, toggle, errors };
+}
+
+test('archived settings follows the real switch and host view subscription', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, toggle, errors } = await archiveSettingsBrowser(t);
+  const rows = page.locator('#dsc-sidebar-card .dsc-thread');
+  const archived = rows.filter({ hasText: '已归档样本' });
+  const ordinary = rows.filter({ hasText: '普通对话' });
+  const nativeSwitch = page.getByRole('switch', { name: '现有组件', exact: true });
+  const state = (mode, disabled = false) => page.waitForFunction(({ mode, disabled }) => {
+    const button = document.querySelector('.dsc-archive-settings__switch');
+    return button?.getAttribute('aria-checked') === mode && button.disabled === disabled;
+  }, { mode: String(mode), disabled });
+  const measured = button => button.evaluate(node => {
+    const track = getComputedStyle(node), thumb = getComputedStyle(node.firstElementChild);
+    return { track: [track.width, track.height, track.backgroundColor], thumb: [thumb.width, thumb.height, thumb.backgroundColor],
+      motion: [track.transitionDuration, thumb.transitionDuration], slide: thumb.transform };
+  });
+
+  await ordinary.waitFor();
+  assert.equal(await toggle.count(), 1);
+  assert.equal(await page.locator('[data-plugin-config] .dsc-archive-settings').count(), 1);
+  assert.equal(await page.locator('#dsc-sidebar-card .dsc-archive-toggle').count(), 0);
+  assert.equal(await toggle.isDisabled(), true);
+  assert.equal(await archived.count(), 0);
+  const nativeBefore = await measured(nativeSwitch);
+  assert.deepEqual(nativeBefore.track.slice(0, 2), ['36px', '20px']);
+  const lightOff = await measured(toggle);
+  assert.deepEqual(lightOff.track, ['28px', '16px', 'rgba(0, 0, 0, 0.12)']);
+  assert.deepEqual(lightOff.thumb, ['12px', '12px', 'rgb(255, 255, 255)']);
+  assert.equal(await toggle.evaluate(node => getComputedStyle(node.closest('.dsc-archive-settings__row')).minHeight), '60px');
+
+  await page.evaluate(() => window.mountArchiveView('first'));
+  await state(false);
+  await page.waitForFunction(() => window.archiveSubscribers()[0] === 2);
+  await page.locator('#before-archive-setting').focus();
+  await page.keyboard.press('Tab');
+  assert.equal(await toggle.evaluate(node => node === document.activeElement && node.matches(':focus-visible')), true);
+  assert.equal(await toggle.evaluate(node => getComputedStyle(node).outlineWidth), '2px');
+  await page.keyboard.press('Space');
+  await state(true);
+  await archived.waitFor();
+  assert.equal(await page.locator('#dsc-sidebar-card .dsc-thread.is-archived').count(), 1);
+  assert.deepEqual(await page.evaluate(() => window.archiveWrites), [['first', 'show']]);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const on = await measured(toggle);
+  assert.deepEqual(on.track, ['28px', '16px', 'rgb(58, 131, 247)']);
+  assert.equal(on.slide, 'matrix(1, 0, 0, 1, 12, 0)');
+  assert.deepEqual(on.motion, ['0s', '0s']);
+  assert.deepEqual(await measured(nativeSwitch), nativeBefore, 'adjacent native control keeps its dimensions and colours');
+
+  await page.evaluate(() => window.applyArchiveMode('first', 'only'));
+  await ordinary.waitFor({ state: 'detached' });
+  assert.equal(await archived.count(), 1);
+  await state(true);
+  await page.evaluate(() => window.showArchiveDetail(false));
+  await toggle.waitFor({ state: 'detached' });
+  await page.waitForFunction(() => window.archiveSubscribers()[0] === 1);
+  await page.evaluate(() => window.showArchiveDetail(true));
+  await state(true);
+  assert.deepEqual(await page.evaluate(() => window.archiveWrites), [['first', 'show'], ['first', 'only']]);
+
+  await toggle.focus();
+  await page.keyboard.press('Enter');
+  await state(false);
+  await archived.waitFor({ state: 'detached' });
+  await ordinary.waitFor();
+  assert.deepEqual(await page.evaluate(() => window.archiveWrites), [['first', 'show'], ['first', 'only'], ['first', 'default']]);
+  await page.evaluate(() => { document.body.dataset.dscColorScheme = 'dark'; });
+  assert.deepEqual((await measured(toggle)).track, ['28px', '16px', 'rgba(255, 255, 255, 0.16)']);
+
+  await page.evaluate(() => window.dropArchiveView());
+  await state(false, true);
+  await page.waitForFunction(() => window.archiveSubscribers()[0] === 0);
+  await page.evaluate(() => window.applyArchiveMode('first', 'only'));
+  assert.equal(await archived.count(), 0);
+  assert.equal(await ordinary.count(), 1);
+  await page.evaluate(() => window.mountArchiveView('next'));
+  await state(true);
+  await archived.waitFor();
+  await page.waitForFunction(() => window.archiveSubscribers()[1] === 2);
+  assert.deepEqual(await page.evaluate(() => window.archiveSubscribers()), [0, 2]);
+  assert.equal(await ordinary.count(), 1);
+  assert.deepEqual(await page.evaluate(() => window.archiveMutations), []);
+
+  await page.locator('#archive-frame').evaluate(node => node.setAttribute('data-sidebar-collapsed', ''));
+  await page.locator('#dsc-sidebar-card[data-open="false"]').waitFor({ state: 'attached' });
+  await page.locator('#archive-frame').evaluate(node => node.removeAttribute('data-sidebar-collapsed'));
+  await page.locator('#dsc-sidebar-card[data-open="true"]').waitFor({ state: 'attached' });
+  await archived.waitFor();
+  await state(true);
+  await page.evaluate(() => window.unmountArchiveFixture());
+  assert.deepEqual(await page.evaluate(() => window.archiveSubscribers()), [0, 0]);
+  assert.deepEqual(errors, []);
 });
 
 async function summaryBrowser(t) {

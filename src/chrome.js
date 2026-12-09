@@ -328,26 +328,57 @@ function registerMorePage(ctx) {
   }));
 }
 
-// 宿主把视图选项 store 挂在 sidebar.workspaces 的注册项上；直接复用同一实例，
-// 不另建偏好状态。旧宿主没有该 store 时不显示入口。
+const EMPTY_WORKSPACE_VIEW_SOURCE = {
+  getSnapshot: () => undefined,
+  subscribe: () => () => {}
+};
+
+// 读取全部注册项：即使侧栏呈现被本插件覆盖，原生条目仍拥有视图状态。
 function workspaceViewStore(ctx) {
+  const unavailable = { ready: false, store: undefined };
   try {
-    return ctx.slots.entriesOfSlot('sidebar.workspaces')[0]?.store?.create();
+    const entry = ctx.slots.entries('sidebar.workspaces').find(entry =>
+      entry.locale === 'workspace' &&
+      Object.hasOwn(entry.children ?? {}, 'sidebar.workspaces.directoryFlow'));
+    if (!entry) return unavailable;
+    if (entry.store == null) return { ready: true, store: undefined };
+    const store = entry.store.create?.();
+    if (typeof store?.getSnapshot !== 'function' || typeof store.subscribe !== 'function') return unavailable;
+    return { ready: true, store };
   } catch (_error) {
-    return undefined;
+    return unavailable;
   }
 }
 
-function makeSidebarChrome(ctx, sidebar, archiveNotice) {
+function useWorkspaceView(ctx) {
+  const version = useSlotVersion(ctx, ['sidebar.workspaces']);
+  const { ready, store } = useMemo(() => workspaceViewStore(ctx), [ctx, version]);
+  const snapshot = useSource(store ?? EMPTY_WORKSPACE_VIEW_SOURCE);
+  return { ready, store, snapshot };
+}
+
+function useArchiveVisibility({ ready, store, snapshot }, archiveFallback) {
+  const hostCanWrite = typeof store?.actions?.setArchivedFilter === 'function';
+  const localMode = useSource(ready && !hostCanWrite ? archiveFallback : EMPTY_WORKSPACE_VIEW_SOURCE);
+  const mode = localMode ?? snapshot?.archivedFilter ?? 'default';
+  const write = !ready ? undefined
+    : hostCanWrite ? mode => store.actions.setArchivedFilter(mode)
+    : mode => archiveFallback.set(mode);
+  return { mode, write };
+}
+
+function makeSidebarChrome(ctx, sidebar, archiveNotice, archiveFallback) {
   const completions = createSessionCompletionTracker(ctx);
   ctx.effect(() => completions.start(), 'codex-style: unread session completions');
   ctx.effect(() => registerMorePage(ctx), 'codex-style: more page');
   const Tree = makeWorkspaceTree(ctx, completions.store, archiveNotice);
-  const view = workspaceViewStore(ctx);
   return function SidebarChrome({ renderFactorySlot, useRemoteAccess } = {}) {
     const { panel, pluginRows, taskRows, moreRows, category: selectedCategory, hasMore } = useNavigationDirectory(ctx, sidebar);
     const { collapsed, preview } = useSource(sidebar.store);
-    const [viewSnapshot, setViewSnapshot] = useState(() => view?.getSnapshot());
+    const workspaceView = useWorkspaceView(ctx);
+    const { store: view, snapshot: viewState } = workspaceView;
+    const { mode: archivedFilter } = useArchiveVisibility(workspaceView, archiveFallback);
+    const canUseViewMenu = typeof view?.actions?.setGroupBy === 'function' && typeof view.actions.setOrderBy === 'function';
     const [searchOpen, setSearchOpen] = useState(false);
     const [query, setQuery] = useState('');
     const [error, setError] = useState('');
@@ -368,11 +399,6 @@ function makeSidebarChrome(ctx, sidebar, archiveNotice) {
     const restoreViewFocus = useRef(false);
     const [viewMenu, setViewMenu] = useState(null);
     const [activeOrders, setActiveOrders] = useState({});
-    useEffect(() => {
-      if (!view) return undefined;
-      setViewSnapshot(view.getSnapshot());
-      return view.subscribe(() => setViewSnapshot(view.getSnapshot()));
-    }, []);
     useLayoutEffect(() => {
       const column = marker.current?.closest('[data-slot="sidebar"]')?.parentElement;
       const frame = column?.parentElement;
@@ -401,8 +427,8 @@ function makeSidebarChrome(ctx, sidebar, archiveNotice) {
     const { category, mode } = presentation.current;
     useEffect(() => { if (shown && searchOpen && category === 'home') search.current?.focus(); }, [shown, searchOpen, category]);
     // 浮卡及其两个独立 portal 属于同一次菜单会话。
-    const viewMenuOpen = !!viewMenu && shown && category === 'home';
-    useEffect(() => { if (!shown || category !== 'home') setViewMenu(null); }, [shown, category]);
+    const viewMenuOpen = !!viewMenu && canUseViewMenu && shown && category === 'home';
+    useEffect(() => { if (!canUseViewMenu || !shown || category !== 'home') setViewMenu(null); }, [canUseViewMenu, shown, category]);
     useLayoutEffect(() => {
       if (viewMenuOpen) { sidebar.hold(); return; }
       if (!restoreViewFocus.current) return;
@@ -439,10 +465,9 @@ function makeSidebarChrome(ctx, sidebar, archiveNotice) {
       closeView();
       run(action);
     };
-    const viewState = viewSnapshot;
     const receiveActiveOrders = useCallback(orders => setActiveOrders(orders), []);
     const viewMenuPanel = (() => {
-      if (!viewMenuOpen || !view) return null;
+      if (!viewMenuOpen) return null;
       const viewGlyph = name => h('svg', { width: 16, height: 16, 'aria-hidden': true },
         h('use', { href: '#dsw-icon-' + name + '-outline-regular' }));
       const childOpen = viewMenu === 'organize' || viewMenu === 'order';
@@ -533,7 +558,7 @@ function makeSidebarChrome(ctx, sidebar, archiveNotice) {
         category === 'home' && h('button', { type: 'button', className: 'dsc-new-chat', title: '新聊天', onClick: () => { setSearchOpen(false); setQuery(''); run(() => { ctx.uiWorkspace.startSession(); sidebar.hide(); }); } }, h(PrototypeIcon, { name: 'siteNewChat', className: 'dsc-site-icon' }), h('span', null, '新聊天')),
         category === 'home' && searchOpen && h('label', { className: 'dsc-search dsc-sidebar-search' }, h(Icon, { name: 'search' }), h('input', { ref: search, value: query, onChange: e => setQuery(e.target.value), onKeyDown: e => { if (e.key === 'Escape') { e.preventDefault(); closeSearch(); } }, placeholder: '搜索标题或项目', 'aria-label': '搜索标题或项目' }), h('button', { type: 'button', onClick: closeSearch, 'aria-label': '关闭搜索' }, '×')),
         h(ErrorLine, { text: error }),
-        category === 'home' ? h(Tree, { query, tools: false, active: shown, onNavigate: sidebar.hide, renderFactorySlot, useRemoteAccess, view: viewState, viewAnchor, viewMenuOpen, onToggleViewMenu: () => setViewMenu(current => current === null ? 'root' : null), onSessionOrder: (workspaceId, order, initialOrders) => view.actions.setSessionOrder(workspaceId, order, initialOrders), onActiveOrders: receiveActiveOrders }) : category === 'more' ? h('div', { className: 'dsc-secondary-nav' },
+        category === 'home' ? h(Tree, { query, tools: false, active: shown, onNavigate: sidebar.hide, renderFactorySlot, useRemoteAccess, view: viewState, archivedFilter, viewAnchor, viewMenuOpen, onToggleViewMenu: canUseViewMenu ? () => setViewMenu(current => current === null ? 'root' : null) : undefined, onSessionOrder: typeof view?.actions?.setSessionOrder === 'function' ? (workspaceId, order, initialOrders) => view.actions.setSessionOrder(workspaceId, order, initialOrders) : undefined, onActiveOrders: receiveActiveOrders }) : category === 'more' ? h('div', { className: 'dsc-secondary-nav' },
           h('p', { className: 'dsc-more-hint' }, '点击名称打开页面，点击图钉管理固定。', h('br'), '也可右键导航图标快捷取消固定。'),
           moreRows.length > 0 && [false, true].map(pinned => {
             const rows = moreRows.filter(row => row.pinned === pinned);

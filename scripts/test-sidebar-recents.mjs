@@ -8,8 +8,14 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 // Exercise the shipped WorkspaceTree and its row callbacks, with synchronous stores/hooks.
 // Browser layout and effects are checked separately; this fixture owns no host data.
 async function fixture(input) {
-  const states = []; let cursor = 0, plugin;
-  const store = value => ({ getSnapshot: () => value, subscribe: () => () => {}, set: next => { value = next; } });
+  const treeStates = [], settingsStates = [], archiveReaderStates = [];
+  let states = treeStates, cursor = 0, plugin;
+  const Switch = 'fixture-native-switch';
+  const store = value => {
+    const listeners = new Set();
+    return { getSnapshot: () => value, subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+      set(next) { value = next; for (const listener of [...listeners]) listener(); } };
+  };
   const React = {
     Component: class {}, Fragment: 'fragment',
     createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }),
@@ -20,9 +26,20 @@ async function fixture(input) {
     useSyncExternalStore: (_, snapshot) => snapshot(), useId: () => 'fixture'
   };
   const bundle = (await readFile(process.env.DSH_RECENTS_BUNDLE || new URL('../lib/client.js', import.meta.url), 'utf8'))
-    .replace('    return module.exports;', 'module.exports.fixture = { makeWorkspaceTree }; return module.exports;');
+    .replace('    return module.exports;', `
+      module.exports.fixture = { makeWorkspaceTree, ErrorLine,
+        ArchiveSettingsSection: typeof ArchiveSettingsSection === 'function' ? ArchiveSettingsSection : undefined,
+        useWorkspaceView,
+        useArchiveVisibility: typeof useArchiveVisibility === 'function' ? useArchiveVisibility : undefined
+      }; return module.exports;
+    `);
   new Script(bundle).runInNewContext({ window: { __ModuleLoader__: { load: definition => {
-    plugin = definition.factory(name => name === 'react' ? React : name === '@deepseek-ai/dsh-client-store' ? { createSnapshotStore: store } : {});
+    plugin = definition.factory(name => {
+      if (name === 'react') return React;
+      if (name === '@deepseek-ai/dsh-client-store') return { createSnapshotStore: store };
+      if (name === '@deepseek-ai/dsh-client-ui-primitives') return { Switch };
+      return {};
+    });
   } } }, __DSH_DIRECTORY_PICKER__: input?.desktop, clearTimeout, setTimeout, console });
   const sessions = input?.sessions ?? [
     { id: 'a', title: 'Alpha', updatedAt: 100, retainedBy: { mainView: 1 } },
@@ -46,6 +63,9 @@ async function fixture(input) {
     sessionOrderByAccount: {},
     archivedFilter: 'default'
   };
+  const viewSource = store(view), archiveFallback = store(undefined);
+  const archiveWrites = [], archiveCalls = [];
+  let archiveError;
   const viewActions = {
     setGroupBy(mode) { view.groupBy = mode; },
     setOrderBy(mode, initialOrders = {}) {
@@ -54,7 +74,12 @@ async function fixture(input) {
         : {};
       view.orderBy = mode;
     },
-    setArchivedFilter(mode) { view.archivedFilter = mode; },
+    setArchivedFilter(mode) {
+      if (archiveError) throw archiveError;
+      archiveWrites.push(mode);
+      view.archivedFilter = mode;
+      viewSource.set({ ...view });
+    },
     setSessionOrder(accountKey, order, initialOrders = {}) {
       view.sessionOrderByAccount = Object.fromEntries(
         Object.entries(initialOrders).map(([key, entries]) => [key, [...entries]])
@@ -64,18 +89,26 @@ async function fixture(input) {
     }
   };
   const viewStore = {
-    getSnapshot: () => view,
-    subscribe: () => () => {},
-    actions: viewActions
+    ...viewSource,
+    actions: input?.legacyView ? { ...viewActions, setArchivedFilter: undefined } : viewActions
+  };
+  const native = {
+    options: {}, locale: 'workspace',
+    children: { 'sidebar.workspaces.directoryFlow': { kind: 'single', scope: 'root' } },
+    store: { create: () => viewStore }
   };
   const ctx = { sessions: { list: catalog }, workspaces: { list: workspaces },
     uiSession: { sessionStatus: status }, layout: { panelInfo: store({ activePanelId: null }) },
     modules: input?.modules, slots: {
-      entriesOfSlot: name => name === 'sidebar.workspaces'
-        ? [{ store: { create: () => viewStore } }]
-        : []
+      entries: name => name === 'sidebar.workspaces' && input?.nativeView !== false ? [native] : [],
+      subscribe: () => () => {}, getVersion: () => 0
     },
-    uiWorkspace: { openSession: id => opened.push(id), ...input?.uiWorkspace } };
+    uiWorkspace: {
+      openSession: id => opened.push(id),
+      archiveSession: id => archiveCalls.push(['archive', id]),
+      unarchiveSession: id => archiveCalls.push(['unarchive', id]),
+      ...input?.uiWorkspace
+    } };
   ctx.workspaces.create = input?.createWorkspace;
   ctx.workspaces.insertBefore = input?.insertBefore ?? (async (workspaceId, beforeWorkspaceId) => {
     inserted.push([workspaceId, beforeWorkspaceId]);
@@ -96,11 +129,29 @@ async function fixture(input) {
       Object.entries(orders).map(([key, order]) => [key, [...order]])
     ));
   };
+  const { ArchiveSettingsSection, useWorkspaceView, useArchiveVisibility, ErrorLine } = plugin.fixture;
   const Tree = plugin.fixture.makeWorkspaceTree(ctx, completions, { show() {} });
+  const render = (props = {}) => {
+    states = treeStates; cursor = 0;
+    return Tree({ onSessionOrder, onActiveOrders, archivedFilter: (props.view ?? view).archivedFilter, ...props });
+  };
+  const renderSettings = () => {
+    assert.equal(typeof ArchiveSettingsSection, 'function', 'the archive settings entry is implemented');
+    states = settingsStates; cursor = 0;
+    return ArchiveSettingsSection({ ctx, archiveFallback });
+  };
   return {
     catalog, workspaces, opened, status, completions, inserted, sessionInserted,
-    sessionOrders, activeOrders, view, viewActions,
-    render: props => { cursor = 0; return Tree({ onSessionOrder, onActiveOrders, ...(props || {}) }); }
+    sessionOrders, activeOrders, view, viewActions, archiveWrites, archiveCalls, render,
+    setArchiveError: error => { archiveError = error; },
+    renderArchiveSwitch: () => all(renderSettings(), node => node.type === Switch)[0],
+    renderArchiveError: () => all(renderSettings(), node => node.type === ErrorLine)[0].props.text,
+    renderArchiveTree(props = {}) {
+      states = archiveReaderStates; cursor = 0;
+      const workspaceView = useWorkspaceView(ctx);
+      const { mode: archivedFilter } = useArchiveVisibility(workspaceView, archiveFallback);
+      return render({ view: workspaceView.snapshot, archivedFilter, ...props });
+    }
   };
 }
 function all(node, predicate) {
@@ -222,10 +273,73 @@ test('recent follows rename, activity, timestamps, archive visibility and remova
   }
   const ws = f.workspaces.getSnapshot(); f.workspaces.set({ ...ws, archivedSessionIds: ['archived', 'a'] });
   tree = f.render(); assert.deepEqual(ids(recent(tree)), ['b', 'p']);
-  all(tree, n => n.type === 'input' && n.props.type === 'checkbox')[0].props.onChange({ target: { checked: true } });
+  f.viewActions.setArchivedFilter('show');
   tree = f.render(); assert.deepEqual(ids(recent(tree)), ['a', 'archived', 'b', 'p']);
   f.catalog.set({ ...f.catalog.getSnapshot(), ids: snapshot.ids.filter(id => id !== 'a') });
   assert.deepEqual(ids(recent(f.render())), ['archived', 'b', 'p']);
+});
+
+test('archived settings switch writes the host mode and changes sidebar visibility', async () => {
+  const f = await fixture();
+  const sw = () => f.renderArchiveSwitch();
+  const search = () => ids(f.renderArchiveTree({ query: 'Archived' }));
+  assert.equal(sw().props.checked, false);
+  assert.deepEqual(search(), []);
+  await sw().props.onChange(true);
+  assert.equal(f.view.archivedFilter, 'show');
+  assert.equal(sw().props.checked, true);
+  assert.deepEqual(search(), ['archived']);
+  assert.deepEqual(ids(recent(f.renderArchiveTree())), ['archived', 'b', 'p', 'a']);
+  await sw().props.onChange(false);
+  assert.equal(f.view.archivedFilter, 'default');
+  assert.deepEqual(search(), []);
+  assert.deepEqual(f.archiveWrites, ['show', 'default']);
+  f.viewActions.setArchivedFilter('only');
+  assert.equal(sw().props.checked, true);
+  assert.deepEqual(ids(recent(f.renderArchiveTree())), ['archived']);
+  assert.deepEqual(f.archiveWrites, ['show', 'default', 'only'], 'rendering only must not write show');
+  await sw().props.onChange(false);
+  assert.equal(f.view.archivedFilter, 'default');
+  assert.equal(all(f.renderArchiveTree(), byClass('dsc-archive-toggle')).length, 0);
+  assert.deepEqual(f.archiveCalls, []);
+  assert.deepEqual(f.workspaces.getSnapshot().archivedSessionIds, ['archived']);
+});
+
+test('archived settings stays disabled before the native entry registers', async () => {
+  const f = await fixture({ nativeView: false });
+  const toggle = f.renderArchiveSwitch();
+  assert.equal(toggle.props.disabled, true);
+  await toggle.props.onChange(true);
+  assert.equal(f.renderArchiveSwitch().props.checked, false);
+  assert.deepEqual(ids(f.renderArchiveTree({ query: 'Archived' })), []);
+  assert.deepEqual(f.archiveWrites, []);
+});
+
+test('archived settings shares the activation fallback only when the native writer is absent', async () => {
+  const f = await fixture({ legacyView: true });
+  const toggle = f.renderArchiveSwitch();
+  assert.equal(toggle.props.disabled, false);
+  await toggle.props.onChange(true);
+  assert.equal(f.renderArchiveSwitch().props.checked, true);
+  assert.deepEqual(ids(f.renderArchiveTree({ query: 'Archived' })), ['archived']);
+  assert.deepEqual(f.archiveWrites, []);
+  assert.equal(f.view.archivedFilter, 'default');
+  const reactivated = await fixture({ legacyView: true });
+  assert.equal(reactivated.renderArchiveSwitch().props.checked, false);
+});
+
+test('archived settings displays write errors without changing the accepted mode', async () => {
+  const f = await fixture();
+  f.setArchiveError(new Error('test write failure'));
+  await f.renderArchiveSwitch().props.onChange(true);
+  assert.match(f.renderArchiveError(), /test write failure/);
+  assert.equal(f.renderArchiveSwitch().props.checked, false);
+  assert.deepEqual(f.archiveWrites, []);
+  f.setArchiveError(undefined);
+  await f.renderArchiveSwitch().props.onChange(true);
+  assert.equal(f.renderArchiveError(), '');
+  assert.equal(f.renderArchiveSwitch().props.checked, true);
+  assert.deepEqual(f.archiveWrites, ['show']);
 });
 
 test('search produces a single result per session despite multiple project memberships', async () => {
