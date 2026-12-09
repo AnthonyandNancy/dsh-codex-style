@@ -3799,6 +3799,37 @@ root.render(h(Fixture));
   return { page, toggle, errors };
 }
 
+test('native sidebar sort menus retain their baseline geometry', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await archiveSettingsBrowser(t);
+  await page.evaluate(() => window.mountArchiveView('first'));
+  const trigger = page.getByRole('button', { name: '视图选项', exact: true });
+  const root = page.getByRole('menu', { name: '视图选项', exact: true });
+  const child = page.getByRole('menu', { name: '聊天排序方式', exact: true });
+  await trigger.click();
+  await root.getByRole('menuitem', { name: '聊天排序方式', exact: true }).click();
+  await child.getByRole('menuitemradio', { name: '最近更新', exact: true }).focus();
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate(value => { document.body.dataset.dscColorScheme = value; }, theme);
+    for (const menu of [root, child]) {
+      const metrics = await readOverlayGeometry(menu);
+      assert.equal(metrics.width, 182);
+      assert.equal(metrics.padding, '4px 6px');
+      assert.equal(metrics.radius, metrics.squircle ? '20px' : '16px');
+      assert.deepEqual(metrics.row, [28, '0px 8px', '8px']);
+      assert.equal(metrics.blur, 'none');
+      assert.equal(metrics.fill, theme === 'light' ? 'rgb(255, 255, 255)' : 'rgb(45, 45, 45)');
+      assert.equal(Math.round((await menu.boundingBox()).height), 64);
+    }
+  }
+  await page.keyboard.press('Escape');
+  await child.waitFor({ state: 'detached' });
+  assert.equal(await root.isVisible(), true);
+  await page.keyboard.press('Escape');
+  await root.waitFor({ state: 'detached' });
+  assert.equal(await trigger.evaluate(node => node === document.activeElement), true);
+  assert.deepEqual(errors, []);
+});
+
 test('archived settings follows the real switch and host view subscription', { skip: modelPickerBrowserSkip }, async t => {
   const { page, toggle, errors } = await archiveSettingsBrowser(t);
   const rows = page.locator('#dsc-sidebar-card .dsc-thread');
@@ -5510,6 +5541,107 @@ overlayFixture.render(true);
 function archiveRow(page, title = '会话摘要 Alpha') {
   return page.locator('.dsc-thread').filter({ hasText: title }).last();
 }
+
+async function readOverlayGeometry(locator) {
+  return locator.evaluate(panel => {
+    const css = getComputedStyle(panel);
+    const row = panel.querySelector('[role^="menuitem"]');
+    const item = row && getComputedStyle(row);
+    return {
+      width: panel.getBoundingClientRect().width,
+      padding: css.padding, radius: css.borderRadius,
+      fill: css.backgroundColor, blur: css.backdropFilter, shadow: css.boxShadow,
+      squircle: CSS.supports('corner-shape: superellipse(1.5)'),
+      glass: CSS.supports('backdrop-filter: blur(8px)') &&
+        CSS.supports('color', 'color-mix(in srgb, white 90%, transparent)'),
+      row: item && [row.offsetHeight, item.padding, item.borderRadius]
+    };
+  });
+}
+function assertOverlayMaterial(metrics, theme, blur) {
+  const fallback = theme === 'light' ? 'rgb(255, 255, 255)' : 'rgb(45, 45, 45)';
+  if (metrics.glass) {
+    assert.equal(metrics.blur, blur);
+    assert.match(metrics.fill, /(?:\/\s*|,\s*)0\.9\s*\)$/);
+  } else {
+    assert.equal(metrics.fill, fallback);
+    assert.ok(!metrics.blur || metrics.blur === 'none');
+  }
+  assert.equal((metrics.shadow.match(/\b0\.5px\b/g) || []).length, 1);
+}
+test('thread context menu keeps its own compact geometry', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, open, menu: projects } = await workspaceOverlayFixture(t, { withHostCorners: true });
+  const row = archiveRow(page);
+  const anchor = row.locator('.dsc-thread-main');
+  const menu = page.getByRole('menu', { name: '对话菜单', exact: true });
+  await row.click({ button: 'right', position: { x: 60, y: 9 } });
+  await menu.waitFor();
+  assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['重命名', '置顶', '分叉对话', '归档']);
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate(value => { document.body.dataset.dscColorScheme = value; }, theme);
+    const metrics = await readOverlayGeometry(menu);
+    assert.equal(metrics.width, 228);
+    assert.equal(metrics.padding, '6px');
+    assert.equal(metrics.radius, metrics.squircle ? '20px' : '16px');
+    assert.deepEqual(metrics.row, [24, '0px 8px', metrics.squircle ? '15px' : '12px']);
+    assertOverlayMaterial(metrics, theme, 'blur(8px)');
+  }
+  await page.keyboard.press('Escape');
+  await menu.waitFor({ state: 'detached' });
+  assert.equal(await anchor.evaluate(node => node === document.activeElement), true);
+  await anchor.press('Shift+F10');
+  await menu.waitFor();
+  await page.keyboard.press('Escape');
+  await menu.waitFor({ state: 'detached' });
+  await open('项目 A');
+  const project = await readOverlayGeometry(projects);
+  assert.equal(project.padding, '6px');
+  assert.deepEqual(project.row, [24, '0px 8px', '7px']);
+  assert.equal(project.fill, 'rgb(45, 45, 45)');
+  assert.equal(project.blur, 'none');
+});
+
+test('thread rename uses compact geometry without changing submit behavior', { skip: modelPickerBrowserSkip }, async t => {
+  const { page } = await workspaceOverlayFixture(t, { withHostCorners: true });
+  await page.evaluate(() => {
+    overlayFixture.ctx.sessions.using = (id, { source }, use) => use({
+      binding: { session: { async rename(title) {
+        calls.rename.push([id, source, title]);
+        if (calls.rename.length === 1) throw new Error('测试保存失败');
+      } } }
+    });
+  });
+  const row = archiveRow(page);
+  await row.locator('.dsc-thread-main').press('Shift+F10');
+  await page.getByRole('menu', { name: '对话菜单', exact: true })
+    .getByRole('menuitem', { name: '重命名', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '重命名对话', exact: true });
+  const input = dialog.getByRole('textbox', { name: '对话名称', exact: true });
+  const save = dialog.getByRole('button', { name: '保存', exact: true });
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate(value => { document.body.dataset.dscColorScheme = value; }, theme);
+    const metrics = await readOverlayGeometry(dialog);
+    assert.equal(metrics.width, 420);
+    assert.equal(metrics.padding, '20px');
+    assert.equal(metrics.radius, metrics.squircle ? '20px' : '16px');
+    assertOverlayMaterial(metrics, theme, 'blur(24px)');
+  }
+  await input.fill('  修改后的对话  ');
+  await save.click();
+  await dialog.getByRole('alert').filter({ hasText: '测试保存失败' }).waitFor();
+  assert.equal(await input.inputValue(), '  修改后的对话  ');
+  await page.setViewportSize({ width: 278, height: 135 });
+  const box = await dialog.boundingBox();
+  assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= 278 && box.y + box.height <= 135);
+  assert.equal(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth && node.scrollHeight > node.clientHeight), true);
+  await save.click();
+  await dialog.waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => calls.rename), [
+    ['s1', 'workspaceOperation', '修改后的对话'],
+    ['s1', 'workspaceOperation', '修改后的对话']
+  ]);
+});
+
 async function clickArchive(row) {
   await row.hover();
   await row.getByRole('button', { name: '归档聊天', exact: true }).click();

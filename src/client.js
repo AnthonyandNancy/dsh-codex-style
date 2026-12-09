@@ -951,7 +951,7 @@ function RenameThreadDialog({ thread, onClose, onRename }) {
   };
   return createPortal(h('div', { className: 'dsc-ui dsc-modal', onKeyDown: keyDown },
     h('div', { className: 'dsc-modal__mask', 'aria-hidden': true, onClick: close }),
-    h('form', { ref: panel, className: 'dsc-modal__panel', role: 'dialog', 'aria-modal': true, 'aria-label': '重命名对话', 'aria-busy': busy, onSubmit: save },
+    h('form', { ref: panel, className: 'dsc-modal__panel dsc-modal__panel--rename-thread', role: 'dialog', 'aria-modal': true, 'aria-label': '重命名对话', 'aria-busy': busy, onSubmit: save },
       h('div', { className: 'dsc-modal__head' }, h('h2', null, '重命名对话'),
         h('button', { type: 'button', className: 'dsc-modal__close', 'aria-label': '关闭重命名', disabled: busy, onClick: close }, h(Icon, { name: 'close' }))),
       h('div', { className: 'dsc-modal__field' }, h(Icon, { name: 'pencil' }),
@@ -1595,7 +1595,7 @@ function makeWorkspaceTree(ctx, completionStore, archive) {
                   () => setRecentLimit(limit => limit >= visible.length ? SESSION_PAGE_SIZE : limit + SESSION_PAGE_SIZE)))))),
         !visible.length && catalog.phase === 'ready' && h('div', { className: 'dsc-empty' }, query ? '没有匹配的对话' : '选择项目，开始新对话'),
         catalog.phase !== 'ready' && h('div', { className: 'dsc-empty', role: 'status' }, '正在加载会话…')),
-      menu && h(Popover, { anchor: menuAnchor, point: menu.point, onClose: () => setMenu(null), label: '对话菜单', width: 228, className: 'dsc-command-menu' },
+      menu && h(Popover, { anchor: menuAnchor, point: menu.point, onClose: () => setMenu(null), label: '对话菜单', width: 228, className: 'dsc-command-menu dsc-thread-context-menu' },
         h(Option, { title: '重命名', icon: 'pencil', onClick: () => { const target = menu; setMenu(null); hideHover(); setRenaming(target); } }),
         h(Option, { title: pinned.has(menu.sessionId) ? '取消置顶' : '置顶', icon: 'pin', onClick: () => { const target = menu; setMenu(null); togglePin(target); } }),
         h(Option, { title: '分叉对话', icon: 'chat', onClick: () => { const target = menu; setMenu(null); run(() => ctx.uiWorkspace.forkSession(target.sessionId)); } }),

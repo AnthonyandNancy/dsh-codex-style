@@ -227,10 +227,18 @@ test('owned overlays keep independent menu, editor, dialog, tooltip and notice e
     assert.match(rule, /border:\s*0;/);
     assert.match(rule, /box-shadow:\s*var\(--cx-elevation-menu\);/);
   }
+  const pin = css.match(/\.dsc-pin-context-menu\s*\{([^}]*)\}/)[1];
+  const pinItem = css.match(/\.dsc-pin-context-menu \[role=menuitem\]\s*\{([^}]*)\}/)[1];
+  assert.match(pin, /padding:\s*4px 6px;/);
+  assert.match(pinItem, /min-height:\s*28px;\s*padding:\s*0 8px;\s*border-radius:\s*var\(--cx-radius-md\);/);
   assert.doesNotMatch(css, /\.dsc-reasoning-pop\s*\{[^}]*box-shadow:/);
   assert.match(css, /\.dsc-reasoning-pop\s*\{[^}]*padding:\s*8px\s+11px\s*;/);
-  assert.match(css, /\.dsc-permission-menu\s*\{[^}]*padding:\s*4px/);
-  assert.doesNotMatch(css, /\.dsc-permission-menu\s*\{[^}]*(?:box-shadow|border-radius):/);
+  const permissionRules = [...css.matchAll(/\.dsc-menu\.dsc-permission-menu\s*\{([^}]*)\}/g)]
+    .map(match => match[1]);
+  assert.equal(permissionRules.length, 2);
+  assert.match(permissionRules[0], /padding:\s*4px;\s*border-radius:\s*var\(--cx-radius-xl\);/);
+  assert.match(permissionRules[1], /border-radius:\s*calc\(var\(--cx-radius-xl\) \* 1\.25\);/);
+  for (const rule of permissionRules) assert.doesNotMatch(rule, /box-shadow|backdrop-filter/);
   assert.doesNotMatch(css, /\.dsc-account-(?:row|avatar)\b/);
   assert.match(css, /\.dsc-menu\.dsc-app-menu\s*\{[^}]*padding:\s*6px[^}]*background:\s*var\(--cx-popover-fill\)/);
   assert.match(css, /\.dsc-app-menu__identity\s*\{[^}]*height:\s*28px/);
