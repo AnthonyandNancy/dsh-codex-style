@@ -947,14 +947,39 @@ body[data-dsh-codex-chrome] [data-conversation-content][data-content-phase="hero
 .dsc-option:hover, .dsc-option:focus-visible { background: #ffffff12; }
 .dsc-option-copy { display: flex; flex: 1; min-width: 0; flex-direction: column; line-height: 20px; }
 .dsc-option-copy small { font-size: 12px; color: var(--cx-text-3); line-height: 17px; }
-/* 项目与会话的单行命令；不压缩选择器里的说明和其他专用控件。 */
-.dsc-command-menu { overflow-x: hidden; }
-.dsc-command-menu .dsc-option { min-height: 24px; padding: 0 8px; gap: 8px; font-size: 13px; line-height: 20px; }
-.dsc-command-menu .dsc-option-copy > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dsc-command-menu .dsc-option[aria-disabled=true] { color: var(--cx-text-3); cursor: default; }
-.dsc-command-menu .dsc-option[data-warning=true] { color: var(--cx-danger); }
-.dsc-command-menu .dsc-option:focus-visible { outline-offset: -2px; }
-.dsc-command-menu .dsc-menu-separator { margin: 3px 4px; background: var(--cx-border-l2); }
+/* 侧栏的三个命令面板共用光学列；避免入场位移扰动子层的锚点测量。 */
+.dsc-menu.dsc-sidebar-command-menu {
+  --dsc-command-highlight: var(--cx-active);
+  overflow-x: hidden;
+  animation: dsc-sidebar-menu-in 130ms ease both;
+}
+@keyframes dsc-sidebar-menu-in { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .dsc-menu.dsc-sidebar-command-menu { animation: none; }
+}
+.dsc-sidebar-command-menu .dsc-option {
+  display: grid; grid-template-columns: 16px minmax(0, 1fr); align-items: center;
+  gap: 8px; min-height: 24px; padding: 0 8px; font-size: 14px; line-height: 20px;
+}
+.dsc-sidebar-command-menu .dsc-option:has(> :is(.dsc-menu-key, .dsc-sidebar-copy-chevron)) {
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+}
+.dsc-sidebar-command-menu .dsc-option-copy > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dsc-sidebar-command-menu .dsc-option > .dsc-site-icon:not(.dsc-sidebar-copy-chevron) svg { width: 16px; height: 16px; }
+.dsc-ui.dsc-sidebar-command-menu .dsc-option:not([aria-disabled=true]):is(:hover, :focus-visible, [aria-expanded=true]) {
+  background: var(--dsc-command-highlight);
+}
+.dsc-ui.dsc-sidebar-command-menu .dsc-option[aria-disabled=true] { color: var(--cx-text-3); cursor: default; }
+.dsc-ui.dsc-sidebar-command-menu .dsc-option[aria-disabled=true]:is(:hover, :focus-visible) { background: transparent; }
+.dsc-sidebar-command-menu .dsc-option:focus-visible { outline-offset: -2px; }
+.dsc-sidebar-command-menu :is(.dsc-menu-key, .dsc-sidebar-copy-chevron) {
+  width: 12px; color: var(--cx-text-3);
+}
+.dsc-sidebar-command-menu .dsc-menu-key {
+  font: 12px/1 var(--cx-font-sans); text-align: end; white-space: nowrap;
+}
+.dsc-sidebar-copy-chevron, .dsc-sidebar-copy-chevron svg { display: block; height: 12px; width: 12px; }
+.dsc-sidebar-command-menu .dsc-menu-separator { margin: 3px 4px; background: var(--cx-border-l2); }
 .dsc-menu.dsc-thread-context-menu {
   box-shadow: 0 0 0 .5px var(--cx-overlay-edge), var(--cx-shadow-lg);
 }
@@ -1393,9 +1418,9 @@ body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-workspace-mark:fo
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-search { background: #00000005; }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-brand small { color: #fff; background: #303030; }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] :is(.dsc-option:hover, .dsc-option:focus-visible) { background: #00000009; }
-body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-command-menu .dsc-option:is(:hover, :focus-visible) { background: #f1f1f1; }
-.dsc-command-menu .dsc-option[aria-disabled=true]:hover,
-body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-command-menu .dsc-option[aria-disabled=true]:hover { background: transparent; }
+body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-sidebar-command-menu {
+  --dsc-command-highlight: var(--cx-sidebar-selected);
+}
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] :is(.dsc-pill:hover, .dsc-pill[aria-expanded=true]) { background: #0000000a; color: #0d0d0d; }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-pill[data-warning=true] { color: var(--cx-warning); }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-model-trigger .dsc-model-name { color: #303030; }

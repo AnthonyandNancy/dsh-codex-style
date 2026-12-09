@@ -392,6 +392,9 @@ function makeSidebarChrome(ctx, sidebar, archive, archiveFallback, notifications
     const [geometry, setGeometry] = useState(null);
     const marker = useRef(null);
     const insidePointer = useRef(null);
+    const insideFocus = useRef(null);
+    const shellElement = useRef(null);
+    const commandMenuOpen = useRef(false);
     const lastWidth = useRef(DEFAULT_SIDEBAR_WIDTH);
     const lastSection = useRef('home');
     const section = sidebarSectionOf(selectedCategory, lastSection, hasMore);
@@ -447,7 +450,18 @@ function makeSidebarChrome(ctx, sidebar, archive, archiveFallback, notifications
     useLayoutEffect(() => { if (inboxOpen) sidebar.hold(); }, [inboxOpen]);
     useEffect(() => { if (!shown || category !== 'home') closeNotifications(); }, [shown, category, closeNotifications]);
     useEffect(closeNotifications, [selectedCategory, closeNotifications]);
-    const leaveShell = () => { if (!viewMenuOpen && !inboxOpen) sidebar.leave(); };
+    const onCommandMenuOpenChange = useCallback(open => {
+      if (commandMenuOpen.current === open) return;
+      commandMenuOpen.current = open;
+      if (open) { sidebar.hold(); return; }
+      const shell = shellElement.current;
+      const { collapsed, preview } = sidebar.store.getSnapshot();
+      const focus = document.activeElement;
+      // React 的焦点捕获也涵盖菜单交接的编辑/移除对话框。
+      if (collapsed && preview && shell && !shell.matches(':hover') &&
+          !shell.contains(focus) && insideFocus.current !== focus) sidebar.leave();
+    }, [sidebar]);
+    const leaveShell = () => { if (!viewMenuOpen && !inboxOpen && !commandMenuOpen.current) sidebar.leave(); };
     useEffect(() => {
       const floating = collapsed && Boolean(preview);
       if (!floating && !inboxOpen) return;
@@ -573,12 +587,12 @@ function makeSidebarChrome(ctx, sidebar, archive, archiveFallback, notifications
     const inset = mode === 'floating' ? 4 : 0;
     const style = geometry ? { left: geometry.left + inset, top: geometry.top + inset, width: Math.min(geometry.width, Math.max(0, window.innerWidth - geometry.left - inset - 8)), height: Math.max(0, geometry.height - inset * 2) } : { visibility: 'hidden' };
     const shell = h('div', {
-      ref: node => { if (node) node.inert = !shown; }, id: 'dsc-sidebar-card', className: 'dsc-ui dsc-sidebar-shell', style,
+      ref: node => { shellElement.current = node; if (node) node.inert = !shown; }, id: 'dsc-sidebar-card', className: 'dsc-ui dsc-sidebar-shell', style,
       'data-mode': mode, 'data-section': category, 'data-open': shown, 'aria-hidden': !shown,
       role: mode === 'floating' ? 'dialog' : undefined, 'aria-label': mode === 'floating' ? (category === 'home' ? '首页侧栏' : category === 'tasks' ? '定时任务侧栏' : category === 'more' ? '更多侧栏' : category === 'skills' ? '技能侧栏' : '自定义侧栏') : undefined,
       onPointerEnter: sidebar.hold, onPointerLeave: leaveShell,
       onPointerDownCapture: e => { insidePointer.current = e.nativeEvent; },
-      onFocusCapture: sidebar.hold, onBlurCapture: leaveShell,
+      onFocusCapture: e => { insideFocus.current = e.target; sidebar.hold(); }, onBlurCapture: leaveShell,
       onKeyDown: e => { if (collapsed && e.key === 'Escape' && !e.defaultPrevented) { sidebar.hide(); e.preventDefault(); } }
     },
       h('aside', { key: category, className: 'dsc-sidebar', 'aria-label': category === 'home' ? '项目与对话' : category === 'tasks' ? '定时任务' : category === 'more' ? '更多' : category === 'skills' ? '技能' : '自定义' },
@@ -595,7 +609,7 @@ function makeSidebarChrome(ctx, sidebar, archive, archiveFallback, notifications
         category === 'home' && h('button', { type: 'button', className: 'dsc-new-chat', title: '新聊天', onClick: () => { setSearchOpen(false); setQuery(''); run(() => { ctx.uiWorkspace.startSession(); sidebar.hide(); }); } }, h(PrototypeIcon, { name: 'siteNewChat', className: 'dsc-site-icon' }), h('span', null, '新聊天')),
         category === 'home' && searchOpen && h('label', { className: 'dsc-search dsc-sidebar-search' }, h(Icon, { name: 'search' }), h('input', { ref: search, value: query, onChange: e => setQuery(e.target.value), onKeyDown: e => { if (e.key === 'Escape') { e.preventDefault(); closeSearch(); } }, placeholder: '搜索标题或项目', 'aria-label': '搜索标题或项目' }), h('button', { type: 'button', onClick: closeSearch, 'aria-label': '关闭搜索' }, '×')),
         h(ErrorLine, { text: error }),
-        category === 'home' ? h(Tree, { query, tools: false, active: shown, onNavigate: sidebar.hide, renderFactorySlot, useRemoteAccess, view: viewState, archivedFilter, viewAnchor, viewMenuOpen, onToggleViewMenu: canUseViewMenu ? toggleView : undefined, onSessionOrder: typeof view?.actions?.setSessionOrder === 'function' ? (workspaceId, order, initialOrders) => view.actions.setSessionOrder(workspaceId, order, initialOrders) : undefined, onActiveOrders: receiveActiveOrders }) : category === 'more' ? h('div', { className: 'dsc-secondary-nav' },
+        category === 'home' ? h(Tree, { query, tools: false, active: shown, onNavigate: sidebar.hide, renderFactorySlot, useRemoteAccess, view: viewState, archivedFilter, viewAnchor, viewMenuOpen, onToggleViewMenu: canUseViewMenu ? toggleView : undefined, onSessionOrder: typeof view?.actions?.setSessionOrder === 'function' ? (workspaceId, order, initialOrders) => view.actions.setSessionOrder(workspaceId, order, initialOrders) : undefined, onActiveOrders: receiveActiveOrders, onCommandMenuOpenChange }) : category === 'more' ? h('div', { className: 'dsc-secondary-nav' },
           h('p', { className: 'dsc-more-hint' }, '点击名称打开页面，点击图钉管理固定。', h('br'), '也可右键导航图标快捷取消固定。'),
           moreRows.length > 0 && [false, true].map(pinned => {
             const rows = moreRows.filter(row => row.pinned === pinned);

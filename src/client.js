@@ -22,6 +22,8 @@ const paths = {
   arrowDown: 'M8 3v10m-4-4 4 4 4-4',
   back: 'm10 3-5 5 5 5',
   check: 'm3.5 8 3 3 6-6',
+  fork: 'M4 5.5v5m1.5 1.5h2A4.5 4.5 0 0 0 12 7.5v-2M5.5 4a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0Zm8 0a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0Zm-8 8a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0Z',
+  copy: 'M6.1 5.2h6.4c.7 0 1.3.6 1.3 1.3v6c0 .7-.6 1.3-1.3 1.3H6.1c-.7 0-1.3-.6-1.3-1.3v-6c0-.7.6-1.3 1.3-1.3ZM2.2 10.2V3.5c0-.7.6-1.3 1.3-1.3h6.7',
   file: 'M4.5 1.8h4.3l3.7 3.7v7.3a1.4 1.4 0 0 1-1.4 1.4H4.5a1.4 1.4 0 0 1-1.4-1.4V3.2a1.4 1.4 0 0 1 1.4-1.4ZM8.5 2v3.7h3.7',
   link: 'm6.5 9.5 3-3M5.8 7.6l-2 2a2 2 0 1 0 2.6 3.1l2.2-2.2m-1.2-5 2.2-2.2a2 2 0 1 1 2.6 3.1l-2 2',
   shield: 'M8 1.8 13 4v4.2c0 2.8-2.3 4.8-5 6-2.7-1.2-5-3.2-5-6V4ZM8 5v3.6m0 2.1v.1',
@@ -428,12 +430,15 @@ function ArchiveConfirmation({ archive, locale, workspaces }) {
 function errorText(error) { return error?.message || String(error); }
 function ErrorLine({ text }) { return text ? h('div', { className: 'dsc-error', role: 'alert' }, text) : null; }
 // 用 aria-disabled 代替原生 disabled：避免全局 `.dsc-ui button:disabled { opacity: .45 }` 在提交瞬间造成变暗闪烁。
-function Option({ title, detail, icon, leading, selected, onClick, disabled, warning }) {
+function Option({ title, detail, icon, leading, selected, onClick, disabled, warning, buttonRef, accessKeyHint }) {
+  const menuKey = disabled ? undefined : accessKeyHint;
   const selection = typeof selected === 'boolean';
-  return h('button', { type: 'button', className: 'dsc-option', role: selection ? 'menuitemradio' : 'menuitem', 'aria-checked': selection ? selected : undefined, 'aria-disabled': disabled ? 'true' : undefined, 'data-warning': !!warning, onClick: e => { if (disabled) return; onClick?.(e); } },
+  return h('button', { ref: buttonRef, type: 'button', className: 'dsc-option', role: selection ? 'menuitemradio' : 'menuitem', 'aria-checked': selection ? selected : undefined, 'aria-disabled': disabled ? 'true' : undefined,
+    'data-dsc-menu-key': menuKey, 'aria-keyshortcuts': menuKey, 'data-warning': !!warning, onClick: e => { if (disabled) return; onClick?.(e); } },
     leading ?? (icon && h(Icon, { name: icon })),
     h('span', { className: 'dsc-option-copy' }, h('span', null, title), detail && h('small', null, detail)),
-    selected === true && h(Icon, { name: 'check' }));
+    selected === true && h(Icon, { name: 'check' }),
+    menuKey && h('kbd', { className: 'dsc-menu-key', 'aria-hidden': true }, menuKey));
 }
 
 // 齿轮菜单会把公开 sidebar.footer.action 的原生节点作为“菜单上方分组”一并显示；
@@ -484,7 +489,7 @@ function fitSideMenuPosition({ box, side, width, height, vw, vh, placement, gap,
 // placement: 'top' 为默认（上方优先、右缘对齐），'top-start' 为左缘对齐，
 // 'top-center' 在锚点上方居中，并按可用高度换边；'bottom-start' 左缘对齐。
 // 'right' 用于行尾菜单；'right-start' 可与父面板横向对齐；'right-end' 为齿轮底对齐。
-function Popover({ anchor, point, onClose, onEscape = onClose, deferEscape, label, width = 300, children, className = '', autoFocus = true, initialFocus, role = 'menu', placement = 'top', anchorGap = 9, extraRoots = [], pointerRoots = [], panelRef, gap, sideAlignRef, localKeys = false, keyboardMode = 'menu', fitAnchorViewport = false, onUnfit = onClose, pinned = false, anchorRevision, avoidElement, id, exiting }) {
+function Popover({ anchor, point, onClose, onEscape = onClose, deferEscape, restoreAnchorOnEscape = true, onPanelKeyDown, onFocus, onPointerEnter, onPointerLeave, label, width = 300, children, className = '', autoFocus = true, initialFocus, role = 'menu', placement = 'top', anchorGap = 9, extraRoots = [], pointerRoots = [], panelRef, gap, sideAlignRef, localKeys = false, keyboardMode = 'menu', fitAnchorViewport = false, onUnfit = onClose, pinned = false, anchorRevision, avoidElement, id, exiting }) {
   const localRef = useRef(null);
   const ref = panelRef || localRef;
   const extras = useRef(extraRoots);
@@ -595,7 +600,10 @@ function Popover({ anchor, point, onClose, onEscape = onClose, deferEscape, labe
       }
       const w = Math.min(width, window.innerWidth - 24);
       if (point) {
-        setPosition({ position: 'fixed', left: Math.max(12, Math.min(point.x, window.innerWidth - w - 12)), top: Math.max(12, Math.min(point.y, window.innerHeight - size.height - 12)), width: w, maxHeight: Math.max(100, window.innerHeight - 24) });
+        const availableHeight = window.innerHeight - 24;
+        const maxHeight = Math.max(fitAnchorViewport ? 0 : 100, availableHeight);
+        const top = Math.max(12, Math.min(point.y, window.innerHeight - Math.min(size.height, maxHeight) - 12));
+        setPosition({ position: 'fixed', left: Math.max(12, Math.min(point.x, window.innerWidth - w - 12)), top, width: w, maxHeight });
         return;
       }
       if (placement === 'bottom') {
@@ -681,7 +689,9 @@ function Popover({ anchor, point, onClose, onEscape = onClose, deferEscape, labe
         // 焦点已进入第三方自己的弹窗时，不抢它的 Escape；菜单/分组内或焦点丢失时才关闭。
         const within = isInsideMenuTarget(active, ref.current, focusExtras) || isInsideMenuTarget(e.target, ref.current, focusExtras) || anchor.current?.contains(active) || active === null || (typeof document !== 'undefined' && active === document.body);
         if (!within || deferEscape?.(e)) return;
-        e.preventDefault(); if (!localKeys) e.stopPropagation(); onEscape(); anchor.current?.focus(); return;
+        e.preventDefault(); if (!localKeys) e.stopPropagation(); onEscape();
+        if (restoreAnchorOnEscape) anchor.current?.focus();
+        return;
       }
       if (keyboardMode === 'dialog') return;
       if (e.key === 'Tab') {
@@ -715,7 +725,7 @@ function Popover({ anchor, point, onClose, onEscape = onClose, deferEscape, labe
       keyTarget?.removeEventListener('keydown', key, true);
       if (localKeys) document.removeEventListener('keydown', anchorEscape, true);
     };
-  }, [anchor, onClose, onEscape, deferEscape, autoFocus, localKeys, keyboardMode, pinned, exiting]);
+  }, [anchor, onClose, onEscape, deferEscape, restoreAnchorOnEscape, localKeys, keyboardMode, pinned, exiting]);
   const style = fitSideMenu ? {
     position: 'fixed', boxSizing: 'border-box', width: `min(${width}px, max(0px, 100vw - 16px))`, ...position
   } : placement === 'top-center' ? {
@@ -733,7 +743,8 @@ function Popover({ anchor, point, onClose, onEscape = onClose, deferEscape, labe
   return createPortal(h('div', {
     ref, id: exiting ? undefined : id, tabIndex: !exiting && keyboardMode === 'dialog' && role !== 'tooltip' ? -1 : undefined,
     className: 'dsc-ui dsc-menu ' + className + (exiting ? ' dsc-menu-closing' : ''), style,
-    role: exiting ? undefined : role, 'aria-label': exiting ? undefined : label, 'aria-hidden': exiting || undefined, onKeyDown
+    role: exiting ? undefined : role, 'aria-label': exiting ? undefined : label, 'aria-hidden': exiting || undefined,
+    onKeyDown: pinned ? onKeyDown : onPanelKeyDown, onFocus, onPointerEnter, onPointerLeave
   }, children), document.body);
 }
 
@@ -1173,16 +1184,133 @@ function sessionDropOrder(order, sourceId, targetId, half) {
   return next;
 }
 
+const EMPTY_SIDEBAR_MENU_ITEMS = [];
+const canSelectNative = item => Boolean(item && !item.disabled && item.children === undefined);
+const firstSidebarMenuItem = panel => menuFocusItems(panel, [])[0];
+const isAbsoluteHostPath = path => typeof path === 'string' &&
+  (path.startsWith('/') || /^[A-Za-z]:[/\\]/.test(path) || path.startsWith('\\\\'));
+
+function useSidebarMenuResolution(ctx, occurrence, target, isCurrent, reportError) {
+  const owned = useRef(null);
+  const [view, setView] = useState(null);
+  useLayoutEffect(() => {
+    if (!occurrence || !target) return;
+    let resolution;
+    try { resolution = ctx.get?.('contextMenus')?.resolve(target); }
+    catch (error) { reportError(error); return; }
+    if (!resolution) return;
+
+    const owner = { occurrence, target, resolution, selected: false, ready: false };
+    owned.current = owner;
+    const publish = () => {
+      if (owned.current === owner && !owner.selected) {
+        setView({ owner, items: resolution.source.getSnapshot(), ready: owner.ready });
+      }
+    };
+    const detach = resolution.source.subscribe(publish);
+    publish();
+    resolution.ready.then(() => {
+      owner.ready = true;
+      publish();
+    }, error => {
+      if (owned.current === owner && !owner.selected) reportError(error);
+    });
+    return () => {
+      owned.current = null;
+      detach();
+      resolution.dispose();
+    };
+  }, [ctx, occurrence, target, reportError]);
+  const owner = owned.current;
+  const current = owner && owner.occurrence === occurrence && owner.target === target;
+  const snapshot = current && view?.owner === owner ? view : null;
+  return {
+    items: snapshot?.items ?? EMPTY_SIDEBAR_MENU_ITEMS,
+    ready: snapshot?.ready ?? false,
+    select(id) {
+      if (!current || owned.current !== owner || owner.selected || !isCurrent()) return false;
+      if (!canSelectNative(owner.resolution.source.getSnapshot().find(item => item.id === id))) return false;
+      owner.selected = true;
+      try {
+        owner.resolution.select(id);
+        return true;
+      } catch (error) { reportError(error); return false; }
+    }
+  };
+}
+
+function sidebarMenuAccess(ctx, kind, id, endpoint) {
+  return id == null ? undefined : ctx.get?.('remoteAccess')?.source(kind, id, endpoint);
+}
+function useSidebarMenuAccess(ctx, kind, id, endpoint) {
+  const source = useMemo(() => sidebarMenuAccess(ctx, kind, id, endpoint), [ctx, kind, id, endpoint]);
+  return useSource(source ?? EMPTY_WORKSPACE_VIEW_SOURCE) !== false;
+}
+
+function sidebarMenuTriggerValid(trigger) {
+  return Boolean(trigger?.isConnected && !trigger.closest('[inert]'));
+}
+function useSidebarMenuTrigger(occurrence, open, close) {
+  useLayoutEffect(() => {
+    if (occurrence && !open) close();
+  }, [occurrence, open, close]);
+  useEffect(() => {
+    if (!open) return;
+    const trigger = occurrence.trigger;
+    const container = trigger.closest('.dsc-workspaces');
+    if (!container) return;
+    const watch = new MutationObserver(() => {
+      if (!sidebarMenuTriggerValid(trigger)) close();
+    });
+    watch.observe(container, { childList: true, subtree: true, attributes: true, attributeFilter: ['inert'] });
+    const onBlur = () => close();
+    window.addEventListener('blur', onBlur);
+    return () => { watch.disconnect(); window.removeEventListener('blur', onBlur); };
+  }, [occurrence, open, close]);
+}
+
+const lacksWorkspaceMenu = (registry, kinds = registry?.registeredKinds?.getSnapshot()) =>
+  !registry || (Array.isArray(kinds) && !kinds.includes('workspace'));
+
+function handleSidebarMenuAccessKey(event) {
+  const panel = event.currentTarget;
+  if (event.defaultPrevented || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || event.repeat ||
+      event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+      !panel.contains(event.target) || !panel.contains(document.activeElement) ||
+      event.target.closest?.('input, textarea, [contenteditable="true"]') || !/^[a-z]$/i.test(event.key)) return;
+  const key = event.key.toUpperCase();
+  const item = menuFocusItems(panel, []).find(node => node.dataset.dscMenuKey === key);
+  if (!item) return;
+  event.preventDefault();
+  event.stopPropagation();
+  item.click();
+}
+
+function sidebarMenuGroups(groups) {
+  return groups.filter(([, rows]) => rows.some(Boolean)).map(([key, rows], index) =>
+    h(React.Fragment, { key }, index > 0 && h('div', { className: 'dsc-menu-separator', role: 'separator' }), rows));
+}
+
 function makeWorkspaceTree(ctx, completionStore, archive) {
   // 浮动侧栏隐藏会卸载确认视图，不会撤回宿主请求；两个入口共用尚未完成的请求。
   const pendingRemovals = new Map();
+  const workspaceById = id => ctx.workspaces.list.getSnapshot().items.find(item => item.workspaceId === id);
+  const workspaceAccess = (id, endpoint) =>
+    sidebarMenuAccess(ctx, 'workspace', id, endpoint)?.getSnapshot() !== false;
+  const requireWorkspaceAccess = (id, endpoint) => {
+    if (!workspaceById(id)) throw new Error('项目已不存在');
+    if (!workspaceAccess(id, endpoint)) throw new Error('当前连接没有执行此项目操作的权限');
+  };
   const removalActions = workspaceId => ({
     getPendingDelete: () => pendingRemovals.get(workspaceId),
     onDelete: () => {
       const pending = pendingRemovals.get(workspaceId);
       if (pending) return pending;
       const request = Promise.resolve()
-        .then(() => ctx.workspaces.delete(workspaceId))
+        .then(() => {
+          requireWorkspaceAccess(workspaceId, 'workspace/delete');
+          return ctx.workspaces.delete(workspaceId);
+        })
         .catch(error => ({ ok: false, error }))
         .finally(() => pendingRemovals.delete(workspaceId));
       pendingRemovals.set(workspaceId, request);
@@ -1191,7 +1319,7 @@ function makeWorkspaceTree(ctx, completionStore, archive) {
   });
   return function WorkspaceTree({
     query = '', tools = true, active = true, onNavigate, renderFactorySlot, useRemoteAccess, view, archivedFilter = 'default',
-    viewAnchor, viewMenuOpen = false, onToggleViewMenu, onSessionOrder, onActiveOrders
+    viewAnchor, viewMenuOpen = false, onToggleViewMenu, onSessionOrder, onActiveOrders, onCommandMenuOpenChange
   }) {
     const catalog = useSource(ctx.sessions.list);
     const workspaces = useSource(ctx.workspaces.list);
@@ -1215,15 +1343,26 @@ function makeWorkspaceTree(ctx, completionStore, archive) {
     const canPickNativeDirectory = useRemoteAccess?.('directoryPicker/pick') ?? true;
     const browseDirectories = ctx.modules?.manifest?.plugins?.some(
       plugin => plugin.id === '@deepseek-ai/dsh-client-ui-directory-picker-browse');
-    const [menu, setMenu] = useState(null);
-    const [projectMenu, setProjectMenu] = useState(null);
+    const [menu, setThreadMenu] = useState(null);
+    const menuOwner = useRef(null);
+    const menuSequence = useRef(0);
+    const setMenu = useCallback(next => {
+      menuOwner.current = next;
+      setThreadMenu(next);
+    }, []);
+    const [projectMenu, setProjectOccurrence] = useState(null);
+    const projectMenuOwner = useRef(null);
+    const setProjectMenu = useCallback(next => {
+      projectMenuOwner.current = next;
+      setProjectOccurrence(next);
+    }, []);
+    const projectPanel = useRef(null);
+    const projectFocus = useRef(null);
     const [projectDrag, setProjectDrag] = useState(null);
     const [hover, setHover] = useState(null);
     const [editing, setEditing] = useState(null);
     const [removing, setRemoving] = useState(null);
     const [renaming, setRenaming] = useState(null);
-    const menuAnchor = useRef(null);
-    const projectAnchor = useRef(null);
     const projectDropCommitted = useRef(false);
     const sessionDropCommitted = useRef(false);
     const hoverAnchor = useRef(null);
@@ -1234,10 +1373,133 @@ function makeWorkspaceTree(ctx, completionStore, archive) {
       if (active) return;
       clearTimeout(hoverTimer.current);
       setHover(null); setMenu(null); setProjectMenu(null); setEditing(null); setRemoving(null); setRenaming(null);
-    }, [active]);
+    }, [active, setMenu, setProjectMenu]);
+    useEffect(() => ctx.on?.('connection/reset', () => {
+      setMenu(null);
+      setProjectMenu(null);
+    }), [setMenu, setProjectMenu]);
+    const reportMenuError = useCallback(error => setMessage(errorText(error)), []);
     const run = async action => { setMessage(''); try { await action(); } catch (e) { if (alive.current) setMessage(errorText(e)); } };
     const archived = useMemo(() => new Set(workspaces.archivedSessionIds), [workspaces.archivedSessionIds]);
     const pinned = useMemo(() => new Set(workspaces.pinnedSessionIds), [workspaces.pinnedSessionIds]);
+    const menuId = menu?.sessionId;
+    const threadValid = snapshot => active && menu && menuOwner.current === menu &&
+      sidebarMenuTriggerValid(menu.trigger) &&
+      (snapshot.phase !== 'ready' || Boolean(snapshot.byId[menuId]));
+    const threadOpen = Boolean(threadValid(catalog));
+    const closeThreadMenu = useCallback((restoreFocus = false) => {
+      if (!menu || menuOwner.current !== menu) return;
+      const restore = restoreFocus === true && threadValid(ctx.sessions.list.getSnapshot());
+      setMenu(null);
+      if (restore) menu.trigger.focus({ preventScroll: true });
+    }, [menu, setMenu, active]);
+    useSidebarMenuTrigger(menu, threadOpen, closeThreadMenu);
+    const threadIsCurrent = () => threadValid(ctx.sessions.list.getSnapshot());
+    const sessionResolution = useSidebarMenuResolution(ctx, threadOpen ? menu : null, menu?.target, threadIsCurrent, reportMenuError);
+    const [invalidCwdMenu, setInvalidCwdMenu] = useState(null);
+    const directoryTarget = menu?.directoryTarget;
+    const currentCwd = catalog.byId[menuId]?.cwd;
+    const directoryValid = threadOpen && directoryTarget && invalidCwdMenu !== menu && currentCwd === directoryTarget.value.path;
+    useLayoutEffect(() => {
+      if (!threadOpen || !directoryTarget || invalidCwdMenu === menu) return;
+      const invalidateChangedPath = () => {
+        if (menuOwner.current === menu && ctx.sessions.list.getSnapshot().byId[menuId]?.cwd !== directoryTarget.value.path) {
+          setInvalidCwdMenu(menu);
+        }
+      };
+      const detach = ctx.sessions.list.subscribe(invalidateChangedPath);
+      invalidateChangedPath();
+      return detach;
+    }, [menu, menuId, threadOpen, directoryTarget, invalidCwdMenu]);
+    const headerResolution = useSidebarMenuResolution(ctx, threadOpen ? menu : null, menu?.headerTarget, threadIsCurrent, reportMenuError);
+    const directoryResolution = useSidebarMenuResolution(ctx, directoryValid ? menu : null, directoryTarget,
+      () => threadIsCurrent() && ctx.sessions.list.getSnapshot().byId[menuId]?.cwd === directoryTarget.value.path, reportMenuError);
+    const copyChoices = [
+      [sessionResolution, 'session.id/copy', '复制会话 ID', h(Icon, { name: 'copy' })],
+      [headerResolution, 'session-log-download.export/copy', '复制为 Markdown', h(Icon, { name: 'file' })],
+      [directoryResolution, 'open-in-app.directory/copyPath', '复制工作目录', h(PrototypeIcon, { name: 'siteFolder', className: 'dsc-site-icon' })]
+    ].flatMap(([resolution, id, title, leading]) => resolution.items.some(item => item.id === id && canSelectNative(item))
+      ? [{ id, title, leading, select: () => resolution.select(id) }] : []);
+    const threadPanel = useRef(null);
+    const copyPanel = useRef(null);
+    const copyAnchor = useRef(null);
+    const directCopy = useRef(null);
+    const copyTimer = useRef(null);
+    const threadFocus = useRef(null);
+    const [copyMenu, setCopyMenu] = useState(null);
+    const copyOpen = threadOpen && copyMenu?.owner === menu && copyChoices.length > 1;
+    const copyPanelId = useId();
+    const holdCopy = useCallback(() => clearTimeout(copyTimer.current), []);
+    const closeCopy = useCallback((restoreFocus = false) => {
+      holdCopy();
+      setCopyMenu(current => current?.owner === menu ? null : current);
+      if (restoreFocus === true && menuOwner.current === menu && copyAnchor.current?.isConnected) {
+        copyAnchor.current.focus({ preventScroll: true });
+      }
+    }, [menu, holdCopy]);
+    const unfitCopy = useCallback(() => closeCopy(copyPanel.current?.contains(document.activeElement)), [closeCopy]);
+    useEffect(() => () => { holdCopy(); threadFocus.current = null; }, [menu, holdCopy]);
+    useEffect(() => {
+      if (!threadOpen) return;
+      const focus = event => {
+        if (!isInsideMenuTarget(event.target, threadPanel.current, [copyPanel])) threadFocus.current = null;
+      };
+      document.addEventListener('focusin', focus);
+      return () => document.removeEventListener('focusin', focus);
+    }, [threadOpen]);
+    useLayoutEffect(() => {
+      if (copyMenu?.owner === menu && !copyOpen) closeCopy();
+      if (!threadOpen) return;
+      const last = threadFocus.current;
+      if (!last || last.owner !== menu || (last.node.isConnected && last.node.getAttribute('aria-disabled') !== 'true')) return;
+      if (document.activeElement !== document.body && document.activeElement !== last.node) return;
+      threadFocus.current = null;
+      const next = (last.child && copyOpen ? firstSidebarMenuItem(copyPanel.current) : null) ??
+        (last.copy ? copyAnchor.current ?? directCopy.current : null) ?? firstSidebarMenuItem(threadPanel.current) ?? menu.trigger;
+      if (next.isConnected) next.focus({ preventScroll: true });
+    });
+    const enterCopy = focus => {
+      if (menuOwner.current !== menu) return;
+      holdCopy();
+      if (focus && copyOpen) firstSidebarMenuItem(copyPanel.current)?.focus();
+      setCopyMenu(current => current?.owner === menu && (current.focus || !focus) ? current : { owner: menu, focus });
+    };
+    const leaveCopy = () => {
+      holdCopy();
+      if (copyMenu?.focus || copyPanel.current?.contains(document.activeElement)) return;
+      copyTimer.current = setTimeout(closeCopy, 150);
+    };
+    const rememberThreadFocus = (event, child = false) => {
+      threadFocus.current = { owner: menu, node: event.target, child, copy: child || event.target === copyAnchor.current || event.target === directCopy.current };
+    };
+    const handleThreadPanelKey = (event, child = false) => {
+      if (event.defaultPrevented || !event.currentTarget.contains(event.target)) return;
+      if (event.key === 'Tab') closeThreadMenu(true);
+      else if (child && event.key === 'ArrowLeft') {
+        event.preventDefault(); event.stopPropagation(); closeCopy(true);
+      }
+    };
+    const copyOption = (choice, buttonRef) => h(Option, { key: choice.id, buttonRef, title: choice.title, leading: choice.leading, onClick: () => {
+      if (choice.select()) closeThreadMenu(true);
+    } });
+    const copyRow = copyChoices.length > 1 ? h('button', {
+      key: 'copy-trigger', ref: copyAnchor, type: 'button', className: 'dsc-option dsc-sidebar-copy-trigger', role: 'menuitem',
+      'aria-haspopup': 'menu', 'aria-expanded': copyOpen, 'aria-controls': copyOpen ? copyPanelId : undefined,
+      onPointerEnter: () => enterCopy(false), onPointerLeave: leaveCopy,
+      onClick: () => enterCopy(true), onKeyDown: event => {
+        if (event.key !== 'ArrowRight') return;
+        event.preventDefault(); event.stopPropagation(); enterCopy(true);
+      }
+    }, h(Icon, { name: 'copy' }), h('span', { className: 'dsc-option-copy' }, h('span', null, '复制')),
+    h(PrototypeIcon, { name: 'siteChevronRight', className: 'dsc-site-icon dsc-sidebar-copy-chevron' })) :
+      copyChoices.length === 1 ? copyOption(copyChoices[0], directCopy) : null;
+    const menuPinned = pinned.has(menuId), menuArchived = archived.has(menuId);
+    const pinEndpoint = menuPinned ? 'workspace/unpinSession' : 'workspace/pinSession';
+    const archiveEndpoint = menuArchived ? 'workspace/unarchiveSession' : 'workspace/archiveSession';
+    const showRename = useSidebarMenuAccess(ctx, 'session', menuId, 'session/rename');
+    const showFork = useSidebarMenuAccess(ctx, 'session', menuId, 'session/fork');
+    const showPin = useSidebarMenuAccess(ctx, 'session', menuId, pinEndpoint) && !menuArchived;
+    const showArchive = useSidebarMenuAccess(ctx, 'session', menuId, archiveEndpoint);
     const onlyArchived = archivedFilter === 'only';
     const showArchivedRows = archivedFilter !== 'default';
     const manual = view?.orderBy === 'manual';
@@ -1345,6 +1607,11 @@ function makeWorkspaceTree(ctx, completionStore, archive) {
       hideHover();
       setEditing(workspace);
     };
+    const renameWorkspace = async (workspaceId, title) => {
+      requireWorkspaceAccess(workspaceId, 'workspace/rename');
+      const result = await ctx.workspaces.rename(workspaceId, title);
+      if (result?.ok === false) throw result.error;
+    };
     const rename = async (row, title) => {
       const result = await ctx.sessions.using(row.sessionId, { source: 'workspaceOperation' }, reference => reference.binding.session.rename(title));
       if (result?.ok === false) throw result.error;
@@ -1356,13 +1623,26 @@ function makeWorkspaceTree(ctx, completionStore, archive) {
       const rowButton = trigger?.closest?.('.dsc-thread')?.querySelector('.dsc-thread-main');
       return run(() => archive.request(s.sessionId, [trigger, rowButton]));
     };
-    // 继续使用原来的菜单与动作，只把入口改为整行右键（含 Shift+F10 / 菜单键）。
+    // 同一会话可在多个分组出现；取这次触发的按钮，而非当前会话或另一个同 ID 行。
     const openThreadMenu = (event, s) => {
       event.preventDefault(); event.stopPropagation();
-      menuAnchor.current = event.currentTarget.querySelector('.dsc-thread-main');
-      const box = menuAnchor.current.getBoundingClientRect();
+      const button = event.target.closest?.('button');
+      const trigger = event.currentTarget.contains(button) ? button : event.currentTarget.querySelector('.dsc-thread-main');
+      if (!active || editing || removing || renaming || !sidebarMenuTriggerValid(trigger)) return;
+      const box = trigger.getBoundingClientRect();
       const point = event.type === 'contextmenu' && (event.clientX || event.clientY) ? { x: event.clientX, y: event.clientY } : { x: box.left + 16, y: box.bottom };
-      hideHover(); setProjectMenu(null); setMenu({ ...s, point });
+      const { sessionId, title } = s;
+      const cwd = ctx.sessions.list.getSnapshot().byId[sessionId]?.cwd;
+      holdCopy(); setCopyMenu(null); setInvalidCwdMenu(null);
+      hideHover(); setProjectMenu(null); setMessage('');
+      setMenu({ key: ++menuSequence.current, sessionId, title, point, trigger, anchor: { current: trigger },
+        target: { kind: 'session', value: { sessionId, displayTitle: title || '未命名对话' } },
+        headerTarget: { kind: 'sessionHeader', value: { sessionId } },
+        directoryTarget: isAbsoluteHostPath(cwd) ? { kind: 'directory', value: { sessionId, path: cwd } } : null });
+    };
+    const withThreadAccess = (endpoint, action) => {
+      if (!threadIsCurrent() || sidebarMenuAccess(ctx, 'session', menuId, endpoint)?.getSnapshot() === false) return;
+      action();
     };
     const row = (s, rowActive = active, reorderWorkspaceId = null) => {
       const state = status.get(s.sessionId);
@@ -1548,7 +1828,7 @@ function makeWorkspaceTree(ctx, completionStore, archive) {
         'data-drop-after': dragOver === 'after' ? '' : undefined,
       }, h('div', { className: 'dsc-project', 'data-contains-current': containsCurrent ? '' : undefined, ...dragProps, onPointerEnter: e => enterHover(e.currentTarget, { kind: 'project', id: w.workspaceId, workspace: w, title: w.title || '未命名项目', count: children.length, path: w.path, pinned: w.pinned === true }), onPointerLeave: closeHover },
         h('button', { type: 'button', className: 'dsc-project-main', onClick: () => { hideHover(); setMenu(null); setProjectMenu(null); setExpanded(previous => ({ ...previous, [w.workspaceId]: !(previous[w.workspaceId] ?? w.sessionIds.includes(currentId)) })); }, 'aria-expanded': open }, h(Icon, { name: open ? 'folderOpen' : 'folder' }), h('span', null, w.title || '未命名项目')),
-        h('button', { type: 'button', className: 'dsc-row-action', title: '项目菜单', 'aria-label': '项目菜单', 'aria-haspopup': 'menu', 'aria-expanded': projectMenu?.workspaceId === w.workspaceId, onClick: e => { projectAnchor.current = e.currentTarget; hideHover(); setMenu(null); setProjectMenu(projectMenu?.workspaceId === w.workspaceId ? null : w); } }, '⋯'),
+        h('button', { type: 'button', className: 'dsc-row-action', title: '项目菜单', 'aria-label': '项目菜单', 'aria-haspopup': 'menu', 'aria-expanded': projectOpen && projectId === w.workspaceId, onClick: e => openProjectMenu(w.workspaceId, e.currentTarget) }, '⋯'),
         h('button', { type: 'button', className: 'dsc-row-action', title: '在此项目新建对话', 'aria-label': '在此项目新建对话', onClick: () => { ctx.uiWorkspace.startSession(w.workspaceId); onNavigate?.(); } }, h(Icon, { name: 'pencil', size: 14 }))),
         h(ProjectFold, { open }, () => h('div', { className: 'dsc-project-children' }, children.length
           ? h(React.Fragment, null, children.slice(0, limit).map(s => row(s, active && projectsOpen && open, w.workspaceId)),
@@ -1557,15 +1837,72 @@ function makeWorkspaceTree(ctx, completionStore, archive) {
             }))))
           : h('small', { className: 'dsc-empty' }, '暂无对话'))));
     };
-    const projectMenuIndex = projectMenu ? workspaces.items.findIndex(item => item.workspaceId === projectMenu.workspaceId) : -1;
+    const projectId = projectMenu?.workspaceId;
+    const projectMenuIndex = projectId == null ? -1 : workspaces.items.findIndex(item => item.workspaceId === projectId);
+    const projectValid = workspace => Boolean(active && projectMenu && projectMenuOwner.current === projectMenu &&
+      workspace && workspace.path === projectMenu.path && sidebarMenuTriggerValid(projectMenu.trigger));
+    const projectOpen = projectValid(workspaces.items[projectMenuIndex]);
+    const projectIsCurrent = () => projectValid(workspaceById(projectId));
+    const closeProjectMenu = useCallback((restoreFocus = false) => {
+      if (!projectMenu || projectMenuOwner.current !== projectMenu) return;
+      const restore = restoreFocus === true && projectIsCurrent();
+      setProjectMenu(null);
+      if (restore) projectMenu.trigger.focus({ preventScroll: true });
+    }, [projectMenu, active, setProjectMenu]);
+    useSidebarMenuTrigger(projectMenu, projectOpen, closeProjectMenu);
+    const openProjectMenu = (workspaceId, trigger) => {
+      if (!active || editing || removing || renaming || !sidebarMenuTriggerValid(trigger)) return;
+      const workspace = workspaceById(workspaceId);
+      if (!workspace) return;
+      hideHover(); setMenu(null); setMessage('');
+      if (projectMenuOwner.current?.trigger === trigger) { setProjectMenu(null); return; }
+      const { path, title } = workspace;
+      // 只按打开时明确缺失的能力降级；空列表、禁用和撤回不等于旧版。
+      const legacyReveal = lacksWorkspaceMenu(ctx.get?.('contextMenus'));
+      const target = !legacyReveal && typeof path === 'string' && path.trim()
+        ? { kind: 'workspace', value: { workspaceId, path, displayTitle: title || '未命名项目' } } : null;
+      projectFocus.current = null;
+      setProjectMenu({ key: ++menuSequence.current, workspaceId, path, trigger, anchor: { current: trigger }, legacyReveal, target });
+    };
+    const projectRegistry = projectOpen ? ctx.get?.('contextMenus') : null;
+    const registeredKinds = useSource(projectRegistry?.registeredKinds ?? EMPTY_WORKSPACE_VIEW_SOURCE);
+    const showLegacyReveal = projectOpen && projectMenu.legacyReveal && projectMenu.path?.trim() &&
+      lacksWorkspaceMenu(projectRegistry, registeredKinds) && typeof ctx.remote?.session?.openWorkspacePath === 'function';
+    const projectResolution = useSidebarMenuResolution(ctx, projectOpen ? projectMenu : null, projectMenu?.target,
+      projectIsCurrent, reportMenuError);
+    const nativeFolder = projectResolution.items.find(item => item.id === 'open-in-app.workspace/reveal' && item.children === undefined);
+    const showProjectEdit = useSidebarMenuAccess(ctx, 'workspace', projectId, 'workspace/rename');
+    const showProjectRemove = useSidebarMenuAccess(ctx, 'workspace', projectId, 'workspace/delete');
     const canMoveUp = projectMenuIndex > 0;
     const canMoveDown = projectMenuIndex >= 0 && projectMenuIndex < workspaces.items.length - 1;
     const moveMenuProject = direction => {
-      if (direction === 'up' ? !canMoveUp : !canMoveDown) return;
-      const before = workspaces.items[projectMenuIndex + (direction === 'up' ? -1 : 2)];
-      setProjectMenu(null);
-      run(() => ctx.workspaces.insertBefore(projectMenu.workspaceId, before?.workspaceId));
+      const items = ctx.workspaces.list.getSnapshot().items;
+      const index = items.findIndex(item => item.workspaceId === projectId);
+      if (!projectValid(items[index]) || (direction === 'up' ? index === 0 : index === items.length - 1)) return;
+      const before = items[index + (direction === 'up' ? -1 : 2)];
+      closeProjectMenu(true);
+      run(() => ctx.workspaces.insertBefore(projectId, before?.workspaceId));
     };
+    useEffect(() => {
+      if (!projectOpen) return;
+      const focus = event => {
+        if (!projectPanel.current?.contains(event.target)) projectFocus.current = null;
+      };
+      document.addEventListener('focusin', focus);
+      return () => document.removeEventListener('focusin', focus);
+    }, [projectOpen]);
+    useLayoutEffect(() => {
+      const last = projectFocus.current;
+      if (!projectOpen || !last || (last.isConnected && last.getAttribute('aria-disabled') !== 'true') ||
+          (document.activeElement !== last && document.activeElement !== document.body)) return;
+      projectFocus.current = null;
+      (firstSidebarMenuItem(projectPanel.current) ?? projectMenu.trigger).focus({ preventScroll: true });
+    });
+    const commandMenuOpen = threadOpen || projectOpen;
+    useLayoutEffect(() => {
+      onCommandMenuOpenChange?.(commandMenuOpen);
+    }, [commandMenuOpen, onCommandMenuOpenChange]);
+    useLayoutEffect(() => () => onCommandMenuOpenChange?.(false), [onCommandMenuOpenChange]);
     return h('div', { className: 'dsc-ui dsc-workspaces', 'data-group-by': view?.groupBy ?? 'workspace' },
       browseDirectories && renderFactorySlot?.('workspace.picker', {
         open: workspacePickerOpen,
@@ -1603,30 +1940,88 @@ function makeWorkspaceTree(ctx, completionStore, archive) {
                   () => setRecentLimit(limit => limit >= visible.length ? SESSION_PAGE_SIZE : limit + SESSION_PAGE_SIZE)))))),
         !visible.length && catalog.phase === 'ready' && h('div', { className: 'dsc-empty' }, query ? '没有匹配的对话' : '选择项目，开始新对话'),
         catalog.phase !== 'ready' && h('div', { className: 'dsc-empty', role: 'status' }, '正在加载会话…')),
-      menu && h(Popover, { anchor: menuAnchor, point: menu.point, onClose: () => setMenu(null), label: '对话菜单', width: 228, className: 'dsc-command-menu dsc-thread-context-menu' },
-        h(Option, { title: '重命名', icon: 'pencil', onClick: () => { const target = menu; setMenu(null); hideHover(); setRenaming(target); } }),
-        h(Option, { title: pinned.has(menu.sessionId) ? '取消置顶' : '置顶', icon: 'pin', onClick: () => { const target = menu; setMenu(null); togglePin(target); } }),
-        h(Option, { title: '分叉对话', icon: 'chat', onClick: () => { const target = menu; setMenu(null); run(() => ctx.uiWorkspace.forkSession(target.sessionId)); } }),
-        h(Option, { title: archived.has(menu.sessionId) ? '取消归档' : '归档', icon: 'archive', onClick: () => { const target = menu, trigger = menuAnchor.current; setMenu(null); toggleArchive(target, trigger); } })),
-      projectMenu && h(Popover, { anchor: projectAnchor, onClose: () => setProjectMenu(null), label: '项目菜单', width: 'max-content', placement: 'bottom-start', className: 'dsc-command-menu' },
-        h(Option, { title: '编辑', icon: 'pencil', onClick: () => { setProjectMenu(null); editWorkspace(projectMenu); } }),
-        projectMenu.path && h(Option, { title: '在文件资源管理器中显示', icon: 'folderOpen', onClick: () => { setProjectMenu(null); revealWorkspace(projectMenu); } }),
-        h('div', { className: 'dsc-menu-separator', role: 'separator' }),
-        h(Option, { title: '上移', icon: 'arrowUp', disabled: !canMoveUp, onClick: () => moveMenuProject('up') }),
-        h(Option, { title: '下移', icon: 'arrowDown', disabled: !canMoveDown, onClick: () => moveMenuProject('down') }),
-        h('div', { className: 'dsc-menu-separator', role: 'separator' }),
-        h(Option, { title: '移除项目', icon: 'close', warning: true, onClick: () => {
-          const { workspaceId, title } = projectMenu;
-          setProjectMenu(null);
+      threadOpen && h(Popover, { key: menu.key, anchor: menu.anchor, point: menu.point, onClose: closeThreadMenu,
+        onEscape: () => copyOpen ? closeCopy(true) : closeThreadMenu(true), restoreAnchorOnEscape: false,
+        localKeys: true, initialFocus: firstSidebarMenuItem, panelRef: threadPanel, extraRoots: [copyPanel],
+        onPanelKeyDown: event => { handleThreadPanelKey(event); handleSidebarMenuAccessKey(event); },
+        onFocus: rememberThreadFocus,
+        label: '对话菜单', width: 228, fitAnchorViewport: true, className: 'dsc-sidebar-command-menu dsc-thread-context-menu' },
+        sidebarMenuGroups([
+          ['organize', [
+            showRename && h(Option, { key: 'rename', title: '重命名', accessKeyHint: 'R', icon: 'pencil', onClick: () => withThreadAccess('session/rename', () => {
+              closeThreadMenu(true); hideHover(); setRenaming(menu);
+            }) }),
+            showPin && h(Option, { key: 'pin', title: menuPinned ? '取消置顶' : '置顶', accessKeyHint: 'P',
+              leading: h(PrototypeIcon, { name: menuPinned ? 'sitePinFill' : 'sitePin', className: 'dsc-site-icon' }), onClick: () => withThreadAccess(pinEndpoint, () => {
+              const latest = ctx.workspaces.list.getSnapshot();
+              if (latest.archivedSessionIds.includes(menuId) || latest.pinnedSessionIds.includes(menuId) !== menuPinned) return;
+              closeThreadMenu(true); togglePin(menu);
+            }) })
+          ]],
+          ['fork', [showFork && h(Option, { key: 'fork', title: '分叉对话', icon: 'fork', onClick: () => withThreadAccess('session/fork', () => {
+            closeThreadMenu(true); run(() => ctx.uiWorkspace.forkSession(menuId));
+          }) })]],
+          ['copy', [copyRow]],
+          ['archive', [showArchive && h(Option, { key: 'archive', title: menuArchived ? '取消归档' : '归档', accessKeyHint: menuArchived ? undefined : 'A',
+            leading: h(PrototypeIcon, { name: 'siteArchive', className: 'dsc-site-icon' }), onClick: () => withThreadAccess(archiveEndpoint, () => {
+            if (ctx.workspaces.list.getSnapshot().archivedSessionIds.includes(menuId) !== menuArchived) return;
+            closeThreadMenu(true); toggleArchive(menu, menu.trigger);
+          }) })]]
+        ])),
+      copyOpen && h(Popover, { key: 'copy-' + menu.key, id: copyPanelId, label: '复制', width: 188,
+        anchor: copyAnchor, panelRef: copyPanel, sideAlignRef: threadPanel, placement: 'right-start', fitAnchorViewport: true, gap: 4,
+        autoFocus: copyMenu.focus, initialFocus: firstSidebarMenuItem, localKeys: true, extraRoots: [threadPanel, menu.anchor],
+        onClose: closeThreadMenu, onUnfit: unfitCopy, onEscape: () => closeCopy(true), restoreAnchorOnEscape: false,
+        onPanelKeyDown: event => handleThreadPanelKey(event, true), onFocus: event => rememberThreadFocus(event, true),
+        onPointerEnter: holdCopy, onPointerLeave: leaveCopy, className: 'dsc-sidebar-command-menu dsc-thread-context-menu dsc-sidebar-copy-menu'
+      }, copyChoices.map(choice => copyOption(choice))),
+      projectOpen && h(Popover, {
+        key: 'project-' + projectMenu.key, anchor: projectMenu.anchor, panelRef: projectPanel, onClose: closeProjectMenu,
+        onEscape: () => closeProjectMenu(true), restoreAnchorOnEscape: false, localKeys: true, initialFocus: firstSidebarMenuItem,
+        onPanelKeyDown: event => {
+          if (event.key === 'Tab' && !event.defaultPrevented) closeProjectMenu(true);
+          else handleSidebarMenuAccessKey(event);
+        },
+        onFocus: event => { projectFocus.current = event.target; },
+        label: '项目菜单', width: 'max-content', placement: 'bottom-start', className: 'dsc-sidebar-command-menu dsc-sidebar-project-menu'
+      }, sidebarMenuGroups([
+        ['edit', [showProjectEdit && h(Option, { key: 'edit', title: '编辑', accessKeyHint: 'E', icon: 'pencil', onClick: () => {
+          const workspace = workspaceById(projectId);
+          if (!projectValid(workspace) || !workspaceAccess(projectId, 'workspace/rename')) return;
+          closeProjectMenu();
+          editWorkspace(workspace);
+        } })]],
+        ['open', [nativeFolder ? h(Option, {
+          key: 'native-folder',
+          title: /^win/i.test(navigator.userAgentData?.platform || navigator.platform) ? '在资源管理器中打开' : nativeFolder.label,
+          leading: h(PrototypeIcon, { name: 'siteFolder', className: 'dsc-site-icon' }),
+          accessKeyHint: 'O', disabled: !canSelectNative(nativeFolder),
+          onClick: () => { if (projectResolution.select(nativeFolder.id)) closeProjectMenu(true); }
+        }) : showLegacyReveal && h(Option, { key: 'legacy-folder', title: '在文件资源管理器中显示',
+          leading: h(PrototypeIcon, { name: 'siteFolder', className: 'dsc-site-icon' }), onClick: () => {
+          if (!projectIsCurrent() || !lacksWorkspaceMenu(ctx.get?.('contextMenus')) ||
+              typeof ctx.remote?.session?.openWorkspacePath !== 'function') return;
+          closeProjectMenu(true);
+          revealWorkspace(projectMenu);
+        } })]],
+        ['order', [
+          h(Option, { key: 'up', title: '上移', icon: 'arrowUp', disabled: !canMoveUp, onClick: () => moveMenuProject('up') }),
+          h(Option, { key: 'down', title: '下移', icon: 'arrowDown', disabled: !canMoveDown, onClick: () => moveMenuProject('down') })
+        ]],
+        ['remove', [showProjectRemove && h(Option, { key: 'remove', title: '移除项目', icon: 'close', onClick: () => {
+          const workspace = workspaceById(projectId);
+          if (!projectValid(workspace) || !workspaceAccess(projectId, 'workspace/delete')) return;
+          closeProjectMenu();
           hideHover();
-          setRemoving({ workspaceId, title, trigger: projectAnchor.current });
-        } })),
+          setRemoving({ workspaceId: projectId, title: workspace.title, trigger: projectMenu.trigger });
+        } })]]
+      ])),
       hover && !menu && !projectMenu && (hover.kind === 'project'
         ? h(ProjectHoverCard, { key: hover.id, data: hover, anchor: hoverAnchor, onClose: hideHover, onEnter: cancelHover, onLeave: closeHover, onReveal: () => revealWorkspace(hover), onEdit: () => editWorkspace(hover.workspace) })
         : h(ThreadHoverCard, { key: hover.id, data: hover, anchor: hoverAnchor, onClose: hideHover, onEnter: cancelHover, onLeave: closeHover })),
-      editing && h(EditWorkspaceDialog, { key: editing.workspaceId, workspace: editing, onClose: () => setEditing(null), onRename: title => ctx.workspaces.rename(editing.workspaceId, title), ...removalActions(editing.workspaceId) }),
+      editing && h(EditWorkspaceDialog, { key: editing.workspaceId, workspace: editing, onClose: () => setEditing(null), onRename: title => renameWorkspace(editing.workspaceId, title), ...removalActions(editing.workspaceId) }),
       removing && h(RemoveWorkspaceDialog, { workspace: removing, ...removalActions(removing.workspaceId),
-        onCancel: () => { setRemoving(null); if (removing.trigger?.isConnected) removing.trigger.focus({ preventScroll: true }); },
+        onCancel: () => { setRemoving(null); if (sidebarMenuTriggerValid(removing.trigger) && workspaceById(removing.workspaceId)) removing.trigger.focus({ preventScroll: true }); },
         onSuccess: () => setRemoving(null) }),
       renaming && h(RenameThreadDialog, { key: renaming.sessionId, thread: renaming, onClose: () => setRenaming(null), onRename: title => rename(renaming, title) }));
   };

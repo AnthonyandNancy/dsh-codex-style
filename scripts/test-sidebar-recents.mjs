@@ -40,7 +40,7 @@ async function fixture(input) {
       if (name === '@deepseek-ai/dsh-client-ui-primitives') return { Switch, ...(input?.archivePrimitives ?? { useModalLayer() {}, Toast() {} }) };
       return {};
     });
-  } } }, __DSH_DIRECTORY_PICKER__: input?.desktop, clearTimeout, setTimeout, console });
+  } } }, document: input?.document, __DSH_DIRECTORY_PICKER__: input?.desktop, clearTimeout, setTimeout, console });
   const sessions = input?.sessions ?? [
     { id: 'a', title: 'Alpha', updatedAt: 100, retainedBy: { mainView: 1 } },
     { id: 'b', title: 'Beta', updatedAt: 300 },
@@ -320,14 +320,26 @@ for (const [name, respond, errorText, archivePrimitives] of archiveFailures) {
 }
 
 test('archive: keyboard context entry keeps the original row and uses the same confirmation', async () => {
-  const calls = [], target = { getBoundingClientRect: () => ({ left: 0, bottom: 24 }) };
-  const f = await fixture({ uiWorkspace: { async archiveSession(...args) {
+  const calls = [];
+  const document = { activeElement: null, addEventListener() {}, removeEventListener() {} };
+  const rowElement = {
+    contains: node => node === target,
+    querySelector: () => mainButton
+  };
+  const mainButton = { isConnected: true };
+  const target = {
+    isConnected: true,
+    closest: selector => selector === 'button' ? target : selector === '.dsc-thread' ? rowElement : null,
+    getBoundingClientRect: () => ({ left: 0, bottom: 24 }),
+    focus() { document.activeElement = this; }
+  };
+  const f = await fixture({ document, uiWorkspace: { async archiveSession(...args) {
     calls.push(args);
     throw archiveRefusal(args[0]);
   } } });
   const row = rows(f.render()).find(node => node.props.key === 'b');
   row.props.onKeyDown({
-    key: 'F10', shiftKey: true, currentTarget: { querySelector: () => target },
+    key: 'F10', shiftKey: true, target, currentTarget: rowElement,
     preventDefault() {}, stopPropagation() {}
   });
   const menu = all(f.render(), node => node.props.label === '对话菜单')[0];
@@ -338,6 +350,8 @@ test('archive: keyboard context entry keeps the original row and uses the same c
   const pending = f.archive.confirmation.getSnapshot();
   assert.equal(pending.sessionId, 'b');
   assert.equal(pending.focusTargets[0], target);
+  assert.equal(pending.focusTargets[1], mainButton);
+  assert.equal(document.activeElement, target, 'closing the menu returns focus to its trigger');
   assert.equal(f.notice.store.getSnapshot(), null);
 });
 

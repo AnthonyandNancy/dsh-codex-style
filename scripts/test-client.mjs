@@ -4076,7 +4076,7 @@ test('chrome menus: Escape from the view launcher closes its open menu', { skip:
   assert.equal(await trigger.evaluate(node => node === document.activeElement), true);
 });
 
-async function archiveSettingsBrowser(t, deviceScaleFactor = 1) {
+async function archiveSettingsBrowser(t, deviceScaleFactor = 1, withCommandMenus = false) {
   const asar = openModelPickerAsar(asarPath);
   const routes = new Map();
   try {
@@ -4145,10 +4145,17 @@ window.mountArchiveView=id=>{
 };
 window.applyArchiveMode=(id,mode)=>views[id].actions.setArchivedFilter(mode);
 window.archiveSubscribers=()=>[views.first.count(),views.next.count()];
-const allSessions=[{id:'ordinary',title:'普通对话',updatedAt:200},{id:'archived',title:'已归档样本',updatedAt:100}];
+const withCommandMenus=${withCommandMenus};
+const allSessions=[{id:'ordinary',title:'普通对话',updatedAt:200,cwd:withCommandMenus?'D:/session':undefined},{id:'archived',title:'已归档样本',updatedAt:100}];
+const commandCalls=window.floatingCommandCalls={nativeMenuTargets:[],nativeMenuSelections:[],nativeMenuDisposals:[],nativeMenuDetaches:[],nativeMenuOpens:0};
+const commandMenus=withCommandMenus && (${sidebarNativeMenuFixture.toString()})(createSnapshotStore,commandCalls,['session','sessionHeader','directory','workspace']);
+const fixtureWorkspaces=withCommandMenus?[{workspaceId:'floating',title:'浮动项目',path:'D:/project',sessionIds:['ordinary']}]:[];
+const commandReset=new Set();
+window.resetFloatingCommands=()=>{for(const listener of commandReset) listener();};
 const notificationSessions=new Map();
 let selectedNotification;
-const ctx={slots,effect(){},locale:createSnapshotStore('zh'),
+const ctx={slots,effect(){},locale:createSnapshotStore('zh'),get:commandMenus?.get,
+  on:(event,listener)=>{if(event==='connection/reset') commandReset.add(listener);return ()=>commandReset.delete(listener);},
   layout:{panelInfo:createSnapshotStore({activePanelId:null}),selectPanel(id){this.panelInfo.set({activePanelId:id})}},
   sessions:{
     list:createSnapshotStore({phase:'ready',ids:allSessions.map(s=>s.id),byId:Object.fromEntries(allSessions.map(s=>[s.id,s]))}),
@@ -4166,7 +4173,7 @@ const ctx={slots,effect(){},locale:createSnapshotStore('zh'),
       return act({binding});
     }
   },
-  workspaces:{list:createSnapshotStore({phase:'ready',items:[],archivedSessionIds:['archived'],pinnedSessionIds:[]})},
+  workspaces:{list:createSnapshotStore({phase:'ready',items:fixtureWorkspaces,archivedSessionIds:['archived'],pinnedSessionIds:[]})},
   uiSession:{sessionStatus:createSnapshotStore(new Map())},
   uiWorkspace:{openSession(id){
     window.notificationNavigation.push(id);
@@ -4671,6 +4678,90 @@ test('sidebar notifications stays interactive in a floating sidebar and fits a n
   await page.keyboard.press('Escape');
   await page.locator('#dsc-sidebar-card[data-open="false"]').waitFor({ state: 'attached' });
   await page.evaluate(() => unmountArchiveFixture());
+  assert.deepEqual(errors, []);
+});
+
+test('floating sidebar holds open command menu and releases on close', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await archiveSettingsBrowser(t, 1, true);
+  const shell = page.locator('#dsc-sidebar-card');
+  const room = shell.locator('.dsc-thread-main').filter({ hasText: '普通对话' }).last();
+  const workspace = shell.getByRole('button', { name: '项目菜单', exact: true });
+  const thread = page.getByRole('menu', { name: '对话菜单', exact: true });
+  const project = page.getByRole('menu', { name: '项目菜单', exact: true });
+  const child = page.getByRole('menu', { name: '复制', exact: true });
+  const copy = thread.getByRole('menuitem', { name: '复制', exact: true });
+  const outside = page.locator('#before-archive-setting');
+  const closed = page.locator('#dsc-sidebar-card[data-open="false"]');
+  const show = async () => {
+    await page.evaluate(() => showNotificationPreview());
+    await page.locator('#dsc-sidebar-card[data-mode="floating"][data-open="true"]').waitFor();
+  };
+  const waitAcrossGap = async panel => {
+    const box = await shell.boundingBox();
+    const menu = await panel.boundingBox();
+    const x = box.x + box.width + 12, y = Math.max(1, menu.y - 14);
+    assert.equal(await page.evaluate(([x,y]) => !!document.elementFromPoint(x,y)?.closest('#dsc-sidebar-card,[role="menu"]'), [x,y]), false);
+    await page.mouse.move(x,y);
+    await page.waitForTimeout(210); // crosses the unchanged 140ms sidebar leave delay
+    assert.equal(await shell.getAttribute('data-open'), 'true');
+    assert.equal(await panel.isVisible(), true);
+  };
+  const selected = () => page.evaluate(() => floatingCommandCalls.nativeMenuSelections.map(x => x.actionId));
+  await page.evaluate(() => document.querySelector('#archive-frame').setAttribute('data-sidebar-collapsed',''));
+  await closed.waitFor({ state: 'attached' });
+  await show();
+  await room.waitFor();
+  await room.click({ button: 'right' });
+  await thread.waitFor();
+  await waitAcrossGap(thread);
+  await copy.hover();
+  await child.waitFor();
+  const nativeId = child.getByRole('menuitem', { name: '复制会话 ID', exact: true });
+  await nativeId.hover();
+  await page.waitForTimeout(210);
+  await nativeId.click();
+  await thread.waitFor({ state: 'detached' });
+  assert.deepEqual(await selected(), ['session.id/copy']);
+  assert.equal(await room.evaluate(node => node === document.activeElement), true);
+
+  await room.press('Shift+F10');
+  await copy.press('ArrowRight');
+  await child.waitFor();
+  await page.keyboard.press('Escape');
+  await child.waitFor({ state: 'detached' });
+  assert.equal(await copy.evaluate(node => node === document.activeElement), true);
+  assert.equal(await thread.isVisible(), true);
+  await page.keyboard.press('Escape');
+  await thread.waitFor({ state: 'detached' });
+  assert.equal(await room.evaluate(node => node === document.activeElement), true);
+  assert.equal(await shell.getAttribute('data-open'), 'true');
+  await room.hover();
+  await outside.hover();
+  await closed.waitFor({ state: 'attached' });
+
+  await show();
+  await shell.getByRole('button', { name: '浮动项目', exact: true }).hover();
+  await workspace.click();
+  await project.waitFor();
+  await waitAcrossGap(project);
+  const folder = project.getByRole('menuitem', { name: '在资源管理器中打开', exact: true });
+  await folder.hover();
+  await page.waitForTimeout(210);
+  await folder.click();
+  assert.deepEqual(await selected(), ['session.id/copy','open-in-app.workspace/reveal']);
+  assert.equal(await workspace.evaluate(node => node === document.activeElement), true);
+
+  await workspace.press('Enter');
+  await project.waitFor();
+  await outside.hover();
+  await outside.focus();
+  assert.equal(await project.isVisible(), true);
+  await page.evaluate(() => resetFloatingCommands());
+  await project.waitFor({ state: 'detached' });
+  await closed.waitFor({ state: 'attached' });
+  assert.equal(await outside.evaluate(node => node === document.activeElement), true);
+  assert.deepEqual(await page.evaluate(() => [floatingCommandCalls.nativeMenuTargets.length,
+    floatingCommandCalls.nativeMenuDisposals.length,floatingCommandCalls.nativeMenuDetaches.length]), [8,8,8]);
   assert.deepEqual(errors, []);
 });
 
@@ -6167,7 +6258,78 @@ test('Option distinguishes commands from both boolean selection states', async (
   }
 });
 
-async function workspaceOverlayFixture(t, { showArchiveSettings = false, withHostCorners = false } = {}) {
+function sidebarNativeMenuFixture(store, calls, kinds) {
+  const standard = {
+    session: { id: 'session.id/copy', label: '复制会话 ID' },
+    sessionHeader: { id: 'session-log-download.export/copy', label: '复制为 Markdown' },
+    directory: { id: 'open-in-app.directory/copyPath', label: '复制工作目录' },
+    workspace: { id: 'open-in-app.workspace/reveal', label: '在文件资源管理器中显示' }
+  };
+  const access = new Map();
+  const permission = (kind, id, endpoint) => {
+    const key = JSON.stringify([kind, id, endpoint]);
+    if (!access.has(key)) access.set(key, store(true));
+    return access.get(key);
+  };
+  const defer = new Set();
+  const occurrences = new Map();
+  const contextMenus = {
+    registeredKinds: store(kinds),
+    open: () => { calls.nativeMenuOpens++; },
+    resolve(target) {
+      const token = calls.nativeMenuTargets.push(target);
+      const entry = standard[target.kind];
+      const neighbors = target.kind === 'sessionHeader'
+        ? [{ id: 'session-log-download.export/download', label: '下载 Markdown' }]
+        : target.kind === 'directory' ? [{ id: 'open-in-app.directory/reveal', label: '显示目录' }] : [];
+      const entries = (contextMenus.registeredKinds?.getSnapshot() ?? kinds).includes(target.kind) && entry ? [entry, ...neighbors] : [];
+      const source = store(defer.has(target.kind) ? [] : entries);
+      let finish, fail;
+      const ready = defer.delete(target.kind) ? new Promise((resolve, reject) => { finish = resolve; fail = reject; }) : Promise.resolve();
+      occurrences.set(token, {
+        publish: state => {
+          source.set(state === 'withdrawn' || state === 'failed' ? []
+            : state === 'disabled' && entry ? [{ ...entry, disabled: true }] : entries);
+          if (state === 'failed') fail?.(new Error('宿主目录加载失败'));
+          else finish?.();
+        }
+      });
+      let live = true;
+      const dispose = () => {
+        if (!live) return;
+        live = false;
+        calls.nativeMenuDisposals.push(token);
+        source.set([]);
+      };
+      return {
+        source: {
+          getSnapshot: source.getSnapshot,
+          subscribe(update) {
+            const detach = source.subscribe(update);
+            return () => { detach(); calls.nativeMenuDetaches.push(token); };
+          }
+        },
+        ready,
+        select(id) {
+          if (!live || !source.getSnapshot().some(item => item.id === id && !item.disabled && item.children === undefined)) return;
+          calls.nativeMenuSelections.push({ target, actionId: id });
+          dispose();
+        },
+        dispose
+      };
+    }
+  };
+  return {
+    get: name => name === 'contextMenus' ? contextMenus : name === 'remoteAccess' ? { source: permission } : undefined,
+    setAccess: (kind, id, endpoint, allowed) => permission(kind, id, endpoint).set(allowed),
+    defer: kind => defer.add(kind),
+    setKinds: kinds => contextMenus.registeredKinds.set(kinds),
+    hideKinds: () => { delete contextMenus.registeredKinds; },
+    publish: (token, state) => occurrences.get(token).publish(state)
+  };
+}
+
+async function workspaceOverlayFixture(t, { showArchiveSettings = false, withHostCorners = false, nativeMenuTargets } = {}) {
   const asar = openModelPickerAsar(asarPath);
   const routes = new Map();
   try {
@@ -6209,9 +6371,12 @@ const a={workspaceId:'a',title:'项目 A',sessionIds:[]};
 const b={workspaceId:'b',title:'项目 B，带非常长的中文名称'.repeat(4),path:'C:/test/project-b/'+'a-long-path/'.repeat(12),sessionIds:['s1','s2']};
 const catalog=store({phase:'ready',ids:['s1','s2'],byId:{
   s1:{id:'s1',title:'会话摘要 Alpha',updatedAt:100,retainedBy:{mainView:1}},
-  s2:{id:'s2',title:'会话摘要 Beta',updatedAt:200}
+  s2:{id:'s2',title:'会话摘要 Beta',cwd:'C:/test/session-beta',updatedAt:200}
 }});
-const calls=window.calls={reveal:[],order:[],delete:[],rename:[],archive:[],unarchive:[]};
+const calls=window.calls={reveal:[],order:[],delete:[],rename:[],archive:[],unarchive:[],fork:[],pins:[],openSession:[],nativeMenuTargets:[],nativeMenuSelections:[],nativeMenuDisposals:[],nativeMenuDetaches:[],nativeMenuOpens:0};
+const nativeKinds=${JSON.stringify(nativeMenuTargets ?? null)};
+const nativeMenus=nativeKinds && (${sidebarNativeMenuFixture.toString()})(store,calls,nativeKinds);
+const resetListeners=new Set();
 const workspaces=store({phase:'ready',items:[a,b],archivedSessionIds:[],pinnedSessionIds:[]});
 const pendingDeletes=[];
 const archiveFallback=store(undefined);
@@ -6220,6 +6385,8 @@ const nativeView={locale:'workspace',children:{'sidebar.workspaces.directoryFlow
   ...view,actions:{setArchivedFilter:archivedFilter=>view.set({archivedFilter})}
 })}};
 const ctx={
+  get:nativeMenus?.get,
+  on:(name,listener)=>{if(name==='connection/reset') resetListeners.add(listener); return ()=>resetListeners.delete(listener);},
   slots:{entries:name=>name==='sidebar.workspaces'?[nativeView]:[],subscribe:()=>()=>{},getVersion:()=>0},
   sessions:{list:catalog},uiSession:{sessionStatus:store(new Map([['s1',{pendingInteraction:true}]]))},
   layout:{panelInfo:store({activePanelId:null})},locale:store({active:'zh'}),
@@ -6245,6 +6412,18 @@ const archiveFromElsewhere=id=>{
   workspaces.set({...snapshot,archivedSessionIds:[...new Set([...snapshot.archivedSessionIds,id])]});
 };
 ctx.uiWorkspace={
+  forkSession:id=>calls.fork.push(id),
+  openSession:id=>calls.openSession.push(id),
+  pinSession(id){
+    calls.pins.push(['pin',id]);
+    const state=workspaces.getSnapshot();
+    workspaces.set({...state,pinnedSessionIds:[...state.pinnedSessionIds,id]});
+  },
+  unpinSession(id){
+    calls.pins.push(['unpin',id]);
+    const state=workspaces.getSnapshot();
+    workspaces.set({...state,pinnedSessionIds:state.pinnedSessionIds.filter(value=>value!==id)});
+  },
   async archiveSession(id,options){
     calls.archive.push([id,options?.stopActivity===true]);
     const activity=archiveActivity;
@@ -6275,7 +6454,11 @@ function FixtureTree({active}){
   return h(WorkspaceTree,{active,archivedFilter});
 }
 const root=fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture'));
-window.overlayFixture={ctx, a, b, finishDelete:result=>pendingDeletes.shift()(result), rejectDelete:message=>pendingDeletes.shift()(null,message),
+window.overlayFixture={ctx, a, b, nativeMenus,
+  setArchivedFilter:archivedFilter=>view.set({archivedFilter}),
+  setCwd:(id,cwd)=>{const state=catalog.getSnapshot();catalog.set({...state,byId:{...state.byId,[id]:{...state.byId[id],cwd}}});},
+  resetConnection:()=>{archive.reset();for(const listener of resetListeners) listener();},
+  finishDelete:result=>pendingDeletes.shift()(result), rejectDelete:message=>pendingDeletes.shift()(null,message),
   updateWorkspaceItems:items=>workspaces.set({...workspaces.getSnapshot(),items}),
   setCompletions:ids=>completions.set(new Set(ids)),
   setArchiveActivity:activity=>{archiveActivity=activity;}, archiveFromElsewhere,
@@ -6336,6 +6519,34 @@ async function readOverlayGeometry(locator) {
     };
   });
 }
+async function assertSidebarCommandLayout(menu, rowCount, separators) {
+  assert.match(await menu.getAttribute('class'), /\bdsc-sidebar-command-menu\b/);
+  assert.equal(await menu.getByRole('separator').count(), separators);
+  const layout = await menu.evaluate(panel => ({
+    scrollsHorizontally: panel.scrollWidth > panel.clientWidth,
+    rows: [...panel.querySelectorAll('[role="menuitem"]')].map(row => {
+      const css = getComputedStyle(row), box = row.getBoundingClientRect();
+      const icon = row.querySelector('svg').getBoundingClientRect();
+      const label = row.querySelector('.dsc-option-copy').getBoundingClientRect();
+      const end = row.querySelector('.dsc-menu-key, .dsc-sidebar-copy-chevron')?.getBoundingClientRect();
+      return {
+        font: [css.fontSize, css.lineHeight], display: css.display, height: row.offsetHeight,
+        icon: [icon.left - box.left, icon.width, icon.height], labelInset: label.left - box.left,
+        end: end && [box.right - end.right, end.width]
+      };
+    })
+  }));
+  assert.equal(layout.scrollsHorizontally, false);
+  assert.equal(layout.rows.length, rowCount);
+  for (const row of layout.rows) {
+    assert.deepEqual(row.font, ['14px', '20px']);
+    assert.equal(row.display, 'grid');
+    assert.equal(row.height, 24);
+    assert.deepEqual(row.icon, [8, 16, 16]);
+    assert.equal(row.labelInset, 32);
+    if (row.end) assert.deepEqual(row.end, [8, 12]);
+  }
+}
 function assertOverlayMaterial(metrics, theme, blur) {
   const fallback = theme === 'light' ? 'rgb(255, 255, 255)' : 'rgb(45, 45, 45)';
   if (metrics.glass) {
@@ -6347,6 +6558,342 @@ function assertOverlayMaterial(metrics, theme, blur) {
   }
   assert.equal((metrics.shadow.match(/\b0\.5px\b/g) || []).length, 1);
 }
+test('sidebar thread menu uses captured target and host copy ID', { skip: modelPickerBrowserSkip }, async t => {
+  const { page } = await workspaceOverlayFixture(t, { nativeMenuTargets: ['session'] });
+  const beta = archiveRow(page, '会话摘要 Beta').locator('.dsc-thread-main');
+  const menu = page.getByRole('menu', { name: '对话菜单', exact: true });
+  const target = { kind: 'session', value: { sessionId: 's2', displayTitle: '会话摘要 Beta' } };
+  await beta.click({ button: 'right' });
+  await menu.getByRole('menuitem', { name: '复制会话 ID', exact: true }).click();
+  await menu.waitFor({ state: 'detached' });
+  assert.equal(await beta.evaluate(node => document.activeElement === node), true);
+  assert.deepEqual(await page.evaluate(() => calls.nativeMenuTargets.filter(target => target.kind === 'session')), [target]);
+  assert.deepEqual(await page.evaluate(() => calls.nativeMenuSelections), [{ target, actionId: 'session.id/copy' }]);
+  assert.deepEqual(await page.evaluate(() => [calls.nativeMenuDisposals, calls.nativeMenuDetaches, calls.nativeMenuOpens, calls.openSession]),
+    [[1, 2, 3], [1, 2, 3], 0, []]);
+  assert.match(await page.locator('.dsc-thread.is-active').last().textContent(), /会话摘要 Alpha/);
+});
+
+test('sidebar thread menu hides actions on archived or forbidden targets', { skip: modelPickerBrowserSkip }, async t => {
+  const { page } = await workspaceOverlayFixture(t, { nativeMenuTargets: ['session'] });
+  const beta = archiveRow(page, '会话摘要 Beta').locator('.dsc-thread-main');
+  const menu = page.getByRole('menu', { name: '对话菜单', exact: true });
+  await page.evaluate(() => {
+    overlayFixture.setArchivedFilter('show');
+    overlayFixture.nativeMenus.setAccess('session', 's2', 'session/rename', false);
+  });
+  await beta.press('Shift+F10');
+  await menu.waitFor();
+  assert.equal(await menu.getByRole('menuitem', { name: '重命名', exact: true }).count(), 0);
+  assert.equal(await menu.getByRole('menuitem', { name: '置顶', exact: true }).count(), 1);
+  await page.evaluate(() => {
+    overlayFixture.nativeMenus.setAccess('session', 's2', 'session/fork', false);
+    overlayFixture.archiveFromElsewhere('s2');
+  });
+  await menu.getByRole('menuitem', { name: '取消归档', exact: true }).waitFor();
+  assert.equal(await menu.getByRole('menuitem', { name: '置顶', exact: true }).count(), 0);
+  assert.equal(await menu.getByRole('menuitem', { name: '分叉对话', exact: true }).count(), 0);
+  assert.equal(await menu.getByRole('separator').count(), 1);
+  await page.keyboard.press('Escape');
+  await menu.waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => [calls.fork, calls.unarchive, calls.nativeMenuDisposals]), [[], [], [1, 2, 3]]);
+});
+
+test('sidebar copy submenu uses the clicked session for each native action', { skip: modelPickerBrowserSkip }, async t => {
+  const { page } = await workspaceOverlayFixture(t, { nativeMenuTargets: ['session', 'sessionHeader', 'directory'] });
+  const beta = archiveRow(page, '会话摘要 Beta').locator('.dsc-thread-main');
+  const root = page.getByRole('menu', { name: '对话菜单', exact: true });
+  const child = page.getByRole('menu', { name: '复制', exact: true });
+  const expected = [];
+  const entries = [
+    ['复制会话 ID', 'session.id/copy', { kind: 'session', value: { sessionId: 's2', displayTitle: '会话摘要 Beta' } }],
+    ['复制为 Markdown', 'session-log-download.export/copy', { kind: 'sessionHeader', value: { sessionId: 's2' } }],
+    ...['C:/test/session-beta', '\\\\server\\share name\\会话', '/mnt/Host Path/'].map(path =>
+      ['复制工作目录', 'open-in-app.directory/copyPath', { kind: 'directory', value: { sessionId: 's2', path } }])
+  ];
+  for (const [label, actionId, target] of entries) {
+    if (target.kind === 'directory') await page.evaluate(path => overlayFixture.setCwd('s2', path), target.value.path);
+    await beta.click({ button: 'right' });
+    const copy = root.getByRole('menuitem', { name: '复制', exact: true });
+    await copy.press('ArrowRight');
+    await child.waitFor();
+    assert.deepEqual(await child.getByRole('menuitem').allTextContents(), ['复制会话 ID', '复制为 Markdown', '复制工作目录']);
+    assert.equal(await copy.getAttribute('aria-controls'), await child.getAttribute('id'));
+    await child.getByRole('menuitem', { name: label, exact: true }).click();
+    await root.waitFor({ state: 'detached' });
+    await child.waitFor({ state: 'detached' });
+    assert.equal(await beta.evaluate(node => document.activeElement === node), true);
+    expected.push({ target, actionId });
+    assert.deepEqual(await page.evaluate(() => calls.nativeMenuSelections), expected);
+  }
+  assert.deepEqual(await page.evaluate(() => [calls.nativeMenuOpens, calls.openSession, calls.nativeMenuTargets.length]), [0, [], 15]);
+  assert.equal(await page.evaluate(() => calls.nativeMenuDetaches.length), 15);
+  assert.equal(await page.evaluate(() => calls.nativeMenuDisposals.length), 15);
+});
+
+test('sidebar copy submenu falls back and ignores stale native results', { skip: modelPickerBrowserSkip }, async t => {
+  const { page } = await workspaceOverlayFixture(t, { nativeMenuTargets: ['session', 'sessionHeader', 'directory'] });
+  const root = page.getByRole('menu', { name: '对话菜单', exact: true });
+  const child = page.getByRole('menu', { name: '复制', exact: true });
+  const trigger = root.getByRole('menuitem', { name: '复制', exact: true });
+  const id = root.getByRole('menuitem', { name: '复制会话 ID', exact: true });
+  const beta = archiveRow(page, '会话摘要 Beta').locator('.dsc-thread-main');
+  const alpha = archiveRow(page).locator('.dsc-thread-main');
+  await page.evaluate(() => overlayFixture.nativeMenus.defer('directory'));
+  await beta.press('Shift+F10');
+  await trigger.press('ArrowRight');
+  const header = child.getByRole('menuitem', { name: '复制为 Markdown', exact: true });
+  await header.focus();
+
+  // The pending directory is omitted; a busy Markdown leaves only the directly actionable ID.
+  await page.evaluate(() => {
+    const token = calls.nativeMenuTargets.findIndex(target => target.kind === 'sessionHeader') + 1;
+    overlayFixture.nativeMenus.publish(token, 'disabled');
+  });
+  await child.waitFor({ state: 'detached' });
+  await id.waitFor();
+  assert.equal(await id.evaluate(node => document.activeElement === node), true);
+  await alpha.press('Shift+F10');
+  await trigger.press('ArrowRight');
+  await page.evaluate(() => {
+    const token = calls.nativeMenuTargets.findIndex(target => target.kind === 'directory') + 1;
+    overlayFixture.nativeMenus.publish(token);
+  });
+  assert.equal(await child.getByRole('menuitem', { name: '复制工作目录', exact: true }).count(), 0);
+  assert.equal(await page.evaluate(() => calls.nativeMenuTargets.filter(target => target.kind === 'directory').length), 1);
+  await page.evaluate(() => overlayFixture.resetConnection());
+  await root.waitFor({ state: 'detached' });
+
+  await page.evaluate(() => overlayFixture.setCwd('s2', 'relative/path'));
+  await beta.press('Shift+F10');
+  await trigger.waitFor();
+  assert.equal(await page.evaluate(() => calls.nativeMenuTargets.filter(target => target.kind === 'directory').length), 1);
+  await page.evaluate(() => {
+    const targets = calls.nativeMenuTargets;
+    for (const kind of ['session', 'sessionHeader']) {
+      const last = targets.findLastIndex(target => target.kind === kind) + 1;
+      overlayFixture.nativeMenus.publish(last, 'withdrawn');
+    }
+  });
+  await trigger.waitFor({ state: 'detached' });
+  assert.equal(await root.getByRole('separator').count(), 2);
+  assert.equal(await root.getByRole('menuitem', { name: /复制/ }).count(), 0);
+  await page.keyboard.press('Escape');
+  await root.waitFor({ state: 'detached' });
+
+  await page.evaluate(() => overlayFixture.setCwd('s2', 'D:/original'));
+  await beta.press('Shift+F10');
+  await trigger.press('ArrowRight');
+  const cwd = child.getByRole('menuitem', { name: '复制工作目录', exact: true });
+  await cwd.focus();
+  await cwd.evaluate(button => {
+    overlayFixture.setCwd('s2', 'D:/new');
+    button.click(); // A still-mounted callback must read the new host snapshot before selecting.
+  });
+  await cwd.waitFor({ state: 'detached' });
+  assert.equal(await child.getByRole('menuitem', { name: '复制会话 ID', exact: true })
+    .evaluate(node => document.activeElement === node), true);
+  assert.deepEqual(await page.evaluate(() => calls.nativeMenuSelections), []);
+  await page.evaluate(() => overlayFixture.setCwd('s2', 'D:/original'));
+  assert.equal(await cwd.count(), 0, 'an invalidated cwd does not reappear within this occurrence');
+  assert.equal(await page.evaluate(() => calls.nativeMenuTargets.filter(target => target.kind === 'directory').length), 2);
+  await page.evaluate(() => overlayFixture.unmountTree());
+  await root.waitFor({ state: 'detached' });
+  const cleanup = await page.evaluate(() => [calls.nativeMenuTargets.length, [...new Set(calls.nativeMenuDisposals)].length, [...new Set(calls.nativeMenuDetaches)].length]);
+  assert.deepEqual(cleanup, [10, 10, 10]);
+});
+
+test('sidebar copy submenu supports hover, keyboard and viewport collision', { skip: modelPickerBrowserSkip }, async t => {
+  const { page } = await workspaceOverlayFixture(t, { nativeMenuTargets: ['session', 'sessionHeader', 'directory'] });
+  const beta = archiveRow(page, '会话摘要 Beta').locator('.dsc-thread-main');
+  const root = page.getByRole('menu', { name: '对话菜单', exact: true });
+  const child = page.getByRole('menu', { name: '复制', exact: true });
+  const copy = root.getByRole('menuitem', { name: '复制', exact: true });
+  const rename = root.getByRole('menuitem', { name: '重命名', exact: true });
+  const first = child.getByRole('menuitem', { name: '复制会话 ID', exact: true });
+  const last = child.getByRole('menuitem', { name: '复制工作目录', exact: true });
+  const focused = locator => locator.evaluate(node => document.activeElement === node);
+  await beta.press('Shift+F10');
+  await rename.focus();
+  await copy.hover();
+  await child.waitFor();
+  assert.equal(await focused(rename), true, 'hovering must not take keyboard focus');
+  assert.equal(await copy.getAttribute('aria-expanded'), 'true');
+  const parent = await root.boundingBox();
+  const opened = await child.boundingBox();
+  const triggerBox = await copy.boundingBox();
+  assert.equal(opened.x - parent.x - parent.width, 4, 'opens to the right at the configured gap');
+  assert.equal(opened.y, triggerBox.y, 'aligns with the Copy row, not the top of the root panel');
+  assert.equal(await root.getByRole('separator').count(), 3);
+  assert.equal(await child.locator('kbd').count(), 0);
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate(value => { document.body.dataset.dscColorScheme = value; }, theme);
+    const metrics = await readOverlayGeometry(child);
+    assert.equal(metrics.width, 188);
+    assert.equal(metrics.padding, '6px');
+    assert.equal(metrics.radius, metrics.squircle ? '20px' : '16px');
+    assertOverlayMaterial(metrics, theme, 'blur(8px)');
+    await assertSidebarCommandLayout(root, 5, 3);
+    await assertSidebarCommandLayout(child, 3, 0);
+    assert.equal(await child.evaluate(node => getComputedStyle(node).backgroundColor),
+      await root.evaluate(node => getComputedStyle(node).backgroundColor));
+    assert.equal((await copy.locator('.dsc-sidebar-copy-chevron').boundingBox()).x,
+      (await rename.locator('kbd').boundingBox()).x, 'access letters and the chevron share the right column');
+  }
+  await page.mouse.move(opened.x + 16, opened.y + 12, { steps: 4 });
+  await child.waitFor();
+  assert.deepEqual(await page.evaluate(() => calls.nativeMenuSelections), []);
+  await rename.hover();
+  await child.waitFor({ state: 'detached' });
+  await copy.click();
+  await child.waitFor();
+  assert.equal(await focused(first), true);
+  await page.keyboard.press('End');
+  assert.equal(await focused(last), true);
+  await page.keyboard.press('ArrowLeft');
+  await child.waitFor({ state: 'detached' });
+  assert.equal(await focused(copy), true);
+  await page.keyboard.press('Space');
+  await child.waitFor();
+  await page.keyboard.press('Escape');
+  await child.waitFor({ state: 'detached' });
+  assert.equal(await focused(copy), true);
+  await page.keyboard.press('Escape');
+  await root.waitFor({ state: 'detached' });
+  assert.equal(await focused(beta), true);
+
+  await beta.evaluate(node => node.dispatchEvent(new MouseEvent('contextmenu', {
+    bubbles: true, cancelable: true, clientX: innerWidth - 15, clientY: 120
+  })));
+  await copy.press('ArrowRight');
+  await child.waitFor();
+  const right = await root.boundingBox(), flipped = await child.boundingBox();
+  assert.ok(flipped.x + flipped.width <= right.x, 'flips to the left at the right edge');
+  await page.setViewportSize({ width: 250, height: 140 });
+  await page.waitForFunction(() => {
+    const panel = document.querySelector('[role="menu"][aria-label="复制"]');
+    const rect = panel?.getBoundingClientRect();
+    return rect && rect.left >= 8 && rect.right <= innerWidth - 8 && rect.top >= 8 && rect.bottom <= innerHeight - 8;
+  });
+  await first.press('Tab');
+  await root.waitFor({ state: 'detached' });
+  await child.waitFor({ state: 'detached' });
+  await beta.press('Shift+F10');
+  await page.setViewportSize({ width: 250, height: 94 });
+  await page.waitForFunction(() => {
+    const root = document.querySelector('[role="menu"][aria-label="对话菜单"]');
+    const rect = root?.getBoundingClientRect();
+    return rect && rect.top >= 12 && rect.bottom <= innerHeight - 12 &&
+      root.scrollHeight > root.clientHeight && root.scrollWidth <= root.clientWidth;
+  });
+  await page.keyboard.press('Escape');
+  await root.waitFor({ state: 'detached' });
+  await page.setViewportSize({ width: 250, height: 140 });
+  await beta.press('Shift+F10');
+  await copy.press('ArrowRight');
+  await child.waitFor();
+  await page.getByRole('button', { name: '切换侧栏' }).click({ position: { x: 2, y: 4 } });
+  await root.waitFor({ state: 'detached' });
+  await child.waitFor({ state: 'detached' });
+});
+
+test('sidebar command access keys are local and honor disabled state', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, menu: project, open: openProject } = await workspaceOverlayFixture(t, { nativeMenuTargets: ['session', 'sessionHeader', 'directory', 'workspace'] });
+  const beta = archiveRow(page, '会话摘要 Beta').locator('.dsc-thread-main');
+  const thread = page.getByRole('menu', { name: '对话菜单', exact: true });
+  const child = page.getByRole('menu', { name: '复制', exact: true });
+  const command = (panel, name) => panel.getByRole('menuitem', { name, exact: true });
+  const hint = async (locator, key) => {
+    assert.equal(await locator.getAttribute('aria-keyshortcuts'), key);
+    assert.equal(await locator.getAttribute('accesskey'), null);
+    if (key) assert.equal(await locator.locator('kbd[aria-hidden="true"]').textContent(), key);
+  };
+  const rename = command(thread, '重命名');
+  const pin = command(thread, '置顶');
+  const archive = command(thread, '归档');
+  const copy = command(thread, '复制');
+  const renameDialog = page.getByRole('dialog', { name: '重命名对话', exact: true });
+  const dispatch = (key, init) => page.evaluate(([key, init]) => document.activeElement.dispatchEvent(
+    new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init })
+  ), [key, init]);
+  await beta.focus();
+  await page.keyboard.press('r');
+  assert.equal(await renameDialog.count(), 0);
+  await page.evaluate(() => { overlayFixture.setArchivedFilter('show'); overlayFixture.setArchiveActivity([]); });
+  await beta.press('ContextMenu');
+  await hint(rename, 'R');
+  await hint(pin, 'P');
+  await hint(archive, 'A');
+  await hint(copy, null);
+  await hint(command(thread, '分叉对话'), null);
+  for (const key of ['Alt+r', 'Control+p', 'Meta+a', 'Shift+a']) await page.keyboard.press(key);
+  await dispatch('p', { isComposing: true });
+  await dispatch('p', { keyCode: 229 });
+  await dispatch('p', { repeat: true });
+  assert.deepEqual(await page.evaluate(() => [calls.pins, calls.archive]), [[], []]);
+  assert.equal(await renameDialog.count(), 0);
+
+  await copy.press('Enter');
+  await child.waitFor();
+  for (const key of ['a','p','r']) await page.keyboard.press(key);
+  assert.deepEqual(await page.evaluate(() => [calls.pins, calls.archive, calls.nativeMenuSelections]), [[], [], []]);
+  assert.equal(await renameDialog.count(), 0);
+  await page.keyboard.press('Escape');
+  await child.waitFor({ state: 'detached' });
+  await pin.evaluate(button => {
+    button.focus();
+    overlayFixture.nativeMenus.setAccess('session','s2','workspace/pinSession',false);
+    button.dispatchEvent(new KeyboardEvent('keydown',{key:'p',bubbles:true,cancelable:true}));
+  });
+  await pin.waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => calls.pins), []);
+  assert.equal(await rename.evaluate(node => node === document.activeElement), true);
+  await page.evaluate(() => overlayFixture.nativeMenus.setAccess('session','s2','workspace/pinSession',true));
+  await pin.waitFor();
+  await page.keyboard.press('p');
+  await thread.waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => calls.pins), [['pin','s2']]);
+  await beta.press('ContextMenu');
+  await hint(command(thread, '取消置顶'), 'P');
+  await page.keyboard.press('p');
+  await thread.waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => calls.pins), [['pin','s2'],['unpin','s2']]);
+
+  await beta.press('ContextMenu');
+  await page.keyboard.press('r');
+  await renameDialog.waitFor();
+  await page.keyboard.press('Escape');
+  await renameDialog.waitFor({ state: 'detached' });
+  await beta.press('ContextMenu');
+  await page.keyboard.press('a');
+  assert.deepEqual(await page.evaluate(() => calls.archive), [['s2',false]]);
+  await beta.press('ContextMenu');
+  await hint(command(thread, '取消归档'), null);
+  await page.keyboard.press('a');
+  assert.deepEqual(await page.evaluate(() => calls.unarchive), []);
+
+  await openProject('项目 B');
+  await thread.waitFor({ state: 'detached' });
+  const folder = command(project, '在资源管理器中打开');
+  await hint(command(project, '编辑'), 'E');
+  await hint(folder, 'O');
+  await hint(command(project, '下移'), null);
+  await page.evaluate(() => overlayFixture.nativeMenus.publish(calls.nativeMenuTargets.length, 'disabled'));
+  await page.waitForFunction(() => document.querySelector('.dsc-sidebar-project-menu [aria-disabled="true"]')?.textContent === '在资源管理器中打开');
+  await hint(folder, null);
+  await page.keyboard.press('o');
+  assert.deepEqual(await page.evaluate(() => calls.nativeMenuSelections), []);
+  await page.evaluate(() => overlayFixture.nativeMenus.publish(calls.nativeMenuTargets.length));
+  await project.locator('[data-dsc-menu-key="O"]').waitFor();
+  await hint(folder, 'O');
+  await page.keyboard.press('o');
+  await project.waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => calls.nativeMenuSelections.map(x => x.actionId)), ['open-in-app.workspace/reveal']);
+  await openProject('项目 B');
+  await page.keyboard.press('e');
+  await page.getByRole('dialog', { name: '编辑项目', exact: true }).waitFor();
+});
+
 test('thread context menu keeps its own compact geometry', { skip: modelPickerBrowserSkip }, async t => {
   const { page, open, menu: projects } = await workspaceOverlayFixture(t, { withHostCorners: true });
   const row = archiveRow(page);
@@ -6354,7 +6901,10 @@ test('thread context menu keeps its own compact geometry', { skip: modelPickerBr
   const menu = page.getByRole('menu', { name: '对话菜单', exact: true });
   await row.click({ button: 'right', position: { x: 60, y: 9 } });
   await menu.waitFor();
-  assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['重命名', '置顶', '分叉对话', '归档']);
+  assert.deepEqual(await menu.locator('.dsc-option-copy').allTextContents(), ['重命名', '置顶', '分叉对话', '归档']);
+  assert.equal(new Set(await menu.locator('[role="menuitem"] svg').evaluateAll(
+    icons => icons.map(icon => icon.innerHTML))).size, 4, 'each command has a distinct glyph');
+  await assertSidebarCommandLayout(menu, 4, 2);
   for (const theme of ['light', 'dark']) {
     await page.evaluate(value => { document.body.dataset.dscColorScheme = value; }, theme);
     const metrics = await readOverlayGeometry(menu);
@@ -6374,6 +6924,9 @@ test('thread context menu keeps its own compact geometry', { skip: modelPickerBr
   await open('项目 A');
   const project = await readOverlayGeometry(projects);
   assert.equal(project.padding, '6px');
+  assert.equal(project.radius, project.squircle ? '20px' : '16px');
+  assert.equal((project.shadow.match(/\b0\.5px\b/g) || []).length, 1);
+  await assertSidebarCommandLayout(projects, 4, 2);
   assert.deepEqual(project.row, [24, '0px 8px', '7px']);
   assert.equal(project.fill, 'rgb(45, 45, 45)');
   assert.equal(project.blur, 'none');
@@ -6760,13 +7313,140 @@ test('project commands use menuitem semantics and forward the specific path and 
 
   await open('项目 B');
   const reveal = menu.getByRole('menuitem', { name: '在文件资源管理器中显示', exact: true });
-  assert.equal(await menu.getByRole('separator').count(), 2);
+  assert.equal(await menu.getByRole('separator').count(), 3);
   await reveal.click();
   assert.deepEqual(await page.evaluate(() => calls.reveal), [{ path: 'C:/test/project-b/' + 'a-long-path/'.repeat(12), action: 'reveal' }]);
-  await page.evaluate(() => { delete overlayFixture.ctx.remote.session.openWorkspacePath; });
+  await open('项目 A');
+  await down.click();
+  assert.deepEqual(await page.evaluate(() => calls.order), [['b', 'a'], ['a', undefined]]);
+
+  await page.evaluate(() => {
+    overlayFixture.ctx.remote.session.openWorkspacePath = async () => {
+      throw new Error('宿主拒绝显示项目路径');
+    };
+  });
   await open('项目 B');
   await reveal.click();
-  await page.getByRole('alert').filter({ hasText: '当前宿主不支持' }).waitFor();
+  await page.getByRole('alert').filter({ hasText: '宿主拒绝显示项目路径' }).waitFor();
+  await page.evaluate(() => { delete overlayFixture.ctx.remote.session.openWorkspacePath; });
+  await open('项目 B');
+  assert.equal(await reveal.count(), 0);
+});
+
+test('sidebar project menu selects native folder action without revealing', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, trigger, menu, open } = await workspaceOverlayFixture(t, { nativeMenuTargets: ['workspace'] });
+  const folder = menu.getByRole('menuitem', { name: '在资源管理器中打开', exact: true });
+  const reveal = menu.getByRole('menuitem', { name: '在文件资源管理器中显示', exact: true });
+  await open('项目 A');
+  assert.equal(await folder.count(), 0, 'pathless projects still offer edit and removal');
+  await menu.getByRole('menuitem', { name: '编辑', exact: true }).waitFor();
+  await menu.getByRole('menuitem', { name: '移除项目', exact: true }).waitFor();
+
+  await open('项目 B');
+  const target = await page.evaluate(() => {
+    const { workspaceId, path, title: displayTitle } = overlayFixture.b;
+    return { kind: 'workspace', value: { workspaceId, path, displayTitle } };
+  });
+  await folder.waitFor();
+  assert.equal(await reveal.count(), 0);
+  assert.equal(await menu.getByRole('separator').count(), 3);
+  assert.deepEqual(await page.evaluate(() => calls.nativeMenuTargets), [target]);
+  await folder.click();
+  await menu.waitFor({ state: 'detached' });
+  assert.equal(await trigger('项目 B').evaluate(node => node === document.activeElement), true);
+  assert.deepEqual(await page.evaluate(() => [calls.nativeMenuSelections, calls.nativeMenuDetaches, calls.nativeMenuDisposals, calls.reveal, calls.nativeMenuOpens]),
+    [[{ target, actionId: 'open-in-app.workspace/reveal' }], [1], [1], [], 0]);
+
+  await page.evaluate(() => overlayFixture.nativeMenus.setKinds([]));
+  await open('项目 B');
+  await reveal.click();
+  assert.deepEqual(await page.evaluate(() => calls.reveal), [{ path: target.value.path, action: 'reveal' }]);
+
+  await page.evaluate(() => overlayFixture.nativeMenus.hideKinds());
+  await open('项目 B');
+  assert.equal(await reveal.count(), 0, 'an empty resolution without a capability signal does not justify revealing');
+});
+
+test('sidebar project menu drops stale path actions', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, menu, open } = await workspaceOverlayFixture(t, { nativeMenuTargets: ['workspace'] });
+  const folder = menu.getByRole('menuitem', { name: '在资源管理器中打开', exact: true });
+  const reveal = menu.getByRole('menuitem', { name: '在文件资源管理器中显示', exact: true });
+  const edit = menu.getByRole('menuitem', { name: '编辑', exact: true });
+  const remove = menu.getByRole('menuitem', { name: '移除项目', exact: true });
+
+  await page.evaluate(() => overlayFixture.nativeMenus.defer('workspace'));
+  await open('项目 B');
+  assert.equal(await folder.count() + await reveal.count(), 0, 'loading is not a missing capability');
+  await open('项目 A');
+  await page.evaluate(() => overlayFixture.nativeMenus.publish(1));
+  assert.equal(await folder.count() + await reveal.count(), 0);
+  assert.deepEqual(await page.evaluate(() => calls.nativeMenuDisposals), [1]);
+
+  await open('项目 B');
+  await folder.evaluate(button => {
+    const { a, b, updateWorkspaceItems } = overlayFixture;
+    updateWorkspaceItems([a, { ...b, path: 'D:/new' }]);
+    button.click();
+  });
+  await menu.waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => calls.nativeMenuSelections), []);
+  await open('项目 B');
+  assert.equal(await page.evaluate(() => calls.nativeMenuTargets.at(-1).value.path), 'D:/new');
+  await folder.focus();
+  await page.evaluate(() => overlayFixture.nativeMenus.publish(3, 'disabled'));
+  await page.waitForFunction(() => document.activeElement?.querySelector('.dsc-option-copy')?.textContent === '编辑');
+  assert.equal(await folder.getAttribute('aria-disabled'), 'true');
+  await folder.evaluate(button => button.click());
+  assert.equal(await reveal.count(), 0);
+  await page.evaluate(() => {
+    overlayFixture.nativeMenus.setKinds([]);
+    overlayFixture.nativeMenus.publish(3, 'withdrawn');
+  });
+  await folder.waitFor({ state: 'detached' });
+  assert.equal(await reveal.count(), 0, 'withdrawal does not change the operation to reveal');
+
+  await page.evaluate(() => {
+    overlayFixture.nativeMenus.setKinds(['workspace']);
+    overlayFixture.nativeMenus.defer('workspace');
+  });
+  await page.keyboard.press('Escape');
+  await open('项目 B');
+  await page.evaluate(() => overlayFixture.nativeMenus.publish(4, 'failed'));
+  await page.getByRole('alert').filter({ hasText: '宿主目录加载失败' }).waitFor();
+  assert.equal(await folder.count() + await reveal.count(), 0);
+
+  await page.evaluate(() => {
+    const { nativeMenus } = overlayFixture;
+    nativeMenus.setAccess('workspace', 'b', 'workspace/rename', false);
+    nativeMenus.setAccess('workspace', 'b', 'workspace/delete', false);
+  });
+  await edit.waitFor({ state: 'detached' });
+  assert.equal(await remove.count(), 0);
+  await page.evaluate(() => overlayFixture.nativeMenus.setAccess('workspace', 'b', 'workspace/delete', true));
+  await remove.click();
+  const confirmation = page.getByRole('dialog', { name: '移除项目', exact: true });
+  await confirmation.waitFor();
+  await page.evaluate(() => overlayFixture.nativeMenus.setAccess('workspace', 'b', 'workspace/delete', false));
+  await confirmation.evaluate(form => form.requestSubmit());
+  await confirmation.getByRole('alert').waitFor();
+  assert.deepEqual(await page.evaluate(() => [calls.nativeMenuSelections, calls.reveal, calls.delete]), [[], [], []]);
+  await page.keyboard.press('Escape');
+
+  await page.evaluate(() => overlayFixture.nativeMenus.setAccess('workspace', 'b', 'workspace/rename', true));
+  await open('项目 B');
+  await edit.click();
+  const editor = page.getByRole('dialog', { name: '编辑项目', exact: true });
+  await editor.getByRole('textbox', { name: '项目名称' }).fill('不应提交');
+  await page.evaluate(() => overlayFixture.nativeMenus.setAccess('workspace', 'b', 'workspace/rename', false));
+  await editor.getByRole('button', { name: '保存', exact: true }).click();
+  await editor.getByRole('alert').waitFor();
+  assert.deepEqual(await page.evaluate(() => calls.rename), []);
+  await page.keyboard.press('Escape');
+
+  await open('项目 B');
+  await page.evaluate(() => overlayFixture.updateWorkspaceItems([overlayFixture.a]));
+  await menu.waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => calls.nativeMenuDisposals), [1, 2, 3, 4, 5, 6]);
 });
 
 test('intrinsic project Popover keeps the anchor, flips and scrolls at viewport edges', { skip: modelPickerBrowserSkip }, async t => {
@@ -6777,12 +7457,13 @@ test('intrinsic project Popover keeps the anchor, flips and scrolls at viewport 
   assert.deepEqual(await row.evaluate(button => {
     const style = getComputedStyle(button);
     return [button.offsetHeight, style.fontSize, button.querySelector('svg').getBoundingClientRect().width];
-  }), [24, '13px', 16]);
+  }), [24, '14px', 16]);
+  await assertSidebarCommandLayout(menu, 4, 2);
   assert.equal(await menu.evaluate(node => node.style.width), 'max-content');
   assert.equal(await menu.evaluate(node => node.offsetWidth), 160);
   assert.ok((await menu.boundingBox()).y >= (await a.boundingBox()).y + (await a.boundingBox()).height);
   await row.hover();
-  assert.equal(await row.evaluate(button => getComputedStyle(button).backgroundColor), 'rgb(241, 241, 241)');
+  assert.equal(await row.evaluate(button => getComputedStyle(button).backgroundColor), 'rgb(238, 238, 238)');
   await page.keyboard.press('Home');
   assert.equal(await row.evaluate(button => button === document.activeElement), true);
   await page.keyboard.press('ArrowDown');
@@ -6817,7 +7498,8 @@ test('intrinsic project Popover keeps the anchor, flips and scrolls at viewport 
   await moveTrigger(6, 52);
   await page.waitForFunction(() => {
     const m = document.querySelector('[aria-label="项目菜单"][role="menu"]'), r = m?.getBoundingClientRect();
-    return r && r.left >= 12 && r.right <= innerWidth - 12 && r.top >= 12 && r.bottom <= innerHeight - 12 && m.scrollHeight > m.clientHeight;
+    return r && r.left >= 12 && r.right <= innerWidth - 12 && r.top >= 12 && r.bottom <= innerHeight - 12 &&
+      m.scrollHeight > m.clientHeight && m.scrollWidth <= m.clientWidth;
   });
   await page.keyboard.press('Escape');
 
