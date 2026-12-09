@@ -136,6 +136,22 @@ function windowsToastIdentity(runtime) {
   };
 }
 
+const WINDOWS_COMPLETION_TEXT = '会话已完成';
+
+function readWindowsSessionTitle(readTitle, session) {
+  let value;
+  try {
+    value = readTitle?.(session);
+  } catch {
+    return '';
+  }
+  if (typeof value !== 'string') return '';
+  return value
+    .replace(/[^\u0009\u000A\u000D\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu, '')
+    .replace(/\s+/gu, ' ')
+    .trim();
+}
+
 function createWindowsToastQueue(profileDir, identity, report) {
   const pending = [];
   let enabled = false;
@@ -153,7 +169,7 @@ function createWindowsToastQueue(profileDir, identity, report) {
 
   async function drain() {
     while (canSend() && pending.length) {
-      const ticket = pending.shift();
+      const { ticket, sessionTitle } = pending.shift();
       if (!current(ticket)) continue;
       const controller = new AbortController();
       active = controller;
@@ -164,8 +180,8 @@ function createWindowsToastQueue(profileDir, identity, report) {
         temporary = await mkdtemp(join(tmpdir(), 'dsc-toast-'));
         const titlePath = join(temporary, 'title.txt');
         const bodyPath = join(temporary, 'body.txt');
-        await writeFile(titlePath, 'DSH Codex Style', { encoding: 'utf8', flag: 'wx' });
-        await writeFile(bodyPath, '会话已完成', { encoding: 'utf8', flag: 'wx' });
+        await writeFile(titlePath, sessionTitle ? WINDOWS_COMPLETION_TEXT : 'DSH Codex Style', { encoding: 'utf8', flag: 'wx' });
+        await writeFile(bodyPath, sessionTitle || WINDOWS_COMPLETION_TEXT, { encoding: 'utf8', flag: 'wx' });
         if (!current(ticket)) continue;
         controller.signal.throwIfAborted();
         const handle = subprocess.spawn({
@@ -216,9 +232,9 @@ function createWindowsToastQueue(profileDir, identity, report) {
       };
     },
     capture() { return canSend() ? generation : undefined; },
-    enqueue(ticket) {
+    enqueue(ticket, sessionTitle) {
       if (!current(ticket) || pending.length >= INBOX_LIMIT) return;
-      pending.push(ticket);
+      pending.push({ ticket, sessionTitle });
       schedule();
     },
     dispose() {
@@ -242,6 +258,7 @@ export function applyNotificationsHost(ctx, { Remote, TypertRemoteService }, {
   const toast = identity && createWindowsToastQueue(profileDir, identity, error => {
     ctx.logger?.warn('codex-style: Windows 通知未投递', error?.code ?? error?.name ?? 'unknown');
   });
+  let readTitle;
   if (settingsSupported && typeof config?.notifications?.get === 'function') {
     ctx.inject(['settings'], scope => {
       if (typeof scope.settings.configure !== 'function') return;
@@ -260,11 +277,24 @@ export function applyNotificationsHost(ctx, { Remote, TypertRemoteService }, {
         };
       }, 'codex-style: notification settings');
     });
-    if (toast) ctx.inject(['subprocess'], scope => {
-      if (typeof scope.subprocess.spawn === 'function') {
-        scope.effect(() => toast.bind(scope.subprocess), 'codex-style: Windows notification delivery');
-      }
-    });
+    if (toast) {
+      ctx.inject(['subprocess'], scope => {
+        if (typeof scope.subprocess.spawn === 'function') {
+          scope.effect(() => toast.bind(scope.subprocess), 'codex-style: Windows notification delivery');
+        }
+      });
+      ctx.inject(['sessionProjections'], scope => {
+        const provider = scope.sessionProjections;
+        if (typeof provider?.snapshot !== 'function') return;
+        scope.effect(() => {
+          const read = session => provider.snapshot(session, ['title'])?.values?.title;
+          readTitle = read;
+          return () => {
+            if (readTitle === read) readTitle = undefined;
+          };
+        }, 'codex-style: Windows notification session title');
+      });
+    }
   }
   ctx.effect(() => {
     const off = ctx.on('session/event', (session, event) => {
@@ -272,8 +302,9 @@ export function applyNotificationsHost(ctx, { Remote, TypertRemoteService }, {
       if (!record || (seen.get(session) ?? -1) >= record.seq) return;
       seen.set(session, record.seq);
       const ticket = toast?.capture();
+      const sessionTitle = ticket === undefined ? '' : readWindowsSessionTitle(readTitle, session);
       return inbox.append(record).then(added => {
-        if (added && ticket !== undefined) toast.enqueue(ticket);
+        if (added && ticket !== undefined) toast.enqueue(ticket, sessionTitle);
       }).catch(report);
     }, { global: true });
     return () => {
