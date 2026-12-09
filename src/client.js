@@ -211,7 +211,7 @@ function menuFocusItems(primary, extras) {
 // 所有浮层位于自己的 portal 根；只读取 anchor 与自己的 DOM，不查宿主私有选择器。
 // placement: 'top' 为默认（上方优先、右缘对齐），'top-start' 为左缘对齐，
 // 'bottom-start' 用于触发器下方、左缘对齐的菜单，'right' 用于行尾菜单；'right-start' 可与父面板横向对齐。
-function Popover({ anchor, point, onClose, onEscape = onClose, label, width = 300, children, className = '', autoFocus = true, role = 'menu', placement = 'top', anchorGap = 9, extraRoots = [], panelRef, gap, sideAlignRef, localKeys = false, keyboardMode = 'menu', fitAnchorViewport = false, id }) {
+function Popover({ anchor, point, onClose, onEscape = onClose, label, width = 300, children, className = '', autoFocus = true, role = 'menu', placement = 'top', anchorGap = 9, extraRoots = [], panelRef, gap, sideAlignRef, localKeys = false, keyboardMode = 'menu', fitAnchorViewport = false, pinned = false, anchorRevision, avoidElement, id }) {
   const localRef = useRef(null);
   const ref = panelRef || localRef;
   const extras = useRef(extraRoots);
@@ -219,10 +219,13 @@ function Popover({ anchor, point, onClose, onEscape = onClose, label, width = 30
   const intrinsic = width === 'max-content';
   const [position, setPosition] = useState({ visibility: 'hidden' });
   useLayoutEffect(() => {
+    const hide = () => setPosition(previous => previous.visibility === 'hidden' && previous.position === 'fixed'
+      ? previous : { ...previous, position: 'fixed', visibility: 'hidden' });
     const place = () => {
       if (!ref.current) return;
       if (fitAnchorViewport && (!anchor.current?.isConnected || !anchor.current.getClientRects().length)) {
-        onClose();
+        if (pinned) hide();
+        else onClose();
         return;
       }
       if (!anchor.current) return;
@@ -250,16 +253,33 @@ function Popover({ anchor, point, onClose, onEscape = onClose, label, width = 30
         const right = window.innerWidth - inset, bottom = window.innerHeight - inset;
         const w = Math.min(width, Math.max(0, right - inset));
         const left = Math.max(inset, Math.min(right - w, box.right - w));
-        const belowStart = Math.max(inset, Math.min(bottom, box.bottom + gap));
-        const aboveEnd = Math.max(inset, Math.min(bottom, box.top - gap));
-        const below = Math.max(0, bottom - belowStart);
-        const above = Math.max(0, aboveEnd - inset);
-        const naturalHeight = panel.scrollHeight + panel.offsetHeight - panel.clientHeight;
+        // The pinned summary must leave the whole header usable even if the composer forces a flip.
+        const header = pinned ? anchor.current.closest('header')?.getBoundingClientRect() : null;
+        const belowStart = Math.max(inset, Math.min(bottom, Math.max(box.bottom, header?.bottom ?? box.bottom) + gap));
+        const aboveEnd = Math.max(inset, Math.min(bottom, Math.min(box.top, header?.top ?? box.top) - gap));
+        const seat = pinned && avoidElement?.isConnected && avoidElement.getClientRects().length &&
+          getComputedStyle(avoidElement).visibility === 'visible' ? avoidElement.getBoundingClientRect() : null;
+        const overlapsX = seat && seat.left < left + w && seat.right > left;
+        const belowEnd = overlapsX && seat.top - gap < bottom && seat.bottom + gap > belowStart
+          ? Math.min(bottom, seat.top - gap) : bottom;
+        const aboveStart = overlapsX && seat.top - gap < aboveEnd && seat.bottom + gap > inset
+          ? Math.max(inset, seat.bottom + gap) : inset;
+        const below = Math.max(0, belowEnd - belowStart);
+        const above = Math.max(0, aboveEnd - aboveStart);
+        const borders = panel.offsetHeight - panel.clientHeight;
+        const naturalHeight = panel.scrollHeight + borders;
         const placeAbove = naturalHeight > below && above > below;
         const maxHeight = placeAbove ? above : below;
+        if (pinned) {
+          const { paddingTop, paddingBottom } = getComputedStyle(panel);
+          if (w <= 0 || maxHeight <= borders + parseFloat(paddingTop) + parseFloat(paddingBottom)) {
+            hide();
+            return;
+          }
+        }
         const top = placeAbove ? aboveEnd - Math.min(naturalHeight, maxHeight) : belowStart;
-        setPosition(previous => previous.left === left && previous.top === top && previous.width === w && previous.maxHeight === maxHeight
-          ? previous : { position: 'fixed', left, top, width: w, maxHeight });
+        setPosition(previous => previous.visibility !== 'hidden' && previous.left === left && previous.top === top &&
+          previous.width === w && previous.maxHeight === maxHeight ? previous : { position: 'fixed', left, top, width: w, maxHeight });
         return;
       }
       const w = Math.min(width, window.innerWidth - 24);
@@ -314,6 +334,7 @@ function Popover({ anchor, point, onClose, onEscape = onClose, label, width = 30
       const header = anchor.current.closest('header');
       if (header) observer.observe(header);
     }
+    if (pinned && avoidElement?.isConnected) observer.observe(avoidElement, { box: 'border-box' });
     const side = sideAlignRef?.current;
     // 根面板先重定位，子面板随后读取更新后的边缘。
     const movement = side && new MutationObserver(place);
@@ -321,7 +342,7 @@ function Popover({ anchor, point, onClose, onEscape = onClose, label, width = 30
     window.addEventListener('resize', place);
     window.addEventListener('scroll', place, true);
     return () => { observer.disconnect(); movement?.disconnect(); window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); };
-  }, [anchor, point, width, placement, anchorGap, panelRef, gap, sideAlignRef, fitAnchorViewport, fitAnchorViewport ? onClose : null]);
+  }, [anchor, point, width, placement, anchorGap, panelRef, gap, sideAlignRef, fitAnchorViewport, pinned, anchorRevision, avoidElement, fitAnchorViewport && !pinned ? onClose : null]);
   useEffect(() => {
     // 首次定位前菜单 visibility:hidden；等位置就绪再聚焦，冷启动从输入卡打开也能用 Escape。
     if (!autoFocus || position.visibility === 'hidden') return;
@@ -329,6 +350,7 @@ function Popover({ anchor, point, onClose, onEscape = onClose, label, width = 30
     target?.focus({ preventScroll: true });
   }, [autoFocus, position.visibility, keyboardMode]);
   useEffect(() => {
+    if (pinned) return;
     const pointer = e => { if (!isInsideMenuTarget(e.target, ref.current, extras.current) && !anchor.current?.contains(e.target)) onClose(); };
     const key = e => {
       if (localKeys && e.defaultPrevented) return;
@@ -372,13 +394,19 @@ function Popover({ anchor, point, onClose, onEscape = onClose, label, width = 30
       keyTarget?.removeEventListener('keydown', key, true);
       if (localKeys) document.removeEventListener('keydown', anchorEscape, true);
     };
-  }, [anchor, onClose, onEscape, autoFocus, localKeys, keyboardMode]);
+  }, [anchor, onClose, onEscape, autoFocus, localKeys, keyboardMode, pinned]);
   const style = intrinsic ? {
     position: 'fixed', boxSizing: 'border-box', width: 'max-content',
     minWidth: 'min(160px, calc(100vw - 24px))', maxWidth: 'calc(100vw - 24px)', ...position
   } : position;
+  const onKeyDown = pinned ? event => {
+    if (event.key !== 'Escape' || event.defaultPrevented || !event.currentTarget.contains(event.target)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    anchor.current?.focus({ preventScroll: true });
+  } : undefined;
   return createPortal(h('div', { ref, id, tabIndex: keyboardMode === 'dialog' ? -1 : undefined,
-    className: 'dsc-ui dsc-menu ' + className, style, role, 'aria-label': label }, children), document.body);
+    className: 'dsc-ui dsc-menu ' + className, style, role, 'aria-label': label, onKeyDown }, children), document.body);
 }
 
 // 行悬停详情卡：按原型实测放置（右侧、与行顶对齐），不复用菜单的向上翻转定位。

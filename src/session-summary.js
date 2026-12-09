@@ -1,5 +1,10 @@
 const SESSION_SUMMARY_LOCALE = 'codexStyleSessionSummary';
 const SUMMARY_ABSENT = { getSnapshot: () => undefined, subscribe: () => () => {} };
+const SUMMARY_AGENT_GROUPS = [
+  ['running', 'runningGroup', 4],
+  ['completed', 'completedGroup', 10],
+  ['unknownStatus', 'unknownGroup', 0]
+];
 
 const summaryText = value => typeof value === 'string' && value.trim() !== '';
 const summaryRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -130,24 +135,44 @@ function summaryChatSource(ctx, binding, registered) {
 }
 
 // Borrow only the generation that is already on screen. Invalidation aborts even before React unmounts.
-function beginSessionSummary(ctx, sessionId, lifetime, onInvalidate) {
-  const binding = ctx.sessions.binding(sessionId);
-  const mounted = ctx.sidebarRight.mounted;
+function beginSessionSummary(ctx, sessionId, lifetime, binding) {
   const controller = new AbortController();
   const { signal } = controller;
-  const isCurrent = () => !signal.aborted && !lifetime.aborted && mounted.getSnapshot() === sessionId &&
-    ctx.sessions.binding(sessionId) === binding;
-  const close = () => controller.abort();
-  const invalidate = () => { if (!signal.aborted) { close(); onInvalidate(); } };
-  const check = () => { if (!isCurrent()) invalidate(); };
-  const dispose = [mounted.subscribe(check), ctx.sessions.list.subscribe(check), ctx.on('connection/reset', invalidate)];
-  lifetime.addEventListener('abort', invalidate, { once: true });
-  signal.addEventListener('abort', () => {
-    lifetime.removeEventListener('abort', invalidate);
-    for (const off of dispose) off();
-  }, { once: true });
-  check();
-  return { sessionId, binding, signal, isCurrent, close };
+  const isCurrent = () => !signal.aborted && !lifetime.aborted &&
+    ctx.sidebarRight.mounted.getSnapshot() === sessionId && ctx.sessions.binding(sessionId) === binding;
+  return { sessionId, binding, signal, isCurrent, close: () => controller.abort() };
+}
+
+function watchSessionSummaryScope(ctx, sessionId, lifetime, publish) {
+  if (lifetime.aborted) return () => {};
+  const mounted = ctx.sidebarRight.mounted;
+  let live = true, scope;
+  const reconcile = (reset = false) => {
+    if (!live || lifetime.aborted) return;
+    const binding = mounted.getSnapshot() === sessionId ? ctx.sessions.binding(sessionId) : undefined;
+    if (!reset && scope !== undefined && scope?.binding === binding) return;
+    scope?.close();
+    scope = binding ? beginSessionSummary(ctx, sessionId, lifetime, binding) : null;
+    publish(scope);
+  };
+  const change = () => reconcile();
+  const off = [
+    mounted.subscribe(change), ctx.sessions.list.subscribe(change),
+    ctx.sessions.retainInfo?.(sessionId)?.subscribe(change),
+    ctx.on('connection/reset', () => reconcile(true))
+  ];
+  const stop = () => {
+    if (!live) return;
+    live = false;
+    scope?.close();
+    scope = null;
+    lifetime.removeEventListener('abort', abort);
+    for (const unsubscribe of off) unsubscribe?.();
+  };
+  const abort = () => { stop(); publish(null); };
+  lifetime.addEventListener('abort', abort, { once: true });
+  reconcile();
+  return stop;
 }
 
 async function openSummaryOutput(ctx, scope, row) {
@@ -189,23 +214,30 @@ function prepareSummaryDraft(ctx, scope, prompt) {
   catch { return 'blocked'; }
 }
 
-function summaryEditableComposer(marker, sessionId) {
-  // Read the main panel's public DOM landmarks only to check whether focus can be handed off.
+function summaryComposerSeat(marker, sessionId) {
+  // Match the current main session, not any nested conversation or composer.
   const main = marker?.closest('[data-slot="conversation.header"]')?.parentElement;
   const content = [...(main?.children ?? [])].find(node =>
     node.matches('[data-conversation-content]') && node.getAttribute('data-conversation-session') === sessionId);
   const scroll = content?.querySelector('[data-conversation-scroll]');
-  const seat = [...(scroll?.children ?? [])].find(node => node.matches('[data-composer-seat]'));
+  return [...(scroll?.children ?? [])].find(node => node.matches('[data-composer-seat]')) ?? null;
+}
+
+function summaryEditableComposer(marker, sessionId, seat = summaryComposerSeat(marker, sessionId)) {
   const input = seat?.querySelector('[data-composer-input][contenteditable="true"]');
   return input?.getClientRects().length && !input.closest('[inert], [hidden], [aria-disabled="true"]') ? input : null;
 }
 
 function useSummaryComposer(marker, sessionId) {
-  const [available, setAvailable] = useState(false);
+  const [composer, setComposer] = useState({ seat: null, editable: false });
   useLayoutEffect(() => {
     const main = marker.current?.closest('[data-slot="conversation.header"]')?.parentElement;
     if (!main) return undefined;
-    const sync = () => setAvailable(Boolean(summaryEditableComposer(marker.current, sessionId)));
+    const sync = () => {
+      const seat = summaryComposerSeat(marker.current, sessionId);
+      const editable = Boolean(summaryEditableComposer(marker.current, sessionId, seat));
+      setComposer(previous => previous.seat === seat && previous.editable === editable ? previous : { seat, editable });
+    };
     sync();
     const observer = new MutationObserver(records => {
       // Chat mutations do not affect the main seat unless its composer or its container changes.
@@ -218,7 +250,7 @@ function useSummaryComposer(marker, sessionId) {
     });
     return () => observer.disconnect();
   }, [marker, sessionId]);
-  return available;
+  return composer;
 }
 
 function summaryNotice(t, coverage, count, emptyKey, partialKey = 'partialHistory') {
@@ -228,7 +260,8 @@ function summaryNotice(t, coverage, count, emptyKey, partialKey = 'partialHistor
 
 function summarySection(t, label, action, ...rows) {
   return h('section', { className: 'dsc-summary-section', 'aria-label': t(label) },
-    h('div', { className: 'dsc-summary-section-heading' }, h('h2', null, t(label)), action),
+    h('div', { className: 'dsc-summary-section-heading' },
+      h('h2', { tabIndex: label === 'subagents' ? -1 : undefined }, t(label)), action),
     ...rows);
 }
 
@@ -238,7 +271,7 @@ function summaryPlus(t, key, onClick) {
   }, h(Icon, { name: 'plus', size: 14 }));
 }
 
-function SessionSummaryContent({ ctx, scope, marker, t, useSessionStatus, close }) {
+function SessionSummaryContent({ ctx, scope, marker, t, useSessionStatus, editable }) {
   const { binding, sessionId } = scope;
   const views = useSource(useMemo(() => summaryRegistrySource(ctx.uiConversation.views), [ctx.uiConversation.views]));
   const events = useSource(useMemo(() => summaryRegistrySource(ctx.uiConversation.events), [ctx.uiConversation.events]));
@@ -252,6 +285,16 @@ function SessionSummaryContent({ ctx, scope, marker, t, useSessionStatus, close 
   const facts = useMemo(() => collectSummaryChatFacts(chat), [chat]);
   const subagents = useMemo(() => binding ? selectSummarySubagents(sessionId, sessions, statuses) : [],
     [binding, sessionId, sessions, statuses]);
+  const agentGroups = useMemo(() => {
+    const groups = { running: [], completed: [], unknownStatus: [] };
+    subagents.forEach((row, index) => {
+      const value = sessions.byId?.[row.id]?.updatedAt;
+      const updatedAt = Number.isFinite(value) && value > 0 ? value : 0;
+      groups[row.status].push({ row, index, updatedAt });
+    });
+    for (const group of Object.values(groups)) group.sort((a, b) => b.updatedAt - a.updatedAt || a.index - b.index);
+    return groups;
+  }, [subagents, sessions]);
   const [projectionFailed, setProjectionFailed] = useState(false);
   const projectionStarted = useRef(false);
   useEffect(() => {
@@ -275,10 +318,34 @@ function SessionSummaryContent({ ctx, scope, marker, t, useSessionStatus, close 
     focusSourceNavigation.current = false;
     sourceNavigation.current?.focus();
   }, [detail]);
+  const [expandedAgents, setExpandedAgents] = useState({});
+  const agentListId = useId();
+  const agentGroupsRef = useRef(null);
+  const removedAgentFocus = useRef(null);
+  const rememberAgentFocus = (status, id) => {
+    let node;
+    return next => {
+      // Take the snapshot before React removes a focused row or disclosure.
+      if (!next && node && node === document.activeElement) removedAgentFocus.current = { status, id, node };
+      node = next;
+    };
+  };
+  useLayoutEffect(() => {
+    const removed = removedAgentFocus.current;
+    removedAgentFocus.current = null;
+    const root = agentGroupsRef.current;
+    if (!removed || removed.node.isConnected || !root || document.activeElement !== document.body || !scope.isCurrent()) return;
+    const row = removed.id && [...root.querySelectorAll('button[data-dsc-summary-agent-id]')]
+      .find(button => button.dataset.dscSummaryAgentId === removed.id);
+    const group = root.querySelector('[data-dsc-summary-agent-group="' + removed.status + '"]');
+    const next = row || group?.querySelector('button[aria-expanded]') || group?.querySelector('h3') ||
+      root.closest('section')?.querySelector('h2');
+    next?.focus();
+  });
+
   const [inputNotice, setInputNotice] = useState(null);
   const [outputStatus, setOutputStatus] = useState({});
   const pendingOutputs = useRef(new Set());
-  const editable = useSummaryComposer(marker, sessionId);
   const composerAvailable = editable && Boolean(binding) && typeof ctx.conversation.input?.for === 'function';
   if (!scope.isCurrent()) return null;
 
@@ -286,7 +353,6 @@ function SessionSummaryContent({ ctx, scope, marker, t, useSessionStatus, close 
     if (!scope.isCurrent() || !binding || !summaryEditableComposer(marker.current, sessionId)) return false;
     try {
       ctx.conversation.input.for(binding.ctx).focus();
-      close();
       return true;
     } catch { return false; }
   };
@@ -321,14 +387,40 @@ function SessionSummaryContent({ ctx, scope, marker, t, useSessionStatus, close 
       h('span', { className: 'dsc-summary-label' }, row.path.split(/[\\/]/).filter(Boolean).at(-1) || row.path)),
       status && h('div', { className: 'dsc-summary-notice', role: 'status' }, t(status)));
   });
-  const agentRows = catalog !== 'unavailable' ? subagents.map(row => {
-    const content = [h(IconAgentPresetOutlineRegular, { key: 'icon', size: 14, 'aria-hidden': true }),
+  const renderAgent = ({ row }) => {
+    const props = {
+      key: row.id, className: 'dsc-summary-row dsc-summary-agent-row', title: row.title, 'data-dsc-summary-agent-id': row.id
+    };
+    const content = [
+      h('span', { className: 'dsc-summary-agent-icon', key: 'icon', 'aria-hidden': true }, h(IconAgentPresetOutlineRegular, { size: 14 })),
       h('span', { className: 'dsc-summary-label', key: 'label' }, row.title),
-      h('span', { className: 'dsc-summary-meta', key: 'status', 'data-summary-status': row.status }, t(row.status))];
-    if (!summaryChildAddress(ctx, sessionId, row)) return h('div', { key: row.id, className: 'dsc-summary-row', title: row.title }, content);
-    return h('button', { key: row.id, className: 'dsc-summary-row', type: 'button', title: row.title,
-      onClick: () => { if (openSummarySubagent(ctx, scope, row.id)) close(); } }, content);
-  }) : [];
+      h('span', { className: 'dsc-summary-meta', key: 'status', 'data-summary-status': row.status }, t(row.status))
+    ];
+    if (!summaryChildAddress(ctx, sessionId, row)) return h('div', props, content);
+    return h('button', { ...props, type: 'button', ref: rememberAgentFocus(row.status, row.id),
+      onClick: () => openSummarySubagent(ctx, scope, row.id) }, content);
+  };
+  const agentSections = catalog === 'unavailable' ? [] : SUMMARY_AGENT_GROUPS.map(([status, label, limit]) => {
+    const rows = agentGroups[status];
+    if (!rows.length) return null;
+    const unknown = status === 'unknownStatus';
+    const expanded = Boolean(expandedAgents[status]);
+    const listId = agentListId + '-' + status;
+    const titleId = listId + '-label';
+    const countLabel = t(label).replace('{count}', String(rows.length));
+    const disclosure = rows.length > limit && h('button', {
+      type: 'button', className: 'dsc-summary-row dsc-summary-agent-disclosure',
+      ref: rememberAgentFocus(status), id: unknown ? titleId : undefined,
+      'aria-expanded': expanded, 'aria-controls': listId,
+      onClick: () => setExpandedAgents(previous => ({ ...previous, [status]: !previous[status] }))
+    }, h(Icon, { name: 'chevron', size: 14 }), h('span', { className: 'dsc-summary-label' },
+      unknown ? countLabel : expanded ? t('showFewerAgents') : t('showMoreAgents').replace('{count}', String(rows.length - limit))));
+    return h('div', { key: status, role: 'group', 'aria-labelledby': titleId,
+      className: 'dsc-summary-agent-group', 'data-dsc-summary-agent-group': status },
+      unknown ? disclosure : h('h3', { id: titleId, tabIndex: -1, ref: rememberAgentFocus(status) }, countLabel),
+      h('div', { id: listId, hidden: unknown && !expanded }, ...(expanded ? rows : rows.slice(0, limit)).map(renderAgent)),
+      !unknown && disclosure);
+  });
 
   const sourceRows = coverage !== 'unavailable' ? [
     ...facts.attachments.map(row => {
@@ -358,8 +450,8 @@ function SessionSummaryContent({ ctx, scope, marker, t, useSessionStatus, close 
     summarySection(t, 'outputs', composerAvailable && typeof ctx.conversation.input.requestDraftInitialization === 'function' &&
       summaryPlus(t, 'createOutput', createOutput),
       ...outputRows, summaryNotice(t, deliverables ? coverage : 'unavailable', outputRows.length, 'emptyOutputs'), composerNotice),
-    summarySection(t, 'subagents', null, ...agentRows,
-      summaryNotice(t, catalog, agentRows.length, 'emptySubagents', 'partialCatalog')),
+    summarySection(t, 'subagents', null, h('div', { ref: agentGroupsRef }, ...agentSections),
+      summaryNotice(t, catalog, subagents.length, 'emptySubagents', 'partialCatalog')),
     summarySection(t, 'sources', composerAvailable && summaryPlus(t, 'addSource', sourceHandoff),
       ...sourceRows.slice(0, 3), search && h('div', { className: 'dsc-summary-row' },
         h(IconGlobeOutlineRegular, { size: 14, 'aria-hidden': true }), h('span', { className: 'dsc-summary-label' }, t('webSearch'))),
@@ -382,23 +474,15 @@ function makeSessionSummaryEntry(ctx, lifetime) {
 function SessionSummarySeat({ ctx, lifetime, sessionId, t, useSessionStatus }) {
   const marker = useRef(null);
   const anchor = useRef(null);
+  const panelRef = useRef(null);
+  const { seat, editable } = useSummaryComposer(marker, sessionId);
   const targetRef = useRef(undefined);
-  const scopeRef = useRef(null);
+  const revision = useRef(0);
   const [target, setTarget] = useState(undefined);
-  const [scope, setScope] = useState(null);
-  const close = useCallback(() => {
-    scopeRef.current?.close();
-    scopeRef.current = null;
-    setScope(null);
-  }, []);
-  const toggle = () => {
-    if (scopeRef.current) { close(); return; }
-    const next = beginSessionSummary(ctx, sessionId, lifetime, close);
-    if (next.signal.aborted) return;
-    scopeRef.current = next;
-    setScope(next);
-  };
-  useLayoutEffect(() => () => scopeRef.current?.close(), []);
+  const [display, setDisplay] = useState(null);
+  useLayoutEffect(() => watchSessionSummaryScope(ctx, sessionId, lifetime, scope => {
+    setDisplay(scope ? { scope, key: ++revision.current } : null);
+  }), [ctx, sessionId, lifetime]);
   useLayoutEffect(() => {
     const element = marker.current;
     const header = element?.closest('header[data-window-drag]');
@@ -409,7 +493,6 @@ function SessionSummarySeat({ ctx, lifetime, sessionId, t, useSessionStatus }) {
       const next = row?.hasAttribute('data-dsc-header-view-row') && tabs.closest('header') === header && !row.contains(element)
         ? row : null;
       if (next === targetRef.current) return;
-      if (scopeRef.current) close();
       targetRef.current = next;
       setTarget(next);
     };
@@ -417,21 +500,24 @@ function SessionSummarySeat({ ctx, lifetime, sessionId, t, useSessionStatus }) {
     const observer = new MutationObserver(sync);
     observer.observe(header, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-dsc-header-view-row'] });
     return () => observer.disconnect();
-  }, [close]);
+  }, []);
   const label = t('title');
   const id = useId();
-  const button = target !== undefined && h('button', {
-    ref: anchor, 'data-dsc-session-summary-trigger': '',
+  const visible = target !== undefined && !lifetime.aborted;
+  const button = visible && h('button', {
+    ref: anchor, 'data-dsc-session-summary-trigger': '', 'data-dsc-summary-pinned': '',
     type: 'button', className: 'dsc-ui dsc-session-summary-trigger',
-    title: label, 'aria-label': label, 'aria-haspopup': 'dialog', onClick: toggle,
-    'aria-pressed': Boolean(scope), 'aria-expanded': Boolean(scope), 'aria-controls': scope ? id : undefined
+    title: label, 'aria-label': label, 'aria-haspopup': 'dialog', 'aria-controls': id,
+    onClick: () => panelRef.current?.focus({ preventScroll: true })
   }, h(PrototypeIcon, { name: 'siteSessionSummary' }));
   return h(React.Fragment, null,
     h('span', { ref: marker, hidden: true }),
     target ? createPortal(button, target) : button,
-    scope && h(Popover, { id, anchor, label, onClose: close, role: 'dialog', placement: 'bottom-end',
-      keyboardMode: 'dialog', fitAnchorViewport: true, className: 'dsc-session-summary' },
-    h(SessionSummaryContent, { ctx, scope, marker, t, useSessionStatus, close })));
+    visible && h(Popover, { id, anchor, label, panelRef, role: 'dialog', placement: 'bottom-end',
+      keyboardMode: 'dialog', fitAnchorViewport: true, pinned: true, autoFocus: false,
+      anchorRevision: target, avoidElement: seat, className: 'dsc-session-summary' },
+    display ? h(SessionSummaryContent, { key: display.key, ctx, scope: display.scope, marker, t, useSessionStatus, editable })
+      : summaryNotice(t, 'loading', 0)));
 }
 
 function mountCodexSessionSummary(ctx) {
