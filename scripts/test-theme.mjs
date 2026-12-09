@@ -228,7 +228,7 @@ test('owned overlays keep independent menu, editor, dialog, tooltip and notice e
     assert.match(rule, /box-shadow:\s*var\(--cx-elevation-menu\);/);
   }
   assert.doesNotMatch(css, /\.dsc-reasoning-pop\s*\{[^}]*box-shadow:/);
-  assert.match(css, /\.dsc-reasoning-pop\s*\{[^}]*padding:\s*12px/);
+  assert.match(css, /\.dsc-reasoning-pop\s*\{[^}]*padding:\s*8px\s+11px\s*;/);
   assert.match(css, /\.dsc-permission-menu\s*\{[^}]*padding:\s*4px/);
   assert.doesNotMatch(css, /\.dsc-permission-menu\s*\{[^}]*(?:box-shadow|border-radius):/);
   assert.match(css, /\.dsc-account-row > img, \.dsc-account-avatar\s*\{[^}]*width:\s*28px[^}]*height:\s*28px/);
