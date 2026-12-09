@@ -43,17 +43,17 @@ function PluginSupportSection({ subject }) {
     h('a', { href: 'https://github.com/AnthonyandNancy/dsh-codex-style', target: '_blank', rel: 'noopener noreferrer' },
       'GitHub · DSH-Codex-Style（作者：anthony）', h(Icon, { name: 'arrowUpRight', size: 14 })));
 }
-function registerArchiveSettings(ctx, archiveFallback) {
+function registerArchiveSettings(ctx, archiveFallback, notificationForms) {
   if (!Switch) return undefined;
   return ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
     name: 'plugins.bundle.config',
     key: PLUGIN_PACKAGE
   }, function PluginArchiveSettings({ view } = {}) {
     if (view !== 'page') return null;
-    return h(ArchiveSettingsSection, { ctx, archiveFallback });
+    return h(ArchiveSettingsSection, { ctx, archiveFallback, notificationForms });
   }));
 }
-function ArchiveSettingsSection({ ctx, archiveFallback }) {
+function ArchiveSettingsSection({ ctx, archiveFallback, notificationForms }) {
   const { mode, write } = useArchiveVisibility(useWorkspaceView(ctx), archiveFallback);
   const [message, setMessage] = useState('');
   const titleId = useId();
@@ -70,7 +70,8 @@ function ArchiveSettingsSection({ ctx, archiveFallback }) {
       h('div', { className: 'dsc-archive-settings__row' },
         h('span', { className: 'dsc-archive-settings__label' }, label),
         h(Switch, { checked: mode !== 'default', disabled: !write, label, className: 'dsc-archive-settings__switch', onChange })),
-      h(ErrorLine, { text: message })));
+      h(ErrorLine, { text: message }),
+      notificationForms && h(SystemNotificationsSetting, { source: notificationForms })));
 }
 // 以页面时间轴零点对齐，错开开始、等待恢复和重新挂载的运行圈保持同一转角。
 function syncSessionSpinner(svg) {
@@ -2037,7 +2038,7 @@ function apply(ctx) {
   // 自研插件更新已退役：不再注册详情页更新按钮、更新提醒、Host 更新服务或定时网络查询。
   // 插件版本更新统一由 DSH 原生插件页/市场负责；本插件只保留 DSH 本体更新入口（见下方 desktopUpdates）。
   const archiveFallback = createSnapshotStore(undefined);
-  registerArchiveSettings(ctx, archiveFallback);
+  registerArchiveSettings(ctx, archiveFallback, createSystemNotificationsFormSource(ctx));
   ctx.slots.inject('plugins.detail.section', () => ctx.slots.register({ name: 'plugins.detail.section', id: 'codex-style:support' }, PluginSupportSection));
   // 等各区域自己的服务就绪；权限 RPC 的命名空间不能由 remote 根服务存在来推断。
   ctx.inject(['sessions', 'uiSession', 'workspaces', 'uiWorkspace', 'layout', 'shortcuts', 'remote', 'locale', 'pluginNavigation', 'modules'], scope => {
@@ -2060,7 +2061,17 @@ function apply(ctx) {
       { name: 'shell.overlay', id: 'codex-style:archive-confirmation' },
       () => h(ArchiveConfirmation, { archive, locale: scope.locale, workspaces: scope.workspaces.list })
     ));
-    register(scope, 'sidebar.workspaces', makeSidebarChrome(scope, sidebar, archive, archiveFallback));
+    // 发布可选命名空间，侧栏本身不等待远端能力。
+    const notifications = createNotificationSource();
+    scope.effect(() => {
+      if (typeof scope.remote.$mount !== 'function') return;
+      return mountNotificationsRemote(scope).catch(error => {
+        console.warn('codex-style: 无法挂载通知服务', error);
+      });
+    }, 'codex-style: notification remote methods');
+    scope.inject(['remote', 'remote.codexStyleNotifications'], inner =>
+      inner.effect(() => notifications.start(inner), 'codex-style: notification inbox'));
+    register(scope, 'sidebar.workspaces', makeSidebarChrome(scope, sidebar, archive, archiveFallback, notifications));
     scope.slots.inject('shell.overlay', () => scope.slots.register({ name: 'shell.overlay', id: 'codex-style:shell' }, makeShellChrome(scope, sidebar)));
     register(scope, 'conversation.header.leading', makeCollapsedNewChat(scope));
   });

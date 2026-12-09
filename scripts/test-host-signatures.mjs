@@ -2,8 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { apply as applySkillsHost } from '../src/skills-host.mjs';
 import { applyEnvironmentService } from '../src/community-environment.mjs';
+import { applyNotificationsHost } from '../src/notifications-host.mjs';
 
 // 与宿主 dsh-api-gateway methodParameterNames 同规则：参数表只能是不重复的标识符，
 // 不允许默认值、解构或 rest，否则 Host 端调用时抛 gateway/signature-invalid。
@@ -39,4 +41,21 @@ test('environment host Remote registers a gateway-valid zero-argument status met
   assert.equal(registered.length, 1, 'environment service must be mounted as a plugin');
   // 缺标记时 fail closed：绝不把未知环境当社区。
   assert.deepEqual(new registered[0]({}).status(), { community: false });
+});
+
+test('notifications host registers exactly one cancelable stream and one mutation', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsc-notification-signatures-'));
+  const marked = [];
+  let dispose;
+  t.after(async () => { await dispose?.(); await rm(dir, { recursive: true, force: true }); });
+  class TypertRemoteService {}
+  const capture = mode => (method, context) => marked.push([context.name, mode, gatewayParameterNames(method)]);
+  const Remote = (method, context) => context ? capture(undefined)(method, context) : capture(method.mode);
+  applyNotificationsHost({
+    profileContext: { dir },
+    effect(setup) { dispose = setup(); },
+    on: () => () => {},
+    plugin() {}
+  }, { Remote, TypertRemoteService });
+  assert.deepEqual(marked, [['watch', 'stream', ['signal']], ['markRead', undefined, ['request']]]);
 });
