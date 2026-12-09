@@ -1,0 +1,9 @@
+{
+  "context.title": "Context window",
+  "context.used": "{percent}% used",
+  "context.tokens": "{used} / {total} tokens",
+  "context.unavailable": "Usage unavailable",
+  "context.system": "System prompts",
+  "context.tools": "Tool definitions",
+  "context.messages": "Conversation messages"
+}

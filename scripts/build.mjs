@@ -36,6 +36,12 @@ const headerSource = await readFile(resolve(root, 'src/header.js'), 'utf8');
 const headerCss = await readFile(resolve(root, 'src/header.css'), 'utf8');
 const sidebarPinsSource = await readFile(resolve(root, 'src/sidebar-pins.js'), 'utf8');
 const todoSource = await readFile(resolve(root, 'src/todo.js'), 'utf8');
+const [composerContextSource, composerContextEn, composerContextZh] = await Promise.all([
+  readFile(resolve(root, 'src/composer-context.js'), 'utf8'),
+  readFile(resolve(root, 'locale/composer-context/en.json'), 'utf8').then(JSON.parse),
+  readFile(resolve(root, 'locale/composer-context/zh.json'), 'utf8').then(JSON.parse)
+]);
+const composerContextMessages = { en: composerContextEn, zh: composerContextZh };
 const [summarySource, summaryCss, summaryHost, summaryEn, summaryZh] = await Promise.all([
   readFile(resolve(root, 'src/session-summary.js'), 'utf8'),
   readFile(resolve(root, 'src/session-summary.css'), 'utf8'),
@@ -44,7 +50,7 @@ const [summarySource, summaryCss, summaryHost, summaryEn, summaryZh] = await Pro
   readFile(resolve(root, 'locale/session-summary/zh.json'), 'utf8').then(JSON.parse)
 ]);
 const summaryMessages = { en: summaryEn.ui, zh: summaryZh.ui };
-const output = `window.__ModuleLoader__.load({\n  id: ${JSON.stringify(manifest.name)},\n  factory: function(require) {\n    'use strict';\n    const CSS_TEXT = ${JSON.stringify(css)};\n    const SKILLS_CSS_TEXT = ${JSON.stringify(skillsCss)};\n    const BODY_CSS_TEXT = ${JSON.stringify(bodyCss)};\n    const HEADER_CSS_TEXT = ${JSON.stringify(headerCss)};\n    const NAVIGATION_CSS_TEXT = ${JSON.stringify(navigationCss)};\n    const IMAGE_ANNOTATIONS_CSS_TEXT = ${JSON.stringify(imageAnnotationsCss + '\n' + imageIntegrationCss)};\n    const SESSION_SUMMARY_CSS_TEXT = ${JSON.stringify(summaryCss)};\n    const SESSION_SUMMARY_MESSAGES = ${JSON.stringify(summaryMessages)};\n    const PROTOTYPE_ICONS = ${JSON.stringify(icons)};\n    const BRAND_MARK = ${JSON.stringify('data:image/png;base64,' + mark.toString('base64'))};\n    const PLUGIN_VERSION = ${JSON.stringify(manifest.version)};\n    const PLUGIN_PACKAGE = ${JSON.stringify(manifest.name)};\n    const module = { exports: {} };\n    const exports = module.exports;\n${chromeSource}\n${sidebarPinsSource}\n${source}\n${imageAnnotationsSource}\n${imageIntegration}\n${skillsSource}\n${updateSource}\n${bodySource}\n${headerSource}\n${todoSource}\n${navigationSource}\n${summarySource}\n    return module.exports;\n  }\n});\n`;
+const output = `window.__ModuleLoader__.load({\n  id: ${JSON.stringify(manifest.name)},\n  factory: function(require) {\n    'use strict';\n    const CSS_TEXT = ${JSON.stringify(css)};\n    const SKILLS_CSS_TEXT = ${JSON.stringify(skillsCss)};\n    const BODY_CSS_TEXT = ${JSON.stringify(bodyCss)};\n    const HEADER_CSS_TEXT = ${JSON.stringify(headerCss)};\n    const NAVIGATION_CSS_TEXT = ${JSON.stringify(navigationCss)};\n    const IMAGE_ANNOTATIONS_CSS_TEXT = ${JSON.stringify(imageAnnotationsCss + '\n' + imageIntegrationCss)};\n    const SESSION_SUMMARY_CSS_TEXT = ${JSON.stringify(summaryCss)};\n    const SESSION_SUMMARY_MESSAGES = ${JSON.stringify(summaryMessages)};\n    const COMPOSER_CONTEXT_MESSAGES = ${JSON.stringify(composerContextMessages)};\n    const PROTOTYPE_ICONS = ${JSON.stringify(icons)};\n    const BRAND_MARK = ${JSON.stringify('data:image/png;base64,' + mark.toString('base64'))};\n    const PLUGIN_VERSION = ${JSON.stringify(manifest.version)};\n    const PLUGIN_PACKAGE = ${JSON.stringify(manifest.name)};\n    const module = { exports: {} };\n    const exports = module.exports;\n${chromeSource}\n${sidebarPinsSource}\n${source}\n${imageAnnotationsSource}\n${imageIntegration}\n${skillsSource}\n${updateSource}\n${bodySource}\n${headerSource}\n${todoSource}\n${composerContextSource}\n${navigationSource}\n${summarySource}\n    return module.exports;\n  }\n});\n`;
 new Script(output, { filename: 'dsh-codex-style/client.js' });
 await mkdir(resolve(root, 'lib'), { recursive: true });
 await writeFile(resolve(root, 'lib/client.js'), output);

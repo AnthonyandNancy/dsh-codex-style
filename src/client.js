@@ -210,8 +210,9 @@ function menuFocusItems(primary, extras) {
 
 // 所有浮层位于自己的 portal 根；只读取 anchor 与自己的 DOM，不查宿主私有选择器。
 // placement: 'top' 为默认（上方优先、右缘对齐），'top-start' 为左缘对齐，
-// 'bottom-start' 用于触发器下方、左缘对齐的菜单，'right' 用于行尾菜单；'right-start' 可与父面板横向对齐。
-function Popover({ anchor, point, onClose, onEscape = onClose, label, width = 300, children, className = '', autoFocus = true, role = 'menu', placement = 'top', anchorGap = 9, extraRoots = [], panelRef, gap, sideAlignRef, localKeys = false, keyboardMode = 'menu', fitAnchorViewport = false, id }) {
+// 'top-center' 在锚点上方居中，并按可用高度换边；'bottom-start' 左缘对齐。
+// 'right' 用于行尾菜单；'right-start' 可与父面板横向对齐。
+function Popover({ anchor, point, onClose, onEscape = onClose, deferEscape, label, width = 300, children, className = '', autoFocus = true, role = 'menu', placement = 'top', anchorGap = 9, extraRoots = [], panelRef, gap, sideAlignRef, localKeys = false, keyboardMode = 'menu', fitAnchorViewport = false, id }) {
   const localRef = useRef(null);
   const ref = panelRef || localRef;
   const extras = useRef(extraRoots);
@@ -229,6 +230,23 @@ function Popover({ anchor, point, onClose, onEscape = onClose, label, width = 30
       const box = anchor.current.getBoundingClientRect();
       const panel = ref.current;
       const size = panel.getBoundingClientRect();
+      if (placement === 'top-center') {
+        const inset = 12;
+        const right = Math.max(inset, window.innerWidth - inset);
+        const bottom = Math.max(inset, window.innerHeight - inset);
+        const w = Math.min(width, right - inset);
+        const left = Math.max(inset, Math.min(right - w, (box.left + box.right - w) / 2));
+        const aboveEnd = Math.max(inset, Math.min(bottom, box.top - anchorGap));
+        const belowStart = Math.max(inset, Math.min(bottom, box.bottom + anchorGap));
+        const above = aboveEnd - inset, below = bottom - belowStart;
+        const height = panel.scrollHeight + panel.offsetHeight - panel.clientHeight;
+        const placeAbove = height <= above || above >= below;
+        const maxHeight = placeAbove ? above : below;
+        const top = placeAbove ? aboveEnd - Math.min(height, maxHeight) : belowStart;
+        setPosition(current => current.left === left && current.top === top && current.width === w && current.maxHeight === maxHeight
+          ? current : { position: 'fixed', left, top, width: w, maxHeight });
+        return;
+      }
       if (intrinsic) {
         const margin = 12, gap = 6;
         const limit = Math.max(margin, window.innerHeight - margin);
@@ -313,6 +331,11 @@ function Popover({ anchor, point, onClose, onEscape = onClose, label, width = 30
       // 原生右栏开合可移动锚点，但不一定改变它的 28px 尺寸。
       const header = anchor.current.closest('header');
       if (header) observer.observe(header);
+      if (placement === 'top-center') {
+        // An anchor can move when its containing layout resizes without changing its own size.
+        const container = anchor.current.offsetParent;
+        if (container) observer.observe(container);
+      }
     }
     const side = sideAlignRef?.current;
     // 根面板先重定位，子面板随后读取更新后的边缘。
@@ -337,7 +360,7 @@ function Popover({ anchor, point, onClose, onEscape = onClose, label, width = 30
         const active = typeof document !== 'undefined' ? document.activeElement : null;
         // 焦点已进入第三方自己的弹窗时，不抢它的 Escape；菜单/分组内或焦点丢失时才关闭。
         const within = isInsideMenuTarget(active, ref.current, focusExtras) || isInsideMenuTarget(e.target, ref.current, focusExtras) || anchor.current?.contains(active) || active === null || (typeof document !== 'undefined' && active === document.body);
-        if (!within) return;
+        if (!within || deferEscape?.(e)) return;
         e.preventDefault(); if (!localKeys) e.stopPropagation(); onEscape(); anchor.current?.focus(); return;
       }
       if (keyboardMode === 'dialog') return;
@@ -372,12 +395,14 @@ function Popover({ anchor, point, onClose, onEscape = onClose, label, width = 30
       keyTarget?.removeEventListener('keydown', key, true);
       if (localKeys) document.removeEventListener('keydown', anchorEscape, true);
     };
-  }, [anchor, onClose, onEscape, autoFocus, localKeys, keyboardMode]);
-  const style = intrinsic ? {
+  }, [anchor, onClose, onEscape, deferEscape, autoFocus, localKeys, keyboardMode]);
+  const style = placement === 'top-center' ? {
+    position: 'fixed', width: `min(${width}px, max(0px, 100vw - 24px))`, ...position
+  } : intrinsic ? {
     position: 'fixed', boxSizing: 'border-box', width: 'max-content',
     minWidth: 'min(160px, calc(100vw - 24px))', maxWidth: 'calc(100vw - 24px)', ...position
   } : position;
-  return createPortal(h('div', { ref, id, tabIndex: keyboardMode === 'dialog' ? -1 : undefined,
+  return createPortal(h('div', { ref, id, tabIndex: keyboardMode === 'dialog' && role !== 'tooltip' ? -1 : undefined,
     className: 'dsc-ui dsc-menu ' + className, style, role, 'aria-label': label }, children), document.body);
 }
 
@@ -1651,6 +1676,7 @@ function apply(ctx) {
   console.warn('[codex-style] apply 开始 v' + PLUGIN_VERSION);
   mountCodexPresentation(ctx);
   ctx.inject(['slots', 'locale'], mountCodexTodo);
+  ctx.inject(['slots', 'locale'], mountComposerContext);
   ctx.inject(['remote', 'remote.pluginInventory'], scope => scope.effect(() => watchCodexPresentation(scope), 'codex-style: presentation component states'));
   // 社区版提醒：每次主客户端激活最多一次；官方环境、读取失败、提前卸载均不显示。
   const communityNotice = createCommunityNotice();

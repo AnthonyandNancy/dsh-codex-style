@@ -1,0 +1,9 @@
+{
+  "context.title": "背景信息窗口",
+  "context.used": "已用 {percent}%",
+  "context.tokens": "{used} / {total} Token",
+  "context.unavailable": "用量暂不可用",
+  "context.system": "系统提示词",
+  "context.tools": "工具定义",
+  "context.messages": "对话消息"
+}
