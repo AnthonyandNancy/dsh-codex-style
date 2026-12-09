@@ -1,9 +1,9 @@
 # Implementation Plan
 
-**主题：** 输入框上方的 Codex Todo 与摘要面板同级开关  
-**状态：** 待审批。当前只创建计划，不开始 Coding，也不运行构建或产品测试。  
-**基线：** `codex/codex-design-five-fixes` @ `2893f1d`，插件 `0.5.4`，已调查宿主 DSH `0.2.2-rc.5`。本文路径相对于内层 Git 仓库。  
-**执行方式：** 明确获批后按 Superpowers `executing-plans` 顺序执行；行为改动先写红测，再做最小实现和绿测。逐文件更新第 4 节，逐步追加 Execution Log。  
+**主题：** 输入框上方的 Codex Todo 与摘要面板同级开关
+**状态：** 已批准在独立工作树执行；Todo 真机视觉验收由用户完成。
+**基线：** `codex/codex-design-five-fixes` @ `2893f1d`，插件 `0.5.4`，已调查宿主 DSH `0.2.2-rc.5`。本文路径相对于内层 Git 仓库。
+**执行方式：** 明确获批后按 Superpowers `executing-plans` 顺序执行；行为改动先写红测，再做最小实现和绿测。完成后按实际差异更新第 4 节；每步完成时记录结果，不为逐文件记账打断编码。
 **技术栈：** DSH/Cordis 公开客户端槽位、React `h()` 和 portal、CSS、Node.js ≥20、`node:test`、现有 Playwright/Chromium 夹具。
 
 ## 1. Goal
@@ -228,29 +228,20 @@ Goal、旧 Tooltip、阴影或透明度合成均可能被误取样。RGBA 相同
 
 ## 4. Changed Files Tracking
 
-每次写入文件后立即更新本表的实际步骤和原因；每行仍只使用 `Add`、`Modify` 或 `Delete`。表中「计划」或「条件」均未写入；「条件」仅在 Step 4 门槛满足后可实施。由独立摘要计划先行交付的文件标明「上游提供／本次仅核验」，不算本次改动。
+仅列本工作树实际改动；未创建条件性的摘要文件。
 
-| File | Action | Reason |
-| ---- | ------ | ------ |
-| `docs/plans/2026-12-09-codex-todo-dock-and-summary-switch-implementation-plan.md` | Add | 实际：待审批计划、文件账和执行记录。 |
-| `src/todo.js` | Add | 计划：Todo 单 cell、进度纯推导和局部浮层。 |
-| `src/client.js` | Modify | 计划：随主插件注册 Todo，不改公共菜单实现。 |
-| `src/style.css` | Modify | 计划：替换 Todo 旧规则，限定底色、布局和动效作用域。 |
-| `assets/icons.json` | Modify | 计划：三态任务图形，不动导航图标。 |
-| `scripts/build.mjs` | Modify | 计划：编入 Todo；条件：输出摘要组件标记。 |
-| `scripts/test-client.mjs` | Modify | 计划：Todo 槽位、数据和交互；条件：摘要 scope 验证。 |
-| `scripts/test-theme.mjs` | Modify | 计划：替换旧 Todo 断言，保留 Goal/Queue 回归。 |
-| `scripts/test-icon-assets.mjs` | Modify | 计划：验证新图形网格、引用和内联安全性。 |
-| `lib/client.js` | Modify | 计划：仅由现有构建从源码生成。 |
-| `src/session-summary.mjs` | Add | 条件：宿主同级组件标记。 |
-| `locale/session-summary/zh.json` | Add | 条件：中文组件元数据。 |
-| `locale/session-summary/en.json` | Add | 条件：英文组件元数据。 |
-| `cordis.patch.yml` | Modify | 条件：唯一摘要组件行。 |
-| `package.json` | Modify | 条件：导出标记与 locale，不增依赖。 |
-| `src/body.js` | Modify | 条件：现有 watcher 装卸已经存在的摘要挂载。 |
-| `scripts/install.mjs` | Modify | 条件：本地安装预检及复制清单。 |
-| `scripts/test-install.mjs` | Modify | 条件：默认值、用户覆盖、升级及回退。 |
-| `lib/session-summary.js` | Add | 条件：构建生成的同级组件标记。 |
+| File | Action | Change |
+| --- | --- | --- |
+| `src/todo.js` | Add | 只读进度、同 ID 槽位、独立任务浮层、定位、焦点、图标与清理。 |
+| `src/client.js` | Modify | 主客户端注入 Todo 呈现。 |
+| `src/style.css` | Modify | 移除原 Todo 折叠卡样式，增加透明入口和两主题局部浮层样式；Goal/Queue 保持原样。 |
+| `assets/icons.json` | Modify | 新增三个自绘 16px 状态图形。 |
+| `scripts/build.mjs` | Modify | 把 Todo 源码编入主客户端。 |
+| `scripts/test-client.mjs` | Modify | 进度、注册及真实 React 浮层交互回归。 |
+| `scripts/test-theme.mjs` | Modify | 替换旧 Todo 断言，增加局部配色与动效验证。 |
+| `scripts/test-icon-assets.mjs` | Modify | 增加图标网格、引用和安全性覆盖。 |
+| `lib/client.js` | Modify | 由构建生成。 |
+| `docs/plans/2026-12-09-codex-todo-dock-and-summary-switch-implementation-plan.md` | Add | 在执行工作树保留计划副本、批准调整和实施记录。 |
 
 ## 5. Verification Checklist
 
@@ -267,8 +258,59 @@ Goal、旧 Tooltip、阴影或透明度合成均可能被误取样。RGBA 相同
 
 ## Plan Adjustment
 
-当前无已批准的调整。一旦发现原计划不准确、影响范围扩大或需要名单外文件，先停止 Coding，在此记录 **原计划**、**新发现及证据**、**为什么需要调整**、**新增修改范围（逐文件）** 和 **审批状态**，等用户确认再继续。摘要缺少实际挂载是明确的暂停条件，不意味着授权实施整个面板。
+### 调整 1 — Todo 先按桌面默认预设实现，真机交用户验收
+
+- **原计划：** Step 1 实测两主题浮层的计算样式与交互，完成后才进入 Coding。
+- **新发现及证据：** 未能在参照会话复现可见步数；用户明确回复「你直接改代码吧，我自己测试」。已从 Codex Windows 26.1120.6357.0 的任务专属浮层和默认 Electron 预设源码计算出实施用色，不将静态结果标作实测。
+- **为什么调整：** 避免将缺少可采样会话作为 Coding 门槛；保留真机色值、几何和动效对照作为用户验收事项。自动化仍验证生成产物和行为。
+- **新增修改范围：** 无；Todo 仍按 Step 2–3，独立摘要计划的改动不纳入本工作树。Step 4 仍须有真实面板。
+- **审批状态：** 已确认。
+
+如再发现原计划不准确、影响范围扩大或需要名单外文件，停止 Coding，先记录原计划、新发现、原因和新增范围，等确认后继续。
 
 ## Execution Log
 
 目前只创建计划；未开始 Coding，也未运行产品构建或测试。获批后每完成一步追加 `### Step N Completed`，并记录 **Modified**（实际文件，无改动写“无”）、**Changes**、**Reason**、**Verification**（命令、证据及结果）。失败、跳过和阻塞据实记录，不标为完成。结束时输出 `Implementation Result`：Changed Files、Completed Steps、Verification Result、Remaining Risks、Final Summary。
+
+### Step 1 — 取证中，尚未完成
+
+- **基线：** 工作树 `worktrees/codex-todo-dock-and-summary-switch`，分支 `codex/codex-todo-dock-and-summary-switch`，从 `codex/codex-design-five-fixes@2893f1d` 新建。`npm ci` 退出 0；`npm test` 288 通过、0 失败、29 跳过。基线跳过不计入验收。
+- **Modified：** 仅在本工作树保留本计划副本与取证记录；无产品代码、测试代码或构建产物变动。
+- **已知：** 前台采到 Windows Codex `26.1120.6357.0` 浅色窗口（临时文件 `C:/Users/guojl/AppData/Local/Temp/codex-shot-2026-12-09_11-59-39.png`）。图里只有独立摘要面板，没有输入框上方的 Todo 步数，不能作为 Todo 取样。发布源码确认实际浮层为 `.Tooltip-FE0nMY`，底色来自 `--tooltip-background-color` 的主题级联；这些不是运行时实测色。
+- **缺失：** 后续无法将参照窗口切到前台，也未取得真实任务浮层的深浅色截图、计算样式与交互证据；此版本源码中的 DevTools 入口限内部构建。等可操作的 Codex 测试会话或另行批准的取证方式，未锁定两主题颜色前不进入 Step 2。
+
+### Step 1 Completed — 静态取证，真机对照由用户验收
+
+- **Modified：** 本计划文档。
+- **Changes：** 确定透明入口；面板暂用默认 Electron Codex 深色 `#2D2D2D`、浅色 `#1A1C1F`，均为不透明色。只在 Todo 局部使用，不调整 Goal、Queue 或通用浮层。
+- **Reason：** 实现用色从组件实际消费的变量推导，避免沿用旧 dock 面板色。
+- **Verification：** `Tooltip-FE0nMY` 读取 `--tooltip-background-color`。默认浅色取 `--app-color-text-foreground`（`#1A1C1F`），深色取 `--color-background-control-opaque`（默认主题生成 `rgb(45, 45, 45)`）。源自 `4ff0598cbb79.css` 与 `972521.6cec9fea8c.js`；未取得实机截图/计算样式对照。实际任务 Tooltip 未见专属浮层进出动画声明，不借用其他 Tooltip 的缩放动画。
+
+### Step 2 Completed
+
+- **Changed：** `src/todo.js`、`src/client.js`、`scripts/build.mjs`、`scripts/test-client.mjs`、构建生成的 `lib/client.js`。
+- **Summary：** 公开同 ID 替换仅针对 Todo，不增加第二份投影，不隐藏已结束回合的保留任务；组件使用宿主语言快照。按会话 key 重建呈现状态。
+- **Verification：** 两个新增用例先失败（缺少进度接口/注册），实现并构建后 2/2 通过。原生竞争注册、Goal/Queue 记录均保留，释放恢复原注册集合。
+
+### Step 3 Completed — 自动化通过，真机外观待用户测试
+
+- **Changed：** Todo 源码、专属样式、图标及客户端/主题/资产测试；生成 `lib/client.js`。
+- **Summary：** 透明步数入口、12px 环、body portal、上方 8px 浮层、长文本换行、限高滚动及淡边、状态图形。支持跨缝、焦点打开、Tab/Shift+Tab、Escape 回焦不重开、外点、失焦、任务更新与会话切换；拆卸释放 observer 和事件。主插件/宿主投影行为不改。
+- **Verification：** Todo 真实 React 浏览器红测先因缺少 `aria-expanded` 失败；实现后通过。新增失焦关闭红测复现缺口，补齐窗口 blur 监听后通过。最终 Todo 专项 5/5 通过，无跳过；检查了两主题计算色、dock 不增高、portal、8px 间距、窄窗长列表、减弱动效与会话清空。尚无 Codex 对照截图，不宣称 1:1 实机验收通过。
+- **Notes：** 实际任务 Tooltip 源码未声明浮层缩放/退场动画；浮层直接拆卸。入口淡入 150ms，环延迟 150ms 首填 300ms、更新 120ms，图标旋转 2s；入口移除直接拆卸，不为退场保留过期任务。该差异交用户验证。
+
+### Step 4 — 依赖阻塞，未实现摘要开关
+
+- **Changed：** 无产品改动。
+- **Summary：** 本工作树没有真实 Summary mount；不复制 sibling 未提交代码、不创建 no-op 开关。
+- **Verification：** `rg -n 'mountCodexSessionSummary|codex-style-session-summary|/session-summary' src cordis.patch.yml package.json scripts/build.mjs scripts/install.mjs` 无匹配。待独立摘要功能接入后再执行 Step 4。
+
+### Step 5 — Todo 验证记录
+
+- **Build：** `npm run build` 退出 0，内置 `vm.Script` 解析成功。
+- **Distribution：** `npm pack --dry-run` 退出 0，33 个发布文件，主 bundle 包含 Todo；没有改变版本、发布包或日常 profile。
+- **Diff：** `git diff --check` 退出 0。换行规范化警告不是检查失败。
+- **Lint / Typecheck：** 无现有脚本，均为不适用。
+- **User QA：** 真机底色、视觉比例及相邻组件输入流程交用户验收；摘要设置及持久化测试因缺 mount 未执行。
+
+- **Final Tests：** 设置 `DSH_ASAR=D:/Program Files/DeepSeekHarness/resources/app.asar`；最终专项 111 通过、0 失败、0 跳过；`npm test` 322 项、303 通过、0 失败、19 跳过。跳过项仍不算通过。日志 `/tmp/todo-focused-final.log` 和 `/tmp/todo-full-final.log`。
