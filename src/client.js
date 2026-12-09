@@ -484,7 +484,7 @@ function fitSideMenuPosition({ box, side, width, height, vw, vh, placement, gap,
 // placement: 'top' 为默认（上方优先、右缘对齐），'top-start' 为左缘对齐，
 // 'top-center' 在锚点上方居中，并按可用高度换边；'bottom-start' 左缘对齐。
 // 'right' 用于行尾菜单；'right-start' 可与父面板横向对齐；'right-end' 为齿轮底对齐。
-function Popover({ anchor, point, onClose, onEscape = onClose, deferEscape, label, width = 300, children, className = '', autoFocus = true, initialFocus, role = 'menu', placement = 'top', anchorGap = 9, extraRoots = [], pointerRoots = [], panelRef, gap, sideAlignRef, localKeys = false, keyboardMode = 'menu', fitAnchorViewport = false, onUnfit = onClose, pinned = false, anchorRevision, avoidElement, id }) {
+function Popover({ anchor, point, onClose, onEscape = onClose, deferEscape, label, width = 300, children, className = '', autoFocus = true, initialFocus, role = 'menu', placement = 'top', anchorGap = 9, extraRoots = [], pointerRoots = [], panelRef, gap, sideAlignRef, localKeys = false, keyboardMode = 'menu', fitAnchorViewport = false, onUnfit = onClose, pinned = false, anchorRevision, avoidElement, id, exiting }) {
   const localRef = useRef(null);
   const ref = panelRef || localRef;
   const extras = useRef(extraRoots);
@@ -495,6 +495,10 @@ function Popover({ anchor, point, onClose, onEscape = onClose, deferEscape, labe
   const fitSideMenu = fitAnchorViewport && typeof width === 'number' && (placement === 'right-end' || placement === 'right-start');
   const [position, setPosition] = useState({ visibility: 'hidden' });
   useLayoutEffect(() => {
+    if (exiting !== undefined && ref.current) ref.current.inert = exiting;
+  }, [exiting, ref]);
+  useLayoutEffect(() => {
+    if (exiting) return;
     const hide = () => setPosition(previous => previous.visibility === 'hidden' && previous.position === 'fixed'
       ? previous : { ...previous, position: 'fixed', visibility: 'hidden' });
     const place = () => {
@@ -654,22 +658,23 @@ function Popover({ anchor, point, onClose, onEscape = onClose, deferEscape, labe
     window.addEventListener('resize', place);
     window.addEventListener('scroll', place, true);
     return () => { observer.disconnect(); movement?.disconnect(); window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); };
-  }, [anchor, point, width, placement, anchorGap, panelRef, gap, sideAlignRef, fitAnchorViewport, fitSideMenu, fitSideMenu ? onUnfit : null, pinned, anchorRevision, avoidElement, fitAnchorViewport && !pinned ? onClose : null]);
+  }, [anchor, point, width, placement, anchorGap, panelRef, gap, sideAlignRef, fitAnchorViewport, fitSideMenu, fitSideMenu ? onUnfit : null, pinned, anchorRevision, avoidElement, fitAnchorViewport && !pinned ? onClose : null, exiting]);
   useEffect(() => {
     // 首次定位前菜单 visibility:hidden；等位置就绪再聚焦，冷启动从输入卡打开也能用 Escape。
-    if (!autoFocus || position.visibility === 'hidden') return;
+    if (!autoFocus || exiting || position.visibility === 'hidden') return;
     const target = initialFocus ? initialFocus(ref.current) : keyboardMode === 'dialog' ? ref.current : ref.current?.querySelector('input, [aria-checked="true"], button, [role="slider"]');
     target?.focus({ preventScroll: !fitSideMenu });
-  }, [autoFocus, position.visibility, keyboardMode, initialFocus, fitSideMenu]);
+  }, [autoFocus, position.visibility, keyboardMode, initialFocus, fitSideMenu, exiting]);
   useEffect(() => {
-    if (pinned) return;
+    if (pinned || exiting) return;
     const pointer = e => {
+      if (exiting !== undefined && ref.current?.inert) return;
       if (!isInsideMenuTarget(e.target, ref.current, extras.current) &&
         !isInsideMenuTarget(e.target, null, pointerExtras.current) &&
         !anchor.current?.contains(e.target)) onClose();
     };
     const key = e => {
-      if (localKeys && e.defaultPrevented) return;
+      if ((exiting !== undefined && ref.current?.inert) || (localKeys && e.defaultPrevented)) return;
       const focusExtras = localKeys ? [] : extras.current;
       if (e.key === 'Escape') {
         const active = typeof document !== 'undefined' ? document.activeElement : null;
@@ -710,7 +715,7 @@ function Popover({ anchor, point, onClose, onEscape = onClose, deferEscape, labe
       keyTarget?.removeEventListener('keydown', key, true);
       if (localKeys) document.removeEventListener('keydown', anchorEscape, true);
     };
-  }, [anchor, onClose, onEscape, deferEscape, autoFocus, localKeys, keyboardMode, pinned]);
+  }, [anchor, onClose, onEscape, deferEscape, autoFocus, localKeys, keyboardMode, pinned, exiting]);
   const style = fitSideMenu ? {
     position: 'fixed', boxSizing: 'border-box', width: `min(${width}px, max(0px, 100vw - 16px))`, ...position
   } : placement === 'top-center' ? {
@@ -725,8 +730,11 @@ function Popover({ anchor, point, onClose, onEscape = onClose, deferEscape, labe
     event.stopPropagation();
     anchor.current?.focus({ preventScroll: true });
   } : undefined;
-  return createPortal(h('div', { ref, id, tabIndex: keyboardMode === 'dialog' && role !== 'tooltip' ? -1 : undefined,
-    className: 'dsc-ui dsc-menu ' + className, style, role, 'aria-label': label, onKeyDown }, children), document.body);
+  return createPortal(h('div', {
+    ref, id: exiting ? undefined : id, tabIndex: !exiting && keyboardMode === 'dialog' && role !== 'tooltip' ? -1 : undefined,
+    className: 'dsc-ui dsc-menu ' + className + (exiting ? ' dsc-menu-closing' : ''), style,
+    role: exiting ? undefined : role, 'aria-label': exiting ? undefined : label, 'aria-hidden': exiting || undefined, onKeyDown
+  }, children), document.body);
 }
 
 // 行悬停详情卡：按原型实测放置（右侧、与行顶对齐），不复用菜单的向上翻转定位。
@@ -2013,7 +2021,7 @@ function apply(ctx) {
   mountCodexPresentation(ctx);
   ctx.inject(['slots', 'locale'], mountCodexTodo);
   ctx.inject(['slots', 'locale'], mountCodexQueue);
-  ctx.inject(['slots', 'locale'], mountComposerContext);
+  ctx.inject(['slots', 'locale', 'configForms'], mountComposerContext);
   ctx.inject(['remote', 'remote.pluginInventory'], scope => scope.effect(() => watchCodexPresentation(scope), 'codex-style: presentation component states'));
   // 社区版提醒：每次主客户端激活最多一次；官方环境、读取失败、提前卸载均不显示。
   const communityNotice = createCommunityNotice();

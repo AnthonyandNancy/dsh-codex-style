@@ -264,6 +264,16 @@ test('docked sidebar and Windows caption share a shell-only fill with the rail',
   assert.doesNotMatch(bundle, /'--dsw-specific-sidebar-fill':\s*'#f9f8fb'/, 'the global token still feeds the right-panel trajectory and schedule notice');
 });
 
+test('composer context preview keeps its own palette and only marked dock readings are hidden', async () => {
+  const bundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
+  const css = JSON.parse(bundle.match(/\bconst\s+CSS_TEXT\s*=\s*("(?:\\.|[^"\\])*")\s*;/)[1]);
+  assert.match(css, /body\[data-dsh-codex-style\] \[data-composer-dock\] \[data-dsc-context-retired\]\s*\{[^}]*display:\s*none/);
+  assert.doesNotMatch(css, /\[data-composer-stat="(?:activity|usage)"\]\s*\{[^}]*display:\s*none/);
+  assert.match(css, /\.dsc-menu\.dsc-composer-context-preview\s*\{[^}]*color:\s*#a6a6a6;[^}]*background:\s*#050505/);
+  assert.match(css, /\[role="tooltip"\]:not\(:where\(\.dsc-composer-context-preview\)\)[^{]*\{[^}]*background:\s*#0d0d0d/);
+  assert.match(css, /\.dsc-composer-context-breakdown dd\s*\{[^}]*font-variant-numeric:\s*tabular-nums/);
+});
+
 test('hero composer context strip and card styles ship in the generated bundle', async () => {
   const bundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
   const cssMatch = bundle.match(/\bconst\s+CSS_TEXT\s*=\s*("(?:\\.|[^"\\])*")\s*;/);
