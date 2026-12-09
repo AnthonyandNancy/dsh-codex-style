@@ -5557,6 +5557,10 @@ test('Codex queue presentation follows host projection and unload', { skip: mode
   await page.evaluate(() => queueFixture.setRows([queueFixture.row, queueFixture.makeRow('extra', 'Additional entry')]));
   const count = dock.getByRole('button', { name: '2 queued messages' });
   await count.waitFor();
+  assert.deepEqual(await count.evaluate(el => {
+    const style = getComputedStyle(el);
+    return [style.borderTopLeftRadius, style.borderTopRightRadius];
+  }), ['16px', '16px']);
   assert.equal(await count.getAttribute('aria-expanded'), 'false');
   assert.equal(await count.evaluate(el => document.getElementById(el.getAttribute('aria-controls')).hidden), true);
   await count.click();
@@ -5625,7 +5629,10 @@ test('Codex queue stays aligned to the current composer in both layouts and them
       const { x, y, width, height, bottom, right } = element.getBoundingClientRect();
       return { x, y, width, height, bottom, right };
     };
-    return { dock: rect(dock), card: rect(card), fill: getComputedStyle(dock).backgroundColor };
+    const style = getComputedStyle(dock);
+    return { dock: rect(dock), card: rect(card), fill: style.backgroundColor,
+      stroke: style.boxShadow, radii: [style.borderTopLeftRadius, style.borderTopRightRadius,
+        style.borderBottomRightRadius, style.borderBottomLeftRadius] };
   });
   await page.evaluate(() => {
     queueFixture.lang('zh');
@@ -5650,7 +5657,10 @@ test('Codex queue stays aligned to the current composer in both layouts and them
       assert.ok(Math.abs(left - 14) < 1 && Math.abs(right - 14) < 1, 'queue strip is inset equally from the card');
       assert.ok(Math.abs(card.y - row.y - 32) < 1, 'only about 32px of the single-row strip is visible');
       assert.ok(tuck >= 1 && tuck <= 3, 'only the lower edge overlaps the input card');
-      assert.equal(current.fill, color === 'light' ? 'rgb(250, 250, 250)' : 'rgb(38, 38, 38)');
+      assert.equal(current.fill, color === 'light' ? 'rgb(255, 255, 255)' : 'rgb(38, 38, 38)');
+      assert.equal(current.stroke, color === 'light' ? 'rgb(240, 240, 240) 0px 0px 0px 1px inset'
+        : 'rgba(255, 255, 255, 0.09) 0px 0px 0px 0.5px inset');
+      assert.deepEqual(current.radii, ['16px', '16px', '0px', '0px']);
       const actions = await dock.locator('li button').evaluateAll(buttons => buttons.map(el => {
         const { left, right, height, top, width } = el.getBoundingClientRect();
         return { left, right, height, top, width, reachable: el.contains(document.elementFromPoint(left + width / 2, top + height / 2)) };
