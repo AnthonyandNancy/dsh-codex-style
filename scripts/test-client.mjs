@@ -770,9 +770,10 @@ test('summary inventory keeps one entry and updates its default without remounti
   const entry = f.summaryEntry(), messages = f.dictionaries.get('codexStyleSessionSummary');
   assert.ok(messages?.zh?.title);
   assert.ok(messages?.en?.title);
-  for (const key of ['changes', 'emptyChanges', 'changesMissing', 'changesTurn', 'changesTruncated',
+  for (const key of ['changes', 'changesTurn', 'changesTruncated',
     'reviewChange', 'reviewMoreChanges', 'changeReviewUnavailable', 'changeReviewError', 'changeBinary', 'changeOversized',
-    'completedAgentsCount', 'subagentDetails', 'openSubagentDetails', 'unknownGroup', 'showMoreAgents', 'showFewerAgents']) {
+    'completedAgentsCount', 'subagentDetails', 'openSubagentDetails', 'unknownGroup', 'showMoreAgents', 'showFewerAgents',
+    'unnamedAttachment']) {
     assert.ok(messages.zh[key]?.trim(), 'missing zh summary key: ' + key);
     assert.ok(messages.en[key]?.trim(), 'missing en summary key: ' + key);
   }
@@ -949,6 +950,10 @@ test('summary takes durable attachments and settled root web sources, never echo
     message('pending-message', 1, [{ type: 'file', attachment: { attachmentId: 'pending' } }]),
     message('user', 4, [image, file, { type: 'text', text: 'https://text.example/' }]),
     message('context', 5, [{ type: 'file', attachment: { attachmentId: 'injected' } }]),
+    message('steering', 10, [
+      { type: 'image', attachment: { attachmentId: 'i', name: 'shot.__dsc_ia_01234567-89ab-4cde-8fab-0123456789ab__.png' } },
+      { type: 'file', attachment: { attachmentId: 'f', name: 'ignored.txt' } }
+    ]),
     web('web_search', { queries: ['q'] }, { truncated: true, sources: [
       { url: 'https://Example.org:443/a#top', title: 'A' }, { url: 'javascript:alert(1)' },
       { url: 'https://user@hidden.example/' }
@@ -963,13 +968,15 @@ test('summary takes durable attachments and settled root web sources, never echo
   ];
   const chat = { nodes: { values: () => nodes } };
   const facts = collectSummaryChatFacts(chat);
-  assert.deepEqual(Array.from(facts.attachments, item => item.id), ['i', 'f']);
+  assert.deepEqual(Array.from(facts.attachments, ({ id, name }) => [id, name]), [['i', 'shot.png'], ['f', 'draft.txt']]);
   assert.deepEqual(Array.from(facts.webSources, item => item.url), ['https://example.org/a#top', 'https://example.org/b']);
   assert.equal(facts.webSources[0].title, 'A');
   assert.equal(facts.hasWebSearch, true);
   assert.equal(facts.webTruncated, true);
   nodes.push(message('user', 12, [{ type: 'file', attachment: { attachmentId: 'later', name: 'later.md' } }]));
-  assert.deepEqual(Array.from(collectSummaryChatFacts({ ...chat }).attachments, item => item.id), ['i', 'f', 'later']);
+  nodes.push(message('user', 13, [{ type: 'image', attachment: { attachmentId: 'unnamed', name: ' ' } }]));
+  assert.deepEqual(Array.from(collectSummaryChatFacts({ ...chat }).attachments, ({ id, name }) => [id, name]),
+    [['i', 'shot.png'], ['f', 'draft.txt'], ['later', 'later.md'], ['unnamed', undefined]]);
 });
 
 test('summary does not substitute empty for missing providers or incomplete history', async () => {
@@ -4903,7 +4910,10 @@ const bindings={a:makeBinding('a','reports/report.md',baseNodes),b:makeBinding('
 const retained={a:makeStore({}),b:makeStore({})};
 const registry=row=>{const entries=[row];return {entries:()=>entries,subscribe:()=>()=>{}}};
 const ctx={
-  sidebarRight:{mounted,openResource:(address,options)=>window.reviews.push([address,options])}, on:(name,listener)=>{if(name==='connection/reset')resets.add(listener);return ()=>resets.delete(listener)},
+  sidebarRight:{mounted,openResource:(address,options)=>{
+    if(window.summaryReviewFailure)throw Error('Review unavailable');
+    window.reviews.push([address,options]);
+  }}, on:(name,listener)=>{if(name==='connection/reset')resets.add(listener);return ()=>resets.delete(listener)},
   sessions:{list,binding:id=>bindings[id],retainInfo:id=>retained[id],refreshProjections:async id=>window.refreshes.push(id),
     subagentAddress:id=>{
       const parentSessionId=mounted.getSnapshot();
@@ -4912,8 +4922,13 @@ const ctx={
     }},
   uiConversation:{views:registry({target:'chat'}),events:registry({kind:'deliverables'}),binding:binding=>({target:()=>binding.chat})},
   uiWorkspace:{openSession:address=>window.opened.push(address)},
-  conversation:{input:{for:()=>({focus:()=>document.querySelector('[data-composer-input]').focus()}),
-    requestDraftInitialization:(active,opts)=>{window.drafts.push([active===bindings[mounted.getSnapshot()],opts]);return 'preserved'}}}
+  conversation:{input:{for:()=>({focus:()=>{
+    if(window.summaryComposerFailure)throw Error('Composer unavailable');
+    document.querySelector('[data-composer-input]').focus();
+  }}),requestDraftInitialization:(active,opts)=>{
+    window.drafts.push([active===bindings[mounted.getSnapshot()],opts]);
+    return window.summaryDraftBlocked ? 'blocked' : 'preserved';
+  }}}
 };
 const makeEntry=()=>{
   const lifetime=new AbortController();
@@ -5001,6 +5016,10 @@ window.setSummaryAgents=(rows,state='ready')=>{
   list.set({projectionsBySession:{a:{state,values:{subagentCatalog}}},byId});
 };
 window.setSummaryAgentStatus=entries=>status.set(new Map(entries));
+window.setSummaryNodes=nodes=>{
+  const chat=bindings.a.chat;
+  chat.set({...chat.getSnapshot(),nodes:{values:()=>nodes}});
+};
 window.addSources=()=>{
   const chat=bindings.a.chat;
   chat.set({...chat.getSnapshot(),nodes:{values:()=>[...baseNodes,...Array.from({length:30},(_,i)=>({
@@ -5043,6 +5062,188 @@ fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture')
 }
 
 
+test('summary source names agree in preview and detail', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, panel, waitForPanel, errors, requests, changeRequests } = await summaryBrowser(t);
+  const attachments = [
+    { type: 'file', attachment: { attachmentId: 'doc', name: '路线图.md' } },
+    { type: 'image', attachment: { attachmentId: 'shot', name: '截图.__dsc_ia_01234567-89ab-4cde-8fab-0123456789ab__.png' } },
+    { type: 'image', attachment: { attachmentId: 'opaque-clipboard-id' } },
+    { type: 'file', attachment: { attachmentId: 'raw' } },
+    { type: 'image', attachment: { attachmentId: 'png', name: 'design.png' } }
+  ];
+  const names = ['路线图.md', '截图.png', '未命名附件', '未命名附件', 'design.png'];
+  const labelPairs = root => root.locator('.dsc-summary-row[title]').evaluateAll(rows =>
+    rows.map(row => [row.querySelector('.dsc-summary-label').textContent, row.title]));
+  await waitForPanel();
+  await page.evaluate(content => window.setSummaryNodes([{ kind: 'user', anchorSeq: 4, data: { content } }]), attachments);
+  const overview = panel.getByRole('region', { name: '来源', exact: true });
+  const viewAll = overview.getByRole('button', { name: '查看全部' });
+  await viewAll.waitFor();
+  assert.deepEqual(await labelPairs(overview), names.slice(0, 3).map(name => [name, name]));
+  await viewAll.click();
+  const details = panel.getByRole('region', { name: '来源详情' });
+  await details.waitFor();
+  assert.deepEqual(await labelPairs(details), names.map(name => [name, name]));
+  assert.doesNotMatch(await details.textContent(), /__dsc_ia_|opaque-clipboard-id|图片附件/);
+  assert.deepEqual(requests, []);
+  assert.deepEqual(changeRequests, []);
+  assert.deepEqual(errors, []);
+});
+
+test('summary renders only nonempty sections', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, panel, toggle, waitForPanel, errors, requests, changeRequests } = await summaryBrowser(t, {
+    changesResponse: route => route.fulfill({ json: { turn: 3, total: 7, files: [], added: 3, deleted: 1 } })
+  });
+  const expectSections = async (...names) => {
+    assert.deepEqual(await panel.getByRole('region').evaluateAll(rows =>
+      rows.map(row => row.getAttribute('aria-label'))), names);
+    assert.deepEqual(await panel.getByRole('heading').allTextContents(), names);
+    assert.equal(await panel.getByRole('status').count(), 0);
+    assert.equal(await panel.getByText('仅显示已加载的历史').count(), 0);
+  };
+  const output = panel.getByRole('button', { name: 'report.md' });
+  await waitForPanel();
+  await output.waitFor();
+  await page.evaluate(() => {
+    window.setSummaryHistory('a', { hasMore: true });
+    window.setSummaryNodes([]);
+    window.setSummaryAgents([]);
+  });
+  await panel.getByText('notes.md').waitFor({ state: 'detached' });
+  await expectSections('输出内容');
+
+  await output.focus();
+  await page.evaluate(() => window.announceSummaryChanges('a', 3, 41, true));
+  await output.waitFor({ state: 'detached' });
+  await expectSections();
+  assert.equal(await panel.textContent(), '');
+  assert.equal(await panel.getByRole('button').count(), 0);
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(await toggle.getAttribute('data-dsc-summary-pinned'), '');
+  assert.equal(await panel.evaluate(node => node === document.activeElement), true, 'removed output returns focus to the dialog');
+  await panel.press('Escape');
+  assert.equal(await toggle.evaluate(node => node === document.activeElement), true);
+  await toggle.press('Enter');
+  await panel.waitFor({ state: 'detached' });
+  await toggle.press('Enter');
+  await waitForPanel();
+  await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'dialog');
+  await expectSections();
+
+  await page.evaluate(() => window.setSummaryNodes([{
+    kind: 'tool-call', data: { root: { kind: 'tool-result', isError: false,
+      call: { name: 'web_search', argsRaw: JSON.stringify({ queries: ['dsh'] }) },
+      meta: { truncated: true, sources: [] } } }
+  }]));
+  await panel.getByText('网页搜索', { exact: true }).waitFor();
+  await expectSections('来源');
+  assert.equal(await panel.getByRole('button', { name: '查看全部' }).count(), 0);
+
+  await page.evaluate(() => {
+    window.setSummaryNodes([]);
+    window.setSummaryAgents([{ id: 'online', running: true }]);
+  });
+  await panel.getByRole('button', { name: /online/ }).waitFor();
+  await expectSections('子智能体');
+
+  await page.evaluate(() => {
+    window.setSummaryAgents(undefined, 'ready');
+    window.setSummaryChangeRead(true);
+  });
+  const total = panel.getByText('第 3 轮 · 7 个文件', { exact: true });
+  await total.waitFor();
+  await expectSections('变更');
+  assert.ok((await total.getAttribute('title')).includes('已记录 0 / 7 个文件'));
+  assert.equal(await panel.locator('.dsc-summary-row').count(), 1, 'host total survives an empty preview');
+  assert.deepEqual(changeRequests, [{ method: 'GET', params: { sessionId: 'a', seq: '41' } }]);
+  assert.deepEqual(requests, []);
+  assert.deepEqual(errors, []);
+});
+
+test('summary keeps source navigation and action feedback scoped', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, panel, waitForPanel, errors, requests, changeRequests } = await summaryBrowser(t, {
+    changesResponse: route => route.fulfill({
+      json: { turn: 3, files: [{ path: 'changed.md', display: 'changed.md', added: 1, deleted: 0 }], total: 1, added: 1, deleted: 0 }
+    })
+  });
+  const region = name => panel.getByRole('region', { name, exact: true });
+  const sources = region('来源'), outputs = region('输出内容'), changes = region('变更');
+  const details = region('来源详情');
+  const all = sources.getByRole('button', { name: '查看全部' });
+  const back = details.getByRole('button', { name: '返回' });
+  const sourceAction = sources.getByRole('button', { name: '前往输入框添加附件' });
+  const createOutput = outputs.getByRole('button', { name: '创建输出内容' });
+  const review = changes.getByRole('button', { name: '查看 changed.md 的变更' });
+  const status = root => root.getByRole('status');
+  const active = locator => locator.evaluate(node => node === document.activeElement);
+
+  await waitForPanel();
+  await page.evaluate(() => {
+    window.setSummaryChangeRead(true);
+    window.setSummaryReview(true);
+    window.announceSummaryChanges('a', 3, 41);
+    window.summaryReviewFailure = true;
+    window.summaryComposerFailure = true;
+    window.summaryDraftBlocked = true;
+  });
+  await review.click();
+  await status(changes).getByText('打开变更审阅失败，再次点击重试').waitFor();
+  assert.equal(await status(outputs).count(), 0);
+  assert.equal(await status(sources).count(), 0);
+  await sourceAction.click();
+  await status(sources).getByText('当前不可用').waitFor();
+  assert.equal(await status(outputs).count(), 0);
+  await createOutput.click();
+  await status(outputs).getByText('当前无法准备输出草稿').waitFor();
+  assert.equal(await status(sources).count(), 0);
+  await page.evaluate(() => {
+    window.summaryComposerFailure = false;
+    window.summaryDraftBlocked = false;
+  });
+  await createOutput.click();
+  await status(outputs).waitFor({ state: 'detached' });
+  const composer = page.getByRole('textbox');
+  assert.equal(await active(composer), true);
+  assert.equal(await composer.textContent(), '保留这段草稿');
+
+  await all.press('Enter');
+  await back.waitFor();
+  assert.equal(await active(back), true);
+  const link = details.getByRole('link', { name: 'Research' });
+  await link.focus();
+  await page.evaluate(() => window.setSummaryNodes([]));
+  await link.waitFor({ state: 'detached' });
+  assert.equal(await details.getByRole('button').count(), 1);
+  assert.equal(await back.isVisible(), true);
+  assert.equal(await details.locator('.dsc-summary-row, [role="status"]').count(), 0);
+  assert.equal(await active(panel), true, 'removing a focused source link falls back to the dialog');
+  await back.press('Enter');
+  await details.waitFor({ state: 'detached' });
+  assert.equal(await sources.count(), 0);
+  assert.equal(await active(panel), true, 'Back without its overview entry stays in the dialog');
+
+  await page.evaluate(() => window.addSources());
+  await all.focus();
+  await page.evaluate(() => window.setSummaryNodes([]));
+  await all.waitFor({ state: 'detached' });
+  assert.equal(await active(panel), true, 'removing the overview entry stays in the dialog');
+  await page.evaluate(() => window.addSources());
+  await sourceAction.focus();
+  await page.evaluate(() => window.setSummaryNodes([]));
+  await sourceAction.waitFor({ state: 'detached' });
+  assert.equal(await active(panel), true, 'removing the source add action stays in the dialog');
+  await page.evaluate(() => window.addSources());
+  await all.waitFor();
+  const outside = page.getByRole('button', { name: '外部按钮' });
+  await outside.focus();
+  await page.evaluate(() => window.setSummaryNodes([]));
+  await sources.waitFor({ state: 'detached' });
+  assert.equal(await active(outside), true, 'live changes do not steal outside focus');
+  assert.deepEqual(changeRequests, [{ method: 'GET', params: { sessionId: 'a', seq: '41' } }]);
+  assert.deepEqual(requests, []);
+  assert.deepEqual(errors, []);
+});
+
 test('summary changes stays separate and opens the original native review index', { skip: modelPickerBrowserSkip }, async t => {
   const files = ['x/a.md', 'y/a.md', 'z/b.md', 'whole/c.md'].map(path =>
     ({ path, display: path, added: 2, deleted: 1 }));
@@ -5056,9 +5257,12 @@ test('summary changes stays separate and opens the original native review index'
   });
   const changes = panel.getByRole('region', { name: '变更', exact: true });
   await changes.getByText('第 3 轮 · 7 个文件', { exact: true }).waitFor();
-  await changes.getByText('已记录 4 / 7 个文件', { exact: true }).waitFor();
+  const total = changes.getByText('第 3 轮 · 7 个文件', { exact: true });
+  assert.ok((await total.getAttribute('title')).includes('已记录 4 / 7 个文件'));
+  assert.equal(await changes.locator('.dsc-sr-only').textContent(), '已记录 4 / 7 个文件');
+  assert.equal(await changes.getByRole('status').count(), 0);
   assert.equal(await changes.getByRole('button').count(), 0, 'no native review type yet');
-  await panel.getByText('暂无交付文件', { exact: true }).waitFor();
+  assert.equal(await panel.getByRole('region', { name: '输出内容' }).count(), 0);
   await page.evaluate(() => window.setSummaryReview(true));
   await changes.getByRole('button', { name: '查看 y/a.md 的变更', exact: true }).click();
   await changes.getByRole('button', { name: '在审阅中查看其余 1 个文件', exact: true }).click();
@@ -5086,44 +5290,48 @@ test('summary changes handles missing, partial, malformed and empty host records
   });
   const changes = panel.getByRole('region', { name: '变更', exact: true });
   await waitForPanel();
+  const settled = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await page.evaluate(() => window.announceSummaryChanges('a', 3, 41));
-  await changes.getByText('当前不可用').waitFor();
+  await settled();
+  assert.equal(await changes.count(), 0);
   assert.deepEqual(changeRequests, []);
   await page.evaluate(() => {
     window.setSummaryHistory('a', { openState: 'opening' });
     window.setSummaryChangeRead(true);
     window.setSummaryReview(true);
   });
-  await changes.getByText('加载中…').waitFor();
+  await settled();
+  assert.equal(await changes.count(), 0);
   assert.deepEqual(changeRequests, []);
   await page.evaluate(() => window.setSummaryHistory('a', { openState: 'open', historyLoadStatus: 'pendingConsumption' }));
   await changes.getByText('第 3 轮 · 2 个文件').waitFor();
-  const partial = changes.getByText('仅显示已加载的历史');
-  await partial.waitFor();
+  assert.equal(await panel.getByText('仅显示已加载的历史').count(), 0);
   assert.deepEqual(await panel.getByRole('heading', { level: 2 }).allTextContents(), ['变更', '输出内容', '子智能体', '来源']);
   assert.equal(await changes.getByText('二进制').count(), 1);
   assert.equal(await changes.getByText('文件过大').count(), 1);
   assert.equal(await panel.getByRole('button', { name: 'report.md' }).count(), 1, 'deliveries coexist independently');
   const binary = changes.getByRole('button', { name: '查看 空 格/binary.bin 的变更' });
-  await binary.waitFor();
-  await page.evaluate(() => {
-    window.setSummaryReview(false);
-    window.setSummaryHistory('a', { historyLoadStatus: 'idle' });
-  });
+  await binary.focus();
+  await page.evaluate(() => window.setSummaryReview(false));
   await binary.waitFor({ state: 'detached' });
-  await partial.waitFor({ state: 'detached' });
+  assert.equal(await panel.evaluate(node => node === document.activeElement), true, 'review registry removal restores dialog focus');
+  await page.evaluate(() => window.setSummaryHistory('a', { historyLoadStatus: 'idle' }));
   assert.equal(await changes.getByText('空 格/binary.bin').count(), 1, 'same registry removal makes rows read-only');
   assert.equal(changeRequests.length, 1, 'partial to ready and registry changes do not reread');
 
-  await page.evaluate(() => window.announceSummaryChanges('a', 4, 42));
-  await changes.getByText('此轮的变更记录已不可用').waitFor();
-  assert.equal(await changes.getByText('第 3 轮 · 2 个文件').count(), 0);
-  assert.equal(await changes.getByText('暂无已记录的变更').count(), 0);
-  await page.evaluate(() => window.announceSummaryChanges('a', 5, 43));
-  await changes.getByText('当前不可用', { exact: true }).waitFor();
-  await page.evaluate(() => window.announceSummaryChanges('a', 6, 44));
-  await changes.getByText('第 6 轮 · 0 个文件').waitFor();
-  assert.equal(await changes.getByRole('button').count(), 0);
+  for (const [turn, seq, status] of [[4, 42, 404], [5, 43, 200], [6, 44, 200]]) {
+    const response = page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.pathname.endsWith('/api/changes.summary') && url.searchParams.get('seq') === String(seq);
+    });
+    await page.evaluate(([turn, seq]) => window.announceSummaryChanges('a', turn, seq), [turn, seq]);
+    const received = await response;
+    assert.equal(received.status(), status);
+    assert.equal(await received.finished(), null);
+    await settled();
+    assert.equal(await changes.count(), 0, 'no section for seq ' + seq);
+    assert.equal(await panel.getByRole('button', { name: 'report.md' }).count(), 1);
+  }
   assert.deepEqual(changeRequests.map(({ params }) => params.seq), ['41', '42', '43', '44']);
   assert.deepEqual(changeDiffRequests, []);
   assert.deepEqual(requests, []);
@@ -5159,7 +5367,7 @@ test('summary changes abandons delayed requests on switch, reset and permission 
     window.announceSummaryChanges('a', 3, 41);
   });
   let release = await delayed;
-  await changes.getByText('加载中…').waitFor();
+  assert.equal(await changes.count(), 0, 'loading does not render a section');
   assert.deepEqual(changeRequests.map(({ params }) => params.sessionId), ['a'], 'offscreen B does not read');
   await page.evaluate(() => window.selectSession('b'));
   await current('91').waitFor();
@@ -5292,8 +5500,8 @@ test('summary toggle aborts a pending change read and reopens only the latest tu
   assert.deepEqual(changeRequests, []);
   await toggle.click();
   const changes = panel.getByRole('region', { name: '变更', exact: true });
-  await changes.getByText('加载中…').waitFor();
   const release = await intercepted;
+  assert.equal(await changes.count(), 0, 'loading does not render a section');
   await toggle.click();
   await panel.waitFor({ state: 'detached' });
   assert.equal(await active(toggle), true);
@@ -5482,9 +5690,11 @@ test('summary follows only the visible session and recovers after binding change
   assert.equal(await file('replacement.md').count(), 1);
 
   await page.evaluate(() => window.replaceSummaryBinding('a'));
-  await panel.getByText('加载中…', { exact: true }).waitFor();
+  await page.waitForFunction(() => window.summaryChatReaders().length === 0);
+  await file('replacement.md').waitFor({ state: 'detached' });
+  assert.equal(await panel.isVisible(), true);
+  assert.equal(await panel.textContent(), '');
   assert.equal(await panel.getByRole('button').count(), 0);
-  assert.deepEqual(await page.evaluate(() => window.summaryChatReaders()), []);
   await page.evaluate(() => window.replaceSummaryBinding('a', 'ready.md'));
   await file('ready.md').waitFor();
 
@@ -5614,7 +5824,30 @@ test('summary subagents aggregates completed agents and pages named rows', { ski
     const count = agentCount(n);
     await count.waitFor();
     assert.equal(await count.getByText(n + ' 完成', { exact: true }).count(), 1);
-    assert.equal(await count.locator('.dsc-summary-agent-avatar').count(), Math.min(4, n));
+    const avatars = count.locator('svg.dsc-summary-agent-avatar');
+    assert.equal(await avatars.count(), Math.min(4, n));
+    for (const avatar of await avatars.all()) {
+      assert.equal(await avatar.getAttribute('viewBox'), '0 0 16 16');
+      assert.equal(await avatar.getAttribute('aria-hidden'), 'true');
+      assert.deepEqual(await avatar.evaluate(node => {
+        const { width, height } = node.getBoundingClientRect();
+        return [width, height, node.querySelectorAll('path[d]').length];
+      }), [16, 16, 2]);
+    }
+    if (n === 1) {
+      const appearance = () => avatars.first().evaluate(node => ({
+        variant: node.dataset.variant,
+        paths: [...node.querySelectorAll('path')].map(path => path.getAttribute('d')),
+        color: getComputedStyle(node).color
+      }));
+      const light = await appearance();
+      await page.evaluate(() => { document.body.dataset.dscColorScheme = 'dark'; });
+      const dark = await appearance();
+      assert.equal(dark.variant, light.variant);
+      assert.deepEqual(dark.paths, light.paths);
+      assert.notEqual(dark.color, light.color);
+      await page.evaluate(() => { document.body.dataset.dscColorScheme = 'light'; });
+    }
     assert.equal(await count.evaluate(node => node.querySelectorAll('button, a, [tabindex]').length), 0);
     assert.deepEqual(await rowIds(agents), []);
     assert.equal(await overflow.count(), 0);
@@ -5664,9 +5897,15 @@ test('summary subagents aggregates completed agents and pages named rows', { ski
     { id: 'migrate', label: 'Migration required', formatStatus: 'migration-required' }
   ];
   await setRows([...runners.slice(0, 7), ...done, ...unknowns], 'loading');
-  await agents.getByText('子智能体信息可能不完整').waitFor();
   const unknown = agents.getByRole('button', { name: /^状态未知 · 3/ });
   await unknown.waitFor();
+  assert.equal(await agents.getByRole('status').count(), 0);
+  assert.deepEqual(await agents.evaluate(region => [...region.children].flatMap(node => {
+    if (node.matches('[role="list"]')) return ['running-list'];
+    if (node.matches('.dsc-summary-agent-disclosure')) return ['disclosure'];
+    const status = node.dataset.dscSummaryAgentAggregate;
+    return status ? [status] : [];
+  })), ['running-list', 'disclosure', 'completed', 'unknownStatus']);
   await unknown.press('Enter');
   const details = panel.getByRole('region', { name: '子智能体详情' });
   await details.waitFor();
@@ -5681,9 +5920,13 @@ test('summary subagents aggregates completed agents and pages named rows', { ski
   await unknown.waitFor();
   assert.equal(await unknown.evaluate(node => node === document.activeElement), true);
   await setRows(undefined, 'loading');
-  await agents.getByText('加载中…', { exact: true }).waitFor();
+  await agents.waitFor({ state: 'detached' });
+  await setRows([{ id: 'temporary', running: true }]);
+  await agents.getByRole('button', { name: /temporary/ }).waitFor();
   await setRows(undefined, 'ready');
-  await agents.getByText('当前不可用', { exact: true }).waitFor();
+  await agents.waitFor({ state: 'detached' });
+  await setRows([{ id: 'temporary', running: true }]);
+  await agents.getByRole('button', { name: /temporary/ }).waitFor();
   await setRows([]);
   await agents.waitFor({ state: 'detached' });
   assert.deepEqual(await page.evaluate(() => ({ opened: window.opened, reviews: window.reviews, refreshes: window.refreshes })),
@@ -5709,14 +5952,19 @@ test('summary subagents keeps navigation and focus scoped during live changes', 
   const active = locator => locator.evaluate(node => node === document.activeElement);
 
   await waitForPanel();
+  const freshChanges = page.waitForResponse(response => response.url().endsWith('changes.summary?sessionId=a&seq=41'));
   await page.evaluate(rows => {
     window.setSummaryAgents(rows);
     window.setSummaryChangeRead(true);
     window.announceSummaryChanges('a', 3, 41);
   }, rows);
-  await panel.getByText('第 3 轮 · 0 个文件').waitFor();
+  assert.equal(await (await freshChanges).finished(), null);
+  assert.equal(await panel.getByRole('region', { name: '变更' }).count(), 0);
   await overflow.press('Enter');
   await agent(agents, 'r7').waitFor();
+  const avatarIdentity = root => agent(root, 'r0').locator('svg.dsc-summary-agent-avatar')
+    .evaluate(node => [node.dataset.variant, ...[...node.querySelectorAll('path')].map(path => path.getAttribute('d'))]);
+  const runningAvatar = await avatarIdentity(agents);
   await agent(agents, 'r0').focus();
   await status(['r0', { running: false }]); // Live false wins over the catalog status.
   await count(5).waitFor();
@@ -5727,6 +5975,7 @@ test('summary subagents keeps navigation and focus scoped during live changes', 
   assert.equal(await active(back), true);
   assert.deepEqual(await details.locator('[data-dsc-summary-agent-id]').evaluateAll(nodes => nodes.map(n => n.dataset.dscSummaryAgentId)),
     ['d3', 'd2', 'd1', 'd0', 'r0', 'r1']);
+  assert.deepEqual(await avatarIdentity(details), runningAvatar, 'completion keeps the running avatar identity');
   await agent(details, 'r0').focus();
   await status(['r0', { running: true }]);
   assert.equal(await active(agent(details, 'r0')), true, 'a still-visible row keeps focus after reordering');
@@ -5756,7 +6005,8 @@ test('summary subagents keeps navigation and focus scoped during live changes', 
   await count(4).press('Enter');
   await details.waitFor();
   await page.evaluate(() => window.setSummaryAgents([]));
-  await details.getByText('暂无子智能体').waitFor();
+  await agent(details, 'd3').waitFor({ state: 'detached' });
+  assert.equal(await details.getByRole('status').count(), 0);
   await back.press('Enter');
   await agents.waitFor({ state: 'detached' });
   assert.equal(await active(panel), true, 'missing aggregate and section fall back to the open panel');

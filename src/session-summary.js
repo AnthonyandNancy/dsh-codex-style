@@ -122,9 +122,14 @@ function collectSummaryChatFacts(chat) {
   for (const message of messages.sort((a, b) => a.anchorSeq - b.anchorSeq)) {
     for (const block of message.data?.content ?? []) {
       const id = block?.attachment?.attachmentId;
-      if ((block?.type !== 'file' && block?.type !== 'image') || !summaryText(id) || attachments.has(id)) continue;
-      const { name } = block.attachment;
-      attachments.set(id, { id, type: block.type, name: summaryText(name) ? name : undefined });
+      if ((block?.type !== 'file' && block?.type !== 'image') || !summaryText(id)) continue;
+      const rawName = block.attachment.name;
+      const displayName = summaryText(rawName) && block.type === 'image'
+        ? imageAnnotationIntegrationStripCarrier(rawName) : rawName;
+      const name = summaryText(displayName) ? displayName : undefined;
+      const previous = attachments.get(id);
+      if (!previous) attachments.set(id, { id, type: block.type, name });
+      else if (!previous.name && name) attachments.set(id, { ...previous, name });
     }
   }
   return { outputs: collectSummaryOutputs(chat), attachments: [...attachments.values()], webSources: [...webSources.values()], hasWebSearch, webTruncated };
@@ -345,9 +350,23 @@ function useSummaryComposer(marker, sessionId) {
   return composer;
 }
 
-function summaryNotice(t, coverage, count, emptyKey, partialKey = 'partialHistory') {
-  const key = coverage === 'ready' ? count ? null : emptyKey : coverage === 'partial' ? partialKey : coverage;
-  return key && h('div', { className: 'dsc-summary-notice', role: 'status' }, t(key));
+function useSummaryRemovedControlFocus(scope, panelRef) {
+  const removed = useRef(null);
+  useLayoutEffect(() => {
+    const node = removed.current;
+    removed.current = null;
+    if (node && !node.isConnected && document.activeElement === document.body && scope.isCurrent()) {
+      panelRef.current?.focus({ preventScroll: true });
+    }
+  });
+  return navigationRef => {
+    let current;
+    return node => {
+      if (!node && current && current === document.activeElement) removed.current = current;
+      current = node;
+      if (navigationRef) navigationRef.current = node;
+    };
+  };
 }
 
 function summarySection(t, label, action, ...rows) {
@@ -357,9 +376,9 @@ function summarySection(t, label, action, ...rows) {
     ...rows);
 }
 
-function summaryPlus(t, key, onClick) {
+function summaryPlus(t, key, onClick, ref) {
   return h('button', {
-    type: 'button', className: 'dsc-summary-plus', title: t(key), 'aria-label': t(key), onClick
+    ref, type: 'button', className: 'dsc-summary-plus', title: t(key), 'aria-label': t(key), onClick
   }, h(Icon, { name: 'plus', size: 14 }));
 }
 
@@ -399,7 +418,7 @@ function summaryChangeStats(t, row) {
     h('span', { className: 'dsc-summary-change-del' }, '−' + row.deleted));
 }
 
-function SummaryChangesSection({ ctx, capabilities, t, coverage, announced, changes }) {
+function SummaryChangesSection({ ctx, capabilities, t, scope, panelRef, changes }) {
   const registry = useSource(capabilities?.tabs ?? SUMMARY_ABSENT);
   const { permission, request, result } = changes;
   const address = request && summaryChangeReviewAddress(request);
@@ -408,16 +427,13 @@ function SummaryChangesSection({ ctx, capabilities, t, coverage, announced, chan
     getSnapshot: () => summaryChangeReviewType(registry, address)
   } : SUMMARY_ABSENT, [registry, address]));
   const [feedback, setFeedback] = useState(null);
-  if (permission === null || (permission === undefined && !announced)) return null;
-  const notice = key => h('div', { className: 'dsc-summary-notice', role: 'status' }, t(key));
-  if (!permission || coverage === 'unavailable') return summarySection(t, 'changes', null, notice('unavailable'));
-  if (coverage === 'loading' || !announced) return summarySection(t, 'changes', null,
-    summaryNotice(t, coverage, 0, 'emptyChanges'));
-  if (!result || result.state !== 'ready') return summarySection(t, 'changes', null,
-    notice(!result ? 'loading' : result.state === 'missing' ? 'changesMissing' : 'unavailable'));
+  const rememberFocus = useSummaryRemovedControlFocus(scope, panelRef);
+  if (!permission || permission.aborted || !request || result?.state !== 'ready' || result.data.total === 0) return null;
   const { data } = result;
   const { files, turn, total } = data;
   const label = t('changesTurn').replace('{turn}', String(turn)).replace('{count}', String(total));
+  const truncation = total > files.length
+    ? t('changesTruncated').replace('{shown}', String(files.length)).replace('{total}', String(total)) : null;
   const review = file => {
     const key = openSummaryChange(ctx, capabilities, request, data, file);
     setFeedback(key ? { request, key } : null);
@@ -426,30 +442,47 @@ function SummaryChangesSection({ ctx, capabilities, t, coverage, announced, chan
     const props = { className: 'dsc-summary-row', title: file.path, key: file.index };
     const children = [h(Icon, { name: 'file', size: 14, key: 'icon' }),
       h('span', { className: 'dsc-summary-label', key: 'file' }, file.display)];
-    return reviewType ? h('button', { ...props, type: 'button',
+    return reviewType ? h('button', { ...props, type: 'button', ref: rememberFocus(),
       'aria-label': t('reviewChange').replace('{name}', () => file.display), onClick: () => review(file)
     }, ...children, summaryChangeStats(t, file))
       : h('div', props, ...children, summaryChangeStats(t, file));
   });
-  const reviewNotice = feedback?.request === request ? feedback.key
-    : !reviewType && files.length > 0 ? 'changeReviewUnavailable' : null;
+  const reviewNotice = feedback?.request === request ? feedback.key : null;
   return summarySection(t, 'changes', null,
     h('div', { className: 'dsc-summary-row' },
-      h('span', { className: 'dsc-summary-label', title: label }, label), summaryChangeStats(t, data)),
+      h('span', { className: 'dsc-summary-label', title: truncation ? label + ' · ' + truncation : label }, label),
+      truncation && h('span', { className: 'dsc-sr-only' }, truncation), summaryChangeStats(t, data)),
     ...rows,
     reviewType && files.length > SUMMARY_CHANGE_PREVIEW && h('button', {
-      className: 'dsc-summary-row dsc-summary-details', type: 'button', onClick: () => review(files[SUMMARY_CHANGE_PREVIEW])
+      className: 'dsc-summary-row dsc-summary-details', type: 'button', ref: rememberFocus(),
+      onClick: () => review(files[SUMMARY_CHANGE_PREVIEW])
     }, t('reviewMoreChanges').replace('{count}', String(files.length - SUMMARY_CHANGE_PREVIEW))),
-    total > files.length && h('div', { className: 'dsc-summary-notice', role: 'status' },
-      t('changesTruncated').replace('{shown}', String(files.length)).replace('{total}', String(total))),
-    reviewNotice && notice(reviewNotice),
-    coverage === 'partial' && notice('partialHistory'));
+    reviewNotice && h('div', { className: 'dsc-summary-notice', role: 'status' }, t(reviewNotice)));
 }
+
+const SUMMARY_AGENT_GLYPHS = [
+  ['M8 8V1.5C11.6 1.5 14.5 4.4 14.5 8ZM8 8v6.5A6.5 6.5 0 0 1 1.5 8Z',
+   'M8 8H1.5A6.5 6.5 0 0 1 8 1.5ZM8 8h6.5A6.5 6.5 0 0 1 8 14.5Z'],
+  ['M8 8C2.8 7.6 2.7 2.3 5.6 2.3 7.4 2.3 8 5.6 8 8Zm0 0c5.2.4 5.3 5.7 2.4 5.7C8.6 13.7 8 10.4 8 8Z',
+   'M8 8c.4-5.2 5.7-5.3 5.7-2.4C13.7 7.4 10.4 8 8 8Zm0 0c-.4 5.2-5.7 5.3-5.7 2.4C2.3 8.6 5.6 8 8 8Z'],
+  ['M2 12A6 6 0 0 1 8 6v6Zm7 0 4.8-4.8A6.8 6.8 0 0 1 15 12Z',
+   'M8 12V2a10 10 0 0 1 6.2 2.1Z'],
+  ['M2 2h5.5v5.5H2Zm6.5 6.5H14V14H8.5Z',
+   'M8.5 2H14v5.5H8.5ZM2 8.5h5.5V14H2Z'],
+  ['M8 1.5 9.8 6.2 14.5 8l-4.7 1.8L8 14.5 6.2 9.8 1.5 8l4.7-1.8Z',
+   'M8 4.8 9.2 6.8 11.2 8 9.2 9.2 8 11.2 6.8 9.2 4.8 8 6.8 6.8Z']
+];
 
 function summaryAgentAvatar(id) {
   let hash = 0;
   for (const char of id) hash = (hash * 31 + char.codePointAt(0)) >>> 0;
-  return h('span', { key: id, className: 'dsc-summary-agent-avatar', 'data-variant': hash % 5 });
+  const variant = hash % SUMMARY_AGENT_GLYPHS.length;
+  const [ink, soft] = SUMMARY_AGENT_GLYPHS[variant];
+  return h('svg', {
+    key: id, className: 'dsc-summary-agent-avatar', 'data-variant': variant,
+    width: 16, height: 16, viewBox: '0 0 16 16', 'aria-hidden': true, focusable: 'false'
+  }, h('path', { d: ink, fill: 'currentColor' }),
+  h('path', { d: soft, fill: 'var(--dsc-summary-agent-soft)' }));
 }
 
 function SessionSummaryContent({ ctx, scope, marker, panelRef, t, useSessionStatus, editable, changesCapabilities }) {
@@ -492,14 +525,18 @@ function SessionSummaryContent({ ctx, scope, marker, panelRef, t, useSessionStat
   const sourceNavigation = useRef(null);
   const focusSourceNavigation = useRef(false);
   const showSourceDetail = visible => {
+    if (!scope.isCurrent()) return;
     focusSourceNavigation.current = true;
     setPage(visible ? 'sources' : 'overview');
   };
   useLayoutEffect(() => {
     if (!focusSourceNavigation.current) return;
     focusSourceNavigation.current = false;
-    sourceNavigation.current?.focus();
-  }, [page]);
+    if (!scope.isCurrent()) return;
+    if (sourceNavigation.current) sourceNavigation.current.focus();
+    else panelRef.current?.focus({ preventScroll: true });
+  }, [page, panelRef, scope]);
+  const rememberFocus = useSummaryRemovedControlFocus(scope, panelRef);
 
   const [detailGroup, setDetailGroup] = useState(null);
   const [overviewLimit, setOverviewLimit] = useState(SUMMARY_AGENT_PREVIEW);
@@ -581,10 +618,10 @@ function SessionSummaryContent({ ctx, scope, marker, panelRef, t, useSessionStat
   const createOutput = () => {
     if (!scope.isCurrent() || !summaryEditableComposer(marker.current, sessionId)) return;
     const result = prepareSummaryDraft(ctx, scope, t('outputDraftPrompt'));
-    if (result === 'blocked') setInputNotice('draftBlocked');
-    else if (!focusComposer()) setInputNotice('unavailable');
+    if (result === 'blocked') setInputNotice({ section: 'outputs', key: 'draftBlocked' });
+    else setInputNotice(focusComposer() ? null : { section: 'outputs', key: 'unavailable' });
   };
-  const sourceHandoff = () => { if (!focusComposer()) setInputNotice('unavailable'); };
+  const sourceHandoff = () => setInputNotice(focusComposer() ? null : { section: 'sources', key: 'unavailable' });
   const runOpen = async (row, key) => {
     if (!scope.isCurrent() || pendingOutputs.current.has(key) || outputStatus[key] === 'openUnavailable') return;
     pendingOutputs.current.add(key);
@@ -601,7 +638,7 @@ function SessionSummaryContent({ ctx, scope, marker, panelRef, t, useSessionStat
     const status = outputStatus[key];
     return h('div', { key },
       h('button', {
-        type: 'button', className: 'dsc-summary-row', title: row.path,
+        type: 'button', className: 'dsc-summary-row', title: row.path, ref: rememberFocus(),
         disabled: status === 'opening' || status === 'openUnavailable', onClick: () => void runOpen(row, key)
       }, h(Icon, { name: 'file', size: 14 }),
       h('span', { className: 'dsc-summary-label' }, row.path.split(/[\\/]/).filter(Boolean).at(-1) || row.path)),
@@ -650,49 +687,50 @@ function SessionSummaryContent({ ctx, scope, marker, panelRef, t, useSessionStat
 
   const sourceRows = coverage !== 'unavailable' ? [
     ...facts.attachments.map(row => {
-      const name = row.name || (row.type === 'image' ? t('imageAttachment') : row.id);
+      const name = row.name || t('unnamedAttachment');
       return h('div', { key: 'file:' + row.id, className: 'dsc-summary-row', title: name },
         h(Icon, { name: 'file', size: 14 }), h('span', { className: 'dsc-summary-label' }, name));
     }),
     ...facts.webSources.map(row => h('a', {
-      key: 'web:' + row.url, className: 'dsc-summary-row',
+      key: 'web:' + row.url, className: 'dsc-summary-row', ref: rememberFocus(),
       href: row.url, title: row.url, target: '_blank', rel: 'noopener noreferrer',
       onClick: event => { if (!scope.isCurrent()) event.preventDefault(); }
     }, h(Icon, { name: 'link', size: 14 }), h('span', { className: 'dsc-summary-label' }, row.title || row.url)))
   ] : [];
   const search = coverage !== 'unavailable' && facts.hasWebSearch;
-  const sourcesNotice = summaryNotice(t, coverage, sourceRows.length + Number(search), 'emptySources');
-  const truncation = coverage !== 'unavailable' && facts.webTruncated &&
-    h('div', { className: 'dsc-summary-notice', role: 'status' }, t('truncatedWeb'));
-  const composerNotice = inputNotice && h('div', { className: 'dsc-summary-notice', role: 'status' }, t(inputNotice));
+  const hasOutputs = outputs.length > 0;
+  const hasSubagents = catalog !== 'unavailable' && subagents.length > 0;
+  const hasSources = sourceRows.length > 0 || search;
+  const composerNotice = section => inputNotice?.section === section &&
+    h('div', { className: 'dsc-summary-notice', role: 'status' }, t(inputNotice.key));
 
   if (page === 'subagents') return summarySection(t, 'subagentDetails', h('button', {
     ref: agentBack, className: 'dsc-summary-plus', type: 'button',
     title: t('back'), 'aria-label': t('back'), onClick: hideAgentDetail
   }, h(Icon, { name: 'back', size: 14 })),
-    renderAgentList(detailAgents, detailLimit, setDetailLimit, agentListId + '-detail'),
-    summaryNotice(t, catalog, detailAgents.length, 'emptySubagents', 'partialCatalog'));
+    renderAgentList(detailAgents, detailLimit, setDetailLimit, agentListId + '-detail'));
 
   if (page === 'sources') return summarySection(t, 'sourceDetails', h('button', {
-    ref: sourceNavigation, className: 'dsc-summary-plus', type: 'button',
+    ref: rememberFocus(sourceNavigation), className: 'dsc-summary-plus', type: 'button',
     title: t('back'), 'aria-label': t('back'), onClick: () => showSourceDetail(false)
   }, h(Icon, { name: 'back', size: 14 })), ...sourceRows,
-    search && sourceRows.length === 0 && h('div', { className: 'dsc-summary-row' }, t('webSearch')), sourcesNotice, truncation);
+    search && sourceRows.length === 0 && h('div', { className: 'dsc-summary-row' }, t('webSearch')));
 
   return h(React.Fragment, null,
-    h(SummaryChangesSection, { ctx, capabilities: changesCapabilities, t, coverage: changesCoverage, announced, changes }),
-    summarySection(t, 'outputs', composerAvailable && typeof ctx.conversation.input.requestDraftInitialization === 'function' &&
-      summaryPlus(t, 'createOutput', createOutput),
-      ...outputRows, summaryNotice(t, deliverables ? coverage : 'unavailable', outputRows.length, 'emptyOutputs'), composerNotice),
-    (catalog !== 'ready' || subagents.length > 0) && summarySection(t, 'subagents', null,
-      renderAgentAggregate('completed'), renderAgentList(overviewAgents, overviewLimit, setOverviewLimit, agentListId + '-overview'),
-      renderAgentAggregate('unknownStatus'), summaryNotice(t, catalog, subagents.length, 'emptySubagents', 'partialCatalog')),
-    summarySection(t, 'sources', composerAvailable && summaryPlus(t, 'addSource', sourceHandoff),
+    h(SummaryChangesSection, { ctx, capabilities: changesCapabilities, t, scope, panelRef, changes }),
+    hasOutputs && summarySection(t, 'outputs', composerAvailable && typeof ctx.conversation.input.requestDraftInitialization === 'function' &&
+      summaryPlus(t, 'createOutput', createOutput, rememberFocus()),
+      ...outputRows, composerNotice('outputs')),
+    hasSubagents && summarySection(t, 'subagents', null,
+      renderAgentList(overviewAgents, overviewLimit, setOverviewLimit, agentListId + '-overview'),
+      renderAgentAggregate('completed'),
+      renderAgentAggregate('unknownStatus')),
+    hasSources && summarySection(t, 'sources', composerAvailable && summaryPlus(t, 'addSource', sourceHandoff, rememberFocus()),
       ...sourceRows.slice(0, 3), search && h('div', { className: 'dsc-summary-row' },
         h(IconGlobeOutlineRegular, { size: 14, 'aria-hidden': true }), h('span', { className: 'dsc-summary-label' }, t('webSearch'))),
-      sourcesNotice, truncation,
+      composerNotice('sources'),
       (sourceRows.length > 3 || search && sourceRows.length > 0) && h('button', {
-        ref: sourceNavigation, className: 'dsc-summary-row dsc-summary-details', type: 'button', onClick: () => showSourceDetail(true)
+        ref: rememberFocus(sourceNavigation), className: 'dsc-summary-row dsc-summary-details', type: 'button', onClick: () => showSourceDetail(true)
       }, h(Icon, { name: 'link', size: 14 }), t('viewAll'))));
 }
 
@@ -781,7 +819,7 @@ function SessionSummarySeat({ ctx, lifetime, sessionId, t, useSessionStatus, cha
       keyboardMode: 'dialog', fitAnchorViewport: true, pinned: true, initialFocus,
       anchorRevision: target, avoidElement: seat, className: 'dsc-session-summary' },
     display ? h(SessionSummaryContent, { key: display.key, ctx, scope: display.scope, marker, panelRef, t, useSessionStatus, editable, changesCapabilities })
-      : summaryNotice(t, 'loading', 0)));
+      : null));
 }
 
 function mountSummaryChangesCapabilities(ctx) {
