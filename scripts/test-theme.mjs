@@ -170,10 +170,9 @@ test('composer width axis and active row styles ship in the generated bundle', a
   assert.match(css, /--dsc-composer-visual-width/);
   assert.match(css, /\[data-session-drop-before\]/);
   assert.match(css, /\.dsc-view-option/);
-  assert.match(css, /\.dsc-menu\.dsc-view-menu\s*\{[^}]*border-radius:\s*16px[^}]*padding:\s*6px[^}]*min-width:\s*160px/);
+  assert.match(css, /\.dsc-menu\.dsc-view-menu\s*\{[^}]*padding:\s*6px[^}]*min-width:\s*160px/);
   assert.match(css, /\.dsc-menu\.dsc-view-menu--child\s*\{[^}]*padding:\s*6px/);
   assert.match(css, /\.dsc-view-option\s*\{[^}]*gap:\s*10px[^}]*min-height:\s*24px[^}]*padding:\s*0\s+8px/);
-  assert.match(css, /\.dsc-menu\s*\{[^}]*border-radius:\s*14px/);
   // Composer dock family: Todo summary pill, compact Goal strip, Queue outer surface.
   assert.match(css, /\[data-testid="todo-panel"\]\s*\{[^}]*width:\s*fit-content[^}]*min-height:\s*32px[^}]*border-radius:\s*var\(--cx-dock-pill-radius\)[^}]*background:\s*var\(--cx-dock-surface\)[^}]*box-shadow:\s*inset 0 0 0 0\.5px var\(--cx-dock-stroke\)/);
   assert.match(css, /\[data-testid="todo-panel"\] ul\s*\{[^}]*gap:\s*8px[^}]*max-height:\s*160px/);
@@ -188,6 +187,60 @@ test('composer width axis and active row styles ship in the generated bundle', a
   assert.match(css, /\.dsc-gear-button svg\s*\{[^}]*width:\s*16px[^}]*height:\s*16px/);
   assert.match(css, /\.dsc-sidebar \.dsc-new-chat \.dsc-proto-icon svg\s*\{[^}]*width:\s*16px[^}]*height:\s*16px/);
   assert.match(css, /\.dsc-collapsed-new-chat \.dsc-icon-button > svg\s*\{[^}]*width:\s*16px[^}]*height:\s*16px/);
+});
+
+test('ordinary and view menus share the scoped overlay surface in both themes', async () => {
+  const bundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
+  const css = JSON.parse(bundle.match(/\bconst\s+CSS_TEXT\s*=\s*("(?:\\.|[^"\\])*")\s*;/)[1]);
+  const tokens = css.match(/body\[data-dsh-codex-style\]\s*\{([^}]*)\}/)[1];
+  const light = css.match(/body\[data-dsh-codex-style\]\[data-dsc-color-scheme="light"\]\s*\{([^}]*)\}/)[1];
+  const menu = css.match(/\.dsc-menu\s*\{([^}]*)\}/)[1];
+  assert.match(tokens, /--cx-radius-2xl:\s*16px;/);
+  assert.match(tokens, /--cx-popover-fill:\s*#2d2d2d;/);
+  assert.match(tokens, /--cx-overlay-edge:\s*rgb\(255 255 255 \/ 8%\);/);
+  assert.match(tokens, /--cx-elevation-menu:\s*0 0 0 \.5px var\(--cx-overlay-edge\), var\(--cx-shadow-xl\);/);
+  assert.match(light, /--cx-popover-fill:\s*#fff;/);
+  assert.match(light, /--cx-overlay-edge:\s*rgb\(0 0 0 \/ 8%\);/);
+  assert.match(menu, /background:\s*var\(--cx-popover-fill\);/);
+  assert.match(menu, /border:\s*0;/);
+  assert.match(menu, /border-radius:\s*var\(--cx-radius-2xl\);/);
+  assert.match(menu, /box-shadow:\s*var\(--cx-elevation-menu\);/);
+  assert.match(css, /@supports \(corner-shape: superellipse\(1\.5\)\)\s*\{\s*\.dsc-menu\s*\{[^}]*border-radius:\s*calc\(var\(--cx-radius-2xl\) \* 1\.25\)[^}]*corner-shape:\s*superellipse\(1\.5\)/);
+  assert.doesNotMatch(css, /\.dsc-menu\.dsc-view-menu(?:--child)?\s*\{[^}]*(box-shadow|border-radius|border):/);
+  assert.doesNotMatch(css, /\[data-dsc-color-scheme="light"\][^{\n]*\.dsc-menu\s*\{[^}]*box-shadow/);
+});
+
+test('owned overlays keep independent menu, editor, dialog, tooltip and notice elevations', async () => {
+  const bundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
+  const readCss = name => {
+    const match = bundle.match(new RegExp(String.raw`\bconst ${name} = ("(?:\\.|[^"\\])*");`));
+    assert.ok(match, name);
+    return JSON.parse(match[1]);
+  };
+  const css = readCss('CSS_TEXT');
+  const skills = readCss('SKILLS_CSS_TEXT');
+  const navigation = readCss('NAVIGATION_CSS_TEXT');
+  const annotations = readCss('IMAGE_ANNOTATIONS_CSS_TEXT');
+  for (const selector of [/\.dsc-pin-context-menu/, /\[data-dsc-app-footer-host\]/]) {
+    const rule = css.match(new RegExp(selector.source + String.raw`\s*\{([^}]*)\}`))[1];
+    assert.match(rule, /border:\s*0;/);
+    assert.match(rule, /box-shadow:\s*var\(--cx-elevation-menu\);/);
+  }
+  assert.doesNotMatch(css, /\.dsc-reasoning-pop\s*\{[^}]*box-shadow:/);
+  assert.match(css, /\.dsc-reasoning-pop\s*\{[^}]*padding:\s*12px/);
+  assert.match(css, /\.dsc-permission-menu\s*\{[^}]*padding:\s*4px/);
+  assert.doesNotMatch(css, /\.dsc-permission-menu\s*\{[^}]*(?:box-shadow|border-radius):/);
+  assert.match(css, /\.dsc-account-row > img, \.dsc-account-avatar\s*\{[^}]*width:\s*28px[^}]*height:\s*28px/);
+  assert.match(css, /\.dsc-modal__panel\s*\{[^}]*box-shadow:[^}]*var\(--cx-shadow-2xl\)/);
+  assert.match(css, /\.dsc-ui\.dsc-permission-dialog\s*\{[^}]*max-height:[^}]*box-shadow:[^}]*var\(--cx-shadow-2xl\)/);
+  assert.match(skills, /\.dsc-skills-dialog\s*\{[^}]*box-shadow:[^}]*var\(--cx-shadow-2xl,/);
+  assert.match(css, /\.dsc-row-tooltip\s*\{[^}]*box-shadow:\s*var\(--cx-shadow-md\)/);
+  assert.match(css, /\.dsc-rail__item::after\s*\{[^}]*box-shadow:\s*var\(--cx-shadow-md,/);
+  assert.match(navigation, /\.dsc-nav-tooltip\s*\{[^}]*box-shadow:\s*var\(--cx-shadow-md,/);
+  assert.match(css, /\.dsc-ui\.dsc-archive-notice\s*\{[^}]*box-shadow:[^}]*var\(--cx-shadow-lg\)/);
+  assert.match(annotations, /\.dsc-ia-menu\s*\{[^}]*z-index:\s*9;[^}]*padding:\s*6px;[^}]*box-shadow:\s*var\(--cx-elevation-menu,/);
+  assert.match(annotations, /\.dsc-ia-popup\s*\{[^}]*width:\s*294px;[^}]*box-shadow:[^}]*var\(--cx-shadow-xl,/);
+  assert.match(annotations, /\.dsc-ia-text-editor\s*\{[^}]*width:\s*240px;[^}]*box-shadow:[^}]*var\(--cx-shadow-xl,/);
 });
 
 test('hero composer context strip and card styles ship in the generated bundle', async () => {

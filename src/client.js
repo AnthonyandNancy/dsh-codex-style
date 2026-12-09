@@ -18,6 +18,8 @@ const paths = {
   plus: 'M8 3v10M3 8h10',
   more: 'M2 2h4v4H2zM2 10h4v4H2zM10 10h4v4h-4zM10 4h4M12 2v4',
   chevron: 'm5 6 3 3 3-3',
+  arrowUp: 'M8 13V3m-4 4 4-4 4 4',
+  arrowDown: 'M8 3v10m-4-4 4 4 4-4',
   back: 'm10 3-5 5 5 5',
   check: 'm3.5 8 3 3 6-6',
   shield: 'M8 1.8 13 4v4.2c0 2.8-2.3 4.8-5 6-2.7-1.2-5-3.2-5-6V4ZM8 5v3.6m0 2.1v.1',
@@ -147,10 +149,11 @@ function errorText(error) { return error?.message || String(error); }
 function ErrorLine({ text }) { return text ? h('div', { className: 'dsc-error', role: 'alert' }, text) : null; }
 // 用 aria-disabled 代替原生 disabled：避免全局 `.dsc-ui button:disabled { opacity: .45 }` 在提交瞬间造成变暗闪烁。
 function Option({ title, detail, icon, selected, onClick, disabled, warning }) {
-  return h('button', { type: 'button', className: 'dsc-option', role: 'menuitemradio', 'aria-checked': !!selected, 'aria-disabled': disabled ? 'true' : undefined, 'data-warning': !!warning, onClick: e => { if (disabled) return; onClick?.(e); } },
+  const selection = typeof selected === 'boolean';
+  return h('button', { type: 'button', className: 'dsc-option', role: selection ? 'menuitemradio' : 'menuitem', 'aria-checked': selection ? selected : undefined, 'aria-disabled': disabled ? 'true' : undefined, 'data-warning': !!warning, onClick: e => { if (disabled) return; onClick?.(e); } },
     icon && h(Icon, { name: icon }),
     h('span', { className: 'dsc-option-copy' }, h('span', null, title), detail && h('small', null, detail)),
-    selected && h(Icon, { name: 'check' }));
+    selected === true && h(Icon, { name: 'check' }));
 }
 
 // 齿轮菜单会把公开 sidebar.footer.action 的原生节点作为“菜单上方分组”一并显示；
@@ -169,7 +172,7 @@ function menuFocusItems(primary, extras) {
   const items = [];
   for (const root of [...(extras || []), primary]) {
     if (!root || typeof root.querySelectorAll !== 'function') continue;
-    for (const node of root.querySelectorAll('button:not(:disabled)')) items.push(node);
+    for (const node of root.querySelectorAll('button:not(:disabled):not([role="menuitem"][aria-disabled="true"])')) items.push(node);
   }
   return items;
 }
@@ -182,13 +185,31 @@ function Popover({ anchor, point, onClose, label, width = 300, children, classNa
   const ref = panelRef || localRef;
   const extras = useRef(extraRoots);
   extras.current = extraRoots;
+  const intrinsic = width === 'max-content';
   const [position, setPosition] = useState({ visibility: 'hidden' });
   useLayoutEffect(() => {
     const place = () => {
       if (!anchor.current || !ref.current) return;
       const box = anchor.current.getBoundingClientRect();
+      const panel = ref.current;
+      const size = panel.getBoundingClientRect();
+      if (intrinsic) {
+        const margin = 12, gap = 6;
+        const limit = Math.max(margin, window.innerHeight - margin);
+        const belowTop = Math.max(margin, Math.min(limit, box.bottom + gap));
+        const aboveBottom = Math.max(margin, Math.min(limit, box.top - gap));
+        const below = limit - belowTop;
+        const above = aboveBottom - margin;
+        // scrollHeight measures the contents even after the previous placement capped the panel.
+        const naturalHeight = Math.max(panel.scrollHeight, size.height);
+        const flip = naturalHeight > below && above > below;
+        const maxHeight = flip ? above : below;
+        const top = flip ? aboveBottom - Math.min(naturalHeight, above) : belowTop;
+        const left = Math.max(margin, Math.min(box.left, window.innerWidth - size.width - margin));
+        setPosition({ left, top, maxHeight });
+        return;
+      }
       const w = Math.min(width, window.innerWidth - 24);
-      const size = ref.current.getBoundingClientRect();
       if (point) {
         setPosition({ position: 'fixed', left: Math.max(12, Math.min(point.x, window.innerWidth - w - 12)), top: Math.max(12, Math.min(point.y, window.innerHeight - size.height - 12)), width: w, maxHeight: Math.max(100, window.innerHeight - 24) });
         return;
@@ -272,11 +293,15 @@ function Popover({ anchor, point, onClose, label, width = 300, children, classNa
     document.addEventListener('keydown', key, true);
     return () => { document.removeEventListener('pointerdown', pointer, true); document.removeEventListener('keydown', key, true); };
   }, [anchor, onClose, autoFocus]);
-  return createPortal(h('div', { ref, className: 'dsc-ui dsc-menu ' + className, style: position, role, 'aria-label': label }, children), document.body);
+  const style = intrinsic ? {
+    position: 'fixed', boxSizing: 'border-box', width: 'max-content',
+    minWidth: 'min(160px, calc(100vw - 24px))', maxWidth: 'calc(100vw - 24px)', ...position
+  } : position;
+  return createPortal(h('div', { ref, className: 'dsc-ui dsc-menu ' + className, style, role, 'aria-label': label }, children), document.body);
 }
 
 // 行悬停详情卡：按原型实测放置（右侧、与行顶对齐），不复用菜单的向上翻转定位。
-// 项目卡 321×130：名称+图钉 / 聊天数 / 分隔线 / 路径 / 分隔线 / 编辑项目；会话卡 470 宽与行顶差 6px。
+// 项目卡与行顶对齐；会话卡宽 470px，从行顶向上错开 6px。
 function HoverCard({ anchor, kind, onClose, onEnter, onLeave, children }) {
   const ref = useRef(null);
   const [position, setPosition] = useState({ visibility: 'hidden' });
@@ -284,15 +309,29 @@ function HoverCard({ anchor, kind, onClose, onEnter, onLeave, children }) {
     const place = () => {
       if (!anchor.current || !ref.current) return;
       const box = anchor.current.getBoundingClientRect();
-      const width = ref.current.offsetWidth;
-      const height = ref.current.offsetHeight;
+      const card = ref.current;
+      const width = card.offsetWidth;
+      const height = card.offsetHeight;
       const gap = kind === 'project' ? 5 : 12;
+      const limit = window.innerWidth - 8;
       let left = box.right + gap;
-      if (left + width > window.innerWidth - 8) left = Math.max(8, Math.min(box.left - gap - width, window.innerWidth - width - 8));
+      let sideWidth;
+      if (kind === 'project') {
+        left = Math.round(left);
+        const rightSpace = Math.floor(limit - left);
+        const leftSpace = Math.floor(box.left - gap - 8);
+        // 原 321px 卡能放在右侧时，不让略加宽的项目卡盖住相邻行。
+        // 按首选宽度判断，避免 ResizeObserver 按限宽后的尺寸反复切换。
+        if (rightSpace >= 321) {
+          const preferredWidth = parseFloat(getComputedStyle(card).getPropertyValue('--dsc-project-card-width'));
+          if (rightSpace < preferredWidth && leftSpace < preferredWidth) sideWidth = rightSpace;
+        }
+      }
+      if (sideWidth === undefined && left + width > limit) left = Math.max(8, Math.min(box.left - gap - width, limit - width));
       let top = kind === 'project' ? box.top : box.top - 6;
       if (top + height > window.innerHeight - 8) top = Math.max(8, window.innerHeight - height - 8);
       if (top < 8) top = 8;
-      setPosition({ position: 'fixed', left: Math.round(left), top: Math.round(top), visibility: 'visible' });
+      setPosition({ position: 'fixed', left: Math.round(left), top: Math.round(top), width: sideWidth, visibility: 'visible' });
     };
     place();
     const observer = new ResizeObserver(place);
@@ -301,10 +340,11 @@ function HoverCard({ anchor, kind, onClose, onEnter, onLeave, children }) {
   }, [anchor, kind]);
   useEffect(() => {
     const onKey = event => { if (event.key === 'Escape') { event.preventDefault(); onClose(); } };
+    const onScroll = event => { if (event.target !== ref.current) onClose(); };
     window.addEventListener('resize', onClose);
-    window.addEventListener('scroll', onClose, true);
+    window.addEventListener('scroll', onScroll, true);
     document.addEventListener('keydown', onKey, true);
-    return () => { window.removeEventListener('resize', onClose); window.removeEventListener('scroll', onClose, true); document.removeEventListener('keydown', onKey, true); };
+    return () => { window.removeEventListener('resize', onClose); window.removeEventListener('scroll', onScroll, true); document.removeEventListener('keydown', onKey, true); };
   }, [onClose]);
   return createPortal(h('div', { ref, className: 'dsc-ui dsc-row-pop dsc-row-pop--' + kind, style: position, role: 'dialog', 'aria-label': kind === 'project' ? '项目详情' : '对话详情', onPointerEnter: onEnter, onPointerLeave: onLeave }, children), document.body);
 }
@@ -315,14 +355,14 @@ function PinMark({ filled }) {
 function ProjectHoverCard({ data, anchor, onReveal, onEdit, ...root }) {
   return h(HoverCard, { anchor, kind: 'project', ...root },
     h('div', { className: 'dsc-row-pop__head' },
-      h('span', { className: 'dsc-row-pop__name' }, h(Icon, { name: 'folder', size: 15 }), h('span', null, data.title)),
+      h('span', { className: 'dsc-row-pop__name' }, h(Icon, { name: 'folder' }), h('span', null, data.title)),
       h('span', { className: 'dsc-row-pop__pin', role: 'img', title: data.pinned ? '已置顶' : '未置顶（DSH 暂不支持工作区置顶）', 'aria-label': data.pinned ? '已置顶' : '未置顶' }, h(PinMark, { filled: data.pinned }))),
-    h('div', { className: 'dsc-row-pop__line' }, h(Icon, { name: 'chat', size: 15 }), h('span', null, `${data.count} 次聊天`)),
+    h('div', { className: 'dsc-row-pop__line dsc-row-pop__line--count' }, h(Icon, { name: 'chat' }), h('span', null, `${data.count} 次聊天`)),
     data.path && h('div', { className: 'dsc-row-pop__sep' }),
     data.path && h('button', { type: 'button', className: 'dsc-row-pop__line dsc-row-pop__line--path', title: '在文件资源管理器中显示', onClick: onReveal },
-      h(Icon, { name: 'folder', size: 15 }), h('span', { className: 'dsc-row-pop__path' }, data.path), h(Icon, { name: 'arrowUpRight', size: 14, className: 'dsc-row-pop__arrow' })),
+      h(Icon, { name: 'folder' }), h('span', { className: 'dsc-row-pop__path' }, data.path), h(Icon, { name: 'arrowUpRight', size: 14, className: 'dsc-row-pop__arrow' })),
     h('div', { className: 'dsc-row-pop__sep' }),
-    h('button', { type: 'button', className: 'dsc-row-pop__line dsc-row-pop__line--action', onClick: onEdit }, h(Icon, { name: 'settings', size: 15 }), h('span', null, '编辑项目')));
+    h('button', { type: 'button', className: 'dsc-row-pop__line dsc-row-pop__line--action', onClick: onEdit }, h(Icon, { name: 'settings' }), h('span', null, '编辑项目')));
 }
 function ThreadHoverCard({ data, anchor, ...root }) {
   return h(HoverCard, { anchor, kind: 'thread', ...root },
@@ -333,33 +373,102 @@ function ThreadHoverCard({ data, anchor, ...root }) {
     data.path && h('div', { className: 'dsc-row-pop__line' }, h(Icon, { name: 'folder', size: 15 }), h('span', { className: 'dsc-row-pop__path' }, data.path)));
 }
 
-// 「编辑项目」对话框：名称输入接真实工作区重命名，底部「移除本地项目」接真实工作区删除；
+function RemoveWorkspaceDialog({ workspace, onCancel, getPendingDelete, onDelete, onSuccess }) {
+  const id = useId();
+  const [request, setRequest] = useState(() => getPendingDelete() ?? null);
+  const busy = request !== null;
+  const [error, setError] = useState('');
+  const panel = useRef(null);
+  const cancel = useRef(null);
+  const confirm = useRef(null);
+  const submitting = useRef(busy);
+  useLayoutEffect(() => {
+    (busy ? panel : cancel).current?.focus({ preventScroll: true });
+  }, [busy]);
+  useLayoutEffect(() => {
+    if (!request) return;
+    let active = true;
+    request.then(result => {
+      if (!active) return;
+      if (result?.ok !== false) { onSuccess(); return; }
+      submitting.current = false;
+      setRequest(null);
+      setError(result.error ? errorText(result.error) : '移除项目失败');
+    });
+    return () => { active = false; };
+  }, [request, onSuccess]);
+  const close = useCallback(() => { if (!submitting.current) onCancel(); }, [onCancel]);
+  useLayoutEffect(() => {
+    const onKey = event => {
+      if (event.key === 'Escape') {
+        event.preventDefault(); event.stopPropagation(); close();
+      } else if (event.key === 'Tab') {
+        event.preventDefault();
+        if (submitting.current) { panel.current?.focus({ preventScroll: true }); return; }
+        const active = document.activeElement;
+        const next = active === cancel.current ? confirm : active === confirm.current ? cancel : event.shiftKey ? confirm : cancel;
+        next.current?.focus();
+      }
+    };
+    document.addEventListener('keydown', onKey, true);
+    return () => document.removeEventListener('keydown', onKey, true);
+  }, [close]);
+  const submit = event => {
+    event.preventDefault();
+    if (submitting.current) return;
+    submitting.current = true;
+    setError('');
+    setRequest(onDelete());
+  };
+  return createPortal(h('div', { className: 'dsc-ui dsc-modal' },
+    h('div', { className: 'dsc-modal__mask', 'aria-hidden': true, onClick: close }),
+    h('form', { ref: panel, tabIndex: -1, className: 'dsc-modal__panel dsc-modal__panel--remove-workspace', role: 'dialog',
+      'aria-modal': true, 'aria-labelledby': id + '-title', 'aria-describedby': id + '-description', 'aria-busy': busy, onSubmit: submit },
+      h('div', { className: 'dsc-modal__head' }, h('h2', { id: id + '-title' }, '移除项目')),
+      h('p', { className: 'dsc-modal__description', id: id + '-description' }, '确定移除「' + (workspace.title || '未命名项目') + '」？项目中的对话会保留在“最近”中。'),
+      h(ErrorLine, { text: error }),
+      h('div', { className: 'dsc-modal__actions' }, h('div', { className: 'dsc-modal__spacer' }),
+        h('button', { ref: cancel, type: 'button', className: 'dsc-modal__cancel', disabled: busy, onClick: close }, '取消'),
+        h('button', { ref: confirm, type: 'submit', className: 'dsc-modal__remove', disabled: busy }, busy ? '正在移除…' : '移除项目')))), document.body);
+}
+
+// 「编辑项目」对话框：名称输入接真实工作区重命名，底部「移除本地项目」进入确认视图；
 // 源文件夹只读展示当前路径，不提供添加/更换文件夹（DSH 无该能力）。
-function EditWorkspaceDialog({ workspace, onClose, onRename, onDelete }) {
+function EditWorkspaceDialog({ workspace, onClose, onRename, getPendingDelete, onDelete }) {
   const [name, setName] = useState(workspace.title || '');
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const input = useRef(null);
-  useEffect(() => { input.current?.focus(); input.current?.select(); }, []);
-  useEffect(() => {
+  const removeAction = useRef(null);
+  const restoreRemoveFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (confirming) return;
+    if (restoreRemoveFocus.current) {
+      restoreRemoveFocus.current = false;
+      if (removeAction.current?.isConnected) removeAction.current.focus({ preventScroll: true });
+    } else {
+      input.current?.focus(); input.current?.select();
+    }
+  }, [confirming]);
+  useLayoutEffect(() => {
+    if (confirming) return;
     const onKey = event => { if (event.key === 'Escape') { event.preventDefault(); onClose(); } };
     document.addEventListener('keydown', onKey, true);
     return () => document.removeEventListener('keydown', onKey, true);
-  }, [onClose]);
+  }, [confirming, onClose]);
   const save = async () => {
     const title = name.trim();
     if (!title) { setError('项目名称不能为空'); return; }
     if (busy) return;
     if (title === (workspace.title || '')) { onClose(); return; }
-    setBusy('save'); setError('');
-    try { await onRename(title); onClose(); } catch (e) { setError(errorText(e)); setBusy(''); }
+    setBusy(true); setError('');
+    try { await onRename(title); onClose(); } catch (e) { setError(errorText(e)); setBusy(false); }
   };
-  const remove = async () => {
-    if (busy) return;
-    if (!window.confirm(`移除本地项目「${workspace.title || ''}」？项目中的对话会保留在“最近”中。`)) return;
-    setBusy('remove'); setError('');
-    try { await onDelete(); onClose(); } catch (e) { setError(errorText(e)); setBusy(''); }
-  };
+  if (confirming) return h(RemoveWorkspaceDialog, { workspace, getPendingDelete, onDelete, onSuccess: onClose, onCancel: () => {
+    restoreRemoveFocus.current = true;
+    setConfirming(false);
+  } });
   return createPortal(h('div', { className: 'dsc-ui dsc-modal', role: 'presentation' },
     h('div', { className: 'dsc-modal__mask', 'aria-hidden': true, onClick: onClose }),
     h('div', { className: 'dsc-modal__panel', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'dsc-edit-workspace-title' },
@@ -373,10 +482,10 @@ function EditWorkspaceDialog({ workspace, onClose, onRename, onDelete }) {
       h('div', { className: 'dsc-modal__source' }, h(Icon, { name: 'folder', size: 16 }), h('span', { className: 'dsc-modal__path', title: workspace.path || '' }, workspace.path || '未记录路径')),
       h(ErrorLine, { text: error }),
       h('div', { className: 'dsc-modal__actions' },
-        h('button', { type: 'button', className: 'dsc-modal__remove', onClick: remove, disabled: !!busy }, busy === 'remove' ? '正在移除…' : '移除本地项目'),
+        h('button', { ref: removeAction, type: 'button', className: 'dsc-modal__remove', onClick: () => setConfirming(true), disabled: busy }, '移除本地项目'),
         h('div', { className: 'dsc-modal__spacer' }),
-        h('button', { type: 'button', className: 'dsc-modal__cancel', onClick: onClose, disabled: !!busy }, '取消'),
-        h('button', { type: 'button', className: 'dsc-modal__save', onClick: save, disabled: !!busy }, busy === 'save' ? '保存中…' : '保存')))), document.body);
+        h('button', { type: 'button', className: 'dsc-modal__cancel', onClick: onClose, disabled: busy }, '取消'),
+        h('button', { type: 'button', className: 'dsc-modal__save', onClick: save, disabled: busy }, busy ? '保存中…' : '保存')))), document.body);
 }
 
 function RenameThreadDialog({ thread, onClose, onRename }) {
@@ -628,6 +737,21 @@ function sessionDropOrder(order, sourceId, targetId, half) {
 }
 
 function makeWorkspaceTree(ctx, completionStore, archiveNotice) {
+  // 浮动侧栏隐藏会卸载确认视图，不会撤回宿主请求；两个入口共用尚未完成的请求。
+  const pendingRemovals = new Map();
+  const removalActions = workspaceId => ({
+    getPendingDelete: () => pendingRemovals.get(workspaceId),
+    onDelete: () => {
+      const pending = pendingRemovals.get(workspaceId);
+      if (pending) return pending;
+      const request = Promise.resolve()
+        .then(() => ctx.workspaces.delete(workspaceId))
+        .catch(error => ({ ok: false, error }))
+        .finally(() => pendingRemovals.delete(workspaceId));
+      pendingRemovals.set(workspaceId, request);
+      return request;
+    }
+  });
   return function WorkspaceTree({
     query = '', tools = true, active = true, onNavigate, renderFactorySlot, useRemoteAccess, view,
     viewAnchor, viewMenuOpen = false, onToggleViewMenu, onSessionOrder, onActiveOrders
@@ -660,6 +784,7 @@ function makeWorkspaceTree(ctx, completionStore, archiveNotice) {
     const [projectDrag, setProjectDrag] = useState(null);
     const [hover, setHover] = useState(null);
     const [editing, setEditing] = useState(null);
+    const [removing, setRemoving] = useState(null);
     const [renaming, setRenaming] = useState(null);
     const menuAnchor = useRef(null);
     const projectAnchor = useRef(null);
@@ -672,7 +797,7 @@ function makeWorkspaceTree(ctx, completionStore, archiveNotice) {
     useEffect(() => {
       if (active) return;
       clearTimeout(hoverTimer.current);
-      setHover(null); setMenu(null); setProjectMenu(null); setEditing(null); setRenaming(null);
+      setHover(null); setMenu(null); setProjectMenu(null); setEditing(null); setRemoving(null); setRenaming(null);
     }, [active]);
     const run = async action => { setMessage(''); try { await action(); } catch (e) { if (alive.current) setMessage(errorText(e)); } };
     const archived = useMemo(() => new Set(workspaces.archivedSessionIds), [workspaces.archivedSessionIds]);
@@ -767,6 +892,7 @@ function makeWorkspaceTree(ctx, completionStore, archiveNotice) {
     const closeHover = () => { cancelHover(); hoverTimer.current = setTimeout(() => setHover(null), 140); };
     const enterHover = (target, data) => {
       cancelHover();
+      if (menu || projectMenu || editing || removing || renaming) return;
       hoverAnchor.current = target;
       if (hover) setHover(data);
       else hoverTimer.current = setTimeout(() => setHover(data), 300);
@@ -809,7 +935,7 @@ function makeWorkspaceTree(ctx, completionStore, archiveNotice) {
     };
     const row = (s, rowActive = active, reorderWorkspaceId = null) => {
       const state = status.get(s.sessionId);
-      const actionsActive = rowActive && !menu && !projectMenu && !editing && !renaming;
+      const actionsActive = rowActive && !menu && !projectMenu && !editing && !removing && !renaming;
       const pending = state?.pendingInteraction;
       const running = state?.running && !pending;
       const completed = completions.has(s.sessionId) && !pending && !state?.running;
@@ -991,7 +1117,7 @@ function makeWorkspaceTree(ctx, completionStore, archiveNotice) {
         'data-drop-after': dragOver === 'after' ? '' : undefined,
       }, h('div', { className: 'dsc-project', 'data-contains-current': containsCurrent ? '' : undefined, ...dragProps, onPointerEnter: e => enterHover(e.currentTarget, { kind: 'project', id: w.workspaceId, workspace: w, title: w.title || '未命名项目', count: children.length, path: w.path, pinned: w.pinned === true }), onPointerLeave: closeHover },
         h('button', { type: 'button', className: 'dsc-project-main', onClick: () => { hideHover(); setMenu(null); setProjectMenu(null); setExpanded(previous => ({ ...previous, [w.workspaceId]: !(previous[w.workspaceId] ?? w.sessionIds.includes(currentId)) })); }, 'aria-expanded': open }, h(Icon, { name: open ? 'folderOpen' : 'folder' }), h('span', null, w.title || '未命名项目')),
-        h('button', { type: 'button', className: 'dsc-row-action', title: '项目菜单', 'aria-label': '项目菜单', 'aria-haspopup': 'menu', 'aria-expanded': projectMenu?.workspaceId === w.workspaceId, onClick: e => { projectAnchor.current = e.currentTarget; setHover(null); setProjectMenu(projectMenu?.workspaceId === w.workspaceId ? null : w); } }, '⋯'),
+        h('button', { type: 'button', className: 'dsc-row-action', title: '项目菜单', 'aria-label': '项目菜单', 'aria-haspopup': 'menu', 'aria-expanded': projectMenu?.workspaceId === w.workspaceId, onClick: e => { projectAnchor.current = e.currentTarget; hideHover(); setMenu(null); setProjectMenu(projectMenu?.workspaceId === w.workspaceId ? null : w); } }, '⋯'),
         h('button', { type: 'button', className: 'dsc-row-action', title: '在此项目新建对话', 'aria-label': '在此项目新建对话', onClick: () => { ctx.uiWorkspace.startSession(w.workspaceId); onNavigate?.(); } }, h(Icon, { name: 'pencil', size: 14 }))),
         h(ProjectFold, { open }, () => h('div', { className: 'dsc-project-children' }, children.length
           ? h(React.Fragment, null, children.slice(0, limit).map(s => row(s, active && projectsOpen && open, w.workspaceId)),
@@ -999,6 +1125,15 @@ function makeWorkspaceTree(ctx, completionStore, archiveNotice) {
               ...previous, [w.workspaceId]: allShown ? PROJECT_SESSION_LIMIT : (previous[w.workspaceId] ?? PROJECT_SESSION_LIMIT) + SESSION_PAGE_SIZE
             }))))
           : h('small', { className: 'dsc-empty' }, '暂无对话'))));
+    };
+    const projectMenuIndex = projectMenu ? workspaces.items.findIndex(item => item.workspaceId === projectMenu.workspaceId) : -1;
+    const canMoveUp = projectMenuIndex > 0;
+    const canMoveDown = projectMenuIndex >= 0 && projectMenuIndex < workspaces.items.length - 1;
+    const moveMenuProject = direction => {
+      if (direction === 'up' ? !canMoveUp : !canMoveDown) return;
+      const before = workspaces.items[projectMenuIndex + (direction === 'up' ? -1 : 2)];
+      setProjectMenu(null);
+      run(() => ctx.workspaces.insertBefore(projectMenu.workspaceId, before?.workspaceId));
     };
     return h('div', { className: 'dsc-ui dsc-workspaces', 'data-group-by': view?.groupBy ?? 'workspace' },
       browseDirectories && renderFactorySlot?.('workspace.picker', {
@@ -1042,32 +1177,31 @@ function makeWorkspaceTree(ctx, completionStore, archiveNotice) {
         setShowArchived(mode !== 'default');
         if (view) run(() => view.actions.setArchivedFilter(mode));
       } }), '显示已归档对话'),
-      menu && h(Popover, { anchor: menuAnchor, point: menu.point, onClose: () => setMenu(null), label: '对话菜单', width: 228 },
+      menu && h(Popover, { anchor: menuAnchor, point: menu.point, onClose: () => setMenu(null), label: '对话菜单', width: 228, className: 'dsc-command-menu' },
         h(Option, { title: '重命名', icon: 'pencil', onClick: () => { const target = menu; setMenu(null); hideHover(); setRenaming(target); } }),
         h(Option, { title: pinned.has(menu.sessionId) ? '取消置顶' : '置顶', icon: 'pin', onClick: () => { const target = menu; setMenu(null); togglePin(target); } }),
         h(Option, { title: '分叉对话', icon: 'chat', onClick: () => { const target = menu; setMenu(null); run(() => ctx.uiWorkspace.forkSession(target.sessionId)); } }),
         h(Option, { title: archived.has(menu.sessionId) ? '取消归档' : '归档', icon: 'archive', onClick: () => { const target = menu; setMenu(null); toggleArchive(target); } })),
-      // Codex 风格项目菜单：编辑/移除之外提供键盘可用的顺序调整；顺序由宿主持久化。
-      projectMenu && h(Popover, { anchor: projectAnchor, onClose: () => setProjectMenu(null), label: '项目菜单', width: 228, placement: 'right' },
-        h(Option, { title: '编辑', icon: 'pencil', onClick: () => { const target = projectMenu; setProjectMenu(null); editWorkspace(target); } }),
-        h(Option, { title: '上移', icon: 'chevron', onClick: () => {
-          const target = projectMenu; setProjectMenu(null);
-          const index = workspaces.items.findIndex(item => item.workspaceId === target.workspaceId);
-          if (index <= 0) return;
-          run(() => ctx.workspaces.insertBefore(target.workspaceId, workspaces.items[index - 1].workspaceId));
-        } }),
-        h(Option, { title: '下移', icon: 'chevron', onClick: () => {
-          const target = projectMenu; setProjectMenu(null);
-          const index = workspaces.items.findIndex(item => item.workspaceId === target.workspaceId);
-          if (index < 0 || index >= workspaces.items.length - 1) return;
-          const next = workspaces.items[index + 2];
-          run(() => ctx.workspaces.insertBefore(target.workspaceId, next?.workspaceId));
-        } }),
-        h(Option, { title: '移除项目', icon: 'close', onClick: () => { const target = projectMenu; setProjectMenu(null); if (!window.confirm(`移除项目“${target.title || '未命名项目'}”？`)) return; run(() => ctx.workspaces.delete(target.workspaceId)); } })),
+      projectMenu && h(Popover, { anchor: projectAnchor, onClose: () => setProjectMenu(null), label: '项目菜单', width: 'max-content', placement: 'bottom-start', className: 'dsc-command-menu' },
+        h(Option, { title: '编辑', icon: 'pencil', onClick: () => { setProjectMenu(null); editWorkspace(projectMenu); } }),
+        projectMenu.path && h(Option, { title: '在文件资源管理器中显示', icon: 'folderOpen', onClick: () => { setProjectMenu(null); revealWorkspace(projectMenu); } }),
+        h('div', { className: 'dsc-menu-separator', role: 'separator' }),
+        h(Option, { title: '上移', icon: 'arrowUp', disabled: !canMoveUp, onClick: () => moveMenuProject('up') }),
+        h(Option, { title: '下移', icon: 'arrowDown', disabled: !canMoveDown, onClick: () => moveMenuProject('down') }),
+        h('div', { className: 'dsc-menu-separator', role: 'separator' }),
+        h(Option, { title: '移除项目', icon: 'close', warning: true, onClick: () => {
+          const { workspaceId, title } = projectMenu;
+          setProjectMenu(null);
+          hideHover();
+          setRemoving({ workspaceId, title, trigger: projectAnchor.current });
+        } })),
       hover && !menu && !projectMenu && (hover.kind === 'project'
         ? h(ProjectHoverCard, { key: hover.id, data: hover, anchor: hoverAnchor, onClose: hideHover, onEnter: cancelHover, onLeave: closeHover, onReveal: () => revealWorkspace(hover), onEdit: () => editWorkspace(hover.workspace) })
         : h(ThreadHoverCard, { key: hover.id, data: hover, anchor: hoverAnchor, onClose: hideHover, onEnter: cancelHover, onLeave: closeHover })),
-      editing && h(EditWorkspaceDialog, { key: editing.workspaceId, workspace: editing, onClose: () => setEditing(null), onRename: title => ctx.workspaces.rename(editing.workspaceId, title), onDelete: () => ctx.workspaces.delete(editing.workspaceId) }),
+      editing && h(EditWorkspaceDialog, { key: editing.workspaceId, workspace: editing, onClose: () => setEditing(null), onRename: title => ctx.workspaces.rename(editing.workspaceId, title), ...removalActions(editing.workspaceId) }),
+      removing && h(RemoveWorkspaceDialog, { workspace: removing, ...removalActions(removing.workspaceId),
+        onCancel: () => { setRemoving(null); if (removing.trigger?.isConnected) removing.trigger.focus({ preventScroll: true }); },
+        onSuccess: () => setRemoving(null) }),
       renaming && h(RenameThreadDialog, { key: renaming.sessionId, thread: renaming, onClose: () => setRenaming(null), onRename: title => rename(renaming, title) }));
   };
 }
