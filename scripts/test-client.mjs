@@ -1357,14 +1357,19 @@ function fakeMatches(node, selector) {
 
 test('gear third-party group uses only the public footer slot and no Remote specifics', async () => {
   const bundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
-  assert.equal(bundle.includes('sidebar.footer.action'), true);
+  const footerStart = bundle.indexOf('\nfunction footerActionRoot(');
+  const footerEnd = bundle.indexOf('\nfunction EmptyHero(', footerStart);
+  assert.ok(footerStart >= 0 && footerEnd > footerStart, 'generated gear footer module must exist');
+  const footer = bundle.slice(footerStart, footerEnd);
+  assert.equal(footer.includes('sidebar.footer.action'), true);
+  assert.equal(footer.includes('entry.component'), false, 'the gear footer reuses the native footer instead of reading slot entries');
   assert.equal(bundle.includes('data-dsc-app-footer'), true);
   assert.equal(bundle.includes('data-dsc-app-footer-clear'), true);
   assert.equal(bundle.includes('dsc-rail-hitblock'), true);
   assert.equal(bundle.includes('var(--dsc-app-footer-max-height'), true);
   assert.equal(bundle.includes('100vh - var(--dsc-app-footer-bottom) - 8px'), true);
   assert.equal(bundle.includes('calc(var(--dsc-app-footer-bottom) - 16px)'), false);
-  for (const marker of ['ds-harness-remote', 'dshRemote', 'entry.component']) assert.equal(bundle.includes(marker), false, marker);
+  for (const marker of ['ds-harness-remote', 'dshRemote']) assert.equal(bundle.includes(marker), false, marker);
 });
 
 test('footer group plan stays out of the way with zero entries or drawer layout', async () => {
@@ -2002,7 +2007,7 @@ window.__ModuleLoader__={load:d=>loaded[d.id]=d.factory(Object.assign(id=>{if(!(
 await import('/plugin.js');
 const React=fixtureModules.react,h=React.createElement,P=loaded['@xinxing1708/dsh-codex-style'].fixture;
 const style=document.createElement('style');style.textContent=P.CSS_TEXT;document.head.append(style);
-const snapshot={current:{provider:'p',model:'m',reasoningEffort:'max'},groups:[{id:'p',name:'Provider',models:[{id:'m',name:'Test Model',reasoning:{defaultEffort:'medium',efforts:[{id:'low',name:'Low'},{id:'medium',name:'Medium'},{id:'high',name:'High'},{id:'max',name:'Max'}]}},{id:'other',name:'Other Model',reasoning:{defaultEffort:'medium',efforts:[{id:'low',name:'Low'},{id:'medium',name:'Medium'},{id:'max',name:'Max'}]}}]}],failures:[],status:'ready',pending:false,error:null};
+const snapshot={current:{provider:'p',model:'m',reasoningEffort:'max'},groups:[{id:'p',name:'Provider',models:[{id:'m',name:'Test Model',description:'Fixture model description',reasoning:{defaultEffort:'medium',efforts:[{id:'low',name:'Low'},{id:'medium',name:'Medium'},{id:'high',name:'High'},{id:'max',name:'Max'}]}},{id:'other',name:'Other Model',description:'Fixture model description',reasoning:{defaultEffort:'medium',efforts:[{id:'low',name:'Low'},{id:'medium',name:'Medium'},{id:'max',name:'Max'}]}}]}],failures:[],status:'ready',pending:false,error:null};
 const store={value:snapshot,listeners:new Set(),getSnapshot(){return this.value},subscribe(fn){this.listeners.add(fn);return()=>this.listeners.delete(fn)},set(next){this.value=next;for(const fn of this.listeners)fn()}};
 const directory={store,load:async()=>{},select:async selection=>{window.__selectCalls=(window.__selectCalls||[]).concat([selection]);store.set({...store.getSnapshot(),current:selection});return {ok:true,value:undefined}}};
 const ctx={sessions:{subagentAddress:()=>undefined}};
@@ -2127,8 +2132,8 @@ window.ready=true;
         await checkSurface(effort);
         await heading.locator('strong').click();
         const listBox = await checkSurface(list);
-        const selected = list.getByRole('menuitemradio', { name: 'Test Model', exact: true });
-        const other = list.getByRole('menuitemradio', { name: 'Other Model', exact: true });
+        const selected = list.getByRole('menuitemradio', { name: /Test Model/ });
+        const other = list.getByRole('menuitemradio', { name: /Other Model/ });
         const row = await selected.boundingBox();
         assert.ok(row && Math.abs(row.height - 28) < 1, 'single-line row is 28px high');
         assert.ok(Math.abs(row.x - listBox.x - 4) < 1 && Math.abs(listBox.x + listBox.width - row.x - row.width - 4) < 1,
@@ -2175,6 +2180,142 @@ window.ready=true;
         await closePicker();
       }
     } finally { await closePicker(); }
+  });
+
+  await t.test('model picker opens compact lists on the selected item without model descriptions', async () => {
+    try {
+      await openInTheme('light');
+      assert.equal(await heading.getAttribute('title'), '选择模型');
+      await heading.locator('strong').click();
+      await checkSurface(list);
+      assert.equal(await list.getAttribute('aria-label'), '选择模型');
+      const title = list.getByRole('heading', { name: '选择模型', exact: true });
+      assert.equal(await title.count(), 1);
+      assert.deepEqual(await title.evaluate(el => {
+        const style = getComputedStyle(el);
+        return [style.fontSize, style.lineHeight, style.marginBlockStart, style.paddingInlineStart];
+      }), ['12px', '16px', '0px', '8px']);
+      assert.equal(await list.locator('.dsc-option small').count(), 0);
+      assert.doesNotMatch(await list.textContent(), /Fixture model description/);
+      assert.equal(await list.locator('.dsc-model-search, .dsc-model-group').count(), 0);
+      const selected = list.getByRole('menuitemradio', { name: 'Test Model', exact: true });
+      assert.ok(await selected.evaluate(el => document.activeElement === el && !el.matches(':focus-visible')),
+        'pointer-opened list focuses the selected item without painting keyboard focus');
+      await selected.press('Enter');
+      await effort.waitFor({ state: 'visible' });
+      assert.deepEqual(await page.evaluate(() => window.__selectCalls), [], 'choosing the current model only returns to effort');
+    } finally { await closePicker(); }
+  });
+
+  await t.test('model picker keeps search and scroll for long unfiltered directories', async () => {
+    const longName = 'An exceptionally long model identifier '.repeat(8).trim();
+    const models = Array.from({ length: 12 }, (_, i) => ({ id: String(i + 1), name: i === 11 ? longName : `Fixture Model ${i + 1}` }));
+    const catalog = size => ({
+      current: { provider: 'p', model: String(size) },
+      groups: [{ id: 'p', name: 'Long Catalog', models: models.slice(0, size) }]
+    });
+    const setCatalogSize = size => page.evaluate(snapshot => window.__setSnapshot(snapshot), catalog(size));
+    const search = list.locator('.dsc-model-search');
+    const results = list.locator('.dsc-model-list');
+    const rows = results.getByRole('menuitemradio');
+    try {
+      await setCatalogSize(11);
+      assert.equal(await trigger.getAttribute('title'), '选择模型');
+      await trigger.click();
+      await list.waitFor({ state: 'visible' });
+      assert.equal(await rows.count(), 11);
+      assert.equal(await search.count(), 0, 'eleven models fit without search');
+      assert.equal(await list.locator('.dsc-model-group').count(), 0);
+      await closePicker();
+
+      await setCatalogSize(12);
+      await page.setViewportSize({ width: 420, height: 340 });
+      const pageY = await page.evaluate(() => window.scrollY);
+      await trigger.press('Enter');
+      await list.waitFor({ state: 'visible' });
+      const selected = rows.getByText(longName, { exact: true });
+      assert.equal(await search.count(), 1, 'twelve models retain a search field');
+      assert.equal(await list.locator('.dsc-model-group').textContent(), 'Long Catalog');
+      assert.ok(await rows.last().evaluate(el => document.activeElement === el && el.matches(':focus-visible')),
+        'keyboard-opened list paints focus on the selected model');
+      assert.deepEqual(await rows.last().evaluate(el => {
+        const list = el.closest('.dsc-model-list');
+        const row = el.getBoundingClientRect(), viewport = list.getBoundingClientRect();
+        return [row.height, row.top >= viewport.top - 1, row.bottom <= viewport.bottom + 1, list.scrollTop > 0];
+      }), [28, true, true, true], 'only the inner list scrolls to reveal the selected single-line row');
+      assert.equal(await selected.evaluate(el => getComputedStyle(el).textOverflow), 'ellipsis');
+      assert.equal(await page.evaluate(() => window.scrollY), pageY, 'initial focus does not scroll the host page');
+
+      await page.keyboard.press('Home');
+      assert.ok(await rows.first().evaluate(el => document.activeElement === el));
+      await page.keyboard.press('ArrowDown');
+      assert.ok(await rows.nth(1).evaluate(el => document.activeElement === el));
+      await page.keyboard.press('End');
+      assert.ok(await rows.last().evaluate(el => document.activeElement === el));
+      await page.keyboard.press('Home');
+      await page.keyboard.press('Shift+Tab');
+      assert.ok(await search.evaluate(el => document.activeElement === el && el.matches(':focus-visible')),
+        'search is accessible with the keyboard but was not initially focused');
+
+      await search.fill('Fixture Model 2');
+      await rows.getByText('Fixture Model 2', { exact: true }).waitFor();
+      assert.equal(await rows.count(), 1);
+      assert.equal(await search.count(), 1, 'filtering does not remove search');
+      await search.fill('no matching model');
+      await rows.first().waitFor({ state: 'detached' });
+      assert.equal(await search.count(), 1);
+      await search.clear();
+      assert.equal(await rows.count(), 12, 'clearing search restores the long directory');
+      await search.fill('no matching model');
+      await rows.first().waitFor({ state: 'detached' });
+      // 两次独立提交在同一浏览器任务内完成，覆盖目录快速收缩再恢复。
+      const restored = await page.evaluate(({ compact, full }) => {
+        const { flushSync } = window.fixtureModules['react-dom'];
+        const search = () => document.querySelector('.dsc-model-search');
+        const rowCount = () => document.querySelectorAll('.dsc-model-list [role="menuitemradio"]').length;
+        flushSync(() => window.__setSnapshot(compact));
+        const compactState = [Boolean(search()), rowCount()];
+        flushSync(() => window.__setSnapshot(full));
+        return { compact: compactState, query: search()?.value, rows: rowCount() };
+      }, { compact: catalog(11), full: catalog(12) });
+      assert.deepEqual(restored.compact, [false, 11], 'a hidden search cannot keep filtering the remaining directory');
+      assert.equal(restored.query, '', 'search is blank on the first render after the catalog grows');
+      assert.equal(restored.rows, 12);
+    } finally {
+      await closePicker();
+      await page.setViewportSize({ width: 900, height: 760 });
+      await page.evaluate(() => window.__setSnapshot({}));
+    }
+  });
+
+  await t.test('model picker searches and distinguishes identical names across providers', async () => {
+    try {
+      await page.evaluate(() => window.__setSnapshot({
+        current: { provider: 'second', model: 'same' },
+        groups: ['first', 'second'].map(id => ({ id, name: `${id} provider`, models: [{ id: 'same', name: 'Same Model' }] })),
+        failures: [{ id: 'offline', name: 'Offline provider', message: 'Catalog unavailable' }]
+      }));
+      await trigger.click();
+      await list.waitFor({ state: 'visible' });
+      const rows = list.getByRole('menuitemradio', { name: 'Same Model', exact: true });
+      assert.equal(await rows.count(), 2);
+      assert.deepEqual(await list.locator('.dsc-model-group').allTextContents(), ['first provider', 'second provider']);
+      assert.equal(await rows.first().getAttribute('aria-checked'), 'false');
+      assert.equal(await rows.last().getAttribute('aria-checked'), 'true');
+      assert.ok(await rows.last().evaluate(el => document.activeElement === el));
+      const search = list.locator('.dsc-model-search');
+      await search.fill('first provider');
+      assert.equal(await rows.count(), 1);
+      assert.deepEqual(await list.locator('.dsc-model-group').allTextContents(), ['first provider']);
+      assert.equal(await search.count(), 1);
+      assert.equal(await list.getByRole('alert').textContent(), 'Offline provider: Catalog unavailable');
+      await rows.first().click();
+      await list.waitFor({ state: 'detached' });
+      assert.deepEqual(await page.evaluate(() => window.__selectCalls), [{ provider: 'first', model: 'same' }]);
+    } finally {
+      await closePicker();
+      await page.evaluate(() => { window.__setSnapshot({}); window.__selectCalls = []; });
+    }
   });
 
   await t.test('model picker keeps slider geometry aligned with pointer and keyboard selection', async () => {
@@ -2327,7 +2468,162 @@ window.ready=true;
   await pendingHeading.press('Enter');
   assert.equal(await page.locator('.dsc-model-panel').count(), 0, 'pending heading ignores click and Enter');
   assert.deepEqual(await page.evaluate(() => window.__selectCalls || []), [], 'pending never submits a selection');
+  await t.test('model picker focuses the heading for pending and empty lists', async () => {
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.dsc-reasoning-pop', { state: 'detached' });
+    const trigger = page.locator('.dsc-model-trigger');
+    const list = page.locator('.dsc-model-panel');
+    const title = list.getByRole('heading', { name: '选择模型' });
+    await page.evaluate(() => window.__setSnapshot({ current: { provider: 'p', model: 'plain' }, pending: true }));
+    await trigger.click();
+    await list.waitFor({ state: 'visible' });
+    assert.equal(await title.count(), 1);
+    assert.ok(await title.evaluate(el => document.activeElement === el));
+    const pendingRow = list.getByRole('menuitemradio').first();
+    assert.equal(await pendingRow.getAttribute('aria-disabled'), 'true');
+    await pendingRow.press('Enter');
+    assert.deepEqual(await page.evaluate(() => window.__selectCalls || []), []);
+    await page.keyboard.press('Escape');
+    await list.waitFor({ state: 'detached' });
+
+    await page.evaluate(() => window.__setSnapshot({ groups: [], current: null, status: 'loading' }));
+    await trigger.click();
+    await list.waitFor({ state: 'visible' });
+    assert.equal(await list.getByText('正在加载模型…').count(), 1);
+    assert.ok(await title.evaluate(el => document.activeElement === el));
+    await page.evaluate(() => window.__setSnapshot({ groups: [], current: null }));
+    await list.getByText('暂无可用模型').waitFor();
+    assert.ok(await title.evaluate(el => document.activeElement === el));
+    await page.keyboard.press('Escape');
+    await list.waitFor({ state: 'detached' });
+    assert.ok(await trigger.evaluate(el => document.activeElement === el));
+  });
+
   assert.deepEqual(errors, [], 'model picker boundary fixture has no page errors');
+});
+
+test('composer input card uses the reference surfaces in hero and active sessions', { skip: modelPickerBrowserSkip }, async t => {
+  const asar = openModelPickerAsar(asarPath);
+  let hostCss, vendorCss, inputBarCss, classes;
+  try {
+    const prefix = 'dsh/node_modules/@deepseek-ai/dsh-web-frontend/dist/assets/';
+    const style = pattern => asar.read([...asar.files.keys()].find(key => key.startsWith(prefix) && pattern.test(path.basename(key))));
+    hostCss = style(/^index-.*\.css$/);
+    vendorCss = style(/^vendor-.*\.css$/);
+    const host = asar.read('dsh/node_modules/@deepseek-ai/dsh-client-ui-conversation/lib/client.js').toString('utf8');
+    const cssLiteral = host.match(/\bcss\$\d+=(`(?:\\.|[^`\\])*`);const tagId\$\d+=`@deepseek-ai\/dsh-client-ui-conversation\/InputBar\.module\.css`/)?.[1];
+    const classLiteral = host.match(/\bInputBar_module_css_default=(\{[^}]+\})/)?.[1];
+    assert.ok(cssLiteral && classLiteral, 'host InputBar stylesheet and class names must be discoverable');
+    inputBarCss = new Script(cssLiteral).runInNewContext();
+    classes = new Script('(' + classLiteral + ')').runInNewContext();
+  } finally { asar.close(); }
+  const bundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
+  const cssLiteral = bundle.match(/\bconst\s+CSS_TEXT\s*=\s*("(?:\\.|[^"\\])*")\s*;/)?.[1];
+  assert.ok(cssLiteral, 'generated CSS_TEXT literal must exist');
+
+  // 用原生 stylesheet 和公开标记验计算样式；不在夹具里复制输入框样式。
+  const composer = phase => `<section data-conversation-content data-content-phase="${phase}">
+    <div data-conversation-region="composer">
+      <div data-slot="conversation.composer.bar"><div class="${phase === 'hero' ? classes.hero : ''}">
+        <div data-composer-card class="${classes.card}">
+          <div data-input-scroll class="${classes.scroll}"><div class="${classes.grow}">
+            <div data-composer-input class="${classes.input}" role="textbox" contenteditable="true"></div>
+            <div data-composer-placeholder class="${classes.placeholder}">Native placeholder</div>
+          </div></div>
+          <div class="${classes.modes}"><button aria-label="Send message">Send</button></div>
+        </div>
+        <div data-composer-dock></div>
+      </div></div>
+    </div>
+  </section>`;
+  const html = `<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,">
+    <link rel="stylesheet" href="/host.css"><link rel="stylesheet" href="/vendor.css">
+    <link rel="stylesheet" href="/input-bar.css"><link rel="stylesheet" href="/plugin.css">
+    </head><body data-dsh-codex-style="fixture" style="margin:0">${composer('active')}${composer('hero')}</body></html>`;
+  const routes = new Map([
+    ['/', ['text/html', html]],
+    ['/host.css', ['text/css', hostCss]],
+    ['/vendor.css', ['text/css', vendorCss]],
+    ['/input-bar.css', ['text/css', inputBarCss]],
+    ['/plugin.css', ['text/css', JSON.parse(cssLiteral)]]
+  ]);
+  const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 900, height: 760 } });
+  await page.route('http://composer-card.fixture/**', route => {
+    const item = routes.get(new URL(route.request().url()).pathname);
+    assert.ok(item, 'expected a composer fixture resource');
+    return route.fulfill({ contentType: item[0], body: item[1] });
+  });
+  await page.goto('http://composer-card.fixture/');
+  const cards = page.locator('[data-composer-card]');
+  const readCards = () => cards.evaluateAll(nodes => nodes.map(card => {
+    const input = card.querySelector('[data-composer-input]');
+    const placeholder = card.querySelector('[data-composer-placeholder]');
+    const { backgroundColor, boxShadow, borderRadius, minHeight, maxWidth } = getComputedStyle(card);
+    const { fontSize, lineHeight, paddingLeft, paddingRight, minHeight: inputMinHeight } = getComputedStyle(input);
+    return { backgroundColor, boxShadow, borderRadius, minHeight, maxWidth, fontSize, lineHeight, paddingLeft, paddingRight, inputMinHeight,
+      placeholderLeft: getComputedStyle(placeholder).left, placeholderOpacity: getComputedStyle(placeholder).opacity,
+      heroHintOpacity: getComputedStyle(placeholder, '::after').opacity,
+      footerHeight: card.querySelector('button').getBoundingClientRect().height
+    };
+  }));
+  const radius = await page.evaluate(() => CSS.supports('corner-shape', 'superellipse(1.5)') ? '25px' : '20px');
+
+  await t.test('composer input card dark surface and editor geometry', async () => {
+    await page.evaluate(() => { document.body.dataset.dscColorScheme = 'dark'; });
+    const darkCards = await readCards();
+    assert.deepEqual(darkCards.map(c => c.backgroundColor), ['rgb(42, 42, 42)', 'rgb(42, 42, 42)']);
+    for (const card of darkCards) {
+      assert.equal(card.borderRadius, radius);
+      assert.equal(card.boxShadow, 'rgba(255, 255, 255, 0.2) 0px 0px 1px 0px inset');
+      assert.equal(card.maxWidth, '736px', 'host width axis stays shared');
+      assert.deepEqual([card.fontSize, card.lineHeight, card.paddingLeft, card.paddingRight, card.placeholderLeft],
+        ['14px', '20px', '12px', '12px', '12px']);
+      assert.equal(card.footerHeight, 28);
+    }
+    assert.deepEqual(darkCards.map(c => [c.minHeight, c.inputMinHeight]), [['98px', '42px'], ['96px', '44px']]);
+    assert.equal(darkCards[0].placeholderOpacity, '0.5');
+    assert.equal(darkCards[1].placeholderOpacity, '1', 'hero placeholder alpha is not doubled');
+    assert.equal(darkCards[1].heroHintOpacity, '0.5');
+
+    const activeCard = cards.first();
+    const input = activeCard.getByRole('textbox');
+    const placeholder = activeCard.locator('[data-composer-placeholder]');
+    await input.evaluate(el => { el.setAttribute('aria-disabled', 'true'); el.contentEditable = 'false'; });
+    assert.equal(await placeholder.evaluate(el => getComputedStyle(el).opacity), '1', 'disabled text keeps the host treatment');
+    await input.evaluate((el, workspaceClass) => {
+      el.removeAttribute('aria-disabled');
+      el.setAttribute('aria-haspopup', 'menu');
+      el.closest('[data-composer-card]').classList.add(workspaceClass);
+    }, classes.cardWorkspaceTrigger);
+    assert.equal(await placeholder.evaluate(el => getComputedStyle(el).opacity), '1', 'workspace prompt keeps the host treatment');
+    assert.equal(await activeCard.evaluate(el => getComputedStyle(el, '::after').borderRadius), radius, 'native dashed workspace cue follows the card radius');
+    await input.evaluate((el, workspaceClass) => {
+      el.removeAttribute('aria-haspopup');
+      el.contentEditable = 'true';
+      const card = el.closest('[data-composer-card]');
+      card.classList.remove(workspaceClass);
+      card.style.setProperty('--dsh-content-font-size', '17px');
+      card.style.setProperty('--dsh-content-font-delta', '3px');
+    }, classes.cardWorkspaceTrigger);
+    const [custom] = await readCards();
+    assert.deepEqual([custom.fontSize, custom.lineHeight], ['17px', '23px'], 'local typography preserves host font scaling');
+  });
+
+  await t.test('composer input card light desktop and narrow-window elevation', async () => {
+    await page.evaluate(() => { document.body.dataset.dscColorScheme = 'light'; });
+    for (const width of [900, 600]) {
+      await page.setViewportSize({ width, height: 760 });
+      for (const card of await readCards()) {
+        assert.equal(card.backgroundColor, 'rgb(255, 255, 255)');
+        assert.equal(card.borderRadius, radius);
+        assert.match(card.boxShadow, /0px 0px 0px 1px/);
+        assert.match(card.boxShadow, /0px 2px 8px 0px/);
+        assert.match(card.boxShadow, new RegExp(`0px 4px ${width < 640 ? 40 : 80}px 8px`));
+      }
+    }
+  });
 });
 
 // 使用真实浏览器 Tab 顺序与 MutationObserver；夹具仅代替宿主项目数据和 Forge 状态。
