@@ -283,8 +283,8 @@ test('hero composer context strip and card styles ship in the generated bundle',
   assert.match(css, /\[data-content-phase="hero"\]\s*\[data-slot="conversation\.composer\.bar"\]\s*\[data-composer-input\]\s*\{[^}]*min-height:\s*44px[^}]*padding-left:\s*12px/);
   assert.match(css, /\[data-content-phase="hero"\][^{]*\[data-composer-placeholder\]::after\s*\{[^}]*content:\s*"随心输入"[^}]*font-size:\s*14px[^}]*line-height:\s*20px/);
   assert.match(css, /\[data-composer-dock\]:empty\s*\{[^}]*display:\s*none/);
-  assert.match(css, /\[data-composer-card\]\s*\{[^}]*background:\s*#2a2a2a[^}]*inset 0 0 1px #fff3/);
-  assert.match(css, /0 2px 8px #0000000a[^}]*0 4px 80px 8px #00000006/);
+  assert.match(css, /body\[data-dsh-codex-style\] \[data-slot="conversation\.composer\.bar"\] \[data-composer-card\]\s*\{[^}]*background:\s*#2a2a2a[^}]*inset 0 0 1px #fff3/);
+  assert.match(css, /body\[data-dsh-codex-style\]\[data-dsc-color-scheme="light"\] \[data-slot="conversation\.composer\.bar"\] \[data-composer-card\]\s*\{[^}]*0 2px 8px #0000000a[^}]*0 4px var\(--dsc-composer-halo,\s*80px\) 8px #00000006/);
 });
 
 test('primary controls, hover icons, and header title ship in the generated bundle', async () => {

@@ -211,7 +211,7 @@ function menuFocusItems(primary, extras) {
 // 所有浮层位于自己的 portal 根；只读取 anchor 与自己的 DOM，不查宿主私有选择器。
 // placement: 'top' 为默认（上方优先、右缘对齐），'top-start' 为左缘对齐，
 // 'bottom-start' 用于触发器下方、左缘对齐的菜单，'right' 用于行尾菜单；'right-start' 可与父面板横向对齐。
-function Popover({ anchor, point, onClose, onEscape = onClose, label, width = 300, children, className = '', autoFocus = true, role = 'menu', placement = 'top', anchorGap = 9, extraRoots = [], panelRef, gap, sideAlignRef, localKeys = false, keyboardMode = 'menu', fitAnchorViewport = false, id }) {
+function Popover({ anchor, point, onClose, onEscape = onClose, label, width = 300, children, className = '', autoFocus = true, initialFocus, role = 'menu', placement = 'top', anchorGap = 9, extraRoots = [], panelRef, gap, sideAlignRef, localKeys = false, keyboardMode = 'menu', fitAnchorViewport = false, id }) {
   const localRef = useRef(null);
   const ref = panelRef || localRef;
   const extras = useRef(extraRoots);
@@ -325,9 +325,9 @@ function Popover({ anchor, point, onClose, onEscape = onClose, label, width = 30
   useEffect(() => {
     // 首次定位前菜单 visibility:hidden；等位置就绪再聚焦，冷启动从输入卡打开也能用 Escape。
     if (!autoFocus || position.visibility === 'hidden') return;
-    const target = keyboardMode === 'dialog' ? ref.current : ref.current?.querySelector('input, [aria-checked="true"], button, [role="slider"]');
+    const target = initialFocus ? initialFocus(ref.current) : keyboardMode === 'dialog' ? ref.current : ref.current?.querySelector('input, [aria-checked="true"], button, [role="slider"]');
     target?.focus({ preventScroll: true });
-  }, [autoFocus, position.visibility, keyboardMode]);
+  }, [autoFocus, position.visibility, keyboardMode, initialFocus]);
   useEffect(() => {
     const pointer = e => { if (!isInsideMenuTarget(e.target, ref.current, extras.current) && !anchor.current?.contains(e.target)) onClose(); };
     const key = e => {
@@ -1537,7 +1537,7 @@ function ReasoningSlider({ levels, index, modelName, pending, onCommit, onSelect
       h('span', { className: 'dsc-reasoning-reset-face' }, h('svg', { viewBox: '0 0 16 16', width: 15, height: 15, fill: 'none', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true }, h('path', { d: 'M13.2 8a5.2 5.2 0 1 1-1.6-3.7M13.4 2.7v2.9h-2.9' })))),
     h('button', {
       type: 'button', className: 'dsc-reasoning-heading', 'aria-disabled': pending ? 'true' : undefined,
-      title: '修改模型', onClick: () => { if (!pending) onSelectModel(); }
+      title: '选择模型', onClick: () => { if (!pending) onSelectModel(); }
     }, h('span', { className: 'dsc-reasoning-heading-content' },
       h('strong', null, level.name),
       h(Icon, { name: 'chevron', size: 12, style: { transform: 'rotate(-90deg)' } }),
@@ -1568,6 +1568,17 @@ class ModelPickerBoundary extends React.Component {
 }
 
 function makeModelPicker(ctx) {
+  function initialModelFocus(panel) {
+    const list = panel?.querySelector('.dsc-model-list');
+    const available = '[role="menuitemradio"]:not([aria-disabled="true"])';
+    const row = list?.querySelector(available + '[aria-checked="true"]') || list?.querySelector(available);
+    if (!row) return panel?.querySelector('.dsc-menu-heading');
+    // 仅滚动模型列表，避免首次聚焦滚动宿主页面。
+    const item = row.getBoundingClientRect(), viewport = list.getBoundingClientRect();
+    if (item.top < viewport.top) list.scrollTop += item.top - viewport.top;
+    else if (item.bottom > viewport.bottom) list.scrollTop += item.bottom - viewport.bottom;
+    return row;
+  }
   function ModelPicker({ sessionId, locked, directory }) {
     const rawState = useSource(directory.store);
     const state = { current: rawState?.current ?? null, groups: rawState?.groups ?? [], failures: rawState?.failures ?? [], status: rawState?.status, error: rawState?.error, pending: rawState?.pending, retainedEffort: rawState?.retainedEffort };
@@ -1597,6 +1608,11 @@ function makeModelPicker(ctx) {
     const levels = reasoning ? [...(reasoning.defaultEffort === undefined ? [{ id: undefined, name: '默认' }] : []), ...(reasoning.efforts ?? [])] : [];
     const index = Math.max(0, levels.findIndex(x => x.id === (current?.reasoningEffort ?? reasoning?.defaultEffort)));
     const pending = !!state.pending;
+    const catalogGroups = state.groups.filter(g => g.models?.length);
+    // 316px 的标准滚动区可容纳 11 个 28px 选项；过滤不改变搜索入口。
+    const showSearch = catalogGroups.length > 1 || catalogGroups.some(g => g.models.length > 11);
+    const keyword = showSearch ? query.toLowerCase() : '';
+    useEffect(() => { if (!showSearch) setQuery(''); }, [showSearch]);
     const select = async selection => {
       if (locked || pending || subagent) return false;
       setError('');
@@ -1604,18 +1620,18 @@ function makeModelPicker(ctx) {
       catch (e) { if (alive.current) setError(errorText(e)); return false; }
     };
     if (subagent) return null;
-    return h('div', { className: 'dsc-ui dsc-model' }, h('button', { ref: anchor, type: 'button', className: 'dsc-pill dsc-model-trigger', disabled: locked, 'aria-haspopup': 'dialog', 'aria-expanded': pane !== null, 'aria-busy': pending, title: '选择推理强度', onClick: () => setPane(pane ? null : reasoning ? 'effort' : 'root') },
+    return h('div', { className: 'dsc-ui dsc-model' }, h('button', { ref: anchor, type: 'button', className: 'dsc-pill dsc-model-trigger', disabled: locked, 'aria-haspopup': 'dialog', 'aria-expanded': pane !== null, 'aria-busy': pending, title: reasoning ? '选择推理强度' : '选择模型', onClick: () => setPane(pane ? null : reasoning ? 'effort' : 'root') },
       model ? h(React.Fragment, null,
         h('span', { className: 'dsc-model-name' }, model.name),
         levels[index] && h('span', { className: 'dsc-effort-name' }, levels[index].name)) : h('span', { className: 'dsc-model-name' }, '选择模型'), h(Icon, { name: 'chevron', size: 12 })),
-      shown && h(Popover, { key: shown, anchor, onClose: () => setPane(null), width: 254, anchorGap: 5, label: shown === 'effort' ? '选择推理强度' : '修改模型', role: 'dialog', className: 'dsc-model-picker-popover ' + (shown === 'effort' ? 'dsc-reasoning-pop' : 'dsc-model-panel') + (closing ? ' dsc-menu-closing' : '') },
+      shown && h(Popover, { key: shown, anchor, onClose: () => setPane(null), width: 254, anchorGap: 5, label: shown === 'effort' ? '选择推理强度' : '选择模型', initialFocus: shown === 'root' ? initialModelFocus : undefined, role: 'dialog', className: 'dsc-model-picker-popover ' + (shown === 'effort' ? 'dsc-reasoning-pop' : 'dsc-model-panel') + (closing ? ' dsc-menu-closing' : '') },
         shown === 'effort' ? (model && levels.length ? h(ReasoningSlider, { levels, index, modelName: model.name, pending, onSelectModel: () => setPane('root'), onReset: () => select({ provider: current.provider, model: current.model, ...(reasoning.defaultEffort === undefined ? {} : { reasoningEffort: reasoning.defaultEffort }) }), onCommit: level => select({ provider: current.provider, model: current.model, ...(level.id === undefined ? {} : { reasoningEffort: level.id }) }) }) : h('div', { className: 'dsc-empty' }, pending ? '正在加载推理档位…' : '该模型暂无可用的推理档位')) : h(React.Fragment, null,
-          h('div', { className: 'dsc-menu-heading' }, '修改模型'),
-          h('input', { className: 'dsc-model-search', placeholder: '搜索模型或渠道', value: query, readOnly: pending, onChange: e => setQuery(e.target.value) }),
+          h('h2', { className: 'dsc-menu-heading', tabIndex: -1 }, '选择模型'),
+          showSearch && h('input', { className: 'dsc-model-search', placeholder: '搜索模型或渠道', value: query, readOnly: pending, onChange: e => setQuery(e.target.value) }),
           h('div', { className: 'dsc-model-list' },
-            state.groups.map(g => {
-              const models = (g.models ?? []).filter(m => `${g.name} ${m.name}`.toLowerCase().includes(query.toLowerCase()));
-              return models.length ? h('section', { key: g.id }, h('div', { className: 'dsc-model-group' }, g.name), models.map(m => h(Option, { key: m.id, title: m.name, detail: m.description, selected: g.id === current?.provider && m.id === current?.model, disabled: pending, onClick: async () => { const isCurrent = g.id === current?.provider && m.id === current?.model; if (isCurrent) { const currentReasoning = m.reasoning; const hasLevels = currentReasoning ? (currentReasoning.defaultEffort === undefined ? 1 : 0) + (currentReasoning.efforts?.length ?? 0) : 0; setPane(hasLevels > 0 ? 'effort' : null); return; } const ok = await select({ provider: g.id, model: m.id, ...(m.reasoning?.defaultEffort === undefined ? {} : { reasoningEffort: m.reasoning.defaultEffort }) }); if (!ok) return; const snapshot = directory.store.getSnapshot(); const nextReasoning = (snapshot?.groups ?? []).find(item => item.id === g.id)?.models?.find(item => item.id === m.id)?.reasoning; const nextLevels = nextReasoning ? (nextReasoning.defaultEffort === undefined ? 1 : 0) + (nextReasoning.efforts?.length ?? 0) : 0; setPane(nextLevels > 0 ? 'effort' : null); } }))) : null;
+            catalogGroups.map(g => {
+              const models = g.models.filter(m => `${g.name} ${m.name}`.toLowerCase().includes(keyword));
+              return models.length ? h('section', { key: g.id }, showSearch && h('div', { className: 'dsc-model-group' }, g.name), models.map(m => h(Option, { key: m.id, title: m.name, selected: g.id === current?.provider && m.id === current?.model, disabled: pending, onClick: async () => { const isCurrent = g.id === current?.provider && m.id === current?.model; if (isCurrent) { const currentReasoning = m.reasoning; const hasLevels = currentReasoning ? (currentReasoning.defaultEffort === undefined ? 1 : 0) + (currentReasoning.efforts?.length ?? 0) : 0; setPane(hasLevels > 0 ? 'effort' : null); return; } const ok = await select({ provider: g.id, model: m.id, ...(m.reasoning?.defaultEffort === undefined ? {} : { reasoningEffort: m.reasoning.defaultEffort }) }); if (!ok) return; const snapshot = directory.store.getSnapshot(); const nextReasoning = (snapshot?.groups ?? []).find(item => item.id === g.id)?.models?.find(item => item.id === m.id)?.reasoning; const nextLevels = nextReasoning ? (nextReasoning.defaultEffort === undefined ? 1 : 0) + (nextReasoning.efforts?.length ?? 0) : 0; setPane(nextLevels > 0 ? 'effort' : null); } }))) : null;
             }),
             state.status === 'loading' && h('div', { className: 'dsc-empty' }, '正在加载模型…'),
             !state.groups.length && state.status !== 'loading' && h('div', { className: 'dsc-empty' }, '暂无可用模型'),

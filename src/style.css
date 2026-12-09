@@ -60,9 +60,20 @@ body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-queue-doc
 body[data-dsh-codex-style] [data-slot="conversation.input.dock"] [data-queue-dock] li button svg { width: var(--cx-dock-glyph-size); height: var(--cx-dock-glyph-size); }
 /* 单行卡片按截图为 736×98；输入区保留自然增高，发送/停止不改变工具行高度。 */
 body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] > :has(> [data-composer-card]) { width: 100%; padding: 0; }
-body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] [data-composer-card] { min-height: var(--cx-composer-h); }
-body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] [data-composer-input] { min-height: 42px; padding-left: 12px; }
-body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] [data-composer-placeholder] { left: 12px; }
+/* 普通和 hero 共用卡面；外部 dock 仍使用各自的表面令牌。 */
+body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] [data-composer-card] { min-height: var(--cx-composer-h); border-radius: var(--cx-radius-3xl); background: #2a2a2a; box-shadow: inset 0 0 1px #fff3; }
+body[data-dsh-codex-style][data-dsc-color-scheme="light"] [data-slot="conversation.composer.bar"] [data-composer-card] { background: var(--cx-composer-fill); box-shadow: 0 0 0 1px #0000000a, 0 2px 8px #0000000a, 0 4px var(--dsc-composer-halo, 80px) 8px #00000006; }
+@media (width < 40rem) {
+  body[data-dsh-codex-style][data-dsc-color-scheme="light"] [data-slot="conversation.composer.bar"] [data-composer-card] { --dsc-composer-halo: 40px; }
+}
+@supports (corner-shape: superellipse(1.5)) {
+  body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] [data-composer-card] { border-radius: calc(var(--cx-radius-3xl) * 1.25); corner-shape: superellipse(1.5); }
+}
+/* 选择工作区时，宿主的虚线提示沿新卡片外形绘制。 */
+body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] [data-composer-card]:has([data-composer-input][aria-haspopup="menu"])::after { border-radius: inherit; corner-shape: inherit; }
+body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] [data-composer-input] { min-height: 42px; padding-inline: 12px; line-height: calc(20px + var(--dsh-content-font-delta, 0px)); }
+body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] [data-composer-placeholder] { left: 12px; line-height: calc(20px + var(--dsh-content-font-delta, 0px)); }
+body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] [data-composer-card]:not([data-content-phase="hero"] *):has([data-composer-input][contenteditable="true"]:not([aria-disabled="true"], [aria-haspopup="menu"])) [data-composer-placeholder] { opacity: .5; }
 body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] [data-composer-dock] { display: flex; box-sizing: border-box; min-height: 20px; padding-top: 2px; }
 /* “+”沿用原生命令入口；悬停圆底与提示颜色按用户 Codex 截图校准。 */
 body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] [data-composer-card] button[aria-haspopup="listbox"]:hover:not(:disabled) { background: #454545; }
@@ -169,7 +180,7 @@ body[data-dsh-codex-style] [data-dsc-hero-workspace-row] [data-dsc-hero-more-pan
 }
 [data-dsc-hero-more-panel] :is([data-forge-current-branch], [data-forge-base-branch]) > svg { display: none; }
 .dsc-composer-context svg { width: 16px; height: 16px; }
-body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-slot="conversation.composer.bar"] [data-composer-card] { box-sizing: border-box; min-height: 96px; padding: 8px 0 0; gap: 6px; border-radius: 22px; background: var(--cx-composer-fill); box-shadow: var(--cx-dock-elevation); }
+body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-slot="conversation.composer.bar"] [data-composer-card] { box-sizing: border-box; min-height: 96px; padding: 8px 0 0; gap: 6px; }
 body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-slot="conversation.composer.bar"] [data-composer-card] > [data-input-scroll] ~ div:not([data-composer-overlay]) { padding: 2px 8px 8px; }
 body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-slot="conversation.composer.bar"] [data-composer-dock]:empty { display: none; min-height: 0; padding: 0; }
 body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-slot="conversation.composer.bar"] [data-composer-input] { min-height: 44px; padding-left: 12px; }
@@ -177,9 +188,6 @@ body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"
 /* 只在可编辑 hero 输入态显示参考文案；禁用、阻塞和工作区选择态保留宿主真实文案。 */
 body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-slot="conversation.composer.bar"] [data-composer-card]:not(:has([data-composer-input][aria-disabled="true"])):not(:has([data-composer-input][contenteditable="false"])):not(:has([data-composer-input][aria-haspopup="menu"])) [data-composer-placeholder] { font-size: 0; }
 body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-slot="conversation.composer.bar"] [data-composer-card]:not(:has([data-composer-input][aria-disabled="true"])):not(:has([data-composer-input][contenteditable="false"])):not(:has([data-composer-input][aria-haspopup="menu"])) [data-composer-placeholder]::after { content: "随心输入"; color: var(--cx-text-3); font-size: 14px; line-height: 20px; opacity: .5; }
-/* hero 输入卡的 Codex 层级：暗色只留 1px 内高光，浅色沿用设计站记录的三层柔光。 */
-body[data-dsh-codex-style]:not([data-dsc-color-scheme="light"]) [data-conversation-content][data-content-phase="hero"] [data-slot="conversation.composer.bar"] [data-composer-card] { background: #2a2a2a; box-shadow: inset 0 0 1px #fff3; }
-body[data-dsh-codex-style][data-dsc-color-scheme="light"] [data-conversation-content][data-content-phase="hero"] [data-slot="conversation.composer.bar"] [data-composer-card] { background: #fff; box-shadow: 0 0 0 1px #0000000a, 0 2px 8px #0000000a, 0 4px 80px 8px #00000006; }
 /* hero 发送/停止沿用宿主动作，只取消宿主的 -2px 上移，保持与工具行同一中线。 */
 body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-slot="conversation.composer.bar"] [data-composer-card] button:is([aria-label="发送消息"], [aria-label="Send message"], [data-sending]) { transform: none; }
 
@@ -668,13 +676,15 @@ body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-ui.dsc-menu.dsc-m
 .dsc-model-panel > :not(.dsc-model-list) { flex: none; }
 .dsc-model-list { flex: 0 1 auto; min-height: 28px; max-height: 316px; overflow: auto; }
 .dsc-model-panel .dsc-option { min-height: 28px; padding: 4px 8px; gap: 6px; border-radius: 8px; font-size: 14px; line-height: 20px; }
-.dsc-model-panel :is(.dsc-option-copy, .dsc-model-group, .dsc-error) { overflow-wrap: anywhere; }
+.dsc-model-panel .dsc-option-copy > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dsc-model-panel .dsc-option > svg { flex: none; }
+.dsc-model-panel :is(.dsc-model-group, .dsc-error) { overflow-wrap: anywhere; }
 body[data-dsh-codex-style] .dsc-ui.dsc-model-panel .dsc-option:is(:hover, :focus-visible) { background-color: var(--dsc-picker-hover); }
 body[data-dsh-codex-style] .dsc-ui.dsc-model-panel .dsc-option[aria-disabled="true"]:is(:hover, :focus-visible) { background-color: transparent; }
 .dsc-ui.dsc-model-panel .dsc-option:focus-visible { outline-offset: -2px; }
-.dsc-menu.dsc-model-panel .dsc-menu-heading { font-size: 14px; line-height: 20px; color: var(--cx-text); font-weight: 500; padding: 6px 8px 10px; }
-.dsc-model-group { color: var(--cx-text-3); font-size: 12px; padding: 7px 8px 2px; }
-.dsc-model-search { border: 0; border-bottom: 1px solid var(--cx-border-l1); background: none; outline: none; padding: 6px 8px; width: 100%; margin-bottom: 3px; }
+.dsc-menu.dsc-model-panel .dsc-menu-heading { margin: 0; padding: 4px 8px; color: var(--cx-text-3); font-size: 12px; line-height: 16px; font-weight: 500; }
+.dsc-model-panel .dsc-model-group { color: var(--cx-text-3); font-size: 12px; line-height: 16px; padding: 4px 8px 2px; }
+.dsc-model-panel .dsc-model-search { border: 0; border-bottom: 1px solid var(--cx-border-l2); background: none; outline: none; padding: 4px 8px; width: 100%; margin-bottom: 3px; }
 .dsc-model-panel .dsc-model-search:focus-visible { outline: 2px solid var(--cx-focus); outline-offset: -2px; }
 .dsc-back { display: flex; align-items: center; gap: 4px; color: var(--cx-text-3); font-size: 12px !important; border-radius: 5px; }
 .dsc-back:hover { color: #fff; }
