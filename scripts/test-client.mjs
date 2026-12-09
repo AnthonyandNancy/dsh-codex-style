@@ -4094,7 +4094,7 @@ async function archiveSettingsBrowser(t, deviceScaleFactor = 1) {
   } finally { asar.close(); }
   const bundle = (await readFile(new URL('../lib/client.js', import.meta.url), 'utf8')).replace(
     '    return module.exports;',
-    'module.exports.fixture = { registerArchiveSettings, makeSidebarChrome, createSidebarPresentation, createArchiveFlow, createArchiveNotice, createSystemNotificationsFormSource: typeof createSystemNotificationsFormSource === "function" && createSystemNotificationsFormSource, createNotificationSource: typeof createNotificationSource === "function" && createNotificationSource, CSS_TEXT }; return module.exports;'
+    'module.exports.fixture = { registerArchiveSettings, makeSidebarChrome, createSidebarPresentation, createArchiveFlow, createArchiveNotice, ArchiveNotice, ArchiveConfirmation, createSystemNotificationsFormSource: typeof createSystemNotificationsFormSource === "function" && createSystemNotificationsFormSource, createNotificationSource: typeof createNotificationSource === "function" && createNotificationSource, CSS_TEXT }; return module.exports;'
   );
   const html = `<!doctype html><html lang="zh"><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/host.css"><link rel="stylesheet" href="/vendor.css"></head>
 <body data-dsh-codex-style="fixture" data-dsc-color-scheme="light"><main id="fixture"></main><script type="module">
@@ -4102,7 +4102,7 @@ import '/host.js';
 let plugin;
 window.__ModuleLoader__={load:d=>plugin=d.factory(Object.assign(id=>{if(!(id in fixtureModules))throw Error('Missing '+id);return fixtureModules[id];},{asset:x=>'/fixture-asset/'+x}))};
 await import('/plugin.js');
-const {registerArchiveSettings,makeSidebarChrome,createSidebarPresentation,createArchiveFlow,createArchiveNotice,createSystemNotificationsFormSource,createNotificationSource,CSS_TEXT}=plugin.fixture;
+const {registerArchiveSettings,makeSidebarChrome,createSidebarPresentation,createArchiveFlow,createArchiveNotice,ArchiveNotice,ArchiveConfirmation,createSystemNotificationsFormSource,createNotificationSource,CSS_TEXT}=plugin.fixture;
 const React=fixtureModules.react,h=React.createElement;
 const {Switch}=fixtureModules['@deepseek-ai/dsh-client-ui-primitives'];
 const {createSnapshotStore}=fixtureModules['@deepseek-ai/dsh-client-store'];
@@ -4184,6 +4184,66 @@ const ctx={slots,effect(){},locale:createSnapshotStore('zh'),
     // Native openSession returns void before history is opened.
   },archiveSession:id=>window.archiveMutations.push(['archive',id]),unarchiveSession:id=>window.archiveMutations.push(['unarchive',id])}
 };
+const notificationPinCalls=window.notificationPinCalls=[];
+window.configureNotificationWorkspaceActions=()=>{
+  const setWorkspaceIds=(key,id,add)=>{
+    const value=ctx.workspaces.list.getSnapshot();
+    ctx.workspaces.list.set({...value,[key]:add?[...new Set([...value[key],id])]:value[key].filter(item=>item!==id)});
+  };
+  const pin=async (id,pinned)=>{
+    notificationPinCalls.push([id,pinned]);
+    if(window.holdNotificationPin && !await new Promise(resolve=>{window.finishNotificationPin=resolve})) {
+      return {ok:false,error:{message:'宿主拒绝置顶'}};
+    }
+    setWorkspaceIds('pinnedSessionIds',id,pinned);
+  };
+  ctx.uiWorkspace.pinSession=id=>pin(id,true);
+  ctx.uiWorkspace.unpinSession=id=>pin(id,false);
+  ctx.uiWorkspace.archiveSession=async (id,options)=>{
+    archiveMutations.push(['archive',id,options?.stopActivity===true]);
+    if(window.holdNotificationArchive) await new Promise(resolve=>{window.finishNotificationArchive=resolve});
+    if(window.rejectNotificationArchive) throw Error('宿主拒绝归档');
+    const activity=window.notificationArchiveActivity;
+    if(activity?.length && !options?.stopActivity) {
+      throw Object.assign(new Error('workspace session active'),{
+        rpcError:{code:'workspace/session-active',details:{sessionId:id,activity}}
+      });
+    }
+    setWorkspaceIds('archivedSessionIds',id,true);
+  };
+  ctx.uiWorkspace.unarchiveSession=async id=>{
+    archiveMutations.push(['unarchive',id]);
+    setWorkspaceIds('archivedSessionIds',id,false);
+  };
+};
+const notificationHistoryCalls=window.notificationHistoryCalls=[];
+const historyPages=new Map(), waitingHistory=new Map();
+window.configureNotificationHistory=(pages=[],hold=false)=>{
+  historyPages.clear();
+  for(const [seq,result] of pages) historyPages.set(seq,result);
+  window.holdNotificationHistory=hold;
+  ctx.remote={session:{async events(request,signal){
+    const index=notificationHistoryCalls.length;
+    const call={request,aborted:signal.aborted,settled:false};
+    notificationHistoryCalls.push(call);
+    const abort=()=>{call.aborted=true;};
+    signal.addEventListener('abort',abort,{once:true});
+    try {
+      const result=historyPages.get(request.throughSeq) ?? {ok:false,error:{code:'session/not-found',message:'测试会话历史不可用'}};
+      // 可模拟服务收到取消后仍返回，以验证客户端是否丢弃旧结果。
+      if(window.holdNotificationHistory) return await new Promise(resolve=>waitingHistory.set(index,next=>resolve(next??result)));
+      return result;
+    } finally {
+      call.settled=true;
+      signal.removeEventListener('abort',abort);
+    }
+  }}};
+};
+window.settleNotificationHistory=(index,result)=>{
+  const settle=waitingHistory.get(index);
+  waitingHistory.delete(index);
+  settle(result);
+};
 const sidebar=createSidebarPresentation(),archiveFallback=createSnapshotStore(undefined);
 sidebar.pins={store:createSnapshotStore({available:false,unpinned:[]})};
 let bindForms, releaseForms;
@@ -4208,6 +4268,7 @@ const releaseConfig=registerArchiveSettings(ctx,archiveFallback,formSource);
 const Settings=slots.entriesOfSlot(config).find(entry=>entry.options.key===key).component;
 const notice=createArchiveNotice(id=>ctx.uiWorkspace.unarchiveSession(id));
 const archive=createArchiveFlow(ctx,notice);
+const archiveLocale=createSnapshotStore({active:'zh'});
 const notifications=createNotificationSource ? createNotificationSource() : undefined;
 const listeners=new Set();
 const feeds=[];
@@ -4258,15 +4319,19 @@ window.mountNotificationFeed();
 const Sidebar=makeSidebarChrome(ctx,sidebar,archive,archiveFallback,notifications);
 function Fixture(){
   const [detail,setDetail]=React.useState(true);
+  const [historyPermission,setHistoryPermission]=React.useState(undefined);
   window.showArchiveDetail=setDetail;
+  window.setNotificationHistoryPermission=setHistoryPermission;
+  const useRemoteAccess=historyPermission===undefined ? undefined : id=>id==='session/events' ? historyPermission : true;
   return h(React.Fragment,null,
-    h('div',{id:'archive-frame'},h('div',{style:{width:352,height:600}},h('div',{'data-slot':'sidebar'},h(Sidebar)))),
+    h('div',{id:'archive-frame'},h('div',{style:{width:352,height:600}},h('div',{'data-slot':'sidebar'},h(Sidebar,{useRemoteAccess})))),
     h('article',{'data-plugin-detail':key,style:{position:'absolute',inset:'32px 24px auto 380px'}},detail&&h(React.Fragment,null,
       h('h1',null,'DSH Codex Style'),
       h('p',{id:'plugin-description'},'插件介绍'),
       h('button',{type:'button',id:'before-archive-setting'},'介绍后的焦点起点'),
       h('section',{'data-plugin-config':''},h(Settings,{view:'page'})),
-      h('section',{'aria-label':'包含的组件'},h(Switch,{label:'现有组件',checked:true,onChange(){}})))));
+      h('section',{'aria-label':'包含的组件'},h(Switch,{label:'现有组件',checked:true,onChange(){}})))),
+    h(ArchiveNotice,{notice}),h(ArchiveConfirmation,{archive,locale:archiveLocale,workspaces:ctx.workspaces.list}));
 }
 const root=fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture'));
 window.unmountArchiveFixture=()=>{root.unmount();window.dropNotificationFeed();window.dropNotificationForm();window.dropArchiveView();releaseConfig();releaseOverride();releaseRoot();archive.dispose();notice.dispose();sidebar.dispose()};
@@ -4541,6 +4606,376 @@ test('sidebar notifications opens without marking read and keeps sidebar overlay
   assert.deepEqual(await page.evaluate(() => notificationFeedCounts()), [1]);
   assert.deepEqual(errors, []);
 });
+
+function notificationCompletionPage(seq, turn, text) {
+  return { ok: true, value: { cursor: seq, hasMore: true, records: [
+    { type: 'event', event: { seq: seq - 2, time: seq - 2, type: 'turn/start', data: { turn } } },
+    { type: 'event', event: { seq: seq - 1, time: seq - 1, type: 'assistant/message', surfaceOp: 'append',
+      data: { turn, step: 1, message: { role: 'assistant', content: [{ type: 'text', text }] }, stream: [] } } },
+    { type: 'event', event: { seq, time: seq, type: 'turn/end', data: { turn, reason: { kind: 'completed' } } } }
+  ] } };
+}
+
+test('sidebar notifications requests history at each visible completion cut', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await archiveSettingsBrowser(t);
+  const panel = page.getByRole('dialog', { name: '通知', exact: true });
+  const frame = [40, 20].map(seq => ({ sessionId: 'ordinary', seq, time: seq, read: false }));
+  await page.evaluate(({ frame, pages }) => {
+    configureNotificationHistory(pages);
+    pushNotifications(frame);
+  }, { frame, pages: [[20, notificationCompletionPage(20, 1, '第一轮正文')], [40, notificationCompletionPage(40, 2, '第二轮正文')]] });
+  const bell = page.getByRole('button', { name: '通知，2 条未读' });
+  await bell.waitFor();
+  assert.deepEqual(await page.evaluate(() => notificationHistoryCalls), [], 'history stays passive while the panel is closed');
+  await bell.click();
+  await panel.getByRole('button', { name: '打开会话：普通对话' }).last().waitFor();
+  const requests = () => page.evaluate(() => notificationHistoryCalls.map(call => call.request).sort((a, b) => a.throughSeq - b.throughSeq));
+  await page.waitForFunction(() => notificationHistoryCalls.length >= 2, undefined, { timeout: 2500 }).catch(async () => {
+    assert.equal((await requests()).length, 2, 'both visible completion rows must request history');
+  });
+  assert.deepEqual(await requests(), [20, 40].map(throughSeq => ({
+    address: { kind: 'session', sessionId: 'ordinary' },
+    throughSeq, maxMessages: 12, turnWindow: { minMessages: 1, minTurns: 1 }
+  })));
+  assert.deepEqual(await page.evaluate(() => [notificationNavigation, notificationReadCalls]), [[], []]);
+  assert.deepEqual(errors, []);
+});
+
+test('sidebar notifications loads only viewport rows and waits for the in-flight preview', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await archiveSettingsBrowser(t);
+  const bell = page.getByRole('button', { name: /^通知/ });
+  const list = page.getByRole('dialog', { name: '通知', exact: true }).getByRole('list');
+  const frame = Array.from({ length: 100 }, (_, i) => ({
+    sessionId: 'ordinary', seq: 100 - i, time: 100 - i, read: false
+  }));
+  await page.evaluate(frame => {
+    configureNotificationHistory([], true);
+    setNotificationHistoryPermission(false);
+    pushNotifications(frame);
+  }, frame);
+  await bell.click();
+  await list.getByRole('listitem').first().waitFor();
+  const viewportSeqs = () => list.evaluate((list, frame) => {
+    const viewport = list.getBoundingClientRect();
+    return Array.from(list.children).flatMap((row, i) => {
+      const box = row.getBoundingClientRect();
+      return box.bottom > viewport.top && box.top < viewport.bottom ? [frame[i].seq] : [];
+    });
+  }, frame);
+  const firstViewport = await viewportSeqs();
+  assert.ok(firstViewport.length > 1 && firstViewport.length < frame.length);
+  assert.deepEqual(await page.evaluate(() => notificationHistoryCalls), [], 'explicit permission denial disallows reads');
+  await page.evaluate(() => setNotificationHistoryPermission(true));
+  await page.waitForFunction(() => notificationHistoryCalls.length > 0);
+  const first = await page.evaluate(() => notificationHistoryCalls[0].request.throughSeq);
+  assert.ok(firstViewport.includes(first));
+  await list.evaluate(node => { node.scrollTop = node.scrollHeight; });
+  const lastViewport = await viewportSeqs();
+  assert.ok(lastViewport.includes(1) && !lastViewport.includes(first));
+  assert.equal(await page.evaluate(() => notificationHistoryCalls.length), 1, 'a pending read holds the next request');
+  await page.evaluate(() => settleNotificationHistory(0));
+  await page.waitForFunction(() => notificationHistoryCalls.length > 1);
+  const calls = await page.evaluate(() => notificationHistoryCalls);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].settled, true);
+  assert.ok(lastViewport.includes(calls[1].request.throughSeq), 'skips rows that left the viewport while waiting');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => notificationHistoryCalls[1].aborted);
+  assert.deepEqual(errors, []);
+});
+
+test('sidebar notifications cancels old preview reads on reset and reuses previews on read snapshots', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await archiveSettingsBrowser(t);
+  const bell = page.getByRole('button', { name: /^通知/ });
+  const panel = page.getByRole('dialog', { name: '通知', exact: true });
+  const row = { sessionId: 'ordinary', seq: 20, time: 20, read: false };
+  await page.evaluate(row => {
+    configureNotificationHistory([], true);
+    pushNotifications([row]);
+  }, row);
+  await bell.click();
+  await page.waitForFunction(() => notificationHistoryCalls.length > 0);
+  await page.evaluate(() => resetNotificationFeed());
+  await panel.getByText('正在加载通知…').waitFor();
+  await page.waitForFunction(() => notificationHistoryCalls[0].aborted);
+  await page.evaluate(row => pushNotifications([row]), row);
+  const open = panel.getByRole('button', { name: '打开会话：普通对话' });
+  await open.waitFor();
+  assert.equal(await page.evaluate(() => notificationHistoryCalls.length), 1, 'reset cannot overlap the old read in the same panel');
+  await page.evaluate(page => settleNotificationHistory(0, page), notificationCompletionPage(20, 1, '旧连接的正文'));
+  await page.waitForFunction(() => notificationHistoryCalls.length === 2);
+  await page.evaluate(({ row, page }) => {
+    settleNotificationHistory(1, page);
+    pushNotifications([{ ...row, read: true }]);
+  }, { row, page: notificationCompletionPage(20, 1, '当前连接的正文') });
+  await panel.getByRole('button', { name: '打开会话：普通对话（已读）' }).waitFor();
+  await panel.getByText('当前连接的正文', { exact: true }).waitFor();
+  assert.equal(await panel.getByText('旧连接的正文', { exact: true }).count(), 0);
+  assert.equal(await page.evaluate(() => notificationHistoryCalls.length), 2, 'same-generation read updates do not invalidate the result');
+  assert.deepEqual(errors, []);
+});
+
+test('sidebar notifications displays only the same completed turn under the session title', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await archiveSettingsBrowser(t);
+  const panel = page.getByRole('dialog', { name: '通知', exact: true });
+  const frame = [40, 20].map(seq => ({ sessionId: 'ordinary', seq, time: seq, read: false }));
+  const second = notificationCompletionPage(40, 2, '');
+  const records = second.value.records;
+  const earlier = notificationCompletionPage(37, 1, '上一轮不应出现').value.records[1];
+  const assistant = notificationCompletionPage(39, 2, '').value.records[1];
+  assistant.event.data.message.content = [
+    { type: 'thinking', thinking: '隐藏思考' },
+    { type: 'text', text: '第二轮正文\n\t' },
+    { type: 'toolCall', name: 'fixture', arguments: { secret: '工具参数' } },
+    { type: 'text', text: '<em>仅作文本</em>' }
+  ];
+  records.splice(0, 2, earlier,
+    { type: 'event', event: { seq: 37, time: 37, type: 'turn/start', data: { turn: 2 } } },
+    assistant, records[1]);
+  records[3].event.data.interrupted = true;
+  records[3].event.data.message.content[0].text = '中断的文本';
+
+  await page.evaluate(({ frame, pages }) => {
+    configureNotificationHistory(pages, true);
+    pushNotifications(frame);
+  }, { frame, pages: [[20, notificationCompletionPage(20, 1, '第一轮正文 ' + '长🧪'.repeat(700))], [40, second]] });
+  await page.getByRole('button', { name: /^通知/ }).click();
+  const rows = panel.getByRole('listitem');
+  const firstOpen = rows.first().getByRole('button', { name: '打开会话：普通对话' });
+  await firstOpen.focus();
+  await page.waitForFunction(() => notificationHistoryCalls.length === 1);
+  await page.evaluate(() => settleNotificationHistory(0));
+  await page.waitForFunction(() => notificationHistoryCalls.length === 2);
+  await page.evaluate(() => settleNotificationHistory(1));
+
+  const preview = rows.first().locator('.dsc-notification-preview');
+  await preview.getByText('第二轮正文 <em>仅作文本</em>', { exact: true }).waitFor();
+  assert.equal(await preview.locator('em').count(), 0);
+  assert.doesNotMatch(await panel.innerText(), /上一轮不应出现|隐藏思考|工具参数|中断的文本|会话已完成/);
+  const firstTurn = rows.last().locator('.dsc-notification-preview');
+  const expected = Array.from('第一轮正文 ' + '长🧪'.repeat(700)).slice(0, 600).join('');
+  await firstTurn.getByText(expected, { exact: true }).waitFor();
+  assert.equal(await firstTurn.textContent(), expected, 'the cutoff preserves code points');
+  const bounds = await rows.last().evaluate(row => {
+    const title = row.querySelector('.dsc-notification-title'), preview = row.querySelector('.dsc-notification-preview');
+    const titleBox = title.getBoundingClientRect(), previewBox = preview.getBoundingClientRect();
+    const style = getComputedStyle(preview);
+    return { below: previewBox.top >= titleBox.bottom, height: previewBox.height,
+      font: style.fontSize, lineHeight: style.lineHeight, clamp: style.webkitLineClamp };
+  });
+  assert.deepEqual(bounds, { below: true, height: 32, font: '12px', lineHeight: '16px', clamp: '2' });
+  assert.equal(await firstOpen.evaluate(node => node === document.activeElement), true);
+  await page.evaluate(() => setNotificationDirectory('ready', '重命名后'));
+  await rows.first().getByRole('button', { name: '打开会话：重命名后' }).waitFor();
+  assert.equal(await preview.textContent(), '第二轮正文 <em>仅作文本</em>');
+  assert.equal(await page.evaluate(() => notificationHistoryCalls.length), 2);
+  assert.deepEqual(await page.evaluate(() => [notificationNavigation, notificationReadCalls]), [[], []]);
+  assert.deepEqual(errors, []);
+});
+
+test('sidebar notifications keeps targets navigable when the completion preview is unavailable', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await archiveSettingsBrowser(t);
+  const panel = page.getByRole('dialog', { name: '通知', exact: true });
+  const wrongCursor = notificationCompletionPage(40, 2, '游标不匹配');
+  wrongCursor.value.cursor = 39;
+  const wrongEnd = notificationCompletionPage(60, 3, '结尾不匹配');
+  wrongEnd.value.records.at(-1).event.data.reason.kind = 'cancelled';
+  const malformed = notificationCompletionPage(80, 4, '异常响应');
+  malformed.value.records = null;
+  const pages = [
+    [20, notificationCompletionPage(20, 1, ' \n\t ')],
+    [40, wrongCursor], [60, wrongEnd], [80, malformed],
+    [100, { ok: false, error: { code: 'gateway/forbidden', message: '历史读取被拒绝' } }]
+  ];
+  const frame = pages.map(([seq]) => ({ sessionId: 'ordinary', seq, time: seq, read: false }));
+  await page.evaluate(({ frame, pages }) => {
+    configureNotificationHistory(pages);
+    pushNotifications(frame);
+  }, { frame, pages });
+  await page.getByRole('button', { name: /^通知/ }).click();
+  const opens = panel.getByRole('button', { name: '打开会话：普通对话' });
+  await opens.last().waitFor();
+  await page.waitForFunction(() => notificationHistoryCalls.filter(call => call.settled).length === 5);
+  assert.equal(await panel.getByText('暂无消息预览', { exact: true }).count(), 5);
+  assert.equal(await panel.getByRole('alert').count(), 0);
+  assert.doesNotMatch(await panel.innerText(), /游标不匹配|结尾不匹配|异常响应|历史读取被拒绝/);
+  await opens.last().click();
+  await page.waitForFunction(() => notificationReadCalls.length === 1);
+  assert.deepEqual(await page.evaluate(() => [notificationNavigation, notificationReadCalls]),
+    [['ordinary'], [{ sessionId: 'ordinary', seq: 100 }]]);
+  assert.deepEqual(errors, []);
+});
+
+test('sidebar notifications pins from the action rail without changing inbox order or unread state', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await archiveSettingsBrowser(t);
+  const bell = page.getByRole('button', { name: /^通知/ });
+  const panel = page.getByRole('dialog', { name: '通知', exact: true });
+  const frame = [40, 20].map(seq => ({ sessionId: 'ordinary', seq, time: seq, read: false }));
+  await page.evaluate(({ frame, pages }) => {
+    configureNotificationWorkspaceActions();
+    configureNotificationHistory(pages);
+    window.holdNotificationPin=true;
+    pushNotifications(frame);
+  }, { frame, pages: [[40, notificationCompletionPage(40, 2, '后一个完成')], [20, notificationCompletionPage(20, 1, '先一个完成')]] });
+  await bell.focus();
+  await page.keyboard.press('Enter');
+  const rows = panel.getByRole('listitem');
+  const first = rows.first();
+  const pin = first.getByRole('button', { name: '置顶聊天', exact: true });
+  await pin.waitFor();
+  const title = first.locator('.dsc-notification-title');
+  const before = await title.boundingBox();
+  const opacity = () => pin.evaluate(node => getComputedStyle(node.parentElement).opacity);
+  assert.equal(await opacity(), '0');
+  await first.hover();
+  assert.equal(await opacity(), '1');
+  assert.deepEqual(await title.boundingBox(), before, 'the rail does not shift the title when revealed');
+  await page.mouse.move(830, 20);
+  await page.keyboard.press('Tab');
+  assert.equal(await first.getByRole('button', { name: /^打开会话/ }).evaluate(node => node === document.activeElement), true);
+  assert.equal(await opacity(), '1');
+  await page.keyboard.press('Tab');
+  assert.equal(await pin.evaluate(node => node === document.activeElement), true);
+  await page.keyboard.press('Enter');
+  await rows.last().getByRole('button', { name: '置顶聊天', exact: true }).press('Enter');
+  assert.deepEqual(await page.evaluate(() => notificationPinCalls), [['ordinary', true]]);
+  assert.equal(await pin.getAttribute('aria-pressed'), 'false', 'a pending write does not optimistically change the pin state');
+  await page.evaluate(() => finishNotificationPin(false));
+  await panel.getByRole('alert').filter({ hasText: '宿主拒绝置顶' }).waitFor();
+  await pin.press('Enter');
+  await page.keyboard.press('Escape');
+  await panel.waitFor({ state: 'hidden' });
+  await bell.click();
+  await pin.press('Enter');
+  assert.deepEqual(await page.evaluate(() => notificationPinCalls), [['ordinary', true], ['ordinary', true]],
+    'reopening the inbox cannot duplicate the held retry');
+  await page.evaluate(() => { window.holdNotificationPin=false; finishNotificationPin(true); });
+  const unpin = first.getByRole('button', { name: '取消置顶聊天', exact: true });
+  await unpin.waitFor();
+  assert.equal(await unpin.getAttribute('aria-pressed'), 'true');
+  assert.equal(await panel.getByRole('alert').count(), 0);
+  await rows.last().getByText('先一个完成', { exact: true }).waitFor();
+  assert.deepEqual(await rows.locator('.dsc-notification-preview').allTextContents(), ['后一个完成', '先一个完成']);
+  await unpin.press('Enter');
+  await pin.waitFor();
+  assert.deepEqual(await page.evaluate(() => notificationPinCalls), [['ordinary', true], ['ordinary', true], ['ordinary', false]]);
+  assert.deepEqual(await page.evaluate(() => [notificationNavigation, notificationReadCalls, archiveMutations]), [[], [], []]);
+  assert.equal(await bell.getAttribute('aria-label'), '通知，2 条未读');
+  assert.deepEqual(errors, []);
+});
+
+test('sidebar notifications preserves an idle archive and Undo without marking read', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await archiveSettingsBrowser(t);
+  const bell = page.getByRole('button', { name: /^通知/ });
+  const panel = page.getByRole('dialog', { name: '通知', exact: true });
+  await page.evaluate(() => {
+    configureNotificationWorkspaceActions();
+    window.rejectNotificationArchive=true;
+    pushNotifications([{ sessionId: 'ordinary', seq: 20, time: 20, read: false }]);
+  });
+  await bell.click();
+  const archive = panel.getByRole('button', { name: '归档聊天', exact: true });
+  await archive.press('Enter');
+  await panel.getByRole('alert').filter({ hasText: '宿主拒绝归档' }).waitFor();
+  assert.equal(await bell.getAttribute('aria-label'), '通知，1 条未读');
+  await page.evaluate(() => { window.rejectNotificationArchive=false; });
+  await archive.press('Enter');
+  const mark = panel.getByRole('button', { name: '标为已读', exact: true });
+  await mark.waitFor();
+  assert.equal(await mark.evaluate(node => node === document.activeElement), true);
+  assert.equal(await panel.getByRole('button', { name: /^打开会话/ }).count(), 0);
+  const undo = page.getByRole('button', { name: '撤销', exact: true });
+  await undo.click();
+  if (!await panel.isVisible()) await bell.click();
+  await panel.getByRole('button', { name: /^打开会话/ }).waitFor();
+  assert.deepEqual(await page.evaluate(() => [archiveMutations, notificationReadCalls, notificationNavigation]),
+    [[['archive', 'ordinary', false], ['archive', 'ordinary', false], ['unarchive', 'ordinary']], [], []]);
+  assert.deepEqual(errors, []);
+});
+
+test('sidebar notifications discards a late active archive confirmation for an evicted row', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await archiveSettingsBrowser(t);
+  const bell = page.getByRole('button', { name: /^通知/ });
+  const panel = page.getByRole('dialog', { name: '通知', exact: true });
+  const confirmation = page.locator('.dsc-archive-confirm__panel');
+  const row = { sessionId: 'ordinary', seq: 20, time: 20, read: false };
+  await page.evaluate(row => {
+    configureNotificationWorkspaceActions();
+    window.holdNotificationArchive = true;
+    window.notificationArchiveActivity = [{ kind: 'subagent', items: [{ id: 'child' }] }];
+    pushNotifications([row]);
+  }, row);
+  await bell.click();
+  const archiveAction = panel.getByRole('button', { name: '归档聊天', exact: true });
+  await archiveAction.press('Enter');
+  await page.waitForFunction(() => typeof finishNotificationArchive === 'function');
+  await page.evaluate(() => pushNotifications([]));
+  await panel.getByText('暂无通知').waitFor();
+  await page.evaluate(async () => {
+    window.holdNotificationArchive = false;
+    finishNotificationArchive();
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  assert.equal(await confirmation.count(), 0, 'a removed origin cannot publish an interactive modal');
+  await panel.getByText('暂无通知').waitFor();
+  await page.evaluate(row => pushNotifications([row]), row);
+  await archiveAction.press('Enter');
+  await confirmation.waitFor();
+  await page.keyboard.press('Escape');
+  await confirmation.waitFor({ state: 'hidden' });
+  assert.deepEqual(await page.evaluate(() => [archiveMutations, notificationReadCalls, notificationNavigation]),
+    [[['archive', 'ordinary', false], ['archive', 'ordinary', false]], [], []]);
+  assert.deepEqual(errors, []);
+});
+
+for (const floating of [false, true]) {
+  test(`sidebar notifications hands active archive to the existing confirmation (${floating ? 'floating' : 'docked'})`, { skip: modelPickerBrowserSkip }, async t => {
+    const { page, errors } = await archiveSettingsBrowser(t);
+    const bell = page.getByRole('button', { name: /^通知/ });
+    const shell = page.locator('#dsc-sidebar-card');
+    const panel = page.getByRole('dialog', { name: '通知', exact: true });
+    const confirmation = page.getByRole('dialog', { name: '停止并归档此聊天？', exact: true });
+    if (floating) {
+      await page.evaluate(() => document.querySelector('#archive-frame').setAttribute('data-sidebar-collapsed',''));
+      await page.locator('#dsc-sidebar-card[data-open="false"]').waitFor({ state: 'attached' });
+      await page.evaluate(() => showNotificationPreview());
+      await page.locator('#dsc-sidebar-card[data-mode="floating"][data-open="true"]').waitFor();
+    }
+    await page.evaluate(() => {
+      configureNotificationWorkspaceActions();
+      window.notificationArchiveActivity=[{kind:'subagent',items:[{id:'child'}]}];
+      pushNotifications([{ sessionId: 'ordinary', seq: 20, time: 20, read: false }]);
+    });
+    const archive = panel.getByRole('button', { name: '归档聊天', exact: true });
+    const launch = async () => {
+      await bell.click();
+      await archive.press('Enter');
+      await confirmation.waitFor();
+      await panel.waitFor({ state: 'hidden' });
+    };
+    await launch();
+    await page.keyboard.press('Escape');
+    await confirmation.waitFor({ state: 'hidden' });
+    assert.equal(await shell.getAttribute('data-open'), 'true', 'Escape cancels the confirmation, not the sidebar');
+    assert.equal(await bell.evaluate(node => node === document.activeElement), true);
+    assert.deepEqual(await page.evaluate(() => archiveMutations), [['archive', 'ordinary', false]]);
+
+    await launch();
+    await confirmation.getByRole('button', { name: '停止并归档', exact: true }).click();
+    await confirmation.waitFor({ state: 'hidden' });
+    assert.equal(await shell.getAttribute('data-open'), 'true', 'mouse confirmation also preserves the sidebar for focus return');
+    assert.equal(await bell.evaluate(node => node === document.activeElement), true);
+    await bell.click();
+    const mark = panel.getByRole('button', { name: '标为已读', exact: true });
+    await mark.waitFor();
+    assert.deepEqual(await page.evaluate(() => [archiveMutations, notificationNavigation, notificationReadCalls]),
+      [[['archive', 'ordinary', false], ['archive', 'ordinary', false], ['archive', 'ordinary', true]], [], []]);
+    await mark.click();
+    await page.waitForFunction(() => notificationReadCalls.length === 1);
+    assert.deepEqual(await page.evaluate(() => notificationReadCalls), [{ sessionId: 'ordinary', seq: 20 }]);
+    assert.deepEqual(errors, []);
+  });
+}
 
 test('sidebar notifications waits for the archive baseline before offering navigation', { skip: modelPickerBrowserSkip }, async t => {
   const { page } = await archiveSettingsBrowser(t);

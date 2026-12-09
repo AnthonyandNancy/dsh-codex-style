@@ -383,10 +383,18 @@ function makeSidebarChrome(ctx, sidebar, archive, archiveFallback, notifications
     const [searchOpen, setSearchOpen] = useState(false);
     const [notificationOpen, setNotificationOpen] = useState(false);
     const inbox = useSource(notifications?.store ?? EMPTY_WORKSPACE_VIEW_SOURCE);
+    const canReadNotificationHistory = useRemoteAccess?.('session/events') !== false;
     const unreadCount = inbox?.items.filter(item => !item.read).length ?? 0;
     const notificationAnchor = useRef(null);
     const notificationPanel = useRef(null);
+    const notificationArchive = useRef(null);
+    const notificationWorkspaceRequests = useRef(new Set());
     const closeNotifications = useCallback(() => setNotificationOpen(false), []);
+    const handoffNotificationArchive = useCallback(request => {
+      notificationArchive.current = request;
+      sidebar.hold();
+      closeNotifications();
+    }, [closeNotifications]);
     const [query, setQuery] = useState('');
     const [error, setError] = useState('');
     const [geometry, setGeometry] = useState(null);
@@ -447,18 +455,22 @@ function makeSidebarChrome(ctx, sidebar, archive, archiveFallback, notifications
     useLayoutEffect(() => { if (inboxOpen) sidebar.hold(); }, [inboxOpen]);
     useEffect(() => { if (!shown || category !== 'home') closeNotifications(); }, [shown, category, closeNotifications]);
     useEffect(closeNotifications, [selectedCategory, closeNotifications]);
-    const leaveShell = () => { if (!viewMenuOpen && !inboxOpen) sidebar.leave(); };
+    const ownsNotificationArchive = () => notificationArchive.current && archive.isPending(notificationArchive.current);
+    const leaveShell = () => { if (!viewMenuOpen && !inboxOpen && !ownsNotificationArchive()) sidebar.leave(); };
     useEffect(() => {
       const floating = collapsed && Boolean(preview);
       if (!floating && !inboxOpen) return;
       const outside = e => {
+        if (ownsNotificationArchive()) return;
         if (viewMenuOpen && isInsideMenuTarget(e.target, viewRootPanel, [viewChildPanel, viewAnchor])) return;
         if (inboxOpen && isInsideMenuTarget(e.target, notificationPanel, [notificationAnchor])) return;
         // React 的 capture 会沿 portal 祖先传播，项目菜单/详情卡也属于侧栏。
         if (insidePointer.current !== e && !e.target.closest?.('[data-dsc-preview-trigger]')) sidebar.hide();
       };
       const blur = () => { closeNotifications(); if (floating) sidebar.hide(); };
-      const escape = e => { if (e.key === 'Escape' && !e.defaultPrevented) { sidebar.hide(); e.preventDefault(); } };
+      const escape = e => {
+        if (e.key === 'Escape' && !e.defaultPrevented && !ownsNotificationArchive()) { sidebar.hide(); e.preventDefault(); }
+      };
       if (floating) {
         document.addEventListener('pointerdown', outside);
         document.addEventListener('keydown', escape);
@@ -614,7 +626,9 @@ function makeSidebarChrome(ctx, sidebar, archive, archiveFallback, notifications
     return h(React.Fragment, null, h('span', { ref: marker, 'aria-hidden': true }), createPortal(shell, document.body), viewMenuPanel,
       inboxOpen && h(NotificationPanel, {
         ctx, source: notifications, snapshot: inbox, anchor: notificationAnchor, panelRef: notificationPanel,
-        id: SIDEBAR_NOTIFICATION_PANEL_ID, onClose: closeNotifications, anchorRevision: geometry
+        id: SIDEBAR_NOTIFICATION_PANEL_ID, onClose: closeNotifications, anchorRevision: geometry,
+        canReadHistory: canReadNotificationHistory, archive, onArchiveConfirm: handoffNotificationArchive,
+        workspaceRequests: notificationWorkspaceRequests.current
       }));
   };
 }

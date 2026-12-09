@@ -241,35 +241,250 @@ function notificationTarget(ctx, sessionId, catalog, workspaces) {
   return { status: 'visible', title: session.title || session.displayTitle || '未命名对话' };
 }
 
-function NotificationRow({ ctx, source, item, target, action }) {
+function notificationPreviewText(content) {
+  if (!Array.isArray(content)) return undefined;
+  let text = '', budget = 4096;
+  for (const block of content) {
+    if (budget-- <= 0) break;
+    if (block?.type !== 'text' || typeof block.text !== 'string') continue;
+    text += ' ';
+    for (const char of block.text) {
+      if (budget-- <= 0) break;
+      text += char;
+    }
+  }
+  const normalized = text.replace(/\s+/gu, ' ').trim();
+  return Array.from(normalized).slice(0, 600).join('') || undefined;
+}
+
+function notificationPreviewOf(page, seq) {
+  const records = page?.records;
+  if (page?.cursor !== seq || !Array.isArray(records)) return undefined;
+  const tail = records.at(-1);
+  const end = tail?.event;
+  const turn = end?.data?.turn;
+  if (tail?.type !== 'event' || end?.seq !== seq || end.type !== 'turn/end' ||
+      end.data?.reason?.kind !== 'completed' || !Number.isSafeInteger(turn) || turn < 0) return undefined;
+
+  for (let offset = 2; offset <= Math.min(records.length, 256); offset++) {
+    const record = records.at(-offset);
+    const event = record?.event;
+    if (record?.type !== 'event' || event?.seq !== seq + 1 - offset ||
+        event.type === 'turn/start' || event.type === 'turn/end') break;
+    const data = event.data;
+    if (event.type !== 'assistant/message' || data?.turn !== turn || data.interrupted ||
+        data.message?.role !== 'assistant') continue;
+    const text = notificationPreviewText(data.message.content);
+    if (text !== undefined) return text;
+  }
+  return undefined;
+}
+
+const notificationRowKey = item => notificationConnections.get(item) + ':' + notificationKey(item);
+
+function isCurrentNotificationTarget(ctx, source, item, key) {
+  const snapshot = source.store.getSnapshot();
+  return snapshot.status === 'ready' && snapshot.items.some(row => notificationRowKey(row) === key) &&
+    notificationTarget(ctx, item.sessionId, ctx.sessions.list.getSnapshot(), ctx.workspaces.list.getSnapshot()).status === 'visible';
+}
+
+function useNotificationPreviews(ctx, source, list, rows, enabled) {
+  const [previews, setPreviews] = useState(new Map());
+  const active = useRef(null);
+  const pending = useRef(null);
+
+  useLayoutEffect(() => {
+    if (!enabled || !list || typeof IntersectionObserver !== 'function') return undefined;
+    let entries = new Map(), keys = new Set();
+    const visible = new Set();
+    const cache = new Map();
+    const publish = () => setPreviews(new Map(cache));
+    const isCurrent = ({ item, key }) => isCurrentNotificationTarget(ctx, source, item, key);
+
+    function pump() {
+      if (pending.current || active.current !== scope || !visible.size) return;
+      const viewport = list.getBoundingClientRect();
+      for (const [node, row] of entries) {
+        if (!visible.has(node) || cache.has(row.key) || !isCurrent(row)) continue;
+        // 滚动可能先于观察器回调；发出下一次读取前重新检查可视范围。
+        const box = node.getBoundingClientRect();
+        if (box.bottom <= viewport.top || box.top >= viewport.bottom) continue;
+        const controller = new AbortController();
+        const { item, key } = row;
+        pending.current = { scope, key, controller };
+        void (async () => {
+          let preview;
+          try {
+            const result = await ctx.remote.session.events({
+              address: { kind: 'session', sessionId: item.sessionId },
+              throughSeq: item.seq,
+              maxMessages: 12,
+              turnWindow: { minMessages: 1, minTurns: 1 }
+            }, controller.signal);
+            if (result?.ok === true && !controller.signal.aborted && isCurrent(row)) {
+              preview = notificationPreviewOf(result.value, item.seq);
+            }
+          } catch {
+            // 历史接口不可用不影响收件箱或会话导航。
+          } finally {
+            if (active.current === scope && !controller.signal.aborted && keys.has(key) && isCurrent(row)) {
+              cache.set(key, preview);
+              publish();
+            }
+            pending.current = null;
+            active.current?.pump();
+          }
+        })();
+        return;
+      }
+    }
+
+    const observer = new IntersectionObserver(changes => {
+      if (active.current !== scope) return;
+      for (const { target, intersectionRatio } of changes) {
+        if (intersectionRatio > 0 && entries.has(target)) visible.add(target);
+        else visible.delete(target);
+      }
+      pump();
+    }, { root: list, threshold: 0.0001 });
+    const scope = {
+      pump,
+      sync(rows) {
+        const next = new Map();
+        rows.forEach((row, index) => {
+          const node = list.children[index];
+          if (node && row.target.status === 'visible') next.set(node, row);
+        });
+        for (const [node, row] of entries) {
+          if (next.get(node)?.key === row.key) continue;
+          observer.unobserve(node);
+          visible.delete(node);
+        }
+        for (const [node, row] of next) {
+          if (entries.get(node)?.key !== row.key) observer.observe(node);
+        }
+        entries = next;
+        keys = new Set(Array.from(entries.values(), row => row.key));
+        let changed = false;
+        for (const key of cache.keys()) {
+          if (keys.has(key)) continue;
+          cache.delete(key);
+          changed = true;
+        }
+        if (changed) publish();
+        const request = pending.current;
+        if (request?.scope === scope && !keys.has(request.key)) request.controller.abort();
+        pump();
+      }
+    };
+    active.current = scope;
+    return () => {
+      active.current = null;
+      observer.disconnect();
+      if (pending.current?.scope === scope) pending.current.controller.abort();
+      if (cache.size) setPreviews(new Map());
+    };
+  }, [ctx, source, list, enabled]);
+  useLayoutEffect(() => { active.current?.sync(rows); }, [ctx, source, list, rows, enabled]);
+  return previews;
+}
+
+function NotificationRow({
+  ctx, source, item, target, action, preview, pinned, anchor, archive, workspaceRequests, onArchiveConfirm
+}) {
+  const previewId = useId();
+  const row = useRef(null), mark = useRef(null), archiveTrigger = useRef(null);
+  const [workspaceError, setWorkspaceError] = useState('');
   // 保留在途按钮的焦点，使 Escape 仍由局部对话框接收；activate 负责防重。
   const pending = action?.pending || undefined;
   const act = () => source.activate(ctx, item, target.status);
   const visible = target.status === 'visible';
-  const stamp = h('span', { className: 'dsc-notification-time' }, relativeTime(item.time));
-  const headline = h('span', null, '会话已完成');
   const status = target.status === 'loading' ? '正在加载会话…' : '会话不可用';
-  return h('li', { className: 'dsc-notification-row', 'data-unread': !item.read },
-    visible ? h('button', {
-      type: 'button', className: 'dsc-notification-open', 'aria-disabled': pending,
-      'aria-label': '打开会话：' + target.title + (item.read ? '（已读）' : ''), onClick: act
-    },
-      h('span', { className: 'dsc-notification-line' }, headline, stamp),
-      h('span', { className: 'dsc-notification-title', title: target.title }, target.title))
+  const { sessionId } = item;
+  const canPin = typeof ctx.uiWorkspace.pinSession === 'function' && typeof ctx.uiWorkspace.unpinSession === 'function';
+  const canArchive = archive && typeof ctx.uiWorkspace.archiveSession === 'function';
+
+  useLayoutEffect(() => {
+    if (visible) return;
+    setWorkspaceError('');
+    const trigger = archiveTrigger.current;
+    archiveTrigger.current = null;
+    // 空闲归档更新目录时，若焦点原本在被移除的归档按钮上，则移到该条的可用操作。
+    if (trigger && !trigger.isConnected && trigger.ownerDocument.activeElement === trigger.ownerDocument.body) {
+      (mark.current ?? anchor.current)?.focus({ preventScroll: true });
+    }
+  }, [visible, anchor]);
+
+  const runWorkspaceAction = async (kind, trigger) => {
+    const key = notificationRowKey(item);
+    const requestKey = JSON.stringify([notificationConnections.get(item), sessionId]);
+    const isCurrent = () => row.current?.isConnected && isCurrentNotificationTarget(ctx, source, item, key);
+    if (workspaceRequests.has(requestKey) || !isCurrent()) return;
+    workspaceRequests.add(requestKey);
+    setWorkspaceError('');
+    try {
+      if (kind === 'archive') {
+        archiveTrigger.current = trigger.ownerDocument.activeElement === trigger ? trigger : null;
+        const focusTargets = [anchor.current];
+        await archive.request(sessionId, focusTargets);
+        const confirmation = archive.confirmation.getSnapshot();
+        if (confirmation?.sessionId === sessionId && confirmation.focusTargets === focusTargets) {
+          if (isCurrent()) onArchiveConfirm(confirmation);
+          else archive.cancel(confirmation);
+        }
+      } else {
+        const current = ctx.workspaces.list.getSnapshot().pinnedSessionIds?.includes(sessionId);
+        const result = current ? await ctx.uiWorkspace.unpinSession(sessionId) : await ctx.uiWorkspace.pinSession(sessionId);
+        if (result === false || result?.ok === false) throw result?.error || new Error('宿主未接受更改');
+      }
+    } catch (error) {
+      if (kind === 'archive') archiveTrigger.current = null;
+      if (isCurrent()) setWorkspaceError((kind === 'archive' ? '无法归档会话：' : '无法更改置顶：') + errorText(error));
+    } finally {
+      workspaceRequests.delete(requestKey);
+    }
+  };
+
+  return h('li', { ref: row, className: 'dsc-notification-row', 'data-unread': !item.read },
+    visible ? h('div', { className: 'dsc-notification-entry' },
+      h('button', {
+        type: 'button', className: 'dsc-notification-open', 'aria-disabled': pending, 'aria-describedby': previewId,
+        'aria-label': '打开会话：' + target.title + (item.read ? '（已读）' : ''), onClick: act
+      },
+        h('span', { className: 'dsc-notification-title', title: target.title }, target.title),
+        h('span', { className: 'dsc-notification-preview', id: previewId }, preview ?? '暂无消息预览')),
+      (canPin || canArchive) && h('div', { className: 'dsc-notification-row-actions' },
+        canPin && h(ThreadAction, {
+          label: pinned ? '取消置顶聊天' : '置顶聊天', pressed: pinned, active: true, onIntent() {},
+          onClick: event => runWorkspaceAction('pin', event.currentTarget)
+        }, h(PinMark, { filled: pinned })),
+        canArchive && h(ThreadAction, {
+          label: '归档聊天', active: true, onIntent() {}, onClick: event => runWorkspaceAction('archive', event.currentTarget)
+        }, h(PrototypeIcon, { name: 'siteArchive', className: 'dsc-site-icon' }))))
       : h('div', { className: 'dsc-notification-stale' },
-        h('div', { className: 'dsc-notification-line' }, headline, stamp),
+        h('div', { className: 'dsc-notification-line' }, h('span', null, '会话已完成'),
+          h('span', { className: 'dsc-notification-time' }, relativeTime(item.time))),
         h('div', { className: 'dsc-notification-line' },
           h('span', { className: 'dsc-notification-title' }, status),
           target.status === 'unavailable' && !item.read && h('button', {
-            type: 'button', className: 'dsc-notification-read', 'aria-disabled': pending, onClick: act
+            ref: mark, type: 'button', className: 'dsc-notification-read', 'aria-disabled': pending, onClick: act
           }, '标为已读'))),
-    h(ErrorLine, { text: action?.error }));
+    h(ErrorLine, { text: action?.error }),
+    visible && h(ErrorLine, { text: workspaceError }));
 }
 
-function NotificationPanel({ ctx, source, snapshot, anchor, panelRef, onClose, anchorRevision, id }) {
+function NotificationPanel({
+  ctx, source, snapshot, anchor, panelRef, onClose, anchorRevision, id, canReadHistory, archive, onArchiveConfirm, workspaceRequests
+}) {
   const catalog = useSource(ctx.sessions.list);
   const workspaces = useSource(ctx.workspaces.list);
   const actions = useSource(source.actions);
+  const [list, setList] = useState(null);
+  const rows = useMemo(() => snapshot.items.map(item => ({
+    key: notificationRowKey(item), item, target: notificationTarget(ctx, item.sessionId, catalog, workspaces)
+  })), [ctx, snapshot.items, catalog, workspaces]);
+  const readHistory = canReadHistory && typeof ctx.remote?.session?.events === 'function';
+  const previews = useNotificationPreviews(ctx, source, list, rows, readHistory);
   const message = snapshot.status === 'loading' ? '正在加载通知…'
     : snapshot.status === 'unavailable' ? '通知暂不可用'
     : snapshot.items.length === 0 ? '暂无通知' : null;
@@ -279,9 +494,10 @@ function NotificationPanel({ ctx, source, snapshot, anchor, panelRef, onClose, a
   },
     h('h2', null, '通知'),
     message ? h('p', { className: 'dsc-notification-state', role: 'status' }, message)
-      : h('ul', { className: 'dsc-notification-list', role: 'list' },
-        snapshot.items.map(item => h(NotificationRow, {
-          key: notificationConnections.get(item) + ':' + notificationKey(item), ctx, source, item,
-          action: actions.get(notificationKey(item)), target: notificationTarget(ctx, item.sessionId, catalog, workspaces)
+      : h('ul', { ref: setList, className: 'dsc-notification-list', role: 'list' },
+        rows.map(({ key, item, target }) => h(NotificationRow, {
+          key, ctx, source, item, target, action: actions.get(notificationKey(item)),
+          preview: readHistory ? previews.get(key) : undefined, anchor, archive, onArchiveConfirm,
+          pinned: workspaces.pinnedSessionIds?.includes(item.sessionId) === true, workspaceRequests
         }))));
 }
