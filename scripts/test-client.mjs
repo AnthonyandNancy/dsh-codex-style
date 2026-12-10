@@ -934,6 +934,28 @@ test('summary accepts only presented outputs and deduplicates the exact path by 
   assert.equal(facts.webSources.length, 0);
 });
 
+test('summary only lists proven edited output paths across worktrees', async () => {
+  const { collectSummaryChatFacts } = await loadClientExports('collectSummaryChatFacts');
+  const worktree = 'D:/trees/fix/src/readme.md', checkout = 'D:/repo/src/readme.md';
+  const delivered = { path: 'd:\\trees\\fix\\final.md', seq: 40, index: 2 };
+  const relativeDelivery = { path: 'src/readme.md', seq: 40, index: 0 };
+  const data = (paths, presented) => ({
+    data: new Map([['deliverables', { produced: paths.map(path => ({ path })), presented }]])
+  });
+  const facts = collectSummaryChatFacts({ timeline: { turnOrder: [1, 3, 3, 0], turns: new Map([
+    [1, data([checkout, worktree, '/project/readme.md', 'D:/trees/fix/final.md'])],
+    [3, data([
+      worktree, 'd:\\trees\\fix\\src\\readme.md', '\\\\server\\share\\file.md',
+      'src/readme.md', '', '   ', null, 'D:/', '//server/share', '/', 'D:/trees/../file.md',
+      'D:/./file.md', 'file:///tmp/wrong.md', '\\\\?\\C:\\file.md', 'D:/bad\0.md'
+    ], [relativeDelivery, delivered])],
+    [0, data(['/invalid/turn.md'])]
+  ]) } });
+  assert.deepEqual(Array.from(facts.editedOutputs ?? [], row => row.path),
+    [worktree, '\\\\server\\share\\file.md', checkout, '/project/readme.md']);
+  assert.deepEqual(JSON.parse(JSON.stringify(facts.outputs)), [delivered, relativeDelivery]);
+});
+
 test('summary takes durable attachments and settled root web sources, never echoes or arbitrary links', async () => {
   const { collectSummaryChatFacts } = await loadClientExports(
     'collectSummaryChatFacts: typeof collectSummaryChatFacts === "function" ? collectSummaryChatFacts : undefined'
@@ -5604,11 +5626,21 @@ document.head.append(style);
 const makeStore=value=>{const listeners=new Set();return {getSnapshot:()=>value,subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},set(next){value=next;for(const listener of [...listeners])listener()},count:()=>listeners.size}};
 const summaryDefault=makeStore(${defaultOpen});
 const changePermission=makeStore(undefined), changeTabs=makeStore(undefined), reviewClaim=makeStore(undefined);
-const reviewRegistry={get:kind=>kind==='changes-review' ? reviewClaim.getSnapshot() : undefined,subscribe:reviewClaim.subscribe};
+const fileClaim=makeStore(false), fileDefinition={kind:'text-preview'};
+const candidateSnapshots=[[],[fileDefinition]];
+const reviewRegistry={
+  get:kind=>kind==='changes-review' ? reviewClaim.getSnapshot() : undefined,
+  entries:()=>candidateSnapshots[Number(fileClaim.getSnapshot())],
+  candidates:address=>address.startsWith('dsh-resource://file/session/') ? reviewRegistry.entries() : [],
+  subscribe:listener=>{
+    const offReview=reviewClaim.subscribe(listener),offFile=fileClaim.subscribe(listener);
+    return ()=>{offReview();offFile()};
+  }
+};
 let changePermit;
 const mounted=makeStore('a'), list=makeStore({
   projectionsBySession:{a:{state:'ready',values:{subagentCatalog:[{id:'child',mode:'continuable',label:'Poincare'},{id:'remote',mode:'external',name:'Ramanujan'}]}}},
-  byId:{child:{projectionValues:{subagentTiming:{lastTurnCompleted:true}}}}
+  byId:{a:{cwd:'D:/repo'},child:{projectionValues:{subagentTiming:{lastTurnCompleted:true}}}}
 });
 const baseNodes=[
   {kind:'user',anchorSeq:1,data:{content:[{type:'file',attachment:{attachmentId:'file',name:'notes.md'}}]}},
@@ -5696,6 +5728,18 @@ window.setSummaryReview=available=>{
   reviewClaim.set(available ? {canOpen:()=>true} : undefined);
   if(available && !changeTabs.getSnapshot()) changeTabs.set(reviewRegistry);
 };
+window.setSummaryFilePreview=available=>{
+  fileClaim.set(available);
+  if(available && !changeTabs.getSnapshot()) changeTabs.set(reviewRegistry);
+};
+window.setSummaryDeliverables=(id,turn,value)=>{
+  const chat=bindings[id].chat,snapshot=chat.getSnapshot();
+  const turns=new Map(snapshot.timeline.turns),slot=turns.get(turn),data=new Map(slot?.data);
+  data.set('deliverables',value);
+  turns.set(turn,{...slot,data});
+  const turnOrder=Array.from(new Set([...snapshot.timeline.turnOrder,turn]));
+  chat.set({...snapshot,timeline:{turnOrder,turns}});
+};
 window.setSummaryHistory=(id,patch)=>{
   const source=bindings[id].session;
   source.set({...source.getSnapshot(),...patch});
@@ -5719,7 +5763,7 @@ window.announceSummaryChanges=(id,turn,seq,changesOnly)=>{
 };
 window.setSummaryDefault=value=>summaryDefault.set(value);
 window.summarySubscribers=()=>[mounted.count(),summaryDefault.count(),list.count(),resets.size,status.count(),
-  changePermission.count(),changeTabs.count(),reviewClaim.count(),...Object.values(retained).map(store=>store.count()),
+  changePermission.count(),changeTabs.count(),reviewClaim.count(),fileClaim.count(),...Object.values(retained).map(store=>store.count()),
   ...usedBindings.flatMap(({session,chat})=>[session.count(),chat.count()])];
 window.summaryChatReaders=()=>usedBindings.filter(({chat})=>chat.count()).map(({id})=>id);
 window.replaceSummaryBinding=(id,file)=>{
@@ -5853,6 +5897,117 @@ test('summary source names hide only recognizable clipped image annotation carri
   assert.deepEqual(errors, []);
 });
 
+test('summary shows edited workspace files before turn settlement', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, panel, requests, changeRequests, changeDiffRequests, errors } = await summaryBrowser(t);
+  const tree = 'D:/trees/fix/src/';
+  const outputs = panel.getByRole('region', { name: '输出内容', exact: true });
+  const preview = name => outputs.getByRole('button', { name: '预览已编辑文件 ' + name, exact: true });
+  const set = value => page.evaluate(value => window.setSummaryDeliverables('a', 1, value), value);
+  await page.evaluate(() => {
+    window.setSummaryNodes([]);
+    window.setSummaryAgents([]);
+    window.setSummaryFilePreview(true);
+  });
+  const paths = [tree + 'a #.md', tree + 'b.md', tree + 'a #.md'];
+  const produced = paths.map(path => ({ path }));
+  await set({ produced });
+  await outputs.getByText('编辑记录 · 2 个文件', { exact: true }).waitFor();
+  assert.equal(await preview('a #.md').getAttribute('title'), paths[0]);
+  assert.equal(await outputs.getByRole('button', { name: '创建输出内容', exact: true }).count(), 0);
+  assert.deepEqual([requests, changeRequests, changeDiffRequests, await page.evaluate(() => window.reviews)], [[], [], [], []]);
+  await preview('a #.md').click();
+  assert.deepEqual(await page.evaluate(() => window.reviews),
+    [['dsh-resource://file/session/a/D:/trees/fix/src/a%20%23.md', undefined]]);
+  assert.deepEqual([requests, changeRequests, changeDiffRequests], [[], [], []]);
+
+  await preview('b.md').focus();
+  await page.evaluate(() => window.setSummaryFilePreview(false));
+  await preview('b.md').waitFor({ state: 'detached' });
+  assert.equal(await outputs.getByText('b.md', { exact: true }).count(), 1);
+  assert.equal(await panel.evaluate(node => node === document.activeElement), true);
+  await page.evaluate(() => window.setSummaryFilePreview(true));
+  await preview('b.md').waitFor();
+
+  await set({ produced: [...produced, { path: tree + 'c.md' }, { path: tree + 'd.md' }] });
+  const expand = outputs.getByRole('button', { name: '查看全部', exact: true });
+  await expand.waitFor();
+  await page.evaluate(() => { document.body.dataset.dscColorScheme = 'dark'; });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 300, height: 350 });
+  assert.equal(await preview('d.md').count(), 0);
+  await expand.press('Enter');
+  await preview('d.md').waitFor();
+  assert.equal(await outputs.getByRole('button', { name: '收起', exact: true }).getAttribute('aria-expanded'), 'true');
+  const geometry = await preview('a #.md').evaluate(node => {
+    const css = getComputedStyle(node), panel = node.closest('.dsc-session-summary');
+    return [css.borderRadius, css.padding, node.firstElementChild.offsetWidth,
+      node.getBoundingClientRect().height >= 30, panel.scrollWidth === panel.clientWidth];
+  });
+  assert.deepEqual(geometry, ['8px', '4px 8px', 20, true, true]);
+  await outputs.getByRole('button', { name: '收起', exact: true }).press('Enter');
+  await preview('d.md').waitFor({ state: 'detached' });
+  assert.deepEqual([requests, changeRequests, changeDiffRequests], [[], [], []]);
+
+  await set({ produced, presented: [{ path: paths[0], seq: 33, index: 4 }] });
+  await outputs.getByText('编辑记录 · 1 个文件', { exact: true }).waitFor();
+  assert.equal(await preview('a #.md').count(), 0);
+  await preview('b.md').waitFor();
+  await outputs.getByRole('button', { name: 'a #.md', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('.dsc-session-summary [role=status]')?.textContent.includes('打开失败'));
+  assert.deepEqual(requests, [{ method: 'POST', params: { sessionId: 'a', seq: '33', index: '4' } }]);
+  assert.deepEqual([changeRequests, changeDiffRequests, errors], [[], [], []]);
+});
+
+test('summary detaches its panel until data is renderable', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, panel, toggle, errors, changeRequests } = await summaryBrowser(t);
+  const active = locator => locator.evaluate(node => node === document.activeElement);
+  const outside = page.getByRole('button', { name: '外部按钮' });
+  const visibleRow = panel.getByRole('button', { name: 'only.md', exact: true });
+  const empty = async () => {
+    await panel.waitFor({ state: 'detached', timeout: 1600 }).catch(() => assert.fail('empty summary dialog must detach'));
+    assert.equal(await panel.count(), 0);
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+    assert.equal(await toggle.getAttribute('aria-controls'), null);
+    assert.equal(await toggle.getAttribute('data-dsc-summary-pinned'), null);
+  };
+  const set = on => page.evaluate(on => window.setSummaryDeliverables('a', 1, on
+    ? { presented: [{ path: 'only.md', seq: 21, index: 0 }] } : {}), on);
+  await page.evaluate(() => {
+    window.setSummaryNodes([]);
+    window.setSummaryAgents([]);
+    window.setSummaryDeliverables('a', 1, {});
+  });
+  await empty();
+  assert.deepEqual(await page.evaluate(() => window.summaryChatReaders()), ['a']);
+  await outside.focus();
+  await set(true);
+  await visibleRow.waitFor();
+  assert.equal(await active(outside), true, 'automatic mount does not steal outside focus');
+
+  await visibleRow.focus();
+  await set(false);
+  await empty();
+  await page.waitForFunction(() => document.activeElement?.hasAttribute('data-dsc-session-summary-trigger'));
+  assert.equal(await active(toggle), true);
+  await set(true);
+  await visibleRow.waitFor();
+  await outside.focus();
+  await set(false);
+  await empty();
+  assert.equal(await active(outside), true);
+  assert.deepEqual(await page.evaluate(() => window.refreshes), ['a']);
+
+  await toggle.press('Enter'); // clear the open intent while there are no rows
+  await page.waitForFunction(() => window.summaryChatReaders().length === 0);
+  await set(true);
+  await empty();
+  await toggle.press('Enter');
+  await visibleRow.waitFor();
+  await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'dialog');
+  assert.deepEqual(await page.evaluate(() => window.refreshes), ['a', 'a']);
+  assert.deepEqual([changeRequests, errors], [[], []]);
+});
+
 test('summary renders only nonempty sections', { skip: modelPickerBrowserSkip }, async t => {
   const { page, panel, toggle, waitForPanel, errors, requests, changeRequests } = await summaryBrowser(t, {
     changesResponse: route => route.fulfill({ json: { turn: 3, total: 7, files: [], added: 3, deleted: 1 } })
@@ -5877,21 +6032,11 @@ test('summary renders only nonempty sections', { skip: modelPickerBrowserSkip },
 
   await output.focus();
   await page.evaluate(() => window.announceSummaryChanges('a', 3, 41, true));
-  await output.waitFor({ state: 'detached' });
-  await expectSections();
-  assert.equal(await panel.textContent(), '');
-  assert.equal(await panel.getByRole('button').count(), 0);
-  assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
-  assert.equal(await toggle.getAttribute('data-dsc-summary-pinned'), '');
-  assert.equal(await panel.evaluate(node => node === document.activeElement), true, 'removed output returns focus to the dialog');
-  await panel.press('Escape');
-  assert.equal(await toggle.evaluate(node => node === document.activeElement), true);
-  await toggle.press('Enter');
   await panel.waitFor({ state: 'detached' });
-  await toggle.press('Enter');
-  await waitForPanel();
-  await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'dialog');
-  await expectSections();
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(await toggle.getAttribute('aria-controls'), null);
+  await page.waitForFunction(() => document.activeElement?.hasAttribute('data-dsc-session-summary-trigger'));
+  assert.deepEqual(await page.evaluate(() => window.summaryChatReaders()), ['a']);
 
   await page.evaluate(() => window.setSummaryNodes([{
     kind: 'tool-call', data: { root: { kind: 'tool-result', isError: false,
@@ -6454,10 +6599,9 @@ test('summary follows only the visible session and recovers after binding change
 
   await page.evaluate(() => window.replaceSummaryBinding('a'));
   await page.waitForFunction(() => window.summaryChatReaders().length === 0);
-  await file('replacement.md').waitFor({ state: 'detached' });
-  assert.equal(await panel.isVisible(), true);
-  assert.equal(await panel.textContent(), '');
-  assert.equal(await panel.getByRole('button').count(), 0);
+  await panel.waitFor({ state: 'detached' });
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(await toggle.getAttribute('aria-controls'), null);
   await page.evaluate(() => window.replaceSummaryBinding('a', 'ready.md'));
   await file('ready.md').waitFor();
 

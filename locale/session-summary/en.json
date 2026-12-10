@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Session summary (optional)",
-    "description": "Shows recorded changes, delivered files, subagents, and loaded sources for the current main session. This switch sets the default visibility. Use the top-right button to open or close the summary for the current session. Open by default; requires the Codex interface component."
+    "description": "Shows recorded changes, delivered files, edited files, subagents, and loaded sources for the current main session. This switch sets the default visibility. Use the top-right button to open or close the summary for the current session. Open by default; requires the Codex interface component."
   },
   "ui": {
     "title": "Session summary",
@@ -15,6 +15,9 @@
     "changeBinary": "Binary",
     "changeOversized": "File too large",
     "outputs": "Outputs",
+    "editedOutputs": "Edited files · {count}",
+    "previewEditedOutput": "Preview edited file {name}",
+    "collapseEditedOutputs": "Show less",
     "createOutput": "Create an output",
     "outputDraftPrompt": "Prepare a deliverable based on this conversation.",
     "subagents": "Subagents",
