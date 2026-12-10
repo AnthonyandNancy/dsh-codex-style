@@ -8449,7 +8449,7 @@ function App(){const sessionId=R.useSyncExternalStore(fn=>address.subscribe(fn),
 window.root=fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture'));root.render(h(App));window.ready=true;
 </script></body></html>`;
   const routes = new Map([['/', ['text/html', html]], ['/host.js', ['text/javascript', host]], ['/plugin.js', ['text/javascript', bundle]], ['/' + vendorName, ['text/javascript', vendor]]]);
-  const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
+  const browser = await chromium.launch({ executablePath: browserPath, headless: true, ignoreDefaultArgs: ['--hide-scrollbars'], args: ['--no-proxy-server'] });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 760, height: 650 } });
   page.setDefaultTimeout(4000);
@@ -8514,15 +8514,17 @@ window.root=fixtureModules['react-dom/client'].createRoot(document.getElementByI
       frames.push({
         time,
         overflow: list.scrollHeight - list.clientHeight,
+        gutter: list.offsetWidth - list.clientWidth,
         fadeBottom: list.hasAttribute('data-fade-bottom'),
         wrapped: list.children[4].offsetHeight > list.lastElementChild.offsetHeight,
       });
     }
     return frames;
   });
-  for (const { time, overflow, fadeBottom, wrapped } of frames) {
+  for (const { time, overflow, gutter, fadeBottom, wrapped } of frames) {
     assert.equal(wrapped, true, 'the penultimate task wraps');
     assert.equal(overflow, 0, `short Todo has no scroll range at ${time}ms`);
+    assert.equal(gutter, 0, 'short Todo has no scrollbar gutter');
     assert.equal(fadeBottom, false, `short Todo has no bottom fade at ${time}ms`);
   }
   await page.setViewportSize({ width: 280, height: 380 });
@@ -8532,6 +8534,55 @@ window.root=fixtureModules['react-dom/client'].createRoot(document.getElementByI
   assert.ok(narrow.x >= 19 && narrow.x + narrow.width <= 261, 'panel stays within narrow viewport');
   assert.equal(await panel.locator('ul').evaluate(el => el.scrollWidth <= el.clientWidth + 1), true, 'long tasks wrap');
   assert.equal(await panel.locator('ul').getAttribute('data-fade-bottom'), 'true');
+  const list = panel.locator('ul');
+  const readScrollbar = expected => list.evaluate((el, expected) => {
+    const style = getComputedStyle(el);
+    // 由同一浏览器解析参考值，不依赖 oklab 或系统色的序列化格式。
+    const sample = document.createElement('span');
+    sample.hidden = true;
+    sample.style.colorScheme = style.colorScheme;
+    sample.style.scrollbarColor = expected;
+    document.body.append(sample);
+    const expectedColor = getComputedStyle(sample).scrollbarColor;
+    sample.remove();
+    return {
+      color: style.scrollbarColor,
+      expectedColor,
+      width: style.scrollbarWidth,
+      hovered: el.matches(':hover'),
+      geometry: {
+        offsetWidth: el.offsetWidth,
+        clientWidth: el.clientWidth,
+        clientHeight: el.clientHeight,
+        scrollHeight: el.scrollHeight,
+      },
+    };
+  }, expected);
+  await page.emulateMedia({ contrast: 'no-preference', forcedColors: 'none' });
+  for (const [theme, thumb, hoverAlpha] of [['light', '#1a1c1f', 12], ['dark', '#fff', 16]]) {
+    await page.evaluate(theme => { document.body.dataset.dscColorScheme = theme; }, theme);
+    await page.mouse.move(1, 1);
+    const rest = await readScrollbar(`color-mix(in oklab, ${thumb} 8%, transparent) transparent`);
+    assert.equal(rest.hovered, false);
+    assert.ok(rest.geometry.scrollHeight > rest.geometry.clientHeight, 'long Todo has a real scroll range');
+    assert.equal(rest.width, 'thin');
+    assert.notEqual(rest.expectedColor, 'auto', 'browser resolves reference scrollbar color');
+    assert.equal(rest.color, rest.expectedColor, `${theme} idle Todo scrollbar color`);
+    await list.hover();
+    const hover = await readScrollbar(`color-mix(in oklab, ${thumb} ${hoverAlpha}%, transparent) transparent`);
+    assert.equal(hover.hovered, true);
+    assert.equal(hover.color, hover.expectedColor, `${theme} hovered Todo scrollbar color`);
+    assert.equal(hover.width, 'thin');
+    assert.deepEqual(hover.geometry, rest.geometry, `${theme} scrollbar hover preserves geometry`);
+  }
+  await page.emulateMedia({ contrast: 'more' });
+  const contrast = await readScrollbar('CanvasText Canvas');
+  assert.equal(contrast.hovered, true);
+  assert.notEqual(contrast.expectedColor, 'auto', 'browser resolves system scrollbar colors');
+  assert.equal(contrast.color, contrast.expectedColor, 'hovered Todo scrollbar follows system contrast colors');
+  await page.emulateMedia({ contrast: null, forcedColors: null });
+  await page.mouse.move(1, 1);
+  await page.evaluate(() => { document.body.dataset.dscColorScheme = 'light'; });
   await panel.locator('ul').evaluate(el => { el.scrollTop = el.scrollHeight; el.dispatchEvent(new Event('scroll', { bubbles: true })); });
   await page.waitForFunction(() => document.querySelector('.dsc-todo-list')?.dataset.fadeTop === 'true');
   await page.emulateMedia({ reducedMotion: 'reduce' });
