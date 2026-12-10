@@ -1413,7 +1413,8 @@ body[data-dsh-codex-style] [data-plugin-detail="@anthony/dsh-codex-style"] [data
 .dsc-plugin-support a { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; color: #9bc8f8; text-decoration: none; overflow-wrap: anywhere; border-radius: 4px; }
 .dsc-plugin-support a:hover { text-decoration: underline; text-underline-offset: 3px; }
 .dsc-plugin-support a:focus-visible { outline: 2px solid #9bc8f8; outline-offset: 4px; }
-/* BOUNDARY-20261106：导航右侧的单一外框。
+/* 非会话页保留侧底外框，会话页由中央画布圆角表达边界。
+   以下列角是默认回退；下方主会话规则恢复中央列左侧圆角。
    1) 常驻 frame 上一个不占位、不可拦截指针的伪元素描边；顶部从 40px 标题栏下沿开始，
       经侧栏左上真圆弧连续走到右侧与下沿，外侧底色仍是 frame 的 #0f0f0f。
    2) 各列只做内容裁剪：侧栏列左上/左下、正文列右上/右下（右栏收起时）；
@@ -1437,8 +1438,14 @@ html[data-windows-titlebar] body[data-dsh-codex-chrome] [data-dsc-frame]::after 
   z-index: 24;
   border-radius: var(--cx-frame-radius);
   box-shadow: inset 0 0 0 var(--cx-frame-line-width) var(--cx-frame-line);
+  clip-path: inset(1px 0 0);
   corner-shape: round;
   pointer-events: none;
+}
+/* 应用菜单栏下不画横线；会话页由中央画布本身表达边界。 */
+html[data-windows-titlebar] body[data-dsh-codex-chrome]
+  [data-dsc-frame]:has(> [data-dsc-center-column] > :not([data-global-panel]) [data-slot="main.conversation"] > [data-phase])::after {
+  content: none;
 }
 html[data-windows-titlebar] body[data-dsh-codex-chrome] [data-dsc-sidebar-column] {
   border-top-left-radius: var(--cx-frame-radius);
@@ -1456,6 +1463,28 @@ html[data-windows-titlebar] body[data-dsh-codex-chrome] [data-dsc-frame][data-ri
 html[data-windows-titlebar] body[data-dsh-codex-chrome] [data-dsc-frame][data-sidebar-collapsed] [data-dsc-center-column] {
   border-top-left-radius: var(--cx-frame-radius);
   border-bottom-left-radius: var(--cx-frame-radius);
+}
+
+/* 主会话只改变画布和装饰线；宿主拖拽热区与裁剪不变。 */
+html[data-windows-titlebar] body[data-dsh-codex-chrome] [data-dsc-frame]
+  > [data-dsc-center-column]:has(> :not([data-global-panel]) [data-slot="main.conversation"] > [data-phase]) {
+  border-top-left-radius: var(--dsc-conversation-canvas-radius, var(--cx-radius-lg));
+  border-bottom-left-radius: var(--dsc-conversation-canvas-radius, var(--cx-radius-lg));
+}
+html[data-windows-titlebar] body[data-dsh-codex-chrome] [data-dsc-frame][data-rightbar-collapsed]
+  > [data-dsc-center-column]:has(> :not([data-global-panel]) [data-slot="main.conversation"] > [data-phase]) {
+  border-top-right-radius: var(--dsc-conversation-canvas-radius, var(--cx-radius-lg));
+  border-bottom-right-radius: var(--dsc-conversation-canvas-radius, var(--cx-radius-lg));
+}
+@supports (corner-shape: superellipse(1.5)) {
+  html[data-windows-titlebar] body[data-dsh-codex-chrome] [data-dsc-frame] > [data-dsc-center-column] {
+    --dsc-conversation-canvas-radius: calc(var(--cx-radius-lg) * 1.25);
+  }
+}
+html[data-windows-titlebar] body[data-dsh-codex-chrome]
+  [data-dsc-frame]:has(> [data-dsc-center-column] > :not([data-global-panel]) [data-slot="main.conversation"] > [data-phase])
+  > [data-side="sidebar"]:not(:hover, [data-dragging])::after {
+  background-color: transparent;
 }
 
 /* 浅色呈现只覆盖颜色；深色规则、几何与动作保持不变。 */

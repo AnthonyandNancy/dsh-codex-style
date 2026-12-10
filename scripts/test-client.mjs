@@ -5493,7 +5493,7 @@ test('floating sidebar preserves the notification inbox when a command menu clos
   assert.deepEqual(errors, []);
 });
 
-async function headerOpticalBrowser(t) {
+async function headerOpticalBrowser(t, { withHostTheme = false } = {}) {
   const routes = new Map();
   const asar = openModelPickerAsar(asarPath);
   try {
@@ -5508,6 +5508,7 @@ async function headerOpticalBrowser(t) {
     routes.set('/' + path.basename(vendor), ['text/javascript', asar.read(vendor)]);
     routes.set('/host.css', ['text/css', asar.read(asset(/^index-.*\.css$/))]);
     routes.set('/vendor.css', ['text/css', asar.read(asset(/^vendor-.*\.css$/))]);
+    if (withHostTheme) routes.set('/host-theme.css', ['text/css', readHostThemeSheets(asar)]);
     const entry = 'dsh/node_modules/@deepseek-ai/dsh-client-ui-conversation/lib/client.js';
     const host = asar.read(entry).toString('utf8');
     const exportAnchor = 'exports.Config=Config;';
@@ -5593,6 +5594,7 @@ async function headerOpticalBrowser(t) {
 
   const html = '<!doctype html><html lang="zh-CN" data-platform="win32"><meta charset="utf-8">' +
     '<link rel="stylesheet" href="/host.css"><link rel="stylesheet" href="/vendor.css">' +
+    (withHostTheme ? '<link rel="stylesheet" href="/host-theme.css">' : '') +
     '<body data-dsh-codex-style="fixture" data-dsc-color-scheme="light" style="background:#fff">' +
     '<main id="fixture"></main><script type="module">await (' + setup.toString() + ')()</script>';
   routes.set('/', ['text/html', html]);
@@ -5612,6 +5614,211 @@ async function headerOpticalBrowser(t) {
   });
   return { page, errors };
 }
+
+
+async function conversationSurfaceBrowser(t) {
+  const { page, errors } = await headerOpticalBrowser(t, { withHostTheme: true });
+  const { BODY_CSS_TEXT } = await loadClientExports('BODY_CSS_TEXT');
+  await page.setViewportSize({ width: 1501, height: 700 });
+  await page.evaluate(({ html, bodyCss }) => {
+    const fixture = document.getElementById('fixture');
+    fixture.dataset.slot = 'conversation.header'; fixture.style.display = 'contents';
+    const shell = document.createElement('div'); shell.innerHTML = html;
+    document.body.append(shell.firstElementChild);
+    document.getElementById('surface-root').prepend(fixture);
+    document.documentElement.setAttribute('data-windows-titlebar', '');
+    document.body.setAttribute('data-dsh-codex-chrome', 'fixture');
+    document.body.setAttribute('data-dsc-codex-body', '');
+    const style = document.createElement('style'); style.textContent = bodyCss; document.head.append(style);
+    document.getElementById('surface-center').style.background = 'var(--dsw-alias-bg-base)';
+    // Exercise the installed rc.5 fence's own radius variables and sticky layer.
+    const fence = document.getElementById('surface-code');
+    fence.classList.add('_block_kjs70_4', '_card_kjs70_107');
+    fence.firstElementChild.className = '_bannerWrap_kjs70_24';
+    fence.querySelector('[data-code-block-banner]').className = '_banner_kjs70_24';
+    fence.querySelector('[data-code-block-content]').className = '_content_kjs70_81';
+    document.getElementById('surface-bubble-probe').className = '_bubble_1sgyj_1';
+    const copy = document.createElement('button');
+    copy.type = 'button'; copy.textContent = '复制代码';
+    copy.onclick = () => { window.surfaceCopyClicked = true; };
+    fence.querySelector('[data-code-block-banner]').append(copy);
+    // Host inline-code selector expects a paragraph inside the Markdown root.
+    for (const id of ['surface-inline', 'surface-outside']) {
+      const code = document.getElementById(id), paragraph = document.createElement('p');
+      code.replaceWith(paragraph); paragraph.append(code);
+    }
+    window.surfaceTheme = mode => {
+      document.body.setAttribute('data-dsc-color-scheme', mode);
+      document.body.toggleAttribute('data-ds-dark-theme', mode === 'dark');
+    };
+    window.surfaceGlobal = enabled => {
+      document.getElementById('surface-panel').toggleAttribute('data-global-panel', enabled);
+      document.getElementById('surface-root').parentElement.dataset.slot = enabled ? 'main.fixture-global' : 'main.conversation';
+    };
+    window.surfaceStyle = enabled => document.body.toggleAttribute('data-dsh-codex-style', enabled);
+  }, { html: "<div id=\"surface-frame\" data-dsc-frame data-rightbar-collapsed\n     style=\"position:relative;display:grid;grid-template-columns:352px minmax(0,1fr);padding-top:40px\">\n  <aside data-dsc-sidebar-column></aside>\n  <div id=\"surface-center\" data-dsc-center-column style=\"overflow:hidden\">\n    <div id=\"surface-panel\">\n      <div data-slot=\"main\" style=\"display:contents\">\n        <div data-slot=\"main.conversation\" style=\"display:contents\">\n          <div id=\"surface-root\" data-phase=\"active\">\n            <!-- 移入现有 #fixture，作为 conversation.header 的 slot 包装 -->\n            <div id=\"surface-content\" data-conversation-content data-content-phase=\"active\" style=\"position:relative\">\n              <div data-slot=\"conversation.hero.frame\" style=\"display:contents\">\n                <div id=\"surface-scroll\" data-conversation-scroll style=\"max-height:112px;overflow-y:auto\">\n                  <div data-slot=\"conversation.session\" style=\"display:contents\">\n                    <div data-slot=\"conversation.view\" style=\"display:contents\">\n                      <div id=\"surface-flow\" data-chat-flow>\n                        <button id=\"surface-probe\" type=\"button\" style=\"display:block\">命中测试</button>\n                        <div data-chat-flow-kind=\"assistant-step\" data-chat-group-part=\"response\" class=\"_markdown_13jw0_5\">\n                          <code id=\"surface-inline\">code</code>\n                          <div class=\"md-code-block\" id=\"surface-code\">\n                            <div><div data-code-block-banner style=\"border-top-left-radius:var(--dsl-code-block-border-radius,10px)\">代码工具栏</div></div>\n                            <div data-code-block-content><pre><code id=\"surface-pre\">fenced code</code></pre></div>\n                          </div>\n                        </div>\n                        <div id=\"surface-bubble-probe\" data-message-bubble>气泡测试</div>\n                        <div class=\"_markdown_13jw0_5\"><code id=\"surface-outside\">非助手正文</code></div>\n                        <div style=\"height:300px\"></div>\n                      </div>\n                    </div>\n                  </div>\n                </div>\n              </div>\n            </div>\n          </div>\n        </div>\n      </div>\n    </div>\n  </div>\n  <div id=\"surface-handle\" data-side=\"sidebar\"\n       style=\"position:absolute;top:40px;bottom:0;left:348px;width:8px\"></div>\n</div>", bodyCss: BODY_CSS_TEXT });
+  return { page, errors };
+}
+
+const readSurface = (node, pseudo) => node.evaluate((el, pseudo) => {
+  const css = getComputedStyle(el, pseudo);
+  return Object.fromEntries(['content', 'boxShadow', 'clipPath', 'backgroundColor', 'backgroundImage',
+    'pointerEvents', 'height', 'borderBottomWidth', 'borderBottomColor', 'borderTopLeftRadius',
+    'borderTopRightRadius', 'borderBottomLeftRadius', 'borderBottomRightRadius', 'borderRadius',
+    'overflowY', 'maskImage'].map(key => [key, css[key]]));
+}, pseudo);
+
+test('conversation surfaces: Windows app menu seam', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await conversationSurfaceBrowser(t);
+  const frame = page.locator('#surface-frame');
+  for (const mode of ['light', 'dark']) {
+    await page.evaluate(mode => { surfaceTheme(mode); surfaceGlobal(false); }, mode);
+    assert.equal((await readSurface(frame, '::after')).content, 'none');
+    const fill = (await readSurface(frame, '::before')).backgroundColor;
+    assert.notEqual(fill, 'rgba(0, 0, 0, 0)');
+    for (const panel of ['tasks', 'skills']) {
+      await page.evaluate(panel => { surfaceGlobal(true); document.getElementById('surface-panel').dataset.globalPanel = panel; }, panel);
+      const edge = await readSurface(frame, '::after');
+      assert.notEqual(edge.boxShadow, 'none');
+      assert.match(edge.clipPath, /^inset\(1px/);
+      assert.equal(edge.pointerEvents, 'none');
+      assert.equal((await readSurface(frame, '::before')).backgroundColor, fill);
+    }
+  }
+  assert.deepEqual(errors, []);
+});
+
+test('conversation surfaces: native header and chat fade', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await conversationSurfaceBrowser(t);
+  const header = page.locator('header[data-window-drag]');
+  const content = page.locator('#surface-content');
+  for (const mode of ['light', 'dark']) {
+    await page.evaluate(mode => { surfaceTheme(mode); surfaceStyle(false); }, mode);
+    const original = await readSurface(header);
+    assert.ok(parseFloat(original.borderBottomWidth) > 0, 'native border must exist');
+    assert.notEqual(original.borderBottomColor, 'rgba(0, 0, 0, 0)');
+    await page.evaluate(() => surfaceStyle(true));
+    const current = await readSurface(header);
+    assert.equal(current.borderBottomWidth, original.borderBottomWidth);
+    assert.equal(current.borderBottomColor, 'rgba(0, 0, 0, 0)');
+    const edge = await readSurface(content, '::before');
+    assert.equal(edge.content, '""');
+    assert.equal(edge.height, '16px');
+    assert.match(edge.backgroundImage, /linear-gradient/);
+    assert.equal(edge.pointerEvents, 'none');
+    assert.equal((await readSurface(page.locator('[role="tab"]').nth(1), '::before')).content, 'none');
+    assert.notEqual((await readSurface(page.locator('[data-dsc-view-switch]'), '::before')).content, 'none');
+    if (process.env.DSC_SURFACE_SCREENSHOTS) {
+      const out = process.env.DSC_SURFACE_SCREENSHOTS;
+      fs.mkdirSync(out, { recursive: true });
+      await page.screenshot({ path: path.join(out, mode + '-surface-top.png') });
+    }
+    assert.equal(await page.locator('#surface-probe').evaluate(el => {
+      const r = el.getBoundingClientRect(); return document.elementFromPoint(r.x + 5, r.y + 5) === el;
+    }), true);
+    const scroll = page.locator('#surface-scroll');
+    const before = await readSurface(scroll);
+    await scroll.evaluate(el => { el.scrollTop = 60; });
+    assert.equal((await readSurface(content, '::before')).height, '16px');
+    assert.equal((await readSurface(scroll)).overflowY, before.overflowY);
+    assert.equal((await readSurface(scroll)).maskImage, 'none');
+    await scroll.evaluate(el => { el.scrollTop = 0; });
+    for (const phase of ['hero', 'settling']) {
+      await page.evaluate(phase => {
+        document.getElementById('surface-root').dataset.phase = phase;
+        document.getElementById('surface-content').dataset.contentPhase = phase;
+      }, phase);
+      assert.equal((await readSurface(content, '::before')).content, 'none');
+    }
+    await page.evaluate(() => {
+      document.getElementById('surface-root').dataset.phase = 'active';
+      document.getElementById('surface-content').dataset.contentPhase = 'active';
+      document.getElementById('surface-flow').removeAttribute('data-chat-flow');
+    });
+    assert.equal((await readSurface(content, '::before')).content, 'none');
+    await page.evaluate(() => { document.getElementById('surface-flow').setAttribute('data-chat-flow', ''); setFixtureHeader(false); });
+    assert.equal((await readSurface(content, '::before')).content, 'none');
+    await page.evaluate(() => setFixtureHeader(true));
+  }
+  assert.deepEqual(errors, []);
+});
+
+test('conversation surfaces: Windows canvas and resize handle', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await conversationSurfaceBrowser(t);
+  const center = page.locator('#surface-center');
+  const handle = page.locator('#surface-handle');
+  for (const mode of ['light', 'dark']) {
+    await page.evaluate(mode => { surfaceTheme(mode); surfaceGlobal(false); }, mode);
+    const radius = await page.evaluate(() => CSS.supports('corner-shape: superellipse(1.5)') ? '12.5px' : '10px');
+    const current = await readSurface(center);
+    for (const key of ['borderTopLeftRadius', 'borderBottomLeftRadius', 'borderTopRightRadius', 'borderBottomRightRadius']) assert.equal(current[key], radius);
+    await page.evaluate(() => document.getElementById('surface-frame').removeAttribute('data-rightbar-collapsed'));
+    const split = await readSurface(center);
+    assert.equal(split.borderTopRightRadius, '0px');
+    assert.equal(split.borderBottomRightRadius, '0px');
+    await page.mouse.move(0, 0);
+    await handle.evaluate(el => Promise.all(el.getAnimations({ subtree: true }).map(a => a.finished)));
+    assert.equal((await readSurface(handle, '::after')).backgroundColor, 'rgba(0, 0, 0, 0)');
+    assert.equal((await handle.boundingBox()).width, 8);
+    await handle.hover();
+    await handle.evaluate(el => Promise.all(el.getAnimations({ subtree: true }).map(a => a.finished)));
+    assert.notEqual((await readSurface(handle, '::after')).backgroundColor, 'rgba(0, 0, 0, 0)');
+    await page.mouse.move(0, 0);
+    await handle.evaluate(el => el.setAttribute('data-dragging', ''));
+    assert.notEqual((await readSurface(handle, '::after')).backgroundColor, 'rgba(0, 0, 0, 0)');
+    await page.evaluate(() => {
+      document.getElementById('surface-handle').removeAttribute('data-dragging');
+      document.getElementById('surface-frame').setAttribute('data-rightbar-collapsed', '');
+      document.getElementById('surface-frame').setAttribute('data-sidebar-collapsed', '');
+    });
+    assert.equal((await readSurface(center)).borderTopLeftRadius, radius);
+    await page.evaluate(() => { document.getElementById('surface-frame').removeAttribute('data-sidebar-collapsed'); surfaceGlobal(true); });
+    assert.equal((await readSurface(center)).borderTopLeftRadius, '0px');
+    await page.evaluate(() => { surfaceGlobal(false); document.documentElement.removeAttribute('data-windows-titlebar'); });
+    assert.equal((await readSurface(center)).borderTopLeftRadius, '0px');
+    await page.evaluate(() => document.documentElement.setAttribute('data-windows-titlebar', ''));
+  }
+  assert.deepEqual(errors, []);
+});
+
+test('conversation surfaces: Markdown and bubble', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await conversationSurfaceBrowser(t);
+  const inline = page.locator('#surface-inline');
+  for (const mode of ['light', 'dark']) {
+    await page.evaluate(mode => { surfaceTheme(mode); surfaceStyle(false); }, mode);
+    const original = await readSurface(inline);
+    assert.ok(parseFloat(original.borderBottomWidth) > 0);
+    assert.notEqual(original.borderBottomColor, 'rgba(0, 0, 0, 0)');
+    const outside = await readSurface(page.locator('#surface-outside'));
+    const pre = await readSurface(page.locator('#surface-pre'));
+    await page.evaluate(() => surfaceStyle(true));
+    const current = await readSurface(inline);
+    assert.equal(current.borderBottomWidth, original.borderBottomWidth);
+    assert.equal(current.borderBottomColor, 'rgba(0, 0, 0, 0)');
+    assert.equal(current.borderRadius, '4px');
+    const radius = await page.evaluate(() => CSS.supports('corner-shape: superellipse(1.5)') ? '20px' : '16px');
+    for (const id of ['surface-code', 'surface-bubble-probe']) assert.equal((await readSurface(page.locator('#' + id))).borderRadius, radius);
+    assert.equal((await readSurface(page.locator('#surface-code [data-code-block-banner]'))).borderTopLeftRadius, radius);
+    assert.equal((await readSurface(page.locator('#surface-code pre'))).borderBottomLeftRadius, radius);
+    assert.equal(await page.locator('#surface-code > :first-child').evaluate(el => getComputedStyle(el).position), 'sticky');
+    await page.locator('#surface-code button').click();
+    assert.equal(await page.evaluate(() => window.surfaceCopyClicked), true);
+    assert.deepEqual(await readSurface(page.locator('#surface-outside')), outside);
+    const currentPre = await readSurface(page.locator('#surface-pre'));
+    // A zero-width border inherits currentColor when the main skin toggles;
+    // compare actual paint and geometry, not an invisible border's text color.
+    delete currentPre.borderBottomColor; delete pre.borderBottomColor;
+    assert.deepEqual(currentPre, pre);
+    await page.evaluate(() => {
+      const embedded = document.createElement('div'); embedded.setAttribute('data-conversation-content', '');
+      embedded.innerHTML = '<div data-chat-group-part="response" class="_markdown_13jw0_5"><p><code id="embedded-code">nested</code></p></div>';
+      document.getElementById('surface-flow').append(embedded);
+    });
+    assert.notEqual((await readSurface(page.locator('#embedded-code'))).borderBottomColor, 'rgba(0, 0, 0, 0)');
+    await page.locator('#embedded-code').evaluate(el => el.closest('[data-conversation-content]').remove());
+  }
+  assert.deepEqual(errors, []);
+});
 
 test('conversation header aligns folder ink with the current title', {
   skip: process.platform === 'win32' ? modelPickerBrowserSkip : 'Windows host title font baseline'

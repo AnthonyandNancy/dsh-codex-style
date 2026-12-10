@@ -310,3 +310,31 @@ body[data-dsc-codex-body] .dsc-body-message-fold-toggle:focus-visible {
   body[data-dsc-codex-body] [data-step-process-chevron],
   body[data-dsc-codex-body] [data-chat-flow] [aria-expanded]::after { transition: none; }
 }
+
+/* 主会话正文表面：保留行盒、工具栏和嵌入会话的宿主行为。 */
+body[data-dsh-codex-style][data-dsc-codex-body]
+  [data-slot="main.conversation"] > [data-phase="active"] > [data-conversation-content][data-content-phase="active"] {
+  --dsc-conversation-card-radius: var(--cx-radius-2xl, 16px);
+}
+@supports (corner-shape: superellipse(1.5)) {
+  body[data-dsh-codex-style][data-dsc-codex-body]
+    [data-slot="main.conversation"] > [data-phase="active"] > [data-conversation-content][data-content-phase="active"] {
+    --dsc-conversation-card-radius: calc(var(--cx-radius-2xl, 16px) * 1.25);
+  }
+}
+body[data-dsh-codex-style][data-dsc-codex-body]
+  [data-slot="main.conversation"] > [data-phase="active"] > [data-conversation-content][data-content-phase="active"]
+  [data-chat-group-part="response"] code:not(pre *, .md-code-block *, [data-conversation-content] [data-conversation-content] *) {
+  border-color: transparent;
+  border-radius: var(--cx-radius-xs, 4px);
+}
+body[data-dsh-codex-style][data-dsc-codex-body]
+  [data-slot="main.conversation"] > [data-phase="active"] > [data-conversation-content][data-content-phase="active"]
+  :is([data-message-bubble], [data-chat-group-part="response"] .md-code-block:has(> [data-code-block-content]):has(> * > [data-code-block-banner])):not([data-conversation-content] [data-conversation-content] *) {
+  border-radius: var(--dsc-conversation-card-radius);
+}
+body[data-dsh-codex-style][data-dsc-codex-body]
+  [data-slot="main.conversation"] > [data-phase="active"] > [data-conversation-content][data-content-phase="active"]
+  [data-chat-group-part="response"] .md-code-block:has(> [data-code-block-content]):has(> * > [data-code-block-banner]):not([data-conversation-content] [data-conversation-content] *) {
+  --dsl-code-block-border-radius: var(--dsc-conversation-card-radius);
+}

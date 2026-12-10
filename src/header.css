@@ -44,7 +44,6 @@ body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-view-switch]::before
 body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-view-switch] > [role="tab"] { box-sizing: border-box; flex: 0 1 auto; min-width: 0; max-width: 100%; min-height: 0; height: 20px; margin: 0; padding: 0 8px; border: 0; border-radius: 999px; corner-shape: round; color: #aaa; background: transparent; font: 500 14px/20px var(--cx-font-sans); text-align: center; white-space: nowrap; position: relative; z-index: 1; transition: color 150ms ease; }
 body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-view-switch] > [role="tab"] > span { display: block; max-width: 88px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-view-switch] > [role="tab"]::after { display: none; }
-body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-view-switch] > [role="tab"] + [role="tab"]::before { content: ''; position: absolute; left: 0; top: 6px; bottom: 6px; width: 1px; background: #555; pointer-events: none; }
 body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-view-switch] > [role="tab"][aria-selected="true"] { color: #242424; }
 body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-view-switch] > [role="tab"]:first-child[aria-selected="false"] { color: #dfdfdf; }
 body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-view-switch] > [role="tab"][aria-selected="false"]:hover { color: #dfdfdf; }
@@ -68,8 +67,28 @@ body[data-dsh-codex-style][data-dsc-color-scheme="light"][data-dsc-codex-header]
 body[data-dsh-codex-style][data-dsc-color-scheme="light"][data-dsc-codex-header] [data-dsc-view-switch] { background: #f3f3f3; box-shadow: 0 1px 3px #00000014; }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"][data-dsc-codex-header] [data-dsc-view-switch]::before { background: #fff; box-shadow: 0 1px 3px #00000014; }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"][data-dsc-codex-header] [data-dsc-view-switch] > [role="tab"] { color: #898989; }
-body[data-dsh-codex-style][data-dsc-color-scheme="light"][data-dsc-codex-header] [data-dsc-view-switch] > [role="tab"] + [role="tab"]::before { background: #d4d4d4; }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"][data-dsc-codex-header] [data-dsc-view-switch] > [role="tab"][aria-selected="true"],
 body[data-dsh-codex-style][data-dsc-color-scheme="light"][data-dsc-codex-header] [data-dsc-view-switch] > [role="tab"]:first-child[aria-selected="false"],
 body[data-dsh-codex-style][data-dsc-color-scheme="light"][data-dsc-codex-header] [data-dsc-view-switch] > [role="tab"][aria-selected="false"]:hover { color: #303030; }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"][data-dsc-codex-header] [data-dsc-view-switch] > [role="tab"]:focus-visible { outline-color: #2b68cb; }
+
+/* 主会话顶部只保留画布柔边；不接管滚动、标题或视图状态。 */
+body[data-dsh-codex-style][data-dsc-codex-header]
+  [data-slot="main.conversation"] > [data-phase="active"] > [data-slot="conversation.header"]
+  > header[data-window-drag]:has(> [data-conversation-header-leading]) {
+  border-bottom-color: transparent;
+}
+body[data-dsh-codex-style][data-dsc-codex-header]
+  [data-slot="main.conversation"] > [data-phase="active"]
+  > [data-conversation-content][data-content-phase="active"]:has(
+    [data-conversation-scroll] > [data-slot="conversation.session"] [data-slot="conversation.view"]
+    [data-chat-flow]:not([data-conversation-content] [data-conversation-content] *)
+  )::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--cx-space-4, 16px);
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(to bottom, var(--dsw-alias-bg-base, var(--cx-surface)), transparent);
+}
