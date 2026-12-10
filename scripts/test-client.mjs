@@ -7411,7 +7411,7 @@ else overlayFixture.render(true);
   return { page, project, trigger, menu, open, errors };
 }
 
-test('Windows selected project session title gets subtle emphasis', { skip: modelPickerBrowserSkip }, async t => {
+test('Windows selected project session title uses weight 600 without stroke', { skip: modelPickerBrowserSkip }, async t => {
   const { page } = await workspaceOverlayFixture(t);
   const project = '.dsc-project-children > .dsc-thread';
   const recent = '[data-dsc-sidebar-section="recent"] .dsc-thread';
@@ -7433,7 +7433,9 @@ test('Windows selected project session title gets subtle emphasis', { skip: mode
 
   await page.evaluate(() => document.documentElement.setAttribute('data-windows-titlebar', ''));
   await activeAlpha.waitFor();
-  assert.equal((await readTitle(betaProject)).stroke, 0);
+  const idle = await readTitle(betaProject);
+  assert.equal(idle.weight, '400');
+  assert.equal(idle.stroke, 0);
   await betaProject.locator('.dsc-thread-main').click();
   assert.deepEqual(await page.evaluate(() => window.calls.openSession), ['s2']);
   assert.equal(await activeAlpha.count(), 1, 'selection follows the host snapshot, not the click');
@@ -7451,16 +7453,16 @@ test('Windows selected project session title gets subtle emphasis', { skip: mode
   await activeBeta.waitFor();
   await activeRecentBeta.waitFor();
   const active = await readTitle(betaProject);
-  assert.equal(active.weight, '500');
-  assert.ok(active.stroke > 0, 'the Windows selected project title has a small text stroke');
+  assert.equal(active.stroke, 0, 'the Windows selected project title must not have a text stroke');
+  assert.equal(active.weight, '600');
   assert.equal(await activeAlpha.count(), 0);
   assert.equal((await readTitle(alphaProject)).stroke, 0);
   assert.equal((await readTitle(activeRecentBeta)).stroke, 0);
 
   await page.evaluate(() => document.documentElement.removeAttribute('data-windows-titlebar'));
   assert.equal(await activeBeta.count(), 1);
-  assert.deepEqual(await readTitle(betaProject), { ...active, stroke: 0 },
-    'without the Windows marker the stroke disappears without changing text width or row height');
+  assert.deepEqual(await readTitle(betaProject), active,
+    'the platform marker does not change the active title style or geometry');
 
   await page.evaluate(() => {
     document.documentElement.setAttribute('data-windows-titlebar', '');

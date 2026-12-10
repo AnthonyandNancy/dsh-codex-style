@@ -186,8 +186,8 @@ test('composer width axis and active row styles ship in the generated bundle', a
   assert.match(css, /\.dsc-thread\.is-active\s*\{[^}]*border-radius/);
   assert.doesNotMatch(css, /\.dsc-thread\.is-active\s*\{[^}]*inset\s+0\s+0\s+0/);
   assert.doesNotMatch(css, /\.dsc-thread\.is-active\s*\{[^}]*(font-size|transform|scale)/);
-  assert.match(css, /\.dsc-thread\.is-active\s+\.dsc-thread-title[^{]*\{[^}]*font-weight:\s*500/);
-  assert.match(css, /\.dsc-thread\.is-active\s+\.dsc-thread-title-text[^{]*\{[^}]*font-weight:\s*500/);
+  assert.match(css, /\.dsc-thread\.is-active\s+\.dsc-thread-title[^{]*\{[^}]*font-weight:\s*600/);
+  assert.match(css, /\.dsc-thread\.is-active\s+\.dsc-thread-title-text[^{]*\{[^}]*font-weight:\s*600/);
   assert.doesNotMatch(css, /\.dsc-project\[data-contains-current\][^{]*svg[^{]*\{[^}]*--cx-accent-soft/);
   assert.doesNotMatch(css, /\.dsc-project\[data-contains-current\][^{]*\.dsc-project-main[^{]*\{[^}]*font-weight/);
   assert.match(css, /\.dsc-tree-actions\s*\{[^}]*display:\s*flex/);
