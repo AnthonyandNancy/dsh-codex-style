@@ -160,6 +160,19 @@
   --cx-popover-fill: #2d2d2d;
   --cx-overlay-edge: rgb(255 255 255 / 8%);
 
+  /* Window controls only. */
+  --cx-window-name-fill: #262626;
+  --cx-window-name-focus: var(--cx-focus);
+  --cx-window-primary-fill: #f5f5f5;
+  --cx-window-primary-hover: #dedede;
+  --cx-window-primary-ink: #0d0d0d;
+  --cx-window-secondary-fill: #2d2d2d;
+  --cx-window-secondary-hover: #383838;
+  --cx-window-secondary-edge: #515151;
+  --cx-window-danger-fill: #403030;
+  --cx-window-danger-hover: #4b3333;
+  --cx-window-danger-ink: #fa6665;
+
   /* ---- 阴影 ---- */
   --cx-shadow-sm: 0 1px 2px -1px rgb(0 0 0 / 0.08);
   --cx-shadow-md: 0 2px 4px -1px rgb(0 0 0 / 0.08);
@@ -240,6 +253,19 @@ body[data-dsh-codex-style][data-dsc-color-scheme="light"] {
   --cx-reasoning-max-text: #7744c4;
   --cx-popover-fill: #fff;
   --cx-overlay-edge: rgb(0 0 0 / 8%);
+
+  /* Window controls only. */
+  --cx-window-name-fill: #fff;
+  --cx-window-name-focus: #007acc;
+  --cx-window-primary-fill: #000;
+  --cx-window-primary-hover: #262626;
+  --cx-window-primary-ink: #fff;
+  --cx-window-secondary-fill: #fff;
+  --cx-window-secondary-hover: #f5f5f5;
+  --cx-window-secondary-edge: #e6e6e6;
+  --cx-window-danger-fill: #c9363412;
+  --cx-window-danger-hover: #c9363422;
+  --cx-window-danger-ink: #c93634;
   --cx-shadow-2xl: 0 8px 24px rgb(0 0 0 / 0.10);
   --cx-composer-shadow:
     0 0 0 0.5px #ededed,

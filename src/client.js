@@ -5,6 +5,8 @@ const { createSnapshotStore } = require('@deepseek-ai/dsh-client-store');
 const h = React.createElement;
 const { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, useSyncExternalStore, useId } = React;
 const PLUGIN_ID = 'dsh-codex-style';
+const HOST_WINDOWS_MARKER = 'data-dsc-host-windows';
+const HOST_WINDOWS_RELEASE = '0.2.2-rc.5';
 const headerPresentation = createSnapshotStore(false);
 
 // 自绘图标沿用本项目原型；功能与目录全部来自宿主。
@@ -322,9 +324,40 @@ function archiveFocusAvailable(node) {
     && !node.closest('[inert], [hidden], [aria-hidden="true"]') && node.getClientRects().length > 0
     && node.ownerDocument.defaultView.getComputedStyle(node).visibility === 'visible';
 }
+function hasBlockingWindow(doc, ownPanel = null) {
+  const available = node => node !== ownPanel && archiveFocusAvailable(node);
+  let nativeModals;
+  try { nativeModals = doc.querySelectorAll('dialog:modal'); }
+  catch { nativeModals = doc.querySelectorAll('.dsc-permission-dialog[open]'); }
+  return Array.from(nativeModals).some(available)
+    || Array.from(doc.querySelectorAll('[role="dialog"][aria-modal="true"]'))
+      .some(node => node.localName !== 'dialog' && available(node));
+}
+
+function restoreWindowFormFocus(doc, { opener, threadRow, projectRow }) {
+  const active = doc.activeElement;
+  if (hasBlockingWindow(doc)
+    || (active !== doc.body && active !== doc.documentElement && archiveFocusAvailable(active))) return;
+  for (const target of [opener, threadRow?.querySelector('.dsc-thread-main'), projectRow?.querySelector('.dsc-project-main'),
+    ...doc.querySelectorAll('.dsc-window-sidebar-toggle button')]) {
+    if (!archiveFocusAvailable(target) || target.getAttribute('aria-disabled') === 'true') continue;
+    target.focus({ preventScroll: true });
+    if (doc.activeElement === target) return;
+  }
+}
+
+function hasBlockingArchiveWindow(doc, ownPanel) {
+  if (hasBlockingWindow(doc, ownPanel)) return true;
+  const body = doc.body;
+  if (body?.getAttribute(HOST_WINDOWS_MARKER) !== HOST_WINDOWS_RELEASE) return false;
+  // 宿主引导的 body portal 不是 ARIA 模态窗；不插手其 inert 与键盘管理。
+  const stages = body.querySelectorAll(':scope > .kBGKfW_onboardingOverlay[role="presentation"] > .kBGKfW_onboardingStage');
+  return Array.from(stages).some(stage => archiveFocusAvailable(stage.parentElement));
+}
+
 function restoreArchiveFocus(doc, archive, request) {
   if (!doc || !archive.sameGeneration(request) || archive.confirmation.getSnapshot()
-    || Array.from(doc.querySelectorAll('[role="dialog"][aria-modal="true"]')).some(archiveFocusAvailable)) return null;
+    || hasBlockingArchiveWindow(doc)) return null;
   for (const target of [...(request.focusTargets || []), doc.querySelector('.dsc-window-sidebar-toggle button')]) {
     if (!archiveFocusAvailable(target)) continue;
     target.focus({ preventScroll: true });
@@ -332,26 +365,35 @@ function restoreArchiveFocus(doc, archive, request) {
   }
   return null;
 }
-function ArchiveConfirmDialog({ archive, request, language }) {
-  const id = useId(), panel = useRef(null), closing = useRef(false), returned = useRef(null);
+function ArchiveConfirmDialog({ archive, request, language, panel }) {
+  const id = useId(), closing = useRef(false), returned = useRef(null);
   const copy = archiveConfirmCopy(request.activity, language);
-  const cancel = useCallback(() => {
-    if (!archive.isPending(request)) return;
+  const ownsRequest = () => {
+    const node = panel.current;
+    return node && archive.isPending(request) && !archive.isArchived(request.sessionId)
+      && !hasBlockingArchiveWindow(node.ownerDocument, node);
+  };
+  const cancel = () => {
+    if (!ownsRequest()) return;
     // The opener's Enter may still be held when focus returns to the sidebar.
     archive.holdEnter(panel.current?.ownerDocument.defaultView);
     closing.current = true;
     archive.cancel(request);
-  }, [archive, request]);
+  };
   useModalLayer(panel, true, cancel);
   useLayoutEffect(() => {
-    const doc = panel.current?.ownerDocument;
+    const node = panel.current, doc = node?.ownerDocument;
     return () => {
-      if (closing.current) queueMicrotask(() => { returned.current = restoreArchiveFocus(doc, archive, request); });
+      const settledHere = doc && archive.sameGeneration(request) && archive.isArchived(request.sessionId)
+        && !hasBlockingArchiveWindow(doc, node);
+      if (closing.current || settledHere) {
+        queueMicrotask(() => { returned.current = restoreArchiveFocus(doc, archive, request); });
+      }
     };
   }, [archive, request]);
   const submit = event => {
     event.preventDefault();
-    if (!archive.isPending(request)) return;
+    if (!ownsRequest()) return;
     closing.current = true;
     const doc = panel.current?.ownerDocument;
     archive.confirm(request).then(() => {
@@ -364,7 +406,7 @@ function ArchiveConfirmDialog({ archive, request, language }) {
   };
   const captureEnter = event => {
     if (event.key !== 'Enter') return;
-    if (event.repeat || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
+    if (!ownsRequest() || event.repeat || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
       event.preventDefault(); event.stopPropagation(); return;
     }
     if (!event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
@@ -387,34 +429,27 @@ function ArchiveConfirmDialog({ archive, request, language }) {
 }
 function ArchiveConfirmation({ archive, locale, workspaces }) {
   const request = useSource(archive.confirmation);
+  const panel = useRef(null);
   const [visibleId, setVisibleId] = useState(null);
   useLayoutEffect(() => {
-    if (!request) { setVisibleId(null); return undefined; }
-    const tryShow = () => {
-      if (!archive.isPending(request)) return true;
+    if (!request) { setVisibleId(null); return; }
+    const reconcile = () => {
+      if (!archive.sameGeneration(request) || !archive.isPending(request)) return;
+      const blocked = hasBlockingArchiveWindow(document, panel.current);
       if (archive.isArchived(request.sessionId)) {
+        if (!blocked && panel.current) archive.holdEnter(document.defaultView);
         archive.cancel(request);
-        return true;
+        return;
       }
-      const blocked = Array.from(document.querySelectorAll('[role="dialog"][aria-modal="true"]'))
-        .some(archiveFocusAvailable);
-      if (blocked) return false;
-      setVisibleId(request.id);
-      return true;
+      // Withdraw the presentation (including its host modal layer), not the consent request.
+      setVisibleId(blocked ? null : request.id);
     };
-    if (tryShow()) return undefined;
-    const observer = new MutationObserver(() => { if (tryShow()) stop(); });
-    let unsubscribe;
-    const stop = () => { observer.disconnect(); unsubscribe?.(); unsubscribe = undefined; };
-    unsubscribe = workspaces.subscribe(() => {
-      if (archive.isPending(request) && archive.isArchived(request.sessionId)) {
-        archive.cancel(request);
-        stop();
-      }
-    });
+    const observer = new MutationObserver(reconcile);
     observer.observe(document.body, { childList: true, subtree: true, attributes: true,
-      attributeFilter: ['role', 'aria-modal', 'hidden', 'inert', 'aria-hidden', 'class', 'style'] });
-    return stop;
+      attributeFilter: ['open', 'role', 'aria-modal', 'aria-hidden', 'inert', 'hidden', 'class', 'style', HOST_WINDOWS_MARKER] });
+    const unsubscribe = workspaces.subscribe(reconcile);
+    reconcile();
+    return () => { observer.disconnect(); unsubscribe(); };
   }, [archive, request, workspaces]);
   const error = useSource(archive.failure);
   const language = useSource(locale).active;
@@ -422,7 +457,7 @@ function ArchiveConfirmation({ archive, locale, workspaces }) {
     ? '未能确认归档结果。请检查会话的归档状态。'
     : 'Could not confirm the archive result. Check whether the chat was archived.';
   return h(React.Fragment, null,
-    request?.id === visibleId && h(ArchiveConfirmDialog, { key: request.id, archive, request, language }),
+    request?.id === visibleId && h(ArchiveConfirmDialog, { key: request.id, archive, request, language, panel }),
     error && h(Toast, { key: error.id, text: failureText,
       icon: h(Icon, { name: 'shield', 'data-dsc-archive-confirm-failure': '' }),
       onDone: () => archive.clearFailure(error.id) }));
@@ -824,6 +859,55 @@ function ThreadHoverCard({ data, anchor, ...root }) {
     data.path && h('div', { className: 'dsc-row-pop__line' }, h(Icon, { name: 'folder', size: 15 }), h('span', { className: 'dsc-row-pop__path' }, data.path)));
 }
 
+function windowFormComposition(composing) {
+  return {
+    onCompositionStart: () => { composing.current = true; },
+    onCompositionEnd: () => { composing.current = false; },
+    onBlur: () => { composing.current = false; }
+  };
+}
+
+// Return true when the form must not handle this key as an ordinary input action.
+function windowFormKeyDown(event, close, composing = false) {
+  const { nativeEvent, currentTarget: panel, key } = event;
+  if (event.defaultPrevented || !panel.contains(event.target)) return true;
+  const ime = composing || nativeEvent.isComposing || nativeEvent.keyCode === 229;
+  if (key === 'Escape') {
+    event.stopPropagation();
+    if (!ime) {
+      event.preventDefault();
+      if (!nativeEvent.repeat) close();
+    }
+    return true;
+  }
+  if (key === 'Enter' && (ime || nativeEvent.repeat)) {
+    event.preventDefault();
+    event.stopPropagation();
+    return true;
+  }
+  if (key !== 'Tab') return false;
+  const active = panel.ownerDocument.activeElement;
+  const items = Array.from(panel.querySelectorAll('input, button')).filter(archiveFocusAvailable);
+  const first = items[0], last = items.at(-1);
+  if (!first || active === panel || active === (event.shiftKey ? first : last)) {
+    event.preventDefault();
+    ((event.shiftKey ? last : first) || panel).focus();
+  }
+  return true;
+}
+
+function useWindowFormBusyFocus(panel, input, busy) {
+  useLayoutEffect(() => {
+    const node = panel.current, doc = node?.ownerDocument;
+    if (!doc || hasBlockingWindow(doc, node)) return;
+    if (busy && (doc.activeElement === doc.body || node.contains(doc.activeElement))) {
+      node.focus({ preventScroll: true });
+    } else if (!busy && doc.activeElement === node) {
+      input.current?.focus();
+    }
+  }, [busy, input, panel]);
+}
+
 function RemoveWorkspaceDialog({ workspace, onCancel, getPendingDelete, onDelete, onSuccess }) {
   const id = useId();
   const [request, setRequest] = useState(() => getPendingDelete() ?? null);
@@ -831,10 +915,10 @@ function RemoveWorkspaceDialog({ workspace, onCancel, getPendingDelete, onDelete
   const [error, setError] = useState('');
   const panel = useRef(null);
   const cancel = useRef(null);
-  const confirm = useRef(null);
   const submitting = useRef(busy);
   useLayoutEffect(() => {
-    (busy ? panel : cancel).current?.focus({ preventScroll: true });
+    const node = panel.current;
+    if (node && !hasBlockingWindow(node.ownerDocument, node)) (busy ? panel : cancel).current?.focus();
   }, [busy]);
   useLayoutEffect(() => {
     if (!request) return;
@@ -849,21 +933,6 @@ function RemoveWorkspaceDialog({ workspace, onCancel, getPendingDelete, onDelete
     return () => { active = false; };
   }, [request, onSuccess]);
   const close = useCallback(() => { if (!submitting.current) onCancel(); }, [onCancel]);
-  useLayoutEffect(() => {
-    const onKey = event => {
-      if (event.key === 'Escape') {
-        event.preventDefault(); event.stopPropagation(); close();
-      } else if (event.key === 'Tab') {
-        event.preventDefault();
-        if (submitting.current) { panel.current?.focus({ preventScroll: true }); return; }
-        const active = document.activeElement;
-        const next = active === cancel.current ? confirm : active === confirm.current ? cancel : event.shiftKey ? confirm : cancel;
-        next.current?.focus();
-      }
-    };
-    document.addEventListener('keydown', onKey, true);
-    return () => document.removeEventListener('keydown', onKey, true);
-  }, [close]);
   const submit = event => {
     event.preventDefault();
     if (submitting.current) return;
@@ -872,15 +941,15 @@ function RemoveWorkspaceDialog({ workspace, onCancel, getPendingDelete, onDelete
     setRequest(onDelete());
   };
   return createPortal(h('div', { className: 'dsc-ui dsc-modal' },
-    h('div', { className: 'dsc-modal__mask', 'aria-hidden': true, onClick: close }),
-    h('form', { ref: panel, tabIndex: -1, className: 'dsc-modal__panel dsc-modal__panel--remove-workspace', role: 'dialog',
-      'aria-modal': true, 'aria-labelledby': id + '-title', 'aria-describedby': id + '-description', 'aria-busy': busy, onSubmit: submit },
+    h('div', { className: 'dsc-modal__mask', 'aria-hidden': true, onClick: close, onMouseDown: event => event.preventDefault() }),
+    h('form', { ref: panel, tabIndex: -1, className: 'dsc-modal__panel dsc-modal__panel--remove-workspace', 'data-dsc-window': 'remove-workspace', role: 'dialog',
+      'aria-modal': true, 'aria-labelledby': id + '-title', 'aria-describedby': id + '-description', 'aria-busy': busy, onSubmit: submit, onKeyDown: event => windowFormKeyDown(event, close) },
       h('div', { className: 'dsc-modal__head' }, h('h2', { id: id + '-title' }, '移除项目')),
       h('p', { className: 'dsc-modal__description', id: id + '-description' }, '确定移除「' + (workspace.title || '未命名项目') + '」？项目中的对话会保留在“最近”中。'),
       h(ErrorLine, { text: error }),
       h('div', { className: 'dsc-modal__actions' }, h('div', { className: 'dsc-modal__spacer' }),
         h('button', { ref: cancel, type: 'button', className: 'dsc-modal__cancel', disabled: busy, onClick: close }, '取消'),
-        h('button', { ref: confirm, type: 'submit', className: 'dsc-modal__remove', disabled: busy }, busy ? '正在移除…' : '移除项目')))), document.body);
+        h('button', { type: 'submit', className: 'dsc-modal__remove', disabled: busy }, busy ? '正在移除…' : '移除项目')))), document.body);
 }
 
 // 「编辑项目」对话框：名称输入接真实工作区重命名，底部「移除本地项目」进入确认视图；
@@ -890,67 +959,75 @@ function EditWorkspaceDialog({ workspace, onClose, onRename, getPendingDelete, o
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
-  const input = useRef(null);
+  const panel = useRef(null), input = useRef(null);
+  const submitting = useRef(false), composing = useRef(false);
   const removeAction = useRef(null);
   const restoreRemoveFocus = useRef(false);
   useLayoutEffect(() => {
-    if (confirming) return;
+    if (confirming || hasBlockingWindow(document, panel.current)) return;
     if (restoreRemoveFocus.current) {
       restoreRemoveFocus.current = false;
-      if (removeAction.current?.isConnected) removeAction.current.focus({ preventScroll: true });
+      if (archiveFocusAvailable(removeAction.current)) removeAction.current.focus();
     } else {
       input.current?.focus(); input.current?.select();
     }
   }, [confirming]);
-  useLayoutEffect(() => {
-    if (confirming) return;
-    const onKey = event => { if (event.key === 'Escape') { event.preventDefault(); onClose(); } };
-    document.addEventListener('keydown', onKey, true);
-    return () => document.removeEventListener('keydown', onKey, true);
-  }, [confirming, onClose]);
+  useWindowFormBusyFocus(panel, input, busy);
+  const close = () => { if (!submitting.current) onClose(); };
   const save = async () => {
+    if (submitting.current) return;
     const title = name.trim();
-    if (!title) { setError('项目名称不能为空'); return; }
-    if (busy) return;
+    if (!title) { setError('项目名称不能为空'); input.current?.focus(); return; }
     if (title === (workspace.title || '')) { onClose(); return; }
-    setBusy(true); setError('');
-    try { await onRename(title); onClose(); } catch (e) { setError(errorText(e)); setBusy(false); }
+    submitting.current = true; setBusy(true); setError('');
+    try {
+      const result = await onRename(title);
+      if (result?.ok === false) throw result.error || new Error('项目重命名失败');
+      onClose();
+    } catch (e) { submitting.current = false; setError(errorText(e)); setBusy(false); }
+  };
+  const keyDown = event => {
+    if (!windowFormKeyDown(event, close, composing.current) && event.key === 'Enter' && event.target === input.current) {
+      event.preventDefault();
+      save();
+    }
   };
   if (confirming) return h(RemoveWorkspaceDialog, { workspace, getPendingDelete, onDelete, onSuccess: onClose, onCancel: () => {
     restoreRemoveFocus.current = true;
     setConfirming(false);
   } });
   return createPortal(h('div', { className: 'dsc-ui dsc-modal', role: 'presentation' },
-    h('div', { className: 'dsc-modal__mask', 'aria-hidden': true, onClick: onClose }),
-    h('div', { className: 'dsc-modal__panel', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'dsc-edit-workspace-title' },
+    h('div', { className: 'dsc-modal__mask', 'aria-hidden': true, onClick: close, onMouseDown: event => event.preventDefault() }),
+    h('div', { ref: panel, tabIndex: -1, onKeyDown: keyDown, 'aria-busy': busy, className: 'dsc-modal__panel', 'data-dsc-window': 'edit-workspace', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'dsc-edit-workspace-title' },
       h('div', { className: 'dsc-modal__head' },
         h('h2', { id: 'dsc-edit-workspace-title' }, '编辑项目'),
-        h('button', { type: 'button', className: 'dsc-modal__close', title: '关闭', 'aria-label': '关闭', onClick: onClose }, h(Icon, { name: 'close', size: 16 }))),
-      h('div', { className: 'dsc-modal__field' },
+        h('button', { type: 'button', className: 'dsc-modal__close', title: '关闭', 'aria-label': '关闭', disabled: busy, onClick: close }, h(Icon, { name: 'close', size: 16 }))),
+      h('div', { className: 'dsc-modal__field', 'data-dsc-window-control': 'name' },
         h(Icon, { name: 'folder', size: 16 }),
-        h('input', { ref: input, className: 'dsc-modal__input', value: name, onChange: e => setName(e.target.value), onKeyDown: e => { if (e.key === 'Enter') { e.preventDefault(); save(); } }, 'aria-label': '项目名称', placeholder: '项目名称' })),
+        h('input', { ref: input, className: 'dsc-modal__input', value: name, disabled: busy, onChange: e => setName(e.target.value), ...windowFormComposition(composing), 'aria-label': '项目名称', placeholder: '项目名称' })),
       h('div', { className: 'dsc-modal__label' }, '源文件夹'),
       h('div', { className: 'dsc-modal__source' }, h(Icon, { name: 'folder', size: 16 }), h('span', { className: 'dsc-modal__path', title: workspace.path || '' }, workspace.path || '未记录路径')),
       h(ErrorLine, { text: error }),
       h('div', { className: 'dsc-modal__actions' },
-        h('button', { ref: removeAction, type: 'button', className: 'dsc-modal__remove', onClick: () => setConfirming(true), disabled: busy }, '移除本地项目'),
+        h('button', { ref: removeAction, type: 'button', className: 'dsc-modal__remove', onClick: () => { if (!submitting.current) setConfirming(true); }, disabled: busy }, '移除本地项目'),
         h('div', { className: 'dsc-modal__spacer' }),
-        h('button', { type: 'button', className: 'dsc-modal__cancel', onClick: onClose, disabled: busy }, '取消'),
+        h('button', { type: 'button', className: 'dsc-modal__cancel', onClick: close, disabled: busy }, '取消'),
         h('button', { type: 'button', className: 'dsc-modal__save', onClick: save, disabled: busy }, busy ? '保存中…' : '保存')))), document.body);
 }
 
 function RenameThreadDialog({ thread, onClose, onRename }) {
+  const id = useId();
   const [name, setName] = useState(thread.title || '未命名对话');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const panel = useRef(null);
   const input = useRef(null);
-  const submitting = useRef(false);
-  useEffect(() => {
-    const previous = document.activeElement;
+  const submitting = useRef(false), composing = useRef(false);
+  useLayoutEffect(() => {
+    if (hasBlockingWindow(document, panel.current)) return;
     input.current?.focus(); input.current?.select();
-    return () => { if (previous?.isConnected) previous.focus({ preventScroll: true }); };
   }, []);
+  useWindowFormBusyFocus(panel, input, busy);
   const close = () => { if (!submitting.current) onClose(); };
   const save = async event => {
     event.preventDefault();
@@ -962,22 +1039,14 @@ function RenameThreadDialog({ thread, onClose, onRename }) {
     try { await onRename(title); onClose(); }
     catch (e) { submitting.current = false; setBusy(false); setError(errorText(e)); }
   };
-  const keyDown = event => {
-    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
-    if (event.key !== 'Tab') return;
-    const items = [...panel.current.querySelectorAll('input:not(:disabled), button:not(:disabled)')];
-    const first = items[0], last = items[items.length - 1];
-    if (!first) { event.preventDefault(); return; }
-    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
-    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
-  };
-  return createPortal(h('div', { className: 'dsc-ui dsc-modal', onKeyDown: keyDown },
-    h('div', { className: 'dsc-modal__mask', 'aria-hidden': true, onClick: close }),
-    h('form', { ref: panel, className: 'dsc-modal__panel dsc-modal__panel--rename-thread', role: 'dialog', 'aria-modal': true, 'aria-label': '重命名对话', 'aria-busy': busy, onSubmit: save },
-      h('div', { className: 'dsc-modal__head' }, h('h2', null, '重命名对话'),
+  return createPortal(h('div', { className: 'dsc-ui dsc-modal' },
+    h('div', { className: 'dsc-modal__mask', 'aria-hidden': true, onClick: close, onMouseDown: event => event.preventDefault() }),
+    h('form', { ref: panel, tabIndex: -1, className: 'dsc-modal__panel dsc-modal__panel--rename-thread', role: 'dialog', 'aria-modal': true, 'data-dsc-window': 'rename-thread', 'aria-labelledby': id + '-title', 'aria-describedby': id + '-description', 'aria-busy': busy, onSubmit: save, onKeyDown: event => windowFormKeyDown(event, close, composing.current) },
+      h('div', { className: 'dsc-modal__head' }, h('h2', { id: id + '-title' }, '重命名聊天'),
         h('button', { type: 'button', className: 'dsc-modal__close', 'aria-label': '关闭重命名', disabled: busy, onClick: close }, h(Icon, { name: 'close' }))),
-      h('div', { className: 'dsc-modal__field' }, h(Icon, { name: 'pencil' }),
-        h('input', { ref: input, className: 'dsc-modal__input', 'aria-label': '对话名称', value: name, disabled: busy, onChange: e => setName(e.target.value), onKeyDown: e => { if (e.key === 'Enter' && (e.nativeEvent.isComposing || e.keyCode === 229)) e.preventDefault(); } })),
+      h('p', { className: 'dsc-modal__subtitle', id: id + '-description' }, '保持简短且易于识别'),
+      h('div', { className: 'dsc-modal__field', 'data-dsc-window-control': 'name' },
+        h('input', { ref: input, className: 'dsc-modal__input', 'aria-label': '对话名称', value: name, disabled: busy, onChange: e => setName(e.target.value), ...windowFormComposition(composing) })),
       h(ErrorLine, { text: error }),
       h('div', { className: 'dsc-modal__actions' }, h('div', { className: 'dsc-modal__spacer' }),
         h('button', { type: 'button', className: 'dsc-modal__cancel', disabled: busy, onClick: close }, '取消'),
@@ -1386,6 +1455,22 @@ function makeWorkspaceTree(ctx, completionStore, archive) {
       renameOwner.current = next;
       setRenameOccurrence(next);
     }, []);
+    const openForm = useRef(null), returnFormFocus = useRef(null);
+    useLayoutEffect(() => {
+      openForm.current = active ? editing ?? removing ?? renaming : null;
+      const ending = returnFormFocus.current;
+      returnFormFocus.current = null;
+      if (ending && active && !openForm.current) restoreWindowFormFocus(ending.document, ending);
+      return () => { openForm.current = null; };
+    }, [active, editing, removing, renaming]);
+    const closeForm = (target, clear) => {
+      if (openForm.current !== target) return;
+      returnFormFocus.current = target;
+      clear(null);
+    };
+    const formFocusTarget = (opener, projectRow = opener?.closest('.dsc-project')) => ({
+      opener, projectRow, document: opener?.ownerDocument ?? document
+    });
     const projectDropCommitted = useRef(false);
     const sessionDropCommitted = useRef(false);
     const hoverAnchor = useRef(null);
@@ -1631,9 +1716,9 @@ function makeWorkspaceTree(ctx, completionStore, archive) {
         if (result?.ok === false) throw result.error;
       });
     };
-    const editWorkspace = workspace => {
+    const editWorkspace = (workspace, opener) => {
       hideHover();
-      setEditing(workspace);
+      setEditing({ workspace, ...formFocusTarget(opener) });
     };
     const renameWorkspace = async (workspaceId, title) => {
       requireWorkspaceAccess(workspaceId, 'workspace/rename');
@@ -2018,7 +2103,9 @@ function makeWorkspaceTree(ctx, completionStore, archive) {
         sidebarMenuGroups([
           ['organize', [
             showRename && h(Option, { key: 'rename', title: '重命名', accessKeyHint: 'R', icon: 'pencil', onClick: () => withThreadAccess('session/rename', () => {
-              closeThreadMenu(true); hideHover(); setRenaming(menu);
+              closeThreadMenu(); hideHover();
+              setRenaming({ ...menu, ...formFocusTarget(menu.trigger, null),
+                threadRow: menu.trigger.closest('.dsc-thread') });
             }) }),
             showPin && h(Option, { key: 'pin', title: menuPinned ? '取消置顶' : '置顶', accessKeyHint: 'P',
               leading: h(PrototypeIcon, { name: menuPinned ? 'sitePinFill' : 'sitePin', className: 'dsc-site-icon' }), onClick: () => withThreadAccess(pinEndpoint, () => {
@@ -2059,7 +2146,7 @@ function makeWorkspaceTree(ctx, completionStore, archive) {
           const workspace = workspaceById(projectId);
           if (!projectValid(workspace) || !workspaceAccess(projectId, 'workspace/rename')) return;
           closeProjectMenu();
-          editWorkspace(workspace);
+          editWorkspace(workspace, projectMenu.trigger);
         } })]],
         ['open', [nativeFolder ? h(Option, {
           key: 'native-folder',
@@ -2084,18 +2171,20 @@ function makeWorkspaceTree(ctx, completionStore, archive) {
           if (!projectValid(workspace) || !workspaceAccess(projectId, 'workspace/delete')) return;
           closeProjectMenu();
           hideHover();
-          setRemoving({ workspaceId: projectId, title: workspace.title, trigger: projectMenu.trigger });
+          setRemoving({ workspaceId: projectId, title: workspace.title, ...formFocusTarget(projectMenu.trigger) });
         } })]]
       ])),
       hover && !menu && !projectMenu && (hover.kind === 'project'
-        ? h(ProjectHoverCard, { key: hover.id, data: hover, anchor: hoverAnchor, onClose: hideHover, onEnter: cancelHover, onLeave: closeHover, onReveal: () => revealWorkspace(hover), onEdit: () => editWorkspace(hover.workspace) })
+        ? h(ProjectHoverCard, { key: hover.id, data: hover, anchor: hoverAnchor, onClose: hideHover, onEnter: cancelHover, onLeave: closeHover, onReveal: () => revealWorkspace(hover), onEdit: () => editWorkspace(hover.workspace, hoverAnchor.current?.querySelector('.dsc-project-main')) })
         : h(ThreadHoverCard, { key: hover.id, data: hover, anchor: hoverAnchor, onClose: hideHover, onEnter: cancelHover, onLeave: closeHover })),
-      editing && h(EditWorkspaceDialog, { key: editing.workspaceId, workspace: editing, onClose: () => setEditing(null), onRename: title => renameWorkspace(editing.workspaceId, title), ...removalActions(editing.workspaceId) }),
+      editing && h(EditWorkspaceDialog, { key: editing.workspace.workspaceId, workspace: editing.workspace,
+        onClose: () => closeForm(editing, setEditing), onRename: title => renameWorkspace(editing.workspace.workspaceId, title),
+        ...removalActions(editing.workspace.workspaceId) }),
       removing && h(RemoveWorkspaceDialog, { workspace: removing, ...removalActions(removing.workspaceId),
-        onCancel: () => { setRemoving(null); if (sidebarMenuTriggerValid(removing.trigger) && workspaceById(removing.workspaceId)) removing.trigger.focus({ preventScroll: true }); },
-        onSuccess: () => setRemoving(null) }),
+        onCancel: () => closeForm(removing, setRemoving), onSuccess: () => closeForm(removing, setRemoving) }),
       renaming && h(RenameThreadDialog, { key: renaming.key, thread: renaming,
-        onClose: () => { if (renameOwner.current === renaming) setRenaming(null); }, onRename: title => rename(renaming, title) }));
+        onClose: () => { if (renameOwner.current === renaming) closeForm(renaming, setRenaming); },
+        onRename: title => rename(renaming, title) }));
   };
 }
 
@@ -2207,20 +2296,20 @@ function PermissionRiskIcon({ name, ...props }) {
     h('path', { d: 'M12 8v5m0 3v.2' }));
 }
 
-function PermissionRiskDialog({ value, disabled, focusTarget, onCancel, onConfirm }) {
+function PermissionRiskDialog({ value, disabled, returnFocus, onCancel, onConfirm }) {
   const copy = PERMISSION_RISK_COPY[value];
   const id = useId();
   const dialog = useRef(null);
   const cancel = useRef(null);
   const [help, setHelp] = useState(false);
   useLayoutEffect(() => {
-    const previous = focusTarget?.current || document.activeElement;
     const element = dialog.current;
+    const activeBefore = element.ownerDocument.activeElement;
     element.showModal();
     cancel.current.focus({ preventScroll: true });
     return () => {
       element.close();
-      if (previous?.isConnected) previous.focus({ preventScroll: true });
+      returnFocus.current = { activeBefore };
     };
   }, []);
   const close = () => { if (!disabled) onCancel(); };
@@ -2251,7 +2340,7 @@ function PermissionRiskDialog({ value, disabled, focusTarget, onCancel, onConfir
         h(PermissionRiskIcon, { name: 'warning', width: 16, height: 16 }), '确认'))), document.body);
 }
 
-function makePermissionPicker(ctx, directory) {
+function makePermissionPicker(ctx, directory, hasPendingArchive) {
   return function PermissionPicker({ sessionId, useProjection, locked }) {
     const selection = useProjection('permissions');
     const catalog = useSource(directory.store);
@@ -2260,10 +2349,22 @@ function makePermissionPicker(ctx, directory) {
     const [confirmation, setConfirmation] = useState(null);
     const [help, setHelp] = useState(false);
     const [error, setError] = useState('');
-    const anchor = useRef(null);
+    const anchor = useRef(null), returnFocus = useRef(null);
     const alive = useRef(true);
     useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
     useEffect(() => { setOpen(false); setConfirmation(null); }, [catalog.revision, locked, sessionId]);
+    useLayoutEffect(() => {
+      if (confirmation || busy || !returnFocus.current) return;
+      const { activeBefore } = returnFocus.current;
+      returnFocus.current = null;
+      const opener = anchor.current, doc = opener?.ownerDocument;
+      // Do not divert focus from a waiting archive or another visible modal.
+      if (!doc || hasPendingArchive?.() || hasBlockingWindow(doc) || !archiveFocusAvailable(opener)) return;
+      const active = doc.activeElement;
+      if (active === activeBefore || active === doc.body || !archiveFocusAvailable(active)) {
+        opener.focus({ preventScroll: true });
+      }
+    }, [confirmation, busy, hasPendingArchive]);
     // 不用消失的控件掩盖目录失败；没有真实会话投影时只显示状态，不伪造可选权限。
     if (!selection) return h('span', { className: 'dsc-ui dsc-control-status', role: 'status', title: '宿主尚未提供此会话的权限状态' }, h(Icon, { name: 'shield' }), '权限未就绪');
     if (!catalog.value) return h('span', { className: 'dsc-ui dsc-control-status', role: 'status' }, h(Icon, { name: 'shield' }), catalog.error ? '权限加载失败' : '权限加载中…', catalog.error && h('button', { type: 'button', onClick: directory.refresh, title: catalog.error }, '重试'));
@@ -2296,7 +2397,7 @@ function makePermissionPicker(ctx, directory) {
           return h(Option, { key: option.value, title: copy.title, detail: copy.description, icon: 'shield', warning: option.value === 'danger-full-access', selected: option.value === selection.currentValue, onClick: () => choose(option.value) });
         })),
       h(ErrorLine, { text: error }),
-      confirmation && h(PermissionRiskDialog, { value: confirmation, disabled: locked || busy, focusTarget: anchor,
+      confirmation && h(PermissionRiskDialog, { value: confirmation, disabled: locked || busy, returnFocus,
         onCancel: () => setConfirmation(null), onConfirm: () => { const value = confirmation; setConfirmation(null); submit(value); } }));
   };
 }
@@ -2470,6 +2571,12 @@ function mountCodexTheme(ctx, darkTokens, lightTokens) {
   ctx.effect(() => ctx.theme.overrideTokens(PLUGIN_ID, Object.fromEntries(Object.entries(darkTokens).map(([key, dark]) => [key, { light: lightTokens[key] ?? dark, dark }]))), 'codex-style: theme');
   ctx.effect(() => {
     const previous = document.body.getAttribute('data-dsc-color-scheme');
+    const previousHostWindows = document.body.getAttribute(HOST_WINDOWS_MARKER);
+    // 编译签名来自该宿主发行版；未知或没有 release 时只使用插件自有样式。
+    // Cordis 的属性代理在服务缺失时会抛错；可选探测用服务查询。
+    const supportedHostWindows = ctx.get('modules')?.manifest?.release?.version === HOST_WINDOWS_RELEASE;
+    if (supportedHostWindows) document.body.setAttribute(HOST_WINDOWS_MARKER, HOST_WINDOWS_RELEASE);
+    else if (previousHostWindows !== null) document.body.removeAttribute(HOST_WINDOWS_MARKER);
     // 旧版本曾把这个自定义 id 写为当前偏好；升级时仅迁回等价的内置深色。
     if (ctx.theme.getTheme()?.preference === 'dsh-codex-dark') ctx.theme.setTheme('dark');
     const sync = snapshot => document.body.setAttribute('data-dsc-color-scheme', snapshot.active.colorScheme);
@@ -2477,6 +2584,8 @@ function mountCodexTheme(ctx, darkTokens, lightTokens) {
     const off = ctx.on('theme/change', sync);
     return () => {
       off();
+      if (previousHostWindows !== null) document.body.setAttribute(HOST_WINDOWS_MARKER, previousHostWindows);
+      else if (supportedHostWindows) document.body.removeAttribute(HOST_WINDOWS_MARKER);
       if (previous === null) document.body.removeAttribute('data-dsc-color-scheme');
       else document.body.setAttribute('data-dsc-color-scheme', previous);
     };
@@ -2560,6 +2669,7 @@ function apply(ctx) {
   // 自研插件更新已退役：不再注册详情页更新按钮、更新提醒、Host 更新服务或定时网络查询。
   // 插件版本更新统一由 DSH 原生插件页/市场负责；本插件只保留 DSH 本体更新入口（见下方 desktopUpdates）。
   const archiveFallback = createSnapshotStore(undefined);
+  let archiveFlow = null;
   registerArchiveSettings(ctx, archiveFallback, createSystemNotificationsFormSource(ctx));
   ctx.slots.inject('plugins.detail.section', () => ctx.slots.register({ name: 'plugins.detail.section', id: 'codex-style:support' }, PluginSupportSection));
   // 等各区域自己的服务就绪；权限 RPC 的命名空间不能由 remote 根服务存在来推断。
@@ -2574,8 +2684,13 @@ function apply(ctx) {
     const archiveNotice = createArchiveNotice(sessionId => scope.uiWorkspace.unarchiveSession(sessionId));
     const archive = createArchiveFlow(scope, archiveNotice);
     scope.effect(() => {
+      archiveFlow = archive;
       const off = scope.on('connection/reset', archive.reset);
-      return () => { off(); archive.dispose(); };
+      return () => {
+        if (archiveFlow === archive) archiveFlow = null;
+        off();
+        archive.dispose();
+      };
     }, 'codex-style: archive request');
     scope.effect(() => () => archiveNotice.dispose(), 'codex-style: archive notice');
     scope.slots.inject('shell.overlay', () => scope.slots.register({ name: 'shell.overlay', id: 'codex-style:archive-notice' }, () => h(ArchiveNotice, { notice: archiveNotice })));
@@ -2615,7 +2730,10 @@ function apply(ctx) {
   ctx.inject(['connection', 'sessions', 'remote', 'remote.permissionPresets'], scope => {
     const permissions = permissionDirectory(scope);
     scope.effect(() => () => permissions.dispose(), 'codex-style: permission directory');
-    register(scope, 'conversation.input.permission', makePermissionPicker(scope, permissions));
+    register(scope, 'conversation.input.permission', makePermissionPicker(scope, permissions, () => {
+      const pending = archiveFlow?.confirmation.getSnapshot();
+      return pending != null && archiveFlow.isPending(pending) && !archiveFlow.isArchived(pending.sessionId);
+    }));
   });
   // 对话正文列与重绘后的输入框对齐：直接测量输入框卡片的视觉宽度并同步给正文列，
   // 避免宿主变量（正文 +32px）与实际渲染的卡宽不一致。

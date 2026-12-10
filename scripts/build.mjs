@@ -29,7 +29,8 @@ const [manifest, source, updateSource, chromeSource, ownCss, tokens, chromeCssSo
 const imageIntegration = await readFile(resolve(root, 'src/image-annotations-integration.js'), 'utf8');
 const imageIntegrationCss = await readFile(resolve(root, 'src/image-annotations-integration.css'), 'utf8');
 const chromeCss = chromeCssSource.replace(/\.(rail[\w-]*|sidebar[\w-]*|brand[\w-]*|new-chat)\b/g, (_, name) => '.dsc-' + name);
-const css = tokens.replace(':root', 'body[data-dsh-codex-style]') + '\n' + chromeCss + '\n' + ownCss;
+const hostWindowsCss = await readFile(resolve(root, 'src/host-windows.css'), 'utf8');
+const css = tokens.replace(':root', 'body[data-dsh-codex-style]') + '\n' + chromeCss + '\n' + ownCss + '\n' + hostWindowsCss;
 const bodySource = await readFile(resolve(root, 'src/body.js'), 'utf8');
 const bodyCss = await readFile(resolve(root, 'src/body.css'), 'utf8');
 const headerSource = await readFile(resolve(root, 'src/header.js'), 'utf8');

@@ -5,9 +5,10 @@ import { Script } from 'node:vm';
 import { Context } from '@deepseek-ai/cordis';
 
 // 加载实际发行 bundle，并只向测试暴露主题入口；不复制产品实现。
-async function fixture(t, { preference = 'dark', scheme = preference, previousMarker = null } = {}) {
+async function fixture(t, { preference = 'dark', scheme = preference, previousMarker = null, hostVersion, previousHostMarker } = {}) {
   let plugin;
   const attributes = new Map(previousMarker === null ? [] : [['data-dsc-color-scheme', previousMarker]]);
+  if (previousHostMarker !== undefined) attributes.set('data-dsc-host-windows', previousHostMarker);
   const attributeWrites = [];
   const document = {
     body: {
@@ -60,13 +61,18 @@ async function fixture(t, { preference = 'dark', scheme = preference, previousMa
     }
   };
   ctx.provide('theme', theme);
+  if (hostVersion !== undefined) ctx.provide('modules', { manifest: { release: { version: hostVersion } } });
   const dark = { '--dsw-alias-bg-base': '#111111', '--dsw-alias-label-primary': '#fcfcfc', '--dsw-radius-panel': '25px' };
   const light = { '--dsw-alias-bg-base': '#ffffff', '--dsw-alias-label-primary': '#0d0d0d' };
-  plugin.fixture.mountCodexTheme(ctx, dark, light);
   t.after(() => ctx.fiber.dispose());
+  await ctx.plugin({
+    inject: ['theme'],
+    apply: scope => plugin.fixture.mountCodexTheme(scope, dark, light)
+  }).await();
   return {
     ctx, theme, layers, setCalls, overrideCalls, update, attributeWrites,
     marker: () => attributes.get('data-dsc-color-scheme'),
+    hostMarker: () => attributes.get('data-dsc-host-windows'),
     state: () => snapshot,
     stop: () => ctx.fiber.dispose()
   };
@@ -149,6 +155,25 @@ test('unload restores a pre-existing marker without resetting host preference', 
   assert.equal(f.marker(), 'previous-owner');
   assert.equal(f.state().preference, 'system');
   assert.deepEqual(f.setCalls, []);
+});
+
+test('host window signatures: the theme effect owns and restores the release marker', async t => {
+  const known = await fixture(t, { hostVersion: '0.2.2-rc.5', previousHostMarker: 'previous-owner' });
+  assert.equal(known.hostMarker(), '0.2.2-rc.5');
+  known.update('light', 'light');
+  assert.equal(known.hostMarker(), '0.2.2-rc.5');
+  await known.stop();
+  assert.equal(known.hostMarker(), 'previous-owner');
+
+  const unknown = await fixture(t, { hostVersion: '0.2.2-rc.6', previousHostMarker: '0.2.2-rc.5' });
+  assert.equal(unknown.hostMarker(), undefined, 'a previously set marker must not activate the wrong release');
+  await unknown.stop();
+  assert.equal(unknown.hostMarker(), '0.2.2-rc.5', 'unload restores pre-existing state');
+
+  const missing = await fixture(t);
+  assert.equal(missing.hostMarker(), undefined);
+  await missing.stop();
+  assert.equal(missing.hostMarker(), undefined);
 });
 
 test('composer width axis and active row styles ship in the generated bundle', async () => {
@@ -331,7 +356,9 @@ test('primary controls, hover icons, and header title ship in the generated bund
   assert.doesNotMatch(bundle, /'--dsw-alias-brand-primary':\s*'#(?:0285ff|2b68cb)'/);
 
   // Plugin primary buttons stay monochrome; only the archive settings switch uses Codex blue.
-  assert.match(css, /\.dsc-modal__save\s*\{[^}]*background:\s*#0D0D0D/);
+  assert.match(css, /\[data-dsc-window\] \.dsc-modal__save\s*\{[^}]*background:\s*var\(--cx-window-primary-fill\)/);
+  assert.match(css, /--cx-window-primary-fill:\s*#f5f5f5;/);
+  assert.match(css, /--cx-window-primary-fill:\s*#000;/);
   assert.doesNotMatch(css, /\.dsc-archive-toggle\b/);
   assert.match(css, /body\[data-dsh-codex-style\] \.dsc-archive-settings button\.dsc-archive-settings__switch\s*\{[^}]*width:\s*28px[^}]*height:\s*16px/);
   assert.match(css, /\.dsc-archive-settings button\.dsc-archive-settings__switch\[aria-checked="true"\]\s*\{[^}]*background:\s*#3a83f7/);

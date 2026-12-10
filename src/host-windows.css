@@ -1,0 +1,270 @@
+/* DSH 0.2.2-rc.5: 调整已核对的窗口表面。遮罩、堆栈与关闭行为仍由宿主管理。 */
+body[data-dsh-codex-style][data-dsc-host-windows="0.2.2-rc.5"] ._root_1ytzq_6:has(> ._mask_1ytzq_18) {
+  --dsc-host-modal-inset: max(24px, var(--dsh-frame-overlay-top, 24px));
+  --dsc-host-modal-available: max(0px, calc(100vh - 2 * var(--dsc-host-modal-inset)));
+  --dsc-host-modal-padding: 20px;
+}
+
+@supports (height: 100dvh) {
+  body[data-dsh-codex-style][data-dsc-host-windows="0.2.2-rc.5"] ._root_1ytzq_6:has(> ._mask_1ytzq_18) {
+    --dsc-host-modal-available: max(0px, calc(100dvh - 2 * var(--dsc-host-modal-inset)));
+  }
+}
+
+body[data-dsh-codex-style][data-dsc-host-windows="0.2.2-rc.5"] ._root_1ytzq_6:has(> ._mask_1ytzq_18) > ._dialog_1ytzq_33 {
+  min-inline-size: 0;
+  max-block-size: var(--dsc-host-modal-available);
+  border-radius: 20px;
+  corner-shape: round;
+  background: var(--cx-popover-fill);
+  box-shadow: 0 0 0 .5px var(--cx-overlay-edge), var(--cx-shadow-2xl);
+}
+
+body[data-dsh-codex-style][data-dsc-host-windows="0.2.2-rc.5"] ._root_1ytzq_6:has(> ._mask_1ytzq_18) > ._dialog_1ytzq_33:has(> ._content_1ytzq_63 > ._header_1ytzq_71) {
+  gap: 16px;
+  padding-block-end: var(--dsc-host-modal-padding);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+
+body[data-dsh-codex-style][data-dsc-host-windows="0.2.2-rc.5"] ._root_1ytzq_6:has(> ._mask_1ytzq_18) > ._dialog_1ytzq_33:has(> ._content_1ytzq_63 > ._header_1ytzq_71) > ._content_1ytzq_63:not(._confirmationContent_1cz0t_7) {
+  flex: none;
+}
+
+body[data-dsh-codex-style][data-dsc-host-windows="0.2.2-rc.5"] ._root_1ytzq_6:has(> ._mask_1ytzq_18) > ._dialog_1ytzq_33 > ._content_1ytzq_63 > ._header_1ytzq_71 {
+  align-items: flex-start;
+  padding: var(--dsc-host-modal-padding) var(--dsc-host-modal-padding) 12px;
+}
+
+body[data-dsh-codex-style][data-dsc-host-windows="0.2.2-rc.5"] ._root_1ytzq_6:has(> ._mask_1ytzq_18) > ._dialog_1ytzq_33 > ._content_1ytzq_63:has(> ._header_1ytzq_71) > :is(._body_1ytzq_99, ._description_1ytzq_124) {
+  padding-inline: var(--dsc-host-modal-padding);
+}
+
+body[data-dsh-codex-style][data-dsc-host-windows="0.2.2-rc.5"] ._root_1ytzq_6:has(> ._mask_1ytzq_18) > ._dialog_1ytzq_33:has(> ._content_1ytzq_63 > ._header_1ytzq_71) > ._footer_1ytzq_141 {
+  flex: none;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-inline: var(--dsc-host-modal-padding);
+}
+
+:is(
+  body[data-dsh-codex-style][data-dsc-host-windows="0.2.2-rc.5"] ._root_1ytzq_6:has(> ._mask_1ytzq_18) > ._dialog_1ytzq_33 > ._content_1ytzq_63:has(> ._header_1ytzq_71) > ._body_1ytzq_99 > input:is(.GAkraW_renameInput, .wnFoaW_renameInput)[data-modal-autofocus],
+  body[data-dsh-codex-style][data-dsc-host-windows="0.2.2-rc.5"] ._root_1ytzq_6:has(> ._mask_1ytzq_18) > ._dialog_1ytzq_33._3zXc5G_createDialog > ._3zXc5G_createBody > input._3zXc5G_createInput[data-modal-autofocus]
+) {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-inline-size: 0;
+  block-size: 36px;
+  border: 1px solid var(--cx-window-secondary-edge);
+  border-radius: 8px;
+  corner-shape: round;
+  padding-inline: 10px;
+  background: var(--cx-window-name-fill);
+  color: var(--cx-text);
+
+  &:focus { border-color: var(--cx-window-name-focus); }
+}
+
+/* 已知 headless 消费者各自保留布局，不套标准 header/body/footer。 */
+body[data-dsh-codex-style][data-dsc-host-windows="0.2.2-rc.5"] ._root_1ytzq_6:has(> ._mask_1ytzq_18) > ._dialog_1ytzq_33._3zXc5G_createDialog:has(> ._3zXc5G_createBody) {
+  overflow: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+
+body[data-dsh-codex-style][data-dsc-host-windows="0.2.2-rc.5"] ._root_1ytzq_6:has(> ._mask_1ytzq_18) > ._dialog_1ytzq_33._3zXc5G_createDialog > ._3zXc5G_createBody > ._3zXc5G_createActions {
+  flex-wrap: wrap;
+}
+
+body[data-dsh-codex-style][data-dsc-host-windows="0.2.2-rc.5"] ._root_1ytzq_6:has(> ._mask_1ytzq_18) > ._dialog_1ytzq_33.V7pFBG_installDialog:has(> .V7pFBG_wizard) {
+  max-block-size: min(800px, var(--dsc-host-modal-available));
+  overflow-wrap: anywhere;
+}
+
+body[data-dsh-codex-style][data-dsc-host-windows="0.2.2-rc.5"] ._root_1ytzq_6:has(> ._mask_1ytzq_18) > ._dialog_1ytzq_33.Fi3Lcq_guideDialog:has(> .Fi3Lcq_guideLayout) {
+  max-block-size: var(--dsc-host-modal-available);
+  overflow-wrap: anywhere;
+}
+
+body[data-dsh-codex-style][data-dsc-host-windows="0.2.2-rc.5"] ._root_1ytzq_6:has(> ._mask_1ytzq_18) > ._dialog_1ytzq_33.TLFO4W_dialog > .TLFO4W_content {
+  max-block-size: var(--dsc-host-modal-available);
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+
+body[data-dsh-codex-style][data-dsc-host-windows="0.2.2-rc.5"] ._root_1ytzq_6:has(> ._mask_1ytzq_18) > ._dialog_1ytzq_33:is(.J8V0KW_dialog:has(> .J8V0KW_content), :has(> .GAdqeW_confirmation)) {
+  overflow: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+
+body[data-dsh-codex-style][data-dsc-host-windows="0.2.2-rc.5"] ._root_1ytzq_6:has(> ._mask_1ytzq_18) > ._dialog_1ytzq_33:is(.J8V0KW_dialog:has(> .J8V0KW_content), :has(> .GAdqeW_confirmation)) > :is(.J8V0KW_content, .J8V0KW_actions, .GAdqeW_confirmation) {
+  flex: none;
+}
+
+body[data-dsh-codex-style][data-dsc-host-windows="0.2.2-rc.5"] ._root_1ytzq_6:has(> ._mask_1ytzq_18) > ._dialog_1ytzq_33:is(.J8V0KW_dialog:has(> .J8V0KW_content), :has(> .GAdqeW_confirmation)) :is(.J8V0KW_actions, .GAdqeW_confirmationActions) {
+  flex-wrap: wrap;
+}
+
+@media (max-height: 360px) {
+  body[data-dsh-codex-style][data-dsc-host-windows="0.2.2-rc.5"] ._root_1ytzq_6:has(> ._mask_1ytzq_18) > ._dialog_1ytzq_33._confirmation_1cz0t_1 > ._confirmationContent_1cz0t_7 {
+    flex: none;
+    overflow: visible;
+  }
+
+  /* 路径与动作由父壳滚动；双栏仍分别纵向滚动，并在 Miller 区横向切换。 */
+  body[data-dsh-codex-style][data-dsc-host-windows="0.2.2-rc.5"] ._root_1ytzq_6:has(> ._mask_1ytzq_18) > ._dialog_1ytzq_33._3zXc5G_dialog:has(> ._3zXc5G_editorScope > ._3zXc5G_content):has(> ._3zXc5G_editorScope > ._3zXc5G_footerBar) {
+    overflow: auto;
+    overscroll-behavior: contain;
+    overflow-wrap: anywhere;
+
+    & > ._3zXc5G_editorScope > ._3zXc5G_content { flex: none; }
+    & > ._3zXc5G_editorScope > ._3zXc5G_content > ._3zXc5G_millerRow { flex: none; min-block-size: 104px; block-size: 104px; }
+    & > ._3zXc5G_editorScope > ._3zXc5G_header ._3zXc5G_crumbBar { flex-wrap: wrap; }
+  }
+
+  body[data-dsh-codex-style][data-dsc-host-windows="0.2.2-rc.5"] ._root_1ytzq_6:has(> ._mask_1ytzq_18) > ._dialog_1ytzq_33.V7pFBG_installDialog:has(> .V7pFBG_wizard) {
+    overflow: auto;
+    overscroll-behavior: contain;
+
+    & > .V7pFBG_wizard { flex: none; }
+    & > .V7pFBG_wizard > .V7pFBG_wizardScroll { flex: none; overflow: visible; }
+    & :is(.V7pFBG_wizardFoot, .V7pFBG_wizardActions) { flex-wrap: wrap; }
+  }
+
+  body[data-dsh-codex-style][data-dsc-host-windows="0.2.2-rc.5"] ._root_1ytzq_6:has(> ._mask_1ytzq_18) > ._dialog_1ytzq_33.Fi3Lcq_guideDialog:has(> .Fi3Lcq_guideLayout) {
+    overflow: auto;
+    overscroll-behavior: contain;
+
+    & > .Fi3Lcq_guideLayout { block-size: auto; flex: none; }
+    & > .Fi3Lcq_guideLayout > .Fi3Lcq_guidePanel { flex: none; overflow: visible; }
+  }
+}
+
+/* 设置保留宿主的桌面网格和窄屏导航断点。 */
+body[data-dsh-codex-style][data-dsc-host-windows="0.2.2-rc.5"] .AnXs9G_overlay:has(> .AnXs9G_mask) > .AnXs9G_panel[data-shortcut-modal="settings"]:has(> .AnXs9G_nav):has(> .AnXs9G_options) {
+  background: var(--cx-popover-fill);
+  box-shadow: 0 0 0 .5px var(--cx-overlay-edge), var(--cx-shadow-2xl);
+  corner-shape: round;
+
+  & > .AnXs9G_nav > .AnXs9G_navList > .AnXs9G_navCell {
+    block-size: 36px;
+    flex-shrink: 0;
+    padding-block: 7px;
+  }
+
+  & > .AnXs9G_header > .AnXs9G_close {
+    border-radius: 8px;
+    corner-shape: round;
+  }
+
+  & > .AnXs9G_header > .AnXs9G_close:hover { background: var(--cx-hover); }
+}
+
+@media (min-width: 768px) {
+  body[data-dsh-codex-style][data-dsc-host-windows="0.2.2-rc.5"] .AnXs9G_overlay:has(> .AnXs9G_mask) > .AnXs9G_panel[data-shortcut-modal="settings"]:has(> .AnXs9G_nav):has(> .AnXs9G_options) {
+    border-radius: 20px;
+  }
+}
+
+:is(html[data-windows-titlebar], html[data-platform="darwin"]) body[data-dsh-codex-style][data-dsc-host-windows="0.2.2-rc.5"] .AnXs9G_overlay:has(> .AnXs9G_mask) > .AnXs9G_panel[data-shortcut-modal="settings"]:has(> .AnXs9G_nav):has(> .AnXs9G_options) {
+  border-radius: 20px;
+
+  & > .AnXs9G_navTitle { padding-block: 18px 8px; }
+  & > .AnXs9G_header { block-size: 54px; padding-block: 16px 10px; }
+}
+
+@media (max-width: 480px) {
+  :is(html[data-windows-titlebar], html[data-platform="darwin"]) body[data-dsh-codex-style][data-dsc-host-windows="0.2.2-rc.5"] .AnXs9G_overlay:has(> .AnXs9G_mask) > .AnXs9G_panel[data-shortcut-modal="settings"]:has(> .AnXs9G_nav):has(> .AnXs9G_options) {
+    /* 正常桌面仍为 188px 导航列；极窄时让详情区先获得可用内容宽度。 */
+    grid-template-columns: clamp(92px, calc(50vw - 52px), 188px) minmax(0, 1fr);
+
+    & > .AnXs9G_navTitle {
+      padding-inline: 8px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    & > .AnXs9G_nav,
+    & > .AnXs9G_nav > .AnXs9G_navList > .AnXs9G_navCell { padding-inline: 6px; }
+    & > .AnXs9G_options {
+      padding-inline: clamp(8px, calc(8vw - 14px), 24px);
+      overflow-wrap: anywhere;
+    }
+  }
+}
+
+@media (max-height: 220px) {
+  :is(html[data-windows-titlebar], html[data-platform="darwin"]) body[data-dsh-codex-style][data-dsc-host-windows="0.2.2-rc.5"] .AnXs9G_overlay:has(> .AnXs9G_mask) > .AnXs9G_panel[data-shortcut-modal="settings"]:has(> .AnXs9G_nav):has(> .AnXs9G_options) {
+    & > .AnXs9G_navTitle { padding-block: 4px 0; }
+    & > .AnXs9G_header { block-size: 30px; padding-block: 2px 0; }
+    & > .AnXs9G_nav { padding-block-start: 0; }
+  }
+}
+
+/* 快捷键保留搜索、列表和录制交互；低高度由内容壳滚动。 */
+body[data-dsh-codex-style][data-dsc-host-windows="0.2.2-rc.5"] ._root_1ytzq_6:has(> ._mask_1ytzq_18) > ._dialog_1ytzq_33.St8tea_dialog[data-shortcut-modal="shortcuts"]:has(> .St8tea_contents) {
+  max-block-size: min(var(--dsc-host-modal-available), calc(100vh - 108px));
+  max-block-size: min(var(--dsc-host-modal-available), calc(100dvh - 108px));
+
+  & > .St8tea_contents > .St8tea_searchRow > .St8tea_searchField {
+    border: 1px solid var(--cx-window-secondary-edge);
+    border-radius: 8px;
+    corner-shape: round;
+    background: var(--cx-window-name-fill);
+  }
+  & > .St8tea_contents > .St8tea_searchRow > .St8tea_searchField:focus-within {
+    border-color: var(--cx-window-name-focus);
+  }
+}
+
+@media (max-height: 360px) {
+  body[data-dsh-codex-style][data-dsc-host-windows="0.2.2-rc.5"] ._root_1ytzq_6:has(> ._mask_1ytzq_18) > ._dialog_1ytzq_33.St8tea_dialog[data-shortcut-modal="shortcuts"]:has(> .St8tea_contents) {
+    max-block-size: var(--dsc-host-modal-available);
+    transform: none;
+
+    & > .St8tea_contents {
+      overflow: auto;
+      overscroll-behavior: contain;
+      overflow-wrap: anywhere;
+    }
+    & > .St8tea_contents > .St8tea_list { flex: none; overflow: visible; }
+    & > .St8tea_contents > .St8tea_footer { flex-wrap: wrap; padding-block: 6px; }
+  }
+}
+
+/* 平台 WebView、macOS 透明窗和拖动区域继续由宿主管理。 */
+html:not([data-platform="darwin"]) body[data-dsh-codex-style][data-dsc-host-windows="0.2.2-rc.5"] .kBGKfW_onboardingOverlay:has(> .kBGKfW_onboardingStage),
+body[data-dsh-codex-style][data-dsc-host-windows="0.2.2-rc.5"] .MKE-pW_overlay:has(> .MKE-pW_header):has(> .MKE-pW_viewport) {
+  background: var(--cx-window);
+}
+
+body[data-dsh-codex-style][data-dsc-host-windows="0.2.2-rc.5"] .MKE-pW_overlay:has(> .MKE-pW_header):has(> .MKE-pW_viewport) {
+  & > .MKE-pW_header { border-color: var(--cx-overlay-edge); }
+  & > .MKE-pW_header > .MKE-pW_controls > .MKE-pW_back {
+    background: var(--cx-window-secondary-fill);
+    box-shadow: inset 0 0 0 .5px var(--cx-overlay-edge);
+    color: var(--cx-text);
+    border-radius: 8px;
+    corner-shape: round;
+  }
+  & > .MKE-pW_header > .MKE-pW_controls > .MKE-pW_back:hover { background: var(--cx-window-secondary-hover); }
+}
+
+/* 宿主图片预览仅改遮罩与关闭按钮，不改舞台、图像或标题栏占位。 */
+body[data-dsh-codex-style][data-dsc-host-windows="0.2.2-rc.5"] ._backdrop_19zw2_2:has(> ._stage_19zw2_9):has(._close_19zw2_37) {
+  --dsc-host-media-mask: rgba(0, 0, 0, 0.65);
+
+  & > ._stage_19zw2_9 > ._mask_19zw2_19 { background: var(--dsc-host-media-mask); }
+  & ._close_19zw2_37 {
+    background: var(--cx-window-secondary-fill);
+    border-color: var(--cx-overlay-edge);
+    color: var(--cx-text);
+  }
+  & ._close_19zw2_37:hover { background: var(--cx-window-secondary-hover); }
+}
+
+body[data-dsh-codex-style][data-dsc-host-windows="0.2.2-rc.5"][data-dsc-color-scheme="light"] ._backdrop_19zw2_2:has(> ._stage_19zw2_9):has(._close_19zw2_37) {
+  --dsc-host-media-mask: rgba(242, 243, 245, 0.94);
+}
