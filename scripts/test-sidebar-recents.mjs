@@ -1071,3 +1071,48 @@ test('a recent project loads its own five conversations even outside global rece
   moreButton(project(tree, 'p1'), 'project', '收起').props.onClick();
   assert.deepEqual(ids(project(f.render(), 'p1')), data.main.slice(0, 5));
 });
+
+test('reopening a project resets only its own session limit', async () => {
+  const data = paginationData();
+  const otherIds = ['project-2-only', ...data.main.slice(1)];
+  const f = await fixture({
+    ...data,
+    workspaces: {
+      ...data.workspaces,
+      items: data.workspaces.items.map(workspace => workspace.workspaceId === 'p2'
+        ? { ...workspace, sessionIds: otherIds }
+        : workspace)
+    }
+  });
+  const toggle = tree => all(project(tree, 'p1'), byClass('dsc-project-main'))[0];
+  let tree = f.render();
+
+  openProject(tree, 'p2');
+  tree = f.render();
+  moreButton(project(tree, 'p2'), 'project').props.onClick();
+  tree = f.render();
+  assert.deepEqual(ids(project(tree, 'p2')), otherIds.slice(0, 25));
+  assert.deepEqual(ids(project(tree, 'p1')), data.main.slice(0, 5));
+
+  for (const pageSizes of [[25], [25, 45, 47]]) {
+    for (const size of pageSizes) {
+      moreButton(project(tree, 'p1'), 'project').props.onClick();
+      tree = f.render();
+      assert.deepEqual(ids(project(tree, 'p1')), data.main.slice(0, size));
+    }
+
+    toggle(tree).props.onClick();
+    tree = f.render();
+    assert.equal(toggle(tree).props['aria-expanded'], false);
+    assert.deepEqual(ids(project(tree, 'p1')), []);
+
+    toggle(tree).props.onClick();
+    tree = f.render();
+    assert.equal(toggle(tree).props['aria-expanded'], true);
+    const reopened = ids(project(tree, 'p1'));
+    assert.equal(reopened.length, 5, 'reopened project shows its first five sessions');
+    assert.deepEqual(reopened, data.main.slice(0, 5));
+    assert.ok(moreButton(project(tree, 'p1'), 'project'));
+    assert.deepEqual(ids(project(tree, 'p2')), otherIds.slice(0, 25));
+  }
+});
