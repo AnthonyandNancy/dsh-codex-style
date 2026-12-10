@@ -4257,12 +4257,17 @@ window.configureNotificationWorkspaceActions=()=>{
   };
 };
 const notificationHistoryCalls=window.notificationHistoryCalls=[];
-const historyPages=new Map(), waitingHistory=new Map();
+// Cordis permits the namespace only in a child scope that declared its dependency.
+ctx.remote={get session(){throw Error('cannot get property "remote.session" without inject')}};
+const waitingHistory=new Map();
+let bindHistory, stopHistory;
+window.dropNotificationHistory=()=>{stopHistory?.();stopHistory=undefined};
 window.configureNotificationHistory=(pages=[],hold=false)=>{
-  historyPages.clear();
-  for(const [seq,result] of pages) historyPages.set(seq,result);
-  window.holdNotificationHistory=hold;
-  ctx.remote={session:{async events(request,signal){
+  window.dropNotificationHistory();
+  if(!bindHistory) throw Error('notification history was not injected independently');
+  const historyPages=new Map(pages);
+  const session={async events(request,signal){
+    if(this!==session) throw Error('history method lost its Remote receiver');
     const index=notificationHistoryCalls.length;
     const call={request,aborted:signal.aborted,settled:false};
     notificationHistoryCalls.push(call);
@@ -4271,13 +4276,14 @@ window.configureNotificationHistory=(pages=[],hold=false)=>{
     try {
       const result=historyPages.get(request.throughSeq) ?? {ok:false,error:{code:'session/not-found',message:'测试会话历史不可用'}};
       // 可模拟服务收到取消后仍返回，以验证客户端是否丢弃旧结果。
-      if(window.holdNotificationHistory) return await new Promise(resolve=>waitingHistory.set(index,next=>resolve(next??result)));
+      if(hold) return await new Promise(resolve=>waitingHistory.set(index,next=>resolve(next??result)));
       return result;
     } finally {
       call.settled=true;
       signal.removeEventListener('abort',abort);
     }
-  }}};
+  }};
+  bindHistory({remote:{session},effect:mount=>{stopHistory=mount()}});
 };
 window.settleNotificationHistory=(index,result)=>{
   const settle=waitingHistory.get(index);
@@ -4287,7 +4293,10 @@ window.settleNotificationHistory=(index,result)=>{
 const sidebar=createSidebarPresentation(),archiveFallback=createSnapshotStore(undefined);
 sidebar.pins={store:createSnapshotStore({available:false,unpinned:[]})};
 let bindForms, releaseForms;
-ctx.inject=(names,bind)=>{ if(names.length===1&&names[0]==='configForms') bindForms=bind; };
+ctx.inject=(names,bind)=>{
+  if(names.length===1&&names[0]==='configForms') bindForms=bind;
+  if(names.length===2&&names.includes('remote')&&names.includes('remote.session')) bindHistory=bind;
+};
 window.notificationWrites=[];
 const notificationSnapshot=createSnapshotStore({status:'loading',value:undefined,writable:false,revision:0});
 window.setNotificationSnapshot=next=>notificationSnapshot.set(next);
@@ -4376,7 +4385,7 @@ function Fixture(){
     Rail && h(Rail), h(ArchiveNotice,{notice}),h(ArchiveConfirmation,{archive,locale:archiveLocale,workspaces:ctx.workspaces.list}));
 }
 const root=fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture'));
-window.unmountArchiveFixture=()=>{root.unmount();window.dropNotificationFeed();window.dropNotificationForm();window.dropArchiveView();releaseConfig();releaseOverride();releaseRoot();archive.dispose();notice.dispose();sidebar.dispose()};
+window.unmountArchiveFixture=()=>{root.unmount();window.dropNotificationFeed();window.dropNotificationHistory();window.dropNotificationForm();window.dropArchiveView();releaseConfig();releaseOverride();releaseRoot();archive.dispose();notice.dispose();sidebar.dispose()};
 root.render(h(Fixture));
 </script></body></html>`;
   routes.set('/fixture/', ['text/html', html]);
@@ -4657,6 +4666,49 @@ function notificationCompletionPage(seq, turn, text) {
     { type: 'event', event: { seq, time: seq, type: 'turn/end', data: { turn, reason: { kind: 'completed' } } } }
   ] } };
 }
+
+test('sidebar notifications stays usable when the sidebar scope cannot access remote.session', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await archiveSettingsBrowser(t);
+  const bell = page.getByRole('button', { name: '通知，1 条未读' });
+  const panel = page.getByRole('dialog', { name: '通知', exact: true });
+  await page.evaluate(() => {
+    pushNotifications([{ sessionId: 'ordinary', seq: 20, time: 20, read: false }]);
+  });
+  await bell.click();
+  await panel.getByRole('button', { name: '打开会话：普通对话' }).waitFor({ timeout: 2500 }).catch(() => {
+    assert.fail('a missing history scope must not crash the sidebar; errors: ' + errors.join(' | '));
+  });
+  await panel.getByText('暂无消息预览').waitFor();
+  await page.keyboard.press('Escape');
+  await panel.waitFor({ state: 'hidden' });
+  assert.equal(await bell.evaluate(node => node === document.activeElement), true);
+  assert.deepEqual(await page.evaluate(() => notificationReadCalls), []);
+  assert.deepEqual(errors, []);
+});
+
+test('sidebar notifications cancels preview work when the injected history service is replaced', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await archiveSettingsBrowser(t);
+  const bell = page.getByRole('button', { name: '通知，1 条未读' });
+  const panel = page.getByRole('dialog', { name: '通知', exact: true });
+  await page.evaluate(() => pushNotifications([{ sessionId: 'ordinary', seq: 20, time: 20, read: false }]));
+  await bell.click();
+  await panel.getByText('暂无消息预览').waitFor();
+  assert.deepEqual(await page.evaluate(() => notificationHistoryCalls), []);
+  await page.evaluate(() => configureNotificationHistory([], true));
+  await page.waitForFunction(() => notificationHistoryCalls.length === 1);
+  await page.evaluate(() => dropNotificationHistory());
+  await page.waitForFunction(() => notificationHistoryCalls[0].aborted);
+  await page.evaluate(({ stale, fresh }) => {
+    configureNotificationHistory([[20, fresh]]);
+    settleNotificationHistory(0, stale);
+  }, { stale: notificationCompletionPage(20, 1, '旧服务的回复'), fresh: notificationCompletionPage(20, 1, '新服务的回复') });
+  await panel.getByText('新服务的回复').waitFor();
+  assert.equal(await panel.getByText('旧服务的回复').count(), 0);
+  assert.equal(await page.evaluate(() => notificationHistoryCalls.length), 2);
+  await page.keyboard.press('Escape');
+  await panel.waitFor({ state: 'hidden' });
+  assert.deepEqual(errors, []);
+});
 
 test('sidebar notifications requests history at each visible completion cut', { skip: modelPickerBrowserSkip }, async t => {
   const { page, errors } = await archiveSettingsBrowser(t);

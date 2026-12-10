@@ -95,6 +95,7 @@ async function mountNotificationsRemote(ctx) {
 function createNotificationSource() {
   const store = createSnapshotStore(EMPTY_NOTIFICATIONS);
   const actions = createSnapshotStore(new Map());
+  const history = createSnapshotStore(undefined);
   let binding;
   let connection;
   let generation = 0;
@@ -228,7 +229,16 @@ function createNotificationSource() {
     }
   }
 
-  return { store, start, markRead, actions, activate };
+  function startHistory(scope) {
+    const service = scope.remote.session;
+    const events = service?.events;
+    if (typeof events !== 'function') return;
+    const binding = { events: events.bind(service) };
+    history.set(binding);
+    return () => { if (history.getSnapshot() === binding) history.set(undefined); };
+  }
+
+  return { store, start, markRead, actions, activate, history, startHistory };
 }
 
 function notificationTarget(ctx, sessionId, catalog, workspaces) {
@@ -288,18 +298,19 @@ function isCurrentNotificationTarget(ctx, source, item, key) {
     notificationTarget(ctx, item.sessionId, ctx.sessions.list.getSnapshot(), ctx.workspaces.list.getSnapshot()).status === 'visible';
 }
 
-function useNotificationPreviews(ctx, source, list, rows, enabled) {
+function useNotificationPreviews(ctx, source, list, rows, history) {
   const [previews, setPreviews] = useState(new Map());
   const active = useRef(null);
   const pending = useRef(null);
 
   useLayoutEffect(() => {
-    if (!enabled || !list || typeof IntersectionObserver !== 'function') return undefined;
+    if (!history || !list || typeof IntersectionObserver !== 'function') return undefined;
     let entries = new Map(), keys = new Set();
     const visible = new Set();
     const cache = new Map();
     const publish = () => setPreviews(new Map(cache));
-    const isCurrent = ({ item, key }) => isCurrentNotificationTarget(ctx, source, item, key);
+    const isCurrent = ({ item, key }) => source.history.getSnapshot() === history &&
+      isCurrentNotificationTarget(ctx, source, item, key);
 
     function pump() {
       if (pending.current || active.current !== scope || !visible.size) return;
@@ -315,7 +326,7 @@ function useNotificationPreviews(ctx, source, list, rows, enabled) {
         void (async () => {
           let preview;
           try {
-            const result = await ctx.remote.session.events({
+            const result = await history.events({
               address: { kind: 'session', sessionId: item.sessionId },
               throughSeq: item.seq,
               maxMessages: 12,
@@ -384,8 +395,8 @@ function useNotificationPreviews(ctx, source, list, rows, enabled) {
       if (pending.current?.scope === scope) pending.current.controller.abort();
       if (cache.size) setPreviews(new Map());
     };
-  }, [ctx, source, list, enabled]);
-  useLayoutEffect(() => { active.current?.sync(rows); }, [ctx, source, list, rows, enabled]);
+  }, [ctx, source, list, history]);
+  useLayoutEffect(() => { active.current?.sync(rows); }, [ctx, source, list, rows, history]);
   return previews;
 }
 
@@ -479,12 +490,13 @@ function NotificationPanel({
   const catalog = useSource(ctx.sessions.list);
   const workspaces = useSource(ctx.workspaces.list);
   const actions = useSource(source.actions);
+  const historyBinding = useSource(source.history);
   const [list, setList] = useState(null);
   const rows = useMemo(() => snapshot.items.map(item => ({
     key: notificationRowKey(item), item, target: notificationTarget(ctx, item.sessionId, catalog, workspaces)
   })), [ctx, snapshot.items, catalog, workspaces]);
-  const readHistory = canReadHistory && typeof ctx.remote?.session?.events === 'function';
-  const previews = useNotificationPreviews(ctx, source, list, rows, readHistory);
+  const history = canReadHistory ? historyBinding : undefined;
+  const previews = useNotificationPreviews(ctx, source, list, rows, history);
   const message = snapshot.status === 'loading' ? '正在加载通知…'
     : snapshot.status === 'unavailable' ? '通知暂不可用'
     : snapshot.items.length === 0 ? '暂无通知' : null;
@@ -497,7 +509,7 @@ function NotificationPanel({
       : h('ul', { ref: setList, className: 'dsc-notification-list', role: 'list' },
         rows.map(({ key, item, target }) => h(NotificationRow, {
           key, ctx, source, item, target, action: actions.get(notificationKey(item)),
-          preview: readHistory ? previews.get(key) : undefined, anchor, archive, onArchiveConfirm,
+          preview: history ? previews.get(key) : undefined, anchor, archive, onArchiveConfirm,
           pinned: workspaces.pinnedSessionIds?.includes(item.sessionId) === true, workspaceRequests
         }))));
 }

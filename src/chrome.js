@@ -380,6 +380,9 @@ function makeSidebarChrome(ctx, sidebar, archive, archiveFallback, notifications
   const completions = createSessionCompletionTracker(ctx);
   ctx.effect(() => completions.start(), 'codex-style: unread session completions');
   ctx.effect(() => registerMorePage(ctx), 'codex-style: more page');
+  // 预览的 Remote 命名空间可晚于侧栏就绪，不让它阻塞收件箱或其他侧栏功能。
+  if (notifications) ctx.inject(['remote', 'remote.session'], scope =>
+    scope.effect(() => notifications.startHistory(scope), 'codex-style: notification preview history'));
   const Tree = makeWorkspaceTree(ctx, completions.store, archive);
   return function SidebarChrome({ renderFactorySlot, useRemoteAccess } = {}) {
     const { panel, pluginRows, taskRows, moreRows, category: selectedCategory, hasMore } = useNavigationDirectory(ctx, sidebar);
