@@ -7411,7 +7411,7 @@ else overlayFixture.render(true);
   return { page, project, trigger, menu, open, errors };
 }
 
-test('Windows selected project session title uses weight 600 without stroke', { skip: modelPickerBrowserSkip }, async t => {
+test('Windows selected project session title uses weight 550 without stroke', { skip: modelPickerBrowserSkip }, async t => {
   const { page } = await workspaceOverlayFixture(t);
   const project = '.dsc-project-children > .dsc-thread';
   const recent = '[data-dsc-sidebar-section="recent"] .dsc-thread';
@@ -7454,7 +7454,7 @@ test('Windows selected project session title uses weight 600 without stroke', { 
   await activeRecentBeta.waitFor();
   const active = await readTitle(betaProject);
   assert.equal(active.stroke, 0, 'the Windows selected project title must not have a text stroke');
-  assert.equal(active.weight, '600');
+  assert.equal(active.weight, '550');
   assert.equal(await activeAlpha.count(), 0);
   assert.equal((await readTitle(alphaProject)).stroke, 0);
   assert.equal((await readTitle(activeRecentBeta)).stroke, 0);

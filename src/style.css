@@ -799,7 +799,7 @@ body[data-dsh-codex-chrome] [data-conversation-content][data-content-phase="hero
 .dsc-thread.is-active { background: var(--cx-sidebar-selected); border-radius: var(--cx-radius-full); box-shadow: 0 1px 2px rgb(0 0 0 / 0.08); }
 /* 激活会话只加重标题字重；字号继续继承 .dsc-ui，避免行高和布局跳动。 */
 .dsc-thread.is-active .dsc-thread-title,
-.dsc-thread.is-active .dsc-thread-title-text { font-weight: 600; }
+.dsc-thread.is-active .dsc-thread-title-text { font-weight: 550; }
 .dsc-project[data-contains-current] .dsc-project-main { color: var(--cx-text); }
 .dsc-ui .dsc-thread-main, .dsc-ui .dsc-project-main { display: flex; flex: 1; align-items: center; gap: 7px; min-width: 0; height: 100%; padding: 0 8px; text-align: left; color: var(--cx-sidebar-text); }
 .dsc-thread-title, .dsc-project-main > .dsc-project-main__title { min-width: 0; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
