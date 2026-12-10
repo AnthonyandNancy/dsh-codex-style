@@ -153,3 +153,8 @@ body[data-dsh-codex-style] .dsc-menu.dsc-session-summary {
   place-items: center;
   color: var(--cx-text-2);
 }
+
+.dsc-session-summary .dsc-summary-change-row { flex-wrap: wrap; }
+.dsc-summary-change-row .dsc-summary-label { flex-basis: 80px; }
+.dsc-summary-change-row .dsc-summary-meta { max-width: 100%; overflow-wrap: anywhere; }
+.dsc-summary-change-row .dsc-summary-change-stats { flex-wrap: wrap; max-width: 100%; }

@@ -24,73 +24,38 @@ function collectSummaryOutputs(chat) {
   return [...outputs.values()].sort((a, b) => b.seq - a.seq || b.index - a.index);
 }
 
-function summaryEditedPathKey(path) {
-  if (!summaryText(path) || path.includes('\0')) return null;
-  const normalized = path.replace(/\\/g, '/');
-  const drive = /^[a-z]:\//i.test(normalized);
-  const unc = normalized.startsWith('//');
-  if (!drive && !unc && !path.startsWith('/')) return null;
-  const segments = normalized.slice(drive ? 3 : unc ? 2 : 1).split('/');
-  if (segments.some(segment => segment === '' || segment === '.' || segment === '..') ||
-      (unc && (segments.length < 3 || segments[0] === '?'))) return null;
-  return drive ? normalized[0].toUpperCase() + normalized.slice(1) : normalized;
-}
-
-function collectSummaryEditedOutputs(chat, outputs) {
-  const delivered = new Set(outputs.map(row => summaryEditedPathKey(row.path)));
-  const edited = new Map();
-  const turns = [...new Set(chat?.timeline?.turnOrder ?? [])]
-    .filter(turn => Number.isSafeInteger(turn) && turn > 0).sort((a, b) => b - a);
-  for (const turn of turns) {
-    const produced = chat.timeline.turns.get(turn)?.data.get('deliverables')?.produced;
-    if (!Array.isArray(produced)) continue;
-    for (const row of produced) {
-      const path = row?.path;
-      const key = summaryEditedPathKey(path);
-      if (key && !delivered.has(key) && !edited.has(key)) edited.set(key, { path, key });
-    }
-  }
-  return [...edited.values()];
-}
-
-function selectSummaryChange(chat) {
-  let latest = null;
-  for (const turn of chat?.timeline?.turnOrder ?? []) {
-    if (!Number.isSafeInteger(turn) || turn < 1 || (latest && turn <= latest.turn)) continue;
-    const seq = chat.timeline.turns.get(turn)?.data.get('deliverables')?.changes?.seq;
-    if (Number.isSafeInteger(seq) && seq >= 0) latest = { turn, seq };
-  }
-  return latest;
-}
-
 const summaryChangeCount = count => Number.isSafeInteger(count) && count >= 0;
 
-function decodeSummaryChanges(value, turn) {
-  if (!summaryRecord(value) || value.turn !== turn || !Array.isArray(value.files) ||
-      ![value.total, value.added, value.deleted].every(summaryChangeCount) ||
-      value.total < value.files.length) return null;
+function decodeForgeSummaryChanges(value) {
+  if (!summaryRecord(value) || (value.base !== null && typeof value.base !== 'string') ||
+      !Array.isArray(value.files) || !summaryChangeCount(value.omitted)) return null;
   const files = [];
   for (const [index, file] of value.files.entries()) {
-    if (!summaryRecord(file) || !summaryText(file.path) || !summaryText(file.display) ||
-        ![file.added, file.deleted].every(summaryChangeCount) ||
-        (file.binary !== undefined && file.binary !== true) ||
-        (file.oversized !== undefined && file.oversized !== true)) return null;
-    const { path, display, added, deleted, binary, oversized } = file;
-    files.push({ path, display, added, deleted, binary, oversized, index });
+    if (!summaryRecord(file) || !summaryText(file.path) || file.path.includes('\0') ||
+        (file.previousPath !== null && typeof file.previousPath !== 'string') ||
+        !['added', 'deleted', 'modified', 'renamed'].includes(file.status) ||
+        !['binary', 'oversized', 'untracked'].every(key => typeof file[key] === 'boolean') ||
+        !Array.isArray(file.hunks) || !summaryText(file.layer) || !summaryText(file.digest) ||
+        !['additions', 'deletions'].every(key => !Object.hasOwn(file, key) || summaryChangeCount(file[key]))) return null;
+    const { path, previousPath, status, binary, oversized, untracked, additions, deletions, hunks, layer, digest } = file;
+    files.push({ path, display: path, previousPath, status, binary, oversized, untracked,
+      additions, deletions, added: additions, deleted: deletions, hunks, layer, digest, index });
   }
-  return { turn, files, total: value.total, added: value.added, deleted: value.deleted };
+  const aggregate = key => files.every(file => summaryChangeCount(file[key]))
+    ? files.reduce((sum, file) => sum + file[key], 0) : undefined;
+  const total = files.length + value.omitted, added = aggregate('added'), deleted = aggregate('deleted');
+  if (!summaryChangeCount(total) || [added, deleted].some(count => count !== undefined && !summaryChangeCount(count))) return null;
+  return { base: value.base, files, omitted: value.omitted, total, added, deleted };
 }
 
-async function readSummaryChanges({ scope, seq, turn }, signal) {
+async function readForgeSummaryChanges(forgePanel, sessionId, signal) {
   if (signal.aborted) return null;
-  const query = new URLSearchParams({ sessionId: scope.sessionId, seq: String(seq) });
   try {
-    const response = await fetch('api/changes.summary?' + query, { method: 'GET', signal });
+    if (typeof forgePanel?.localDiff !== 'function') return { state: 'unavailable' };
+    const result = await forgePanel.localDiff(sessionId, { kind: 'branch', base: null, commits: null }, signal);
     if (signal.aborted) return null;
-    if (response.status === 404) return { state: 'missing' };
-    if (response.ok) {
-      const data = decodeSummaryChanges(await response.json(), turn);
-      if (signal.aborted) return null;
+    if (summaryRecord(result) && result.ok === true) {
+      const data = decodeForgeSummaryChanges(result.value);
       if (data) return { state: 'ready', data };
     }
   } catch {
@@ -180,7 +145,7 @@ function collectSummaryChatFacts(chat) {
     }
   }
   const outputs = collectSummaryOutputs(chat);
-  return { outputs, editedOutputs: collectSummaryEditedOutputs(chat, outputs), attachments: [...attachments.values()],
+  return { outputs, attachments: [...attachments.values()],
     webSources: [...webSources.values()], hasWebSearch, webTruncated };
 }
 
@@ -232,48 +197,79 @@ function summaryChatSource(ctx, binding, registered) {
   catch { return SUMMARY_ABSENT; }
 }
 
-function summaryChangesCoverage(session, coverage, deliverables) {
-  if (!deliverables) return 'unavailable';
-  return coverage === 'ready' && session?.historyLoadStatus === 'error' ? 'partial' : coverage;
+// Reuse the bound durable event delta, never Chat token revisions or a second follow stream.
+function summaryForgeRefreshSource(scope) {
+  const source = scope.binding?.eventSource;
+  if (typeof source?.getSnapshot !== 'function' || typeof source.subscribe !== 'function') return SUMMARY_ABSENT;
+  let revision = 0, previous = source.getSnapshot(), off;
+  const listeners = new Set();
+  const stop = () => {
+    off?.();
+    off = undefined;
+    scope.signal.removeEventListener('abort', stop);
+  };
+  const sync = () => {
+    if (!scope.isCurrent()) { stop(); return; }
+    const snapshot = source.getSnapshot();
+    if (snapshot === previous) return;
+    previous = snapshot;
+    const change = snapshot?.change;
+    if (change?.kind !== 'replace' && !(change?.kind === 'append' && Array.isArray(change.entries) && change.entries.some(entry =>
+      entry?.type === 'event' && ['tool/result', 'working-directory/change', 'sandbox/mode'].includes(entry.event?.type)))) return;
+    revision++;
+    for (const listener of [...listeners]) listener();
+  };
+  return {
+    getSnapshot: () => revision,
+    subscribe(listener) {
+      if (!scope.isCurrent()) return () => {};
+      listeners.add(listener);
+      if (!off) {
+        off = source.subscribe(sync);
+        scope.signal.addEventListener('abort', stop, { once: true });
+        sync();
+      }
+      return () => { listeners.delete(listener); if (!listeners.size) stop(); };
+    }
+  };
 }
 
-function isCurrentSummaryChange(ctx, permissionSource, target) {
-  const { scope, permit, turn, seq } = target;
-  if (!scope.isCurrent() || permit.aborted || permissionSource.getSnapshot() !== permit ||
-      !ctx.uiConversation.events.entries().some(entry => entry.kind === 'deliverables')) return false;
-  const registered = ctx.uiConversation.views.entries().some(entry => entry.target === 'chat');
-  const source = summaryChatSource(ctx, scope.binding, registered);
-  const chat = source.getSnapshot();
-  const coverage = summaryHistoryCoverage(scope.binding.session.getSnapshot(), source !== SUMMARY_ABSENT, Boolean(chat));
-  const current = selectSummaryChange(chat);
-  return (coverage === 'ready' || coverage === 'partial') && current?.turn === turn && current.seq === seq;
+function isCurrentSummaryChange(capabilities, request) {
+  const { scope, forge, refreshSource, refresh } = request ?? {};
+  return Boolean(scope?.isCurrent() && forge && !forge.signal.aborted &&
+    capabilities?.forge?.getSnapshot() === forge && (!refreshSource || refreshSource.getSnapshot() === refresh));
 }
 
-function useSummaryChanges(ctx, scope, capabilities, announced, coverage) {
-  const permissionSource = capabilities?.permission ?? SUMMARY_ABSENT;
-  const permission = useSource(permissionSource);
-  const { turn, seq } = announced ?? {};
-  const canRead = Boolean(permission) && !permission.aborted && (coverage === 'ready' || coverage === 'partial');
-  const request = useMemo(() => canRead && turn !== undefined ? { scope, permit: permission, turn, seq } : null,
-    [canRead, scope, permission, turn, seq]);
+function useSummaryChanges(scope, capabilities) {
+  const forge = useSource(capabilities?.forge ?? SUMMARY_ABSENT);
+  const registry = useSource(capabilities?.tabs ?? SUMMARY_ABSENT);
+  const address = summaryChangeReviewAddress({ scope });
+  const reviewType = useSource(useMemo(() => registry?.subscribe ? {
+    subscribe: listener => registry.subscribe(listener),
+    getSnapshot: () => summaryChangeReviewType(registry, address)
+  } : SUMMARY_ABSENT, [registry, address]));
+  const refreshSource = useMemo(() => summaryForgeRefreshSource(scope), [scope]);
+  const refresh = useSource(refreshSource);
+  const canRead = scope.isCurrent() && forge && !forge.signal.aborted && Boolean(reviewType);
+  const request = useMemo(() => canRead ? { scope, forge, refreshSource, refresh } : null,
+    [canRead, scope, forge, refreshSource, refresh]);
   const [loaded, setLoaded] = useState(null);
   useEffect(() => {
-    if (!request || !isCurrentSummaryChange(ctx, permissionSource, request)) return;
+    if (!request || !isCurrentSummaryChange(capabilities, request)) return;
     const controller = new AbortController();
     const abort = () => controller.abort();
-    const signals = [scope.signal, request.permit];
+    const signals = [scope.signal, request.forge.signal];
     for (const signal of signals) signal.addEventListener('abort', abort, { once: true });
-    void readSummaryChanges(request, controller.signal).then(result => {
-      if (result && !controller.signal.aborted && isCurrentSummaryChange(ctx, permissionSource, request)) {
-        setLoaded({ request, result });
-      }
+    void readForgeSummaryChanges(request.forge.remote, scope.sessionId, controller.signal).then(result => {
+      if (result && !controller.signal.aborted && isCurrentSummaryChange(capabilities, request) &&
+          summaryChangeReviewType(capabilities.tabs.getSnapshot(), address)) setLoaded({ request, result });
     });
     return () => {
       abort();
       for (const signal of signals) signal.removeEventListener('abort', abort);
     };
-  }, [ctx, request, scope, permissionSource]);
-  return { permission, request, result: loaded?.request === request ? loaded.result : undefined };
+  }, [request, scope, capabilities, address]);
+  return { forge, request, reviewType, result: loaded?.request === request ? loaded.result : undefined };
 }
 
 // Borrow only the generation that is already on screen. Invalidation aborts even before React unmounts.
@@ -332,32 +328,6 @@ async function openSummaryOutput(ctx, scope, row) {
     status = 'openError';
   }
   return scope.isCurrent() ? status : undefined;
-}
-
-function summaryEditedOutputAddress(ctx, scope, path) {
-  const cwd = ctx.sessions.list.getSnapshot().byId?.[scope.sessionId]?.cwd;
-  try { return skillFileAddress(scope.sessionId, summaryText(cwd) ? cwd : undefined, path); }
-  catch { return undefined; }
-}
-
-function canPreviewSummaryEditedOutput(registry, address) {
-  try { return Boolean(address && registry?.candidates?.(address)?.length); }
-  catch { return false; }
-}
-
-function openSummaryEditedOutput(ctx, scope, capabilities, key) {
-  if (!scope.isCurrent() || !ctx.uiConversation.events.entries().some(entry => entry.kind === 'deliverables')) return;
-  const registered = ctx.uiConversation.views.entries().some(entry => entry.target === 'chat');
-  const source = summaryChatSource(ctx, scope.binding, registered);
-  const chat = source.getSnapshot();
-  const coverage = summaryHistoryCoverage(scope.binding.session.getSnapshot(), source !== SUMMARY_ABSENT, Boolean(chat));
-  if (coverage !== 'ready' && coverage !== 'partial') return;
-  const edited = collectSummaryEditedOutputs(chat, collectSummaryOutputs(chat)).find(row => row.key === key);
-  if (!edited) return;
-  const address = summaryEditedOutputAddress(ctx, scope, edited.path);
-  if (!canPreviewSummaryEditedOutput(capabilities?.tabs.getSnapshot(), address) || !scope.isCurrent()) return;
-  try { ctx.sidebarRight.openResource(address); }
-  catch { if (scope.isCurrent()) return 'openError'; }
 }
 
 function summaryChildAddress(ctx, sessionId, row) {
@@ -458,10 +428,10 @@ function summaryPlus(t, key, onClick, ref) {
 }
 
 const SUMMARY_CHANGE_PREVIEW = 3;
-const SUMMARY_REVIEW_KIND = 'changes-review';
+const SUMMARY_REVIEW_KIND = 'forge-changes';
 
-function summaryChangeReviewAddress({ scope, seq, turn }) {
-  return 'dsh-resource://changes-review/session/' + encodeURIComponent(scope.sessionId) + '/' + seq + '/' + turn;
+function summaryChangeReviewAddress({ scope }) {
+  return 'dsh-resource://forge-changes/' + encodeURIComponent(scope.sessionId) + '/local';
 }
 
 function summaryChangeReviewType(registry, address) {
@@ -474,53 +444,61 @@ function summaryChangeReviewType(registry, address) {
 }
 
 function openSummaryChange(ctx, capabilities, request, data, file) {
-  if (!request || !file || data?.files[file.index] !== file ||
-      !isCurrentSummaryChange(ctx, capabilities.permission, request)) return;
+  if (!file || !summaryChangeCount(file.index) || data?.files?.[file.index] !== file ||
+      !isCurrentSummaryChange(capabilities, request)) return;
   const address = summaryChangeReviewAddress(request);
-  if (!summaryChangeReviewType(capabilities.tabs.getSnapshot(), address)) return 'changeReviewUnavailable';
+  if (!summaryChangeReviewType(capabilities.tabs?.getSnapshot(), address)) return 'changeReviewUnavailable';
   try {
-    ctx.sidebarRight.openResource(address, { kind: SUMMARY_REVIEW_KIND, params: { index: file.index } });
+    ctx.sidebarRight.openResource(address, { params: { path: file.path } });
   } catch {
-    if (request.scope.isCurrent()) return 'changeReviewError';
+    if (isCurrentSummaryChange(capabilities, request)) return 'changeReviewError';
   }
 }
 
 function summaryChangeStats(t, row) {
   if (row.binary || row.oversized) return h('span', { className: 'dsc-summary-meta' },
     t(row.binary ? 'changeBinary' : 'changeOversized'));
-  return h('span', { className: 'dsc-summary-meta dsc-summary-change-stats' },
-    h('span', { className: 'dsc-summary-change-add' }, '+' + row.added),
-    h('span', { className: 'dsc-summary-change-del' }, '−' + row.deleted));
+  if (!summaryChangeCount(row.added) && !summaryChangeCount(row.deleted)) return null;
+  const title = [summaryChangeCount(row.added) && '+' + row.added,
+    summaryChangeCount(row.deleted) && '−' + row.deleted].filter(Boolean).join(' / ');
+  return h('span', { className: 'dsc-summary-meta dsc-summary-change-stats', title },
+    summaryChangeCount(row.added) && h('span', { className: 'dsc-summary-change-add' }, '+' + row.added),
+    summaryChangeCount(row.deleted) && h('span', { className: 'dsc-summary-change-del' }, '−' + row.deleted));
 }
 
-function hasRenderableSummaryChanges({ permission, request, result }) {
-  return Boolean(permission && !permission.aborted && request && result?.state === 'ready' && result.data.total > 0);
+function hasRenderableSummaryChanges({ forge, request, reviewType, result }) {
+  return Boolean(forge && !forge.signal.aborted && request?.scope.isCurrent() && reviewType &&
+    result?.state === 'ready' && result.data.total > 0);
 }
 
 function SummaryChangesSection({ ctx, capabilities, t, scope, panelRef, changes }) {
-  const registry = useSource(capabilities?.tabs ?? SUMMARY_ABSENT);
-  const { request, result } = changes;
-  const address = request && summaryChangeReviewAddress(request);
-  const reviewType = useSource(useMemo(() => registry?.subscribe && address ? {
-    subscribe: listener => registry.subscribe(listener),
-    getSnapshot: () => summaryChangeReviewType(registry, address)
-  } : SUMMARY_ABSENT, [registry, address]));
+  const { request, result, reviewType } = changes;
   const [feedback, setFeedback] = useState(null);
   const rememberFocus = useSummaryRemovedControlFocus(scope, panelRef);
   if (!hasRenderableSummaryChanges(changes)) return null;
   const { data } = result;
-  const { files, turn, total } = data;
-  const label = t('changesTurn').replace('{turn}', String(turn)).replace('{count}', String(total));
-  const truncation = total > files.length
-    ? t('changesTruncated').replace('{shown}', String(files.length)).replace('{total}', String(total)) : null;
+  const { files, total } = data;
+  const label = t('changesFiles').replace('{count}', String(total));
+  const truncation = data.omitted > 0
+    ? t('changesTruncated').replace('{shown}', String(files.length)).replace('{omitted}', String(data.omitted)) : null;
+  const stats = files.length ? summaryChangeStats(t, data) : null;
   const review = file => {
     const key = openSummaryChange(ctx, capabilities, request, data, file);
     setFeedback(key ? { request, key } : null);
   };
   const rows = files.slice(0, SUMMARY_CHANGE_PREVIEW).map(file => {
-    const props = { className: 'dsc-summary-row', title: file.path, key: file.index };
+    const statusKey = file.untracked ? 'changeUntracked' : {
+      renamed: 'changeRenamed', deleted: 'changeDeleted', added: 'changeAdded', modified: 'changeModified'
+    }[file.status];
+    const previousPath = file.previousPath ? t('changePreviousPath').replace('{path}', () => file.previousPath) : null;
+    const title = previousPath ? file.path + '\n' + previousPath : file.path;
+    const description = [statusKey && t(statusKey), previousPath,
+      file.binary && t('changeBinary'), file.oversized && t('changeOversized')].filter(Boolean).join(' · ');
+    const props = { className: 'dsc-summary-row dsc-summary-change-row', title, key: file.index,
+      'aria-description': description || undefined };
     const children = [h(Icon, { name: 'file', size: 14, key: 'icon' }),
-      h('span', { className: 'dsc-summary-label', key: 'file' }, file.display)];
+      h('span', { className: 'dsc-summary-label', key: 'file' }, file.display),
+      statusKey && h('span', { className: 'dsc-summary-meta', key: 'status' }, t(statusKey))];
     return reviewType ? h('button', { ...props, type: 'button', ref: rememberFocus(),
       'aria-label': t('reviewChange').replace('{name}', () => file.display), onClick: () => review(file)
     }, ...children, summaryChangeStats(t, file))
@@ -528,9 +506,12 @@ function SummaryChangesSection({ ctx, capabilities, t, scope, panelRef, changes 
   });
   const reviewNotice = feedback?.request === request ? feedback.key : null;
   return summarySection(t, 'changes', null,
-    h('div', { className: 'dsc-summary-row' },
+    h('div', { className: 'dsc-summary-row dsc-summary-change-row' },
       h('span', { className: 'dsc-summary-label', title: truncation ? label + ' · ' + truncation : label }, label),
-      truncation && h('span', { className: 'dsc-sr-only' }, truncation), summaryChangeStats(t, data)),
+      !truncation && stats),
+    truncation && h('div', { className: 'dsc-summary-notice' }, truncation),
+    truncation && stats && h('div', { className: 'dsc-summary-row dsc-summary-change-row' },
+      h('span', { className: 'dsc-summary-label' }, t('changesReturnedTotals')), stats),
     ...rows,
     reviewType && files.length > SUMMARY_CHANGE_PREVIEW && h('button', {
       className: 'dsc-summary-row dsc-summary-details', type: 'button', ref: rememberFocus(),
@@ -562,36 +543,6 @@ function summaryAgentAvatar(id) {
     width: 16, height: 16, viewBox: '0 0 16 16', 'aria-hidden': true, focusable: 'false'
   }, h('path', { d: ink, fill: 'currentColor' }),
   h('path', { d: soft, fill: 'var(--dsc-summary-agent-soft)' }));
-}
-
-function SummaryEditedOutputs({ ctx, scope, capabilities, registry, rows, t, rememberFocus }) {
-  const [expanded, setExpanded] = useState(false);
-  const [feedback, setFeedback] = useState(null);
-  const listId = useId();
-  const previewCount = 3;
-  const visible = expanded ? rows : rows.slice(0, previewCount);
-  return h('div', null,
-    h('div', { id: listId }, ...visible.map(row => {
-      const name = row.key.slice(row.key.lastIndexOf('/') + 1);
-      const props = { className: 'dsc-summary-row dsc-summary-edited-row', title: row.path };
-      const content = [
-        h('span', { className: 'dsc-summary-edited-icon', key: 'icon' }, h(Icon, { name: 'file', size: 14 })),
-        h('span', { className: 'dsc-summary-label', key: 'name' }, name)
-      ];
-      const openable = canPreviewSummaryEditedOutput(registry, summaryEditedOutputAddress(ctx, scope, row.path));
-      return h('div', { key: row.key },
-        openable ? h('button', { ...props, type: 'button', ref: rememberFocus(),
-          'aria-label': t('previewEditedOutput').replace('{name}', () => name), onClick: () => {
-            const message = openSummaryEditedOutput(ctx, scope, capabilities, row.key);
-            setFeedback(message ? { key: row.key, message } : null);
-          }
-        }, ...content) : h('div', props, ...content),
-        feedback?.key === row.key && h('div', { className: 'dsc-summary-notice', role: 'status' }, t(feedback.message)));
-    })),
-    rows.length > previewCount && h('button', {
-      className: 'dsc-summary-row dsc-summary-details', type: 'button', ref: rememberFocus(),
-      'aria-controls': listId, 'aria-expanded': expanded, onClick: () => setExpanded(previous => !previous)
-    }, t(expanded ? 'collapseEditedOutputs' : 'viewAll')));
 }
 
 function SessionSummaryContent({ ctx, scope, marker, panelRef, t, useSessionStatus, editable, changesCapabilities,
@@ -713,15 +664,7 @@ function SessionSummaryContent({ ctx, scope, marker, panelRef, t, useSessionStat
   const pendingOutputs = useRef(new Set());
   const composerAvailable = editable && Boolean(binding) && typeof ctx.conversation.input?.for === 'function';
   const coverage = summaryHistoryCoverage(session, source !== SUMMARY_ABSENT, Boolean(chat));
-  const announced = useMemo(() => selectSummaryChange(chat), [chat]);
-  const changesCoverage = summaryChangesCoverage(session, coverage, deliverables);
-  const changes = useSummaryChanges(ctx, scope, changesCapabilities, announced, changesCoverage);
-  const editedOutputs = deliverables && (coverage === 'ready' || coverage === 'partial') ? facts.editedOutputs : [];
-  const editedRegistry = useSource(editedOutputs.length > 0 ? changesCapabilities?.tabs ?? SUMMARY_ABSENT : SUMMARY_ABSENT);
-  // Reconcile the file buttons in the component that restores focus when a control is removed.
-  useSource(useMemo(() => typeof editedRegistry?.entries === 'function' && typeof editedRegistry?.subscribe === 'function'
-    ? summaryRegistrySource(editedRegistry) : SUMMARY_ABSENT, [editedRegistry]));
-
+  const changes = useSummaryChanges(scope, changesCapabilities);
   const focusComposer = () => {
     if (!scope.isCurrent() || !binding || !summaryEditableComposer(marker.current, sessionId)) return false;
     try {
@@ -812,7 +755,7 @@ function SessionSummaryContent({ ctx, scope, marker, panelRef, t, useSessionStat
     }, h(Icon, { name: 'link', size: 14 }), h('span', { className: 'dsc-summary-label' }, row.title || row.url)))
   ] : [];
   const search = coverage !== 'unavailable' && facts.hasWebSearch;
-  const hasOutputs = outputs.length > 0 || editedOutputs.length > 0;
+  const hasOutputs = outputs.length > 0;
   const hasSubagents = catalog !== 'unavailable' && subagents.length > 0;
   const hasSources = sourceRows.length > 0 || search;
   const composerNotice = section => inputNotice?.section === section &&
@@ -846,9 +789,7 @@ function SessionSummaryContent({ ctx, scope, marker, panelRef, t, useSessionStat
     hasOutputs && summarySection(t, 'outputs', outputs.length > 0 && composerAvailable &&
       typeof ctx.conversation.input.requestDraftInitialization === 'function' &&
       summaryPlus(t, 'createOutput', createOutput, rememberFocus()),
-      ...outputRows, editedOutputs.length > 0 && h(SummaryEditedOutputs, {
-        ctx, scope, capabilities: changesCapabilities, registry: editedRegistry, rows: editedOutputs, t, rememberFocus
-      }), composerNotice('outputs')),
+      ...outputRows, composerNotice('outputs')),
     hasSubagents && summarySection(t, 'subagents', null,
       renderAgentList(overviewAgents, overviewLimit, setOverviewLimit, agentListId + '-overview'),
       renderAgentAggregate('completed'),
@@ -976,37 +917,28 @@ function SessionSummarySeat({ ctx, lifetime, sessionId, t, useSessionStatus, cha
 }
 
 function mountSummaryChangesCapabilities(ctx) {
-  const permission = createSnapshotStore(undefined);
+  const forge = createSnapshotStore(undefined);
   const tabs = createSnapshotStore(undefined);
-  ctx.inject(['configForms'], inner => {
-    inner.effect(() => {
-      const source = inner.configForms.developerTools?.enabled;
-      if (typeof source?.getSnapshot !== 'function' || typeof source.subscribe !== 'function') return;
-      let active;
-      const sync = () => {
-        if (source.getSnapshot() === true) {
-          if (!active) {
-            active = new AbortController();
-            permission.set(active.signal);
-          }
-        } else {
-          active?.abort();
-          active = undefined;
-          permission.set(null);
-        }
+  // The existing Forge contribution owns the namespace; this optional consumer never mounts it.
+  ctx.inject(['remote'], scope => {
+    scope.inject(['remote.forgePanel'], inner => inner.effect(() => {
+      const controller = new AbortController();
+      const entry = { remote: inner.remote.forgePanel, signal: controller.signal };
+      forge.set(entry);
+      return () => {
+        controller.abort();
+        if (forge.getSnapshot() === entry) forge.set(undefined);
       };
-      const off = source.subscribe(sync);
-      sync();
-      return () => { off(); active?.abort(); permission.set(undefined); };
-    }, 'codex-style: summary changes preference');
+    }, 'codex-style: summary Forge service'));
   });
   ctx.inject(['sidebarRightTabs'], inner => {
     inner.effect(() => {
-      tabs.set(inner.sidebarRightTabs);
-      return () => tabs.set(undefined);
+      const registry = inner.sidebarRightTabs;
+      tabs.set(registry);
+      return () => { if (tabs.getSnapshot() === registry) tabs.set(undefined); };
     }, 'codex-style: summary changes review registry');
   });
-  return { permission, tabs };
+  return { forge, tabs };
 }
 
 function mountCodexSessionSummary(ctx, defaultOpen) {

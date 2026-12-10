@@ -1,13 +1,13 @@
 {
   "meta": {
     "title": "会话摘要（可选）",
-    "description": "在当前主会话显示已记录的变更、交付文件、编辑记录、子智能体和已加载来源。此开关只决定会话摘要是否默认展开；右上角入口可单独打开或关闭当前会话的摘要。默认展开，需同时启用 Codex 界面组件。"
+    "description": "在当前主会话显示分支差异、交付文件、子智能体和已加载来源。此开关只决定会话摘要是否默认展开；右上角入口可单独打开或关闭当前会话的摘要。默认展开，需同时启用 Codex 界面组件。"
   },
   "ui": {
     "title": "会话摘要",
     "changes": "变更",
-    "changesTurn": "第 {turn} 轮 · {count} 个文件",
-    "changesTruncated": "已记录 {shown} / {total} 个文件",
+    "changesFiles": "分支差异 · {count} 个文件",
+    "changesTruncated": "已返回 {shown} 个文件，另有 {omitted} 个文件未显示",
     "reviewChange": "查看 {name} 的变更",
     "reviewMoreChanges": "在审阅中查看其余 {count} 个文件",
     "changeReviewUnavailable": "当前无法打开变更审阅",
@@ -15,8 +15,6 @@
     "changeBinary": "二进制",
     "changeOversized": "文件过大",
     "outputs": "输出内容",
-    "previewEditedOutput": "预览已编辑文件 {name}",
-    "collapseEditedOutputs": "收起",
     "createOutput": "创建输出内容",
     "outputDraftPrompt": "请根据当前会话整理一份交付内容。",
     "subagents": "子智能体",
@@ -40,6 +38,13 @@
     "opening": "正在打开…",
     "openUnavailable": "当前宿主不支持原生打开",
     "openError": "打开失败，再次点击重试",
-    "draftBlocked": "当前无法准备输出草稿"
+    "draftBlocked": "当前无法准备输出草稿",
+    "changesReturnedTotals": "已返回文件合计",
+    "changeRenamed": "已重命名",
+    "changeDeleted": "已删除",
+    "changeUntracked": "未跟踪",
+    "changeAdded": "已新增",
+    "changeModified": "已修改",
+    "changePreviousPath": "原路径：{path}"
   }
 }
