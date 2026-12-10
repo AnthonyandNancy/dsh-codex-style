@@ -3474,9 +3474,221 @@ test('composer input card uses the reference surfaces in hero and active session
   });
 });
 
-// 使用真实浏览器 Tab 顺序与 MutationObserver；夹具仅代替宿主项目数据和 Forge 状态。
-async function chromeMenuFixture(t, mode) {
+// Real SlotRegistry owns the hero entry and the independent factory child;
+// only directory RPCs and workspace adoption use in-memory deferred replies.
+async function bootHeroWorkspaceFixture(options = {}) {
+  const modules = window.fixtureModules, loaded = new Map();
+  window.__ModuleLoader__ = { load: ({ id, factory }) => {
+    loaded.set(id, factory(Object.assign(name => {
+      if (loaded.has(name)) return loaded.get(name);
+      if (!Object.hasOwn(modules, name)) throw Error('Missing ' + name);
+      return modules[name];
+    }, { asset: name => '/assets/' + name })));
+  } };
+  for (const name of ['renderer', 'workspace', 'directory-picker-native', 'directory-picker-browse', 'plugin']) {
+    await import('/' + name + '.js');
+  }
+  const pick = name => loaded.get('@deepseek-ai/dsh-client-ui-' + name);
+  const P = loaded.get('@anthony/dsh-codex-style').fixture;
+  const W = pick('workspace').fixture;
+  const R = modules.react, h = R.createElement;
+  const { Context } = modules['@deepseek-ai/cordis'];
+  const { createSnapshotStore: source } = modules['@deepseek-ai/dsh-client-store'];
+  const ctx = new Context();
+  await ctx.plugin({ apply: pick('renderer').apply }).await();
+  const style = document.createElement('style');
+  style.textContent = P.CSS_TEXT;
+  document.head.append(style);
+
+  const dictionaries = new Map(), locale = source({ active: 'zh', revision: 0 });
+  const translate = ns => (key, params) => {
+    const lang = locale.getSnapshot().active, dict = dictionaries.get(ns), common = dictionaries.get('common');
+    return (dict?.[lang]?.[key] ?? dict?.en?.[key] ?? common?.[lang]?.[key] ?? common?.en?.[key] ?? key)
+      .replace(/\{(\w+)\}/g, (_, name) => String(params?.[name] ?? ''));
+  };
+  const localeFace = { bind: translate, getSnapshot: locale.getSnapshot, subscribe: locale.subscribe,
+    register(ns, active, dictionary) {
+      const previous = dictionaries.get(ns);
+      const next = typeof active === 'string' ? { ...previous, [active]: dictionary } : active;
+      dictionaries.set(ns, next);
+      return () => { if (previous) dictionaries.set(ns, previous); else dictionaries.delete(ns); };
+    }
+  };
+  ctx.slots.installLocale(localeFace);
+  ctx.reflect.provide('locale', localeFace);
+  localeFace.register('common', {
+    zh: { close: '关闭', cancel: '取消', 'workspace.defaultName': '默认工作区' },
+    en: { close: 'Close', cancel: 'Cancel', 'workspace.defaultName': 'Default workspace' }
+  });
+  localeFace.register('workspace', { zh: W.zh, en: W.en });
+
+  const calls = [];
+  const list = source({ phase: 'ready', items: [
+    // Preserve the original fixture's title-only accessible names; the host
+    // factory still receives string paths, and setItems can supply full views.
+    { workspaceId: 'p1', title: '隔离项目', path: '', sessionIds: [], createdAt: 1, updatedAt: 1 },
+    { workspaceId: 'p2', title: '第二项目', path: '', sessionIds: [], createdAt: 1, updatedAt: 1 }
+  ], pinnedSessionIds: [], archivedSessionIds: [], ungroupedSessionIds: [] });
+  const owner = source({ open: Boolean(options.open), selectedId: 'p1', visible: true, incarnation: 0 });
+  const panelInfo = source({ activePanelId: null });
+  const sessions = source({ phase: 'ready', ids: ['fixture-main', 'fixture-other'], byId: {
+    'fixture-main': { id: 'fixture-main', cwd: 'D:/fixture/p1', retainedBy: {} },
+    'fixture-other': { id: 'fixture-other', cwd: 'D:/fixture/p2', retainedBy: {} }
+  } });
+  let directoryRequest, adoptionRequest;
+  const pickDirectory = () => {
+    calls.push({ kind: 'pick' });
+    return new Promise((resolve, reject) => { directoryRequest = { resolve, reject }; });
+  };
+  const createWorkspace = ({ path }) => {
+    calls.push({ kind: 'create', path });
+    return new Promise((resolve, reject) => { adoptionRequest = { resolve, reject }; });
+  };
+  const unexpectedNavigation = () => { throw new Error('unexpected plugin navigation'); };
+  const home = 'D:/fixture', folders = new Map([[home, [
+    { name: 'p1', path: home + '/p1', hidden: false },
+    { name: 'p2', path: home + '/p2', hidden: false }
+  ]]]);
+  const listDirectory = async (path = home) => ({ path, home, truncated: false,
+    crumbs: path === home ? [{ name: 'fixture', path: home }]
+      : [{ name: 'fixture', path: home }, { name: path.split('/').at(-1), path }],
+    entries: folders.get(path) ?? []
+  });
+  const createDirectory = async (path, name) => {
+    const created = path + '/' + name;
+    folders.set(path, [...folders.get(path) ?? [], { name, path: created, hidden: false }]);
+    folders.set(created, []);
+    return created;
+  };
+  for (const [name, value] of Object.entries({
+    workspaces: { list, create: createWorkspace },
+    sessions: { list: sessions, open: unexpectedNavigation },
+    layout: { panelInfo, selectPanel: unexpectedNavigation },
+    connection: { state: source({}) },
+    uiWorkspace: { pickDirectory, listDirectory, createDirectory,
+      startSession: unexpectedNavigation, openWorkspace: unexpectedNavigation, openSession: unexpectedNavigation },
+    pluginNavigation: { open: unexpectedNavigation }
+  })) ctx.reflect.provide(name, value);
+  ctx.slots.provideRoot({ hooks: { workspaces: list, sessions, panelInfo } });
+  // The renderer's root always installs a session-maybe provider, including
+  // this hero-only page with no selected session.
+  const current = source({ key: undefined, ctx, props: {}, hooks: {}, keyedHooks: {} });
+  ctx.slots.installScope('session', {
+    current, bindingSource: () => current, renderArea: (_binding, props) => props.children
+  });
+
+  const hero = 'conversation.hero.workspace', originalHole = hero + '.directoryFlow';
+  const hole = 'workspace.picker.directoryFlow';
+  const directoryFlow = {
+    getSnapshot: () => ctx.slots.entries(hole).length > 0,
+    subscribe: listener => ctx.slots.subscribe(hole, listener)
+  };
+  const onPick = workspaceId => {
+    calls.push({ kind: 'onPick', workspaceId });
+    owner.set({ ...owner.getSnapshot(), selectedId: workspaceId, open: false });
+  };
+  const onClose = () => owner.set({ ...owner.getSnapshot(), open: false });
+  function ForgeFixture() {
+    const [pending, setPending] = R.useState(false), [replacement, setReplacement] = R.useState(false);
+    window.replaceBranch = () => { setPending(false); setReplacement(true); };
+    return h('div', { 'data-slot': 'conversation.hero.options' }, h('div', { 'data-forge-worktree': '' },
+      h('button', { key: String(replacement), disabled: pending, 'aria-haspopup': 'menu', 'aria-expanded': false,
+        onClick: () => setPending(true) }, replacement ? '新基准分支' : '基准分支'),
+      h('input', { type: 'checkbox', 'aria-label': '使用工作树' })));
+  }
+  function Hero({ renderSlot }) {
+    const anchor = R.useRef(null), state = R.useSyncExternalStore(owner.subscribe, owner.getSnapshot);
+    return h('div', { 'data-conversation-content': '', 'data-content-phase': 'hero', 'data-conversation-region': 'composer' },
+      h('div', null,
+        h('button', { ref: anchor, onClick: () => owner.set({ ...owner.getSnapshot(), open: true }) }, '宿主项目入口'),
+        renderSlot(hero, { open: state.open, anchorRef: anchor, selectedId: state.selectedId, onPick, onClose }),
+        h('button', null, '标准模式'), h(ForgeFixture)));
+  }
+  ctx.slots.register({ name: 'root', children: { [hero]: { kind: 'single', scope: 'root' } } },
+    function HeroFixtureRoot({ renderSlot }) {
+      const state = R.useSyncExternalStore(owner.subscribe, owner.getSnapshot);
+      return state.visible ? h(Hero, { key: state.incarnation, renderSlot }) : null;
+    });
+  // The host entry keeps its child declaration even when the plugin wins.
+  ctx.slots.register({ name: hero, registrant: 'fixture-native-hero', locale: 'workspace',
+    children: { [originalHole]: { kind: 'single', scope: 'root' } },
+    inject: () => ({ createWorkspace, hooks: { directoryFlow: {
+      getSnapshot: () => ctx.slots.entries(originalHole).length > 0,
+      subscribe: listener => ctx.slots.subscribe(originalHole, listener)
+    } } })
+  }, W.WorkspacePicker);
+  if (options.factory !== false) ctx.slots.registerFactory({
+    name: 'workspace.picker', scope: 'root', locale: 'workspace',
+    children: { [hole]: { kind: 'single', scope: 'root' } },
+    inject: () => ({ createWorkspace, hooks: { directoryFlow } })
+  }, W.WorkspacePickerFactory);
+  ctx.slots.register({ name: hero, priority: -1, registrant: 'fixture-codex-hero' }, P.makeHeroWorkspace(ctx));
+  // The real browse module installs its own dictionaries. Its other slot
+  // injections wait for the absent sidebar declaration; mode switches below
+  // register only the actual occupant of this fixture's factory child.
+  await ctx.plugin({ inject: pick('directory-picker-browse').inject, apply: pick('directory-picker-browse').apply }).await();
+  let releaseDirectory;
+  const setDirectoryMode = mode => {
+    if (!['native', 'browse', 'none'].includes(mode)) throw Error('Unknown directory mode: ' + mode);
+    releaseDirectory?.();
+    releaseDirectory = undefined;
+    if (options.factory === false || mode === 'none') return;
+    releaseDirectory = mode === 'native'
+      ? ctx.slots.register({ name: hole, inject: () => ({ pick: pickDirectory }) }, pick('directory-picker-native').fixture.NativeDirectoryFlow)
+      : ctx.slots.register({ name: hole, locale: 'directory-browser', inject: () => ({ listDirectory, createDirectory }) },
+        pick('directory-picker-browse').fixture.BrowseDirectoryFlow);
+  };
+  setDirectoryMode('native');
+  ctx.uiRenderer.mount(document.getElementById('fixture'));
+
+  const setSelectedId = selectedId => owner.set({ ...owner.getSnapshot(), selectedId });
+  window.setHeroFixtureSelection = setSelectedId;
+  window.heroWorkspaceFixture = {
+    calls,
+    setItems: items => list.set({ ...list.getSnapshot(), items }),
+    setPhase: phase => list.set({ ...list.getSnapshot(), phase }),
+    setSelectedId,
+    resolveDirectory(path) {
+      if (!directoryRequest) throw Error('No pending directory pick');
+      const request = directoryRequest; directoryRequest = undefined; request.resolve(path);
+    },
+    rejectDirectory(message) {
+      if (!directoryRequest) throw Error('No pending directory pick');
+      const request = directoryRequest; directoryRequest = undefined; request.reject(new Error(message));
+    },
+    resolveCreateWorkspace(workspace) {
+      if (!adoptionRequest) throw Error('No pending workspace adoption');
+      const snapshot = list.getSnapshot(), exists = snapshot.items.some(item => item.workspaceId === workspace.workspaceId);
+      list.set({ ...snapshot, items: exists
+        ? snapshot.items.map(item => item.workspaceId === workspace.workspaceId ? workspace : item)
+        : [...snapshot.items, workspace] });
+      const request = adoptionRequest; adoptionRequest = undefined; request.resolve(workspace);
+    },
+    rejectCreateWorkspace(message) {
+      if (!adoptionRequest) throw Error('No pending workspace adoption');
+      const request = adoptionRequest; adoptionRequest = undefined; request.reject(new Error(message));
+    },
+    setDirectoryMode,
+    setLanguage: active => locale.set({ active, revision: locale.getSnapshot().revision + 1 }),
+    setPanelId: activePanelId => panelInfo.set({ activePanelId }),
+    setMainSessionId(id) {
+      const snapshot = sessions.getSnapshot(), byId = { ...snapshot.byId };
+      if (id != null && !byId[id]) byId[id] = { id, retainedBy: {} };
+      for (const key of Object.keys(byId)) byId[key] = { ...byId[key], retainedBy: {
+        ...byId[key].retainedBy, mainView: key === id ? 1 : 0
+      } };
+      sessions.set({ ...snapshot, ids: Object.keys(byId), byId });
+    },
+    resetConnection: () => ctx.emit('connection/reset'),
+    showHero: visible => owner.set({ ...owner.getSnapshot(), visible }),
+    remountHero: () => owner.set({ ...owner.getSnapshot(), visible: true, incarnation: owner.getSnapshot().incarnation + 1 })
+  };
+}
+
+// 使用真实浏览器 Tab 顺序与 MutationObserver；hero 使用真实 registry/factory，gear/view 保留独立外壳。
+async function chromeMenuFixture(t, mode, options = {}) {
   const asar = openModelPickerAsar(asarPath);
+  const heroRoutes = new Map();
   let host, vendorName, vendor;
   try {
     const prefix = 'dsh/node_modules/@deepseek-ai/dsh-web-frontend/dist/assets/';
@@ -3489,10 +3701,35 @@ async function chromeMenuFixture(t, mode) {
     const table = host.match(/function ([$\w]+)\(\)\{return\{react:/);
     assert.ok(boot && table, 'host module table must be discoverable');
     host = host.slice(0, boot.index) + '\nwindow.fixtureModules=' + table[1] + '();';
+    if (mode === 'hero') {
+      for (const kind of ['index', 'vendor']) {
+        const key = assets.find(key => new RegExp('^' + kind + '-.*\\.css$').test(path.basename(key)));
+        heroRoutes.set('/' + kind + '.css', ['text/css', asar.read(key)]);
+      }
+      const expose = {
+        renderer: '', workspace: 'WorkspacePickerFactory, WorkspacePicker, zh, en',
+        'directory-picker-native': 'NativeDirectoryFlow', 'directory-picker-browse': 'BrowseDirectoryFlow'
+      };
+      for (const [name, symbols] of Object.entries(expose)) {
+        let body = asar.read('dsh/node_modules/@deepseek-ai/dsh-client-ui-' + name + '/lib/client.js').toString('utf8');
+        if (symbols) {
+          const marker = 'return module.exports}});';
+          assert.ok(body.includes(marker), 'fixture must expose the real ' + name + ' runtime');
+          body = body.replace(marker, 'module.exports.fixture={' + symbols + '};' + marker);
+        }
+        heroRoutes.set('/' + name + '.js', ['text/javascript', body]);
+      }
+    }
   } finally { asar.close(); }
   const bundle = (await readFile(new URL('../lib/client.js', import.meta.url), 'utf8'))
     .replace('    return module.exports;', 'module.exports.fixture = { makeHeroWorkspace, makeGearLauncher, Popover, CSS_TEXT }; return module.exports;');
-  const html = `<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"></head>
+  const html = mode === 'hero'
+    ? '<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,">'
+      + '<link rel="stylesheet" href="/vendor.css"><link rel="stylesheet" href="/index.css">'
+      + '</head><body data-dsh-codex-style="fixture"><div id="fixture"></div><script type="module">'
+      + "import '/host.js';\nawait (" + bootHeroWorkspaceFixture.toString() + ')(' + JSON.stringify(options) + ');'
+      + '</script></body></html>'
+    : `<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"></head>
 <body data-dsh-codex-style="fixture"><div id="fixture"></div><script type="module">
 import '/host.js';
 let plugin;
@@ -3505,33 +3742,6 @@ const {createElement: h, useEffect, useRef, useState} = fixtureModules.react;
 const style = document.createElement('style');
 style.textContent = CSS_TEXT;
 document.head.append(style);
-const snapshot = {items: [
-  {workspaceId: 'p1', title: '隔离项目'},
-  {workspaceId: 'p2', title: '第二项目'}
-]};
-const Workspace = makeHeroWorkspace({workspaces: {list: {getSnapshot: () => snapshot, subscribe: () => () => {}}}});
-function ForgeFixture() {
-  const [pending, setPending] = useState(false);
-  const [replacement, setReplacement] = useState(false);
-  window.replaceBranch = () => { setPending(false); setReplacement(true); };
-  return h('div', {'data-slot': 'conversation.hero.options'}, h('div', {'data-forge-worktree': ''},
-    h('button', {key: String(replacement), disabled: pending, 'aria-haspopup': 'menu', 'aria-expanded': false,
-      onClick: () => setPending(true)}, replacement ? '新基准分支' : '基准分支'),
-    h('input', {type: 'checkbox', 'aria-label': '使用工作树'})));
-}
-function Hero() {
-  const nativeAnchor = useRef(null);
-  const [selectedId, setSelectedId] = useState('p1');
-  window.setHeroFixtureSelection = setSelectedId;
-  return h('div', {
-    'data-conversation-content': '',
-    'data-content-phase': 'hero',
-    'data-conversation-region': 'composer'
-  }, h('div', null,
-    h('button', {ref: nativeAnchor}, '宿主项目入口'),
-    h(Workspace, {anchorRef: nativeAnchor, selectedId, onPick: setSelectedId}),
-    h('button', null, '标准模式'), h(ForgeFixture)));
-}
 function View() {
   const anchor = useRef(null);
   const [open, setOpen] = useState(false);
@@ -3605,7 +3815,7 @@ function Gear() {
       setSettingsOpen(true);
     }}));
 }
-const Fixture = location.hash === '#gear' ? Gear : location.hash === '#hero' ? Hero : View;
+const Fixture = location.hash === '#gear' ? Gear : View;
 if (Fixture === Gear) {
   document.body.dataset.dshCodexChrome = 'fixture';
   window.open = (...args) => { gearCalls.external.push(args); return null; };
@@ -3616,27 +3826,106 @@ fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture')
     ['/', ['text/html', html]],
     ['/host.js', ['text/javascript', host]],
     ['/plugin.js', ['text/javascript', bundle]],
-    ['/' + vendorName, ['text/javascript', vendor]]
+    ['/' + vendorName, ['text/javascript', vendor]],
+    ...heroRoutes
   ]);
   const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
   t.after(() => browser.close());
   const page = await browser.newPage();
-  page.setDefaultTimeout(5000);
+  page.setDefaultTimeout(mode === 'hero' ? 3000 : 5000);
+  const heroErrors = [], heroRequests = [];
+  if (mode === 'hero') {
+    page.on('pageerror', error => heroErrors.push(error.message));
+    page.on('console', message => {
+      if (message.type() === 'error') heroErrors.push(message.text());
+    });
+    t.after(() => {
+      assert.deepEqual(heroErrors, [], 'hero fixture has no page or renderer errors');
+      assert.deepEqual(heroRequests, [], 'hero fixture makes no external or unexpected requests');
+    });
+  }
   await page.route('**/*', route => {
-    const asset = routes.get(new URL(route.request().url()).pathname);
-    return asset ? route.fulfill({ contentType: asset[0], body: asset[1] }) : route.fulfill({ status: 404 });
+    const url = new URL(route.request().url());
+    const asset = mode !== 'hero' || url.origin === 'http://chrome-menu.fixture' ? routes.get(url.pathname) : undefined;
+    if (asset) return route.fulfill({ contentType: asset[0], body: asset[1] });
+    if (mode === 'hero') { heroRequests.push(url.href); return route.abort(); }
+    return route.fulfill({ status: 404 });
   });
   const avatarRequests = [];
   if (mode === 'gear') page.on('request', request => {
     if (new URL(request.url()).pathname === '/unused-avatar') avatarRequests.push(request.url());
   });
   await page.goto('http://chrome-menu.fixture/#' + mode);
+  if (mode === 'hero') {
+    try {
+      await page.waitForFunction(() => Boolean(window.heroWorkspaceFixture));
+      await page.locator('[data-dsc-composer-context] > button').waitFor();
+    } catch (error) {
+      throw new Error('Hero workspace fixture did not load: ' + heroErrors.join(' | '), { cause: error });
+    }
+    assert.deepEqual(heroErrors, [], 'the real hero registry and factory assemble without errors');
+  }
   if (mode === 'gear') {
     await page.waitForFunction(() => window.gearFixture);
     t.after(() => assert.deepEqual(avatarRequests, [], 'the launcher does not request a profile avatar'));
   }
   return page;
 }
+
+test('hero workspace add delegates once to the persistent host factory', { skip: modelPickerBrowserSkip }, async t => {
+  const page = await chromeMenuFixture(t, 'hero');
+  const trigger = page.locator('[data-dsc-composer-context] > button');
+  await trigger.click();
+  const menu = page.getByRole('menu').filter({
+    has: page.getByRole('menuitem', { name: /^添加工作区(?:…)?$/ })
+  });
+  await menu.waitFor();
+  await menu.getByRole('menuitem', { name: /^添加工作区(?:…)?$/ }).click();
+  await menu.waitFor({ state: 'detached' });
+  await page.waitForFunction(() =>
+    window.heroWorkspaceFixture.calls.filter(x => x.kind === 'pick').length === 1);
+  await page.evaluate(() => window.heroWorkspaceFixture.resolveDirectory('D:/fixture/new'));
+  await page.waitForFunction(() =>
+    window.heroWorkspaceFixture.calls.some(x => x.kind === 'create'));
+  await page.evaluate(() => window.heroWorkspaceFixture.resolveCreateWorkspace({
+    workspaceId: 'new', path: 'D:/fixture/new', title: '新工作区',
+    sessionIds: [], createdAt: 1, updatedAt: 1
+  }));
+  await page.getByRole('button', { name: '新工作区', exact: true }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.heroWorkspaceFixture.calls), [
+    { kind: 'pick' },
+    { kind: 'create', path: 'D:/fixture/new' },
+    { kind: 'onPick', workspaceId: 'new' }
+  ]);
+});
+
+test('hero workspace add honors the host open request', { skip: modelPickerBrowserSkip }, async t => {
+  const page = await chromeMenuFixture(t, 'hero', { open: true });
+  const menu = page.getByRole('menu').filter({
+    has: page.getByRole('menuitem', { name: /^添加工作区(?:…)?$/ })
+  });
+  await menu.waitFor();
+  assert.equal(await page.locator('[data-dsc-composer-context] > button').getAttribute('aria-expanded'), 'true');
+  assert.deepEqual(await page.evaluate(() => window.heroWorkspaceFixture.calls), []);
+  await page.keyboard.press('Escape');
+  await menu.waitFor({ state: 'detached' });
+  assert.equal(await page.locator('[data-dsc-composer-context] > button').getAttribute('aria-expanded'), 'false');
+});
+
+test('hero workspace existing selection calls onPick once without plugin navigation', { skip: modelPickerBrowserSkip }, async t => {
+  const page = await chromeMenuFixture(t, 'hero');
+  await page.locator('[data-dsc-composer-context] > button').click();
+  const menu = page.getByRole('menu');
+  await menu.waitFor();
+  // The old local picker is a radio menu; the host factory uses command items.
+  await menu.getByRole('menuitem', { name: '第二项目', exact: true })
+    .or(menu.getByRole('menuitemradio', { name: '第二项目', exact: true })).click();
+  await menu.waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: '第二项目', exact: true }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.heroWorkspaceFixture.calls), [
+    { kind: 'onPick', workspaceId: 'p2' }
+  ]);
+});
 
 test('project visual parity: composer project picker uses the closed folder divider', { skip: modelPickerBrowserSkip }, async t => {
   const page = await chromeMenuFixture(t, 'hero');
