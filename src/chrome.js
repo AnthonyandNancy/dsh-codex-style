@@ -1634,6 +1634,116 @@ function HeroMorePanel({ row, forge, moreAnchor, branchOpening, onClose }) {
   }, title, h('div', { className: 'dsc-hero-more-empty' }, '当前会话暂无可用的工作树设置'));
 }
 
+// 只认当前项目按钮的唯一原生 body portal；与 Forge 的菜单所有权判断独立。
+function findHeroWorkspaceMenu(anchor, body = document.body) {
+  const name = anchor?.style.anchorName;
+  if (!/^--dsh-menu-trigger-[\w-]+$/.test(name || '')) return null;
+  const menus = Array.from(body.children).filter(node =>
+    node.hasAttribute('data-menu-material') &&
+    node.getAttribute('role') === 'menu' &&
+    node.style.positionAnchor === name);
+  return menus.length === 1 ? menus[0] : null;
+}
+
+function HeroWorkspaceMenuPresentation({ anchor, open }) {
+  const [glyphs, setGlyphs] = useState([]);
+  useLayoutEffect(() => {
+    if (!open) {
+      setGlyphs(current => current.length ? [] : current);
+      return;
+    }
+    const body = document.body;
+    let owned = null;
+    const release = (publish = true) => {
+      if (!owned) return;
+      const previous = owned;
+      owned = null;
+      previous.glyphs.forEach(glyph => {
+        glyph.restore?.();
+        glyph.seat.remove();
+      });
+      previous.restore.reverse().forEach(restore => restore());
+      if (publish) setGlyphs([]);
+    };
+    const signature = menu => {
+      if (!menu) return null;
+      // rc.5: material、滚动 viewport、可选 footer 都是原位的直接子节点。
+      const sections = Array.from(menu.children).filter(node => node.getAttribute('role') === 'presentation');
+      if (sections.length < 1 || sections.length > 2) return null;
+      const [list, footer] = sections;
+      const buttons = Array.from(list.querySelectorAll('button[role="menuitem"]'));
+      if (!buttons.length) return null;
+      const folders = buttons.map(button => {
+        const icons = button.querySelectorAll('svg[data-icon="dsw-icon-folder-close-regular"]');
+        const svg = icons.length === 1 ? icons[0] : null;
+        const parent = svg?.parentElement;
+        return svg && parent?.matches('span[aria-hidden="true"]') && parent.parentElement === button &&
+          button.parentElement?.parentElement === list ? { svg, parent } : null;
+      });
+      if (folders.some(folder => !folder)) return null;
+      let add = null;
+      if (footer) {
+        const commands = footer.querySelectorAll('button[role="menuitem"]');
+        const plus = footer.querySelectorAll('svg[data-icon="dsw-icon-plus-outline-regular"]');
+        add = commands.length === 1 ? commands[0] : null;
+        const icon = plus.length === 1 ? plus[0] : null;
+        if (!add || !icon?.parentElement?.matches('span[aria-hidden="true"]') ||
+            icon.parentElement.parentElement !== add || add.parentElement?.parentElement !== footer) return null;
+      }
+      return { menu, list, footer, add, folders };
+    };
+    const bind = () => {
+      const next = body.getAttribute('data-dsc-host-windows') === '0.2.2-rc.5'
+        ? signature(findHeroWorkspaceMenu(anchor.current, body)) : null;
+      if (next && owned?.menu === next.menu && owned.list === next.list && owned.footer === next.footer &&
+          owned.add === next.add && owned.glyphs.length === next.folders.length &&
+          owned.glyphs.every((glyph, index) => glyph.svg === next.folders[index].svg &&
+            glyph.parent === next.folders[index].parent && glyph.seat.parentElement === glyph.parent)) return;
+      release();
+      if (!next) return;
+      const restore = [
+        setHeroAttribute(next.menu, 'data-dsc-hero-workspace-menu'),
+        setHeroAttribute(next.menu, 'aria-label', '选择项目'),
+        setHeroAttribute(next.menu, 'data-anchor-side', 'top'),
+        setHeroAttribute(next.list, 'data-dsc-hero-workspace-list')
+      ];
+      if (next.footer) restore.push(
+        setHeroAttribute(next.footer, 'data-dsc-hero-workspace-footer'),
+        setHeroAttribute(next.add, 'data-dsc-hero-workspace-add'));
+      const seats = next.folders.map(folder => {
+        const seat = document.createElement('span');
+        seat.setAttribute('data-dsc-hero-project-glyph-seat', '');
+        seat.setAttribute('aria-hidden', 'true');
+        folder.parent.appendChild(seat);
+        return { ...folder, seat };
+      });
+      owned = { ...next, restore, glyphs: seats };
+      setGlyphs(seats);
+    };
+    const observer = new MutationObserver(records => {
+      // 自有 portal 的 SVG/marker 更新不重新认领；bind 本身也只在签名变化时写入。
+      if (records.some(record => !record.target.closest?.('[data-dsc-hero-project-glyph-seat]'))) bind();
+    });
+    observer.observe(body, { childList: true, subtree: true, attributes: true,
+      attributeFilter: ['style', 'role', 'data-menu-material', 'data-icon', 'aria-hidden', 'data-dsc-host-windows'] });
+    bind();
+    return () => {
+      observer.disconnect();
+      release(false);
+    };
+  }, [anchor, open]);
+  useLayoutEffect(() => {
+    glyphs.forEach(glyph => {
+      // React 已成功挂载原有 PrototypeIcon 才隐藏宿主 SVG；失败时保持原生可见。
+      if (!glyph.restore && glyph.seat.isConnected && glyph.seat.querySelector('.dsc-project-picker-icon svg')) {
+        glyph.restore = setHeroAttribute(glyph.svg, 'data-dsc-hero-project-native-glyph');
+      }
+    });
+  }, [glyphs]);
+  return glyphs.map((glyph, index) => createPortal(
+    h(PrototypeIcon, { name: 'projectFolderClosed', className: 'dsc-project-picker-icon' }), glyph.seat, String(index)));
+}
+
 function makeHeroWorkspace(ctx) {
   return function HeroWorkspace({ open, anchorRef, selectedId, onPick, onClose, renderFactorySlot }) {
     const workspaces = useSource(ctx.workspaces.list);
@@ -1752,6 +1862,7 @@ function makeHeroWorkspace(ctx) {
           onClick: toggleMore
         }, h(PrototypeIcon, { name: 'siteMore', className: 'dsc-site-icon' })),
         pane === 'more' && h(HeroMorePanel, { row: seat.parentElement, forge, moreAnchor, branchOpening, onClose: closeMore })), seat),
-      menu);
+      menu,
+      h(HeroWorkspaceMenuPresentation, { anchor: projectAnchor, open: pane === 'project' }));
   };
 }

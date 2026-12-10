@@ -858,6 +858,48 @@ body[data-dsh-codex-chrome] [data-conversation-content][data-content-phase="hero
   body[data-dsh-codex-chrome] [data-dsc-app-footer-host] { border-radius: calc(var(--cx-radius-2xl) * 1.25); corner-shape: superellipse(1.5); }
 }
 /* 圆环预览独立于摘要；摘要和详情共用同一浮层表面。 */
+/* 仅呈现 hero 所属的 rc.5 原生项目菜单；列表滚动与 footer 仍由宿主管理。 */
+body[data-dsh-codex-style] [data-dsc-hero-workspace-menu] {
+  box-sizing: border-box;
+  width: 280px;
+  min-width: 0;
+  max-width: calc(100vw - 24px);
+  padding: 6px;
+  border: 0;
+  border-radius: var(--cx-radius-2xl);
+  color: var(--cx-text);
+  box-shadow: var(--cx-elevation-menu);
+  --dsw-menu-surface-fill: var(--cx-popover-fill);
+  --dsw-menu-backdrop-filter: none;
+}
+@supports (corner-shape: superellipse(1.5)) {
+  body[data-dsh-codex-style] [data-dsc-hero-workspace-menu] {
+    border-radius: calc(var(--cx-radius-2xl) * 1.25);
+    corner-shape: superellipse(1.5);
+  }
+}
+body[data-dsh-codex-style] [data-dsc-hero-workspace-menu] button[role="menuitem"] {
+  min-height: 28px;
+  padding: 4px 8px;
+  gap: 8px;
+  border-radius: var(--cx-radius-md);
+  font: 13px/20px var(--cx-font-sans);
+}
+body[data-dsh-codex-style] [data-dsc-hero-workspace-menu] svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+body[data-dsh-codex-style] [data-dsc-hero-workspace-menu] .dsc-project-picker-icon svg {
+  stroke-width: 1;
+}
+body[data-dsh-codex-style] [data-dsc-hero-workspace-menu] [data-dsc-hero-project-native-glyph] {
+  display: none;
+}
+body[data-dsh-codex-style] [data-dsc-hero-workspace-footer] {
+  flex: none;
+}
+
 .dsc-menu.dsc-composer-context-preview {
   box-sizing: border-box; padding: 7px 10px; border-radius: 13px; corner-shape: round;
   color: #a6a6a6; background: #050505; text-align: center; font-size: 12px; line-height: 16px;

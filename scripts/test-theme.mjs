@@ -215,6 +215,37 @@ test('composer width axis and active row styles ship in the generated bundle', a
   assert.match(css, /\.dsc-collapsed-new-chat \.dsc-icon-button > svg\s*\{[^}]*width:\s*16px[^}]*height:\s*16px/);
 });
 
+test('hero workspace presentation ships exact marker-scoped geometry and material', async () => {
+  const bundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
+  const css = JSON.parse(bundle.match(/\bconst\s+CSS_TEXT\s*=\s*("(?:\\.|[^"\\])*")\s*;/)[1]);
+  const own = await readFile(new URL('../src/style.css', import.meta.url), 'utf8');
+  const base = 'body[data-dsh-codex-style] [data-dsc-hero-workspace-menu]';
+  const rules = Array.from(css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g))
+    .filter(([, selector]) => /data-dsc-hero-(?:workspace-(?:menu|footer)|project-(?:native-glyph|glyph-seat))/.test(selector));
+  assert.ok(rules.length >= 6, 'the bundle contains the dedicated workspace presentation rules');
+  for (const [, selector] of rules) {
+    assert.ok(selector.trim().startsWith('body[data-dsh-codex-style] [data-dsc-hero-'), selector);
+    assert.doesNotMatch(selector, /data-dsc-hero-workspace-row|data-forge|data-slot|^\[role/);
+  }
+  const declarations = selector => css.split(selector + ' {')[1]?.split('}')[0];
+  const menu = declarations(base);
+  assert.ok(menu, 'native menu geometry is scoped by its own marker');
+  for (const value of ['box-sizing: border-box', 'width: 280px', 'min-width: 0', 'max-width: calc(100vw - 24px)', 'padding: 6px', 'border: 0', 'border-radius: var(--cx-radius-2xl)', 'color: var(--cx-text)', 'box-shadow: var(--cx-elevation-menu)', '--dsw-menu-surface-fill: var(--cx-popover-fill)', '--dsw-menu-backdrop-filter: none']) {
+    assert.ok(menu.includes(value), value);
+  }
+  assert.doesNotMatch(menu, /overflow|height:|--cx-[\w-]+\s*:/, 'native scroll and global tokens are not overridden');
+  assert.match(css, /@supports \(corner-shape: superellipse\(1\.5\)\)\s*\{\s*body\[data-dsh-codex-style\] \[data-dsc-hero-workspace-menu\]\s*\{[^}]*border-radius:\s*calc\(var\(--cx-radius-2xl\) \* 1\.25\)[^}]*corner-shape:\s*superellipse\(1\.5\)/);
+  const row = declarations(base + ' button[role="menuitem"]');
+  assert.match(row, /min-height:\s*28px;[^}]*padding:\s*4px 8px;[^}]*gap:\s*8px;[^}]*border-radius:\s*var\(--cx-radius-md\);[^}]*font:\s*13px\/20px var\(--cx-font-sans\)/);
+  assert.doesNotMatch(row, /(?:^|;)\s*height:\s*28px/, 'same-name suffixes may grow naturally');
+  assert.match(declarations(base + ' svg'), /flex:\s*none;[^}]*width:\s*16px;[^}]*height:\s*16px/);
+  assert.match(declarations(base + ' [data-dsc-hero-project-native-glyph]'), /display:\s*none/);
+  assert.match(declarations('body[data-dsh-codex-style] [data-dsc-hero-workspace-footer]'), /flex:\s*none/);
+  assert.ok(own.includes(base + ' {'), 'source and generated bundle both contain the rule');
+  assert.match(css, /height:\s*40px; min-height:\s*40px; margin:\s*0 auto -2px; padding:\s*0 12px/);
+  assert.match(css, /--dsc-hero-strip-fill:\s*#f3f3f3;\s*--dsc-hero-project-ink:\s*#000/);
+});
+
 test('ordinary and view menus share the scoped overlay surface in both themes', async () => {
   const bundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
   const css = JSON.parse(bundle.match(/\bconst\s+CSS_TEXT\s*=\s*("(?:\\.|[^"\\])*")\s*;/)[1]);

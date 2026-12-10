@@ -3477,6 +3477,27 @@ test('composer input card uses the reference surfaces in hero and active session
 // Real SlotRegistry owns the hero entry and the independent factory child;
 // only directory RPCs and workspace adoption use in-memory deferred replies.
 async function bootHeroWorkspaceFixture(options = {}) {
+  document.body.setAttribute('data-dsc-host-windows', options.hostVersion ?? '0.2.2-rc.5');
+  if (options.auditPresentation) {
+    const NativeObserver = window.MutationObserver;
+    const audit = window.heroPresentationAudit = { created: 0, active: 0, callbacks: 0 };
+    window.MutationObserver = class extends NativeObserver {
+      constructor(callback) {
+        super((records, observer) => { if (this.presentation) audit.callbacks++; callback(records, observer); });
+      }
+      observe(target, config) {
+        if (target === document.body && config.attributeFilter?.includes('data-dsc-host-windows')) {
+          if (!this.presentation) { this.presentation = true; audit.created++; }
+          if (!this.active) { this.active = true; audit.active++; }
+        }
+        return super.observe(target, config);
+      }
+      disconnect() {
+        if (this.active) { this.active = false; audit.active--; }
+        return super.disconnect();
+      }
+    };
+  }
   const modules = window.fixtureModules, loaded = new Map();
   window.__ModuleLoader__ = { load: ({ id, factory }) => {
     loaded.set(id, factory(Object.assign(name => {
@@ -3972,16 +3993,307 @@ for (const [scenario, options] of [
   });
 }
 
+test('hero workspace menu helper matches only a unique direct native anchor', async () => {
+  const { findHeroWorkspaceMenu } = await loadClientExports('findHeroWorkspaceMenu: typeof findHeroWorkspaceMenu === "function" && findHeroWorkspaceMenu');
+  assert.equal(typeof findHeroWorkspaceMenu, 'function', 'bundle includes the dedicated workspace menu helper');
+  const body = { children: [] };
+  const node = (positionAnchor, attributes = {}) => ({
+    style: { positionAnchor }, hasAttribute: key => Object.hasOwn(attributes, key),
+    getAttribute: key => attributes[key] ?? null
+  });
+  const anchor = { style: { anchorName: '--dsh-menu-trigger-r25' } };
+  const menu = node(anchor.style.anchorName, { 'data-menu-material': 'translucent', role: 'menu' });
+  const unrelated = node('--dsh-menu-trigger-r99', { 'data-menu-material': 'translucent', role: 'menu' });
+  body.children = [unrelated, node(anchor.style.anchorName, { role: 'menu' }),
+    node(anchor.style.anchorName, { 'data-menu-material': '', role: 'listbox' }), menu];
+  assert.equal(findHeroWorkspaceMenu(anchor, body), menu);
+  assert.equal(findHeroWorkspaceMenu({ style: { anchorName: '--not-native' } }, body), null);
+  assert.equal(findHeroWorkspaceMenu(null, body), null);
+  body.children.push(node(anchor.style.anchorName, { 'data-menu-material': '', role: 'menu' }));
+  assert.equal(findHeroWorkspaceMenu(anchor, body), null, 'ambiguous menus are never owned');
+  body.children = [unrelated, { children: [menu], style: {}, hasAttribute: () => false }];
+  assert.equal(findHeroWorkspaceMenu(anchor, body), null, 'nested menus are not direct body portals');
+});
+
+test('hero workspace native glyph seats preserve host nodes and native selection', { skip: modelPickerBrowserSkip }, async t => {
+  const page = await chromeMenuFixture(t, 'hero');
+  await page.locator('[data-dsc-composer-context] > button').click();
+  const menu = page.getByRole('menu');
+  await menu.waitFor();
+  const selected = menu.getByRole('menuitem', { name: '隔离项目', exact: true });
+  assert.equal(await selected.locator('svg[data-icon="dsw-icon-check-outline-regular"]').count(), 1);
+  assert.equal(await menu.locator('button[role="menuitemradio"]').count(), 0, 'host roles are untouched');
+  assert.equal(await selected.locator('[data-dsc-hero-project-glyph-seat] .dsc-project-picker-icon svg').count(), 1,
+    'the native folder receives one owned replacement glyph');
+  const beforeClose = await menu.evaluate(el => {
+    const glyphs = Array.from(el.querySelectorAll('svg[data-icon="dsw-icon-folder-close-regular"]'));
+    window.heroNativeMenu = { el, glyphs, parents: glyphs.map(svg => svg.parentElement),
+      buttons: Array.from(el.querySelectorAll('button')), children: Array.from(el.children) };
+    return { label: el.getAttribute('aria-label'), side: el.getAttribute('data-anchor-side'),
+      marked: el.hasAttribute('data-dsc-hero-workspace-menu'),
+      list: el.querySelector('[data-dsc-hero-workspace-list]')?.parentElement === el,
+      footer: el.querySelector('[data-dsc-hero-workspace-footer]')?.parentElement === el,
+      hidden: glyphs.every(svg => getComputedStyle(svg).display === 'none'),
+      seats: el.querySelectorAll('[data-dsc-hero-project-glyph-seat]').length };
+  });
+  assert.deepEqual(beforeClose, { label: '选择项目', side: 'top', marked: true, list: true, footer: true, hidden: true, seats: 2 });
+  await page.keyboard.press('Escape');
+  await menu.waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => {
+    const { el, glyphs, parents, buttons, children } = window.heroNativeMenu;
+    return { label: el.getAttribute('aria-label'), side: el.getAttribute('data-anchor-side'),
+      markers: el.querySelectorAll('[data-dsc-hero-project-native-glyph], [data-dsc-hero-project-glyph-seat], [data-dsc-hero-workspace-list], [data-dsc-hero-workspace-footer], [data-dsc-hero-workspace-add]').length,
+      root: el.hasAttribute('data-dsc-hero-workspace-menu'),
+      parents: glyphs.every((svg, i) => svg.parentElement === parents[i]),
+      buttons: buttons.every((button, i) => el.querySelectorAll('button')[i] === button),
+      children: children.every((child, i) => el.children[i] === child) };
+  }), { label: null, side: 'bottom', markers: 0, root: false, parents: true, buttons: true, children: true });
+});
+
+test('hero workspace presentation restores saved attributes on ambiguity signature changes close and unmount', { skip: modelPickerBrowserSkip }, async t => {
+  const page = await chromeMenuFixture(t, 'hero', { auditPresentation: true });
+  const trigger = page.locator('[data-dsc-composer-context] > button');
+  await trigger.click();
+  const menu = page.locator('[data-dsc-hero-workspace-menu]');
+  await menu.waitFor();
+  await page.evaluate(() => {
+    const root = document.querySelector('[data-dsc-hero-workspace-menu]');
+    const unrelated = root.cloneNode(true);
+    unrelated.id = 'hero-unrelated';
+    unrelated.style.positionAnchor = '--dsh-menu-trigger-unrelated';
+    for (const node of [unrelated, ...unrelated.querySelectorAll('*')]) {
+      for (const attr of node.getAttributeNames()) if (attr.startsWith('data-dsc-hero-')) node.removeAttribute(attr);
+    }
+    unrelated.querySelectorAll('[aria-hidden="true"] > span').forEach(span => { if (span.querySelector('.dsc-project-picker-icon')) span.remove(); });
+    unrelated.setAttribute('aria-label', 'Unrelated menu');
+    document.body.append(unrelated);
+    window.heroSaved = { root, unrelated, unrelatedHtml: unrelated.outerHTML,
+      list: root.querySelector('[data-dsc-hero-workspace-list]'), footer: root.querySelector('[data-dsc-hero-workspace-footer]'),
+      add: root.querySelector('[data-dsc-hero-workspace-add]'), glyphs: Array.from(root.querySelectorAll('svg[data-icon="dsw-icon-folder-close-regular"]')) };
+    const duplicate = document.createElement('div');
+    duplicate.id = 'hero-ambiguous';
+    duplicate.setAttribute('data-menu-material', 'translucent');
+    duplicate.setAttribute('role', 'menu');
+    duplicate.style.positionAnchor = root.style.positionAnchor;
+    document.body.append(duplicate);
+  });
+  await menu.waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => {
+    const { root, unrelated, unrelatedHtml } = window.heroSaved;
+    return { label: root.getAttribute('aria-label'), side: root.getAttribute('data-anchor-side'),
+      seats: root.querySelectorAll('[data-dsc-hero-project-glyph-seat]').length,
+      untouched: unrelated.outerHTML === unrelatedHtml };
+  }), { label: null, side: 'bottom', seats: 0, untouched: true });
+  await page.evaluate(() => {
+    const { root, list, footer, add, glyphs } = window.heroSaved;
+    root.setAttribute('aria-label', 'Host original name');
+    root.setAttribute('data-anchor-side', 'right');
+    root.setAttribute('data-dsc-hero-workspace-menu', 'previous-root');
+    list.setAttribute('data-dsc-hero-workspace-list', 'previous-list');
+    footer.setAttribute('data-dsc-hero-workspace-footer', 'previous-footer');
+    add.setAttribute('data-dsc-hero-workspace-add', 'previous-add');
+    glyphs[0].setAttribute('data-dsc-hero-project-native-glyph', 'previous-glyph');
+    document.getElementById('hero-ambiguous').remove();
+  });
+  await page.waitForFunction(() => window.heroSaved.root.getAttribute('aria-label') === '选择项目');
+  const assertRestored = async () => assert.deepEqual(await page.evaluate(() => {
+    const { root, list, footer, add, glyphs, unrelated, unrelatedHtml } = window.heroSaved;
+    return { label: root.getAttribute('aria-label'), side: root.getAttribute('data-anchor-side'),
+      markers: [root, list, footer, add, glyphs[0]].map((node, index) => node.getAttribute([
+        'data-dsc-hero-workspace-menu', 'data-dsc-hero-workspace-list', 'data-dsc-hero-workspace-footer',
+        'data-dsc-hero-workspace-add', 'data-dsc-hero-project-native-glyph'][index])),
+      otherGlyph: glyphs[1].getAttribute('data-dsc-hero-project-native-glyph'),
+      seats: root.querySelectorAll('[data-dsc-hero-project-glyph-seat]').length,
+      unrelated: unrelated.outerHTML === unrelatedHtml };
+  }), { label: 'Host original name', side: 'right', markers: ['previous-root', 'previous-list', 'previous-footer', 'previous-add', 'previous-glyph'], otherGlyph: null, seats: 0, unrelated: true });
+  for (const change of ['version', 'folder', 'plus', 'role', 'anchor']) {
+    await page.evaluate(change => {
+      const { root, glyphs, add } = window.heroSaved;
+      if (change === 'version') document.body.dataset.dscHostWindows = '0.2.2-rc.6';
+      if (change === 'folder') glyphs[1].setAttribute('data-icon', 'dsw-icon-folder-unknown');
+      if (change === 'plus') add.querySelector('svg').setAttribute('data-icon', 'dsw-icon-plus-unknown');
+      if (change === 'role') root.setAttribute('role', 'listbox');
+      if (change === 'anchor') root.style.positionAnchor = '--dsh-menu-trigger-other';
+    }, change);
+    await page.waitForFunction(() => window.heroSaved.root.getAttribute('aria-label') === 'Host original name');
+    await assertRestored();
+    await page.evaluate(change => {
+      const { root, glyphs, add } = window.heroSaved;
+      if (change === 'version') document.body.dataset.dscHostWindows = '0.2.2-rc.5';
+      if (change === 'folder') glyphs[1].setAttribute('data-icon', 'dsw-icon-folder-close-regular');
+      if (change === 'plus') add.querySelector('svg').setAttribute('data-icon', 'dsw-icon-plus-outline-regular');
+      if (change === 'role') root.setAttribute('role', 'menu');
+      if (change === 'anchor') root.style.positionAnchor = document.querySelector('[data-dsc-composer-context] > button').style.anchorName;
+    }, change);
+    await page.waitForFunction(() => window.heroSaved.root.getAttribute('aria-label') === '选择项目');
+    assert.equal(await menu.locator('[data-dsc-hero-project-glyph-seat]').count(), 2);
+  }
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !window.heroSaved.root.isConnected);
+  await assertRestored();
+  assert.equal(await page.evaluate(() => window.heroPresentationAudit.active), 0);
+  await page.evaluate(() => window.heroSaved.unrelated.remove());
+  await trigger.click();
+  await menu.waitFor();
+  await page.evaluate(() => {
+    const root = document.querySelector('[data-dsc-hero-workspace-menu]');
+    window.heroUnmountedMenu = { root, glyphs: Array.from(root.querySelectorAll('svg[data-icon="dsw-icon-folder-close-regular"]')) };
+    window.heroWorkspaceFixture.showHero(false);
+  });
+  await page.locator('[data-dsc-composer-context]').waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => ({
+    markers: window.heroUnmountedMenu.root.hasAttribute('data-dsc-hero-workspace-menu'),
+    label: window.heroUnmountedMenu.root.getAttribute('aria-label'), side: window.heroUnmountedMenu.root.getAttribute('data-anchor-side'),
+    seats: window.heroUnmountedMenu.root.querySelectorAll('[data-dsc-hero-project-glyph-seat]').length,
+    glyphs: window.heroUnmountedMenu.glyphs.every(svg => !svg.hasAttribute('data-dsc-hero-project-native-glyph')),
+    active: window.heroPresentationAudit.active
+  })), { markers: false, label: null, side: 'bottom', seats: 0, glyphs: true, active: 0 });
+});
+
+test('hero workspace presentation has one open observer without self loops or repeated seats', { skip: modelPickerBrowserSkip }, async t => {
+  const page = await chromeMenuFixture(t, 'hero', { auditPresentation: true });
+  const trigger = page.locator('[data-dsc-composer-context] > button');
+  assert.equal(await page.evaluate(() => window.heroPresentationAudit.created), 0, 'closed component does not observe');
+  for (let iteration = 0; iteration < 4; iteration++) {
+    await trigger.click();
+    const menu = page.locator('[data-dsc-hero-workspace-menu]');
+    await menu.waitFor();
+    assert.equal(await menu.locator('[data-dsc-hero-project-glyph-seat]').count(), 2);
+    assert.equal(await page.evaluate(() => window.heroPresentationAudit.active), 1);
+    const callbacks = await page.evaluate(async () => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const before = window.heroPresentationAudit.callbacks;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return [before, window.heroPresentationAudit.callbacks];
+    });
+    assert.equal(callbacks[1], callbacks[0], 'owned portal and attributes do not create a mutation feedback loop');
+    await page.keyboard.press('Escape');
+    await menu.waitFor({ state: 'detached' });
+    assert.equal(await page.evaluate(() => window.heroPresentationAudit.active), 0, 'close disconnects the only observer');
+    assert.equal(await page.locator('[data-dsc-hero-project-glyph-seat]').count(), 0);
+  }
+  assert.equal(await page.evaluate(() => window.heroPresentationAudit.created), 4, 'one observer per open interval');
+});
+
+for (const hostVersion of ['0.2.2-rc.6', '']) {
+  test('hero workspace presentation fails closed for host marker ' + (hostVersion || 'missing'), { skip: modelPickerBrowserSkip }, async t => {
+    const page = await chromeMenuFixture(t, 'hero', { hostVersion });
+    await page.locator('[data-dsc-composer-context] > button').click();
+    const menu = page.getByRole('menu');
+    await menu.waitFor();
+    assert.equal(await menu.getAttribute('aria-label'), null);
+    assert.equal(await menu.getAttribute('data-anchor-side'), 'bottom');
+    assert.equal(await page.locator('[data-dsc-hero-workspace-menu], [data-dsc-hero-project-glyph-seat]').count(), 0);
+    assert.equal(await menu.locator('svg[data-icon="dsw-icon-folder-close-regular"]').first().evaluate(svg => getComputedStyle(svg).display !== 'none'), true);
+    await menu.getByRole('menuitem', { name: '第二项目', exact: true }).click();
+    await menu.waitFor({ state: 'detached' });
+    assert.deepEqual(await page.evaluate(() => window.heroWorkspaceFixture.calls), [{ kind: 'onPick', workspaceId: 'p2' }]);
+  });
+}
+
+test('hero workspace presentation does not manufacture a missing native footer', { skip: modelPickerBrowserSkip }, async t => {
+  const page = await chromeMenuFixture(t, 'hero');
+  await page.evaluate(() => window.heroWorkspaceFixture.setDirectoryMode('none'));
+  await page.locator('[data-dsc-composer-context] > button').click();
+  const menu = page.locator('[data-dsc-hero-workspace-menu]');
+  await menu.waitFor();
+  assert.equal(await menu.locator('[data-dsc-hero-workspace-footer], [data-dsc-hero-workspace-add]').count(), 0);
+  assert.equal(await menu.getByRole('menuitem').count(), 2);
+  assert.equal(await menu.getByText(/^添加工作区(?:…)?$/).count(), 0);
+  assert.equal(await menu.locator('[data-dsc-hero-project-glyph-seat]').count(), 2);
+});
+
+test('hero workspace menu geometry keeps native footer outside scrolling in both themes', { skip: modelPickerBrowserSkip }, async t => {
+  const page = await chromeMenuFixture(t, 'hero');
+  const trigger = page.locator('[data-dsc-composer-context] > button');
+  await page.setViewportSize({ width: 900, height: 760 });
+  await page.evaluate(() => { document.getElementById('fixture').style.paddingTop = '380px'; });
+  await trigger.click();
+  const menu = page.getByRole('menu');
+  await menu.waitFor();
+  const geometry = await menu.evaluate(el => {
+    const css = getComputedStyle(el), box = el.getBoundingClientRect();
+    const row = el.querySelector('button[role="menuitem"]'), rowCss = getComputedStyle(row);
+    return { width: box.width, padding: css.padding, minWidth: css.minWidth,
+      font: [rowCss.fontSize, rowCss.lineHeight], gap: rowCss.gap, rowPadding: rowCss.padding };
+  });
+  assert.deepEqual(geometry, { width: 280, padding: '6px', minWidth: '0px', font: ['13px', '20px'], gap: '8px', rowPadding: '4px 8px' });
+  for (const scheme of ['light', 'dark']) {
+    await page.evaluate(value => {
+      document.body.dataset.dscColorScheme = value;
+      document.documentElement.toggleAttribute('data-ds-dark-theme', value === 'dark');
+    }, scheme);
+    const material = await menu.evaluate(el => {
+      const css = getComputedStyle(el);
+      const probe = document.createElement('div');
+      probe.style.cssText = 'background:var(--cx-popover-fill);box-shadow:var(--cx-elevation-menu);color:var(--cx-text)';
+      document.body.append(probe);
+      const expected = getComputedStyle(probe);
+      const result = { fill: css.getPropertyValue('--dsw-menu-surface-fill').trim(), blur: css.getPropertyValue('--dsw-menu-backdrop-filter').trim(),
+        color: css.color, shadow: css.boxShadow, radius: css.borderRadius,
+        expected: { fill: expected.backgroundColor, color: expected.color, shadow: expected.boxShadow } };
+      probe.remove();
+      return result;
+    });
+    assert.equal(material.fill, scheme === 'light' ? '#fff' : '#2d2d2d');
+    assert.equal(material.blur, 'none');
+    assert.equal(material.color, material.expected.color);
+    assert.equal(material.shadow, material.expected.shadow);
+    assert.equal(material.radius, await page.evaluate(() => CSS.supports('corner-shape: superellipse(1.5)') ? '20px' : '16px'));
+  }
+  await page.evaluate(() => window.heroWorkspaceFixture.setItems(Array.from({ length: 45 }, (_, i) => ({
+    workspaceId: 'long-' + i, title: i < 2 ? '同名项目' : '项目 ' + i,
+    path: 'D:/fixture/' + (i < 2 ? 'long-shared-path-' + i + '/same' : 'project-' + i),
+    sessionIds: [], createdAt: 1, updatedAt: 1
+  }))));
+  const cdp = await page.context().newCDPSession(page);
+  for (const { width, height, zoom } of [
+    { width: 900, height: 760, zoom: 1 }, { width: 375, height: 760, zoom: 1 },
+    { width: 760, height: 600, zoom: 1 }, { width: 760, height: 600, zoom: 1.5 }
+  ]) {
+    // A 150% equivalent CSS viewport/layout check, not an actual Electron zoom
+    // or Windows DPI claim. Native vh units must use the reduced CSS viewport.
+    const cssViewport = { width: Math.round(width / zoom), height: Math.round(height / zoom) };
+    await page.setViewportSize(cssViewport);
+    await cdp.send('Emulation.setDeviceMetricsOverride', { ...cssViewport, deviceScaleFactor: zoom, mobile: false });
+    assert.deepEqual(await page.evaluate(() => [innerWidth, innerHeight, devicePixelRatio]), [cssViewport.width, cssViewport.height, zoom]);
+    await page.evaluate(value => { document.getElementById('fixture').style.paddingTop = value === 1.5 ? '180px' : '320px'; }, zoom);
+    await page.waitForFunction(() => {
+      const el = document.querySelector('[data-dsc-hero-workspace-menu]');
+      const box = el?.getBoundingClientRect();
+      return box && box.left >= -1 && box.right <= innerWidth + 1;
+    });
+    const scroll = await menu.evaluate(el => {
+      const list = el.querySelector('[data-dsc-hero-workspace-list]'), footer = el.querySelector('[data-dsc-hero-workspace-footer]');
+      const before = footer.getBoundingClientRect();
+      list.scrollTop = list.scrollHeight;
+      const after = footer.getBoundingClientRect(), menu = el.getBoundingClientRect();
+      return { rootOverflow: getComputedStyle(el).overflowY, listOverflow: getComputedStyle(list).overflowY,
+        scrolls: list.scrollHeight > list.clientHeight && list.scrollTop > 0,
+        outside: !list.contains(footer), stable: Math.abs(before.top - after.top) < 0.1,
+        visible: after.top >= menu.top && after.bottom <= menu.bottom + 1 && after.top >= 0 && after.bottom <= innerHeight + 1,
+        left: menu.left, right: menu.right, width: menu.width, viewport: innerWidth,
+        add: footer.querySelector('svg[data-icon="dsw-icon-plus-outline-regular"]') !== null };
+    });
+    assert.equal(scroll.listOverflow, 'auto');
+    assert.notEqual(scroll.rootOverflow, 'auto');
+    assert.ok(scroll.scrolls && scroll.outside && scroll.stable && scroll.visible && scroll.add, JSON.stringify({ width, height, zoom, scroll }));
+    assert.ok(scroll.left >= -1 && scroll.right <= scroll.viewport + 1, 'no horizontal overflow');
+    assert.ok(scroll.width <= Math.min(280, scroll.viewport - 24) + 1, 'bounded native menu width');
+  }
+  await cdp.detach();
+});
+
 test('project visual parity: composer project picker uses the closed folder divider', { skip: modelPickerBrowserSkip }, async t => {
   const page = await chromeMenuFixture(t, 'hero');
   const trigger = page.locator('.dsc-composer-context').getByRole('button', { name: '隔离项目' });
   assert.equal(await trigger.locator('svg').getAttribute('viewBox'), '0 0 20 20');
   await trigger.click();
   const menu = page.getByRole('menu', { name: '选择项目' });
-  const option = menu.getByRole('menuitemradio', { name: '隔离项目' });
+  const option = menu.getByRole('menuitem', { name: '隔离项目', exact: true });
   await option.waitFor();
-  assert.equal(await option.getAttribute('aria-checked'), 'true');
-  const glyph = await option.locator('svg').first().evaluate(svg => {
+  assert.equal(await option.locator('svg[data-icon="dsw-icon-check-outline-regular"]').count(), 1);
+  const glyph = await option.locator('.dsc-project-picker-icon svg').evaluate(svg => {
     const shape = svg.querySelector('path');
     const box = svg.getBoundingClientRect();
     return {
@@ -3991,7 +4303,7 @@ test('project visual parity: composer project picker uses the closed folder divi
       weight: getComputedStyle(shape).strokeWidth
     };
   });
-  assert.deepEqual(glyph.bar, [true, true, true], 'the local project option renders the divider');
+  assert.deepEqual(glyph.bar, [true, true, true], 'the owned project glyph renders the original full divider');
   assert.equal(glyph.grid, '0 0 16 16');
   assert.ok(glyph.size.every(size => Math.abs(size - 16) < 0.1), 'the menu icon fits a 16px box');
   assert.equal(glyph.weight, '1px');
@@ -4023,7 +4335,7 @@ test('hero project strip uses primary ink only for resolved projects', { skip: m
   await menu.waitFor();
   assert.equal(await trigger.getAttribute('aria-expanded'), 'true');
   assert.deepEqual(await projectInk(), black);
-  await menu.getByRole('menuitemradio', { name: '第二项目', exact: true }).click();
+  await menu.getByRole('menuitem', { name: '第二项目', exact: true }).click();
   await menu.waitFor({ state: 'detached' });
   await page.getByRole('button', { name: '第二项目', exact: true }).waitFor();
   await page.mouse.move(0, 0);
