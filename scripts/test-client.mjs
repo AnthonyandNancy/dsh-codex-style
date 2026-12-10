@@ -3622,7 +3622,11 @@ async function bootHeroWorkspaceFixture(options = {}) {
     children: { [hole]: { kind: 'single', scope: 'root' } },
     inject: () => ({ createWorkspace, hooks: { directoryFlow } })
   }, W.WorkspacePickerFactory);
-  ctx.slots.register({ name: hero, priority: -1, registrant: 'fixture-codex-hero' }, P.makeHeroWorkspace(ctx));
+  const HeroWorkspace = P.makeHeroWorkspace(ctx);
+  const heroEntry = options.renderFactoryMissing
+    ? function HeroWithoutRenderFactory({ renderFactorySlot, ...input }) { return h(HeroWorkspace, input); }
+    : HeroWorkspace;
+  ctx.slots.register({ name: hero, priority: -1, registrant: 'fixture-codex-hero' }, heroEntry);
   // The real browse module installs its own dictionaries. Its other slot
   // injections wait for the absent sidebar declaration; mode switches below
   // register only the actual occupant of this fixture's factory child.
@@ -3926,6 +3930,47 @@ test('hero workspace existing selection calls onPick once without plugin navigat
     { kind: 'onPick', workspaceId: 'p2' }
   ]);
 });
+
+for (const [scenario, options] of [
+  ['renderFactorySlot is missing', { renderFactoryMissing: true }],
+  ['workspace.picker factory is missing', { factory: false }]
+]) {
+  test('hero workspace add falls back when ' + scenario, { skip: modelPickerBrowserSkip }, async t => {
+    const page = await chromeMenuFixture(t, 'hero', options);
+    const trigger = page.locator('[data-dsc-composer-context] > button');
+    await trigger.click();
+    const menu = page.getByRole('menu', { name: '选择项目' });
+    await menu.waitFor();
+    assert.deepEqual(await menu.getByRole('menuitemradio').allTextContents(), ['隔离项目', '第二项目']);
+    assert.equal(await menu.getByRole('menuitemradio', { name: '隔离项目', exact: true }).getAttribute('aria-checked'), 'true');
+    assert.equal(await menu.getByRole('menuitem').count(), 0, 'fallback exposes no Add command');
+    assert.equal(await menu.getByText(/^添加工作区(?:…)?$/).count(), 0);
+    assert.deepEqual(await page.evaluate(() => window.heroWorkspaceFixture.calls), []);
+
+    await menu.getByRole('menuitemradio', { name: '第二项目', exact: true }).click();
+    await menu.waitFor({ state: 'detached' });
+    await page.getByRole('button', { name: '第二项目', exact: true }).waitFor();
+    assert.equal(await trigger.getAttribute('aria-expanded'), 'false');
+    assert.equal(await trigger.evaluate(el => el === document.activeElement), true, 'choose restores project focus');
+    assert.deepEqual(await page.evaluate(() => window.heroWorkspaceFixture.calls), [
+      { kind: 'onPick', workspaceId: 'p2' }
+    ]);
+
+    await page.evaluate(() => window.heroWorkspaceFixture.setItems([]));
+    await page.getByRole('button', { name: '选择项目', exact: true }).waitFor();
+    await trigger.click();
+    await menu.getByText('当前宿主未提供目录选择器', { exact: true }).waitFor();
+    assert.equal(await menu.getByRole('menuitemradio').count(), 0);
+    assert.equal(await menu.getByRole('menuitem').count(), 0);
+    assert.equal(await menu.getByText(/^添加工作区(?:…)?$/).count(), 0);
+    assert.equal(await menu.getByText('先在左侧添加项目', { exact: true }).count(), 0);
+    await page.keyboard.press('Escape');
+    await menu.waitFor({ state: 'detached' });
+    assert.deepEqual(await page.evaluate(() => window.heroWorkspaceFixture.calls), [
+      { kind: 'onPick', workspaceId: 'p2' }
+    ]);
+  });
+}
 
 test('project visual parity: composer project picker uses the closed folder divider', { skip: modelPickerBrowserSkip }, async t => {
   const page = await chromeMenuFixture(t, 'hero');
@@ -7556,8 +7601,11 @@ test('hero workspace separates project picker and more settings', async () => {
   const bundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
   const hero = bundle.match(/function makeHeroWorkspace\(ctx\) \{[\s\S]*?\n\}/)?.[0];
   assert.ok(hero, 'hero workspace factory is shipped');
-  assert.match(hero, /anchor:\s*projectAnchor,\s*label:\s*'选择项目'/);
+  assert.match(hero, /const fallbackMenu = pane === 'project' && h\(Popover, \{ anchor:\s*projectAnchor,\s*label:\s*'选择项目'/);
+  assert.match(hero, /const menu = typeof renderFactorySlot === 'function'\s*\? renderFactorySlot\('workspace\.picker', \{\s*open: pane === 'project',\s*anchorRef: projectAnchor,\s*selectedId,\s*onPick: choose,\s*onClose: closeProject\s*\}, \{ fallback: fallbackMenu \}\)\s*: fallbackMenu;/);
+  assert.equal(hero.match(/renderFactorySlot\('workspace\.picker'/g)?.length, 1, 'the single unkeyed factory call stays mounted independently of pane');
   assert.match(hero, /ref:\s*moreAnchor[\s\S]*?'aria-label':\s*'更多设置'[\s\S]*?'aria-haspopup':\s*'dialog'/);
+  assert.match(hero, /pane === 'more' && h\(HeroMorePanel, \{/);
   assert.doesNotMatch(hero, /'aria-label':\s*'更多项目'|此计算机/);
 });
 
