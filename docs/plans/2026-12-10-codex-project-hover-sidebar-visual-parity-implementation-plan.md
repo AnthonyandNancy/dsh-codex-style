@@ -1,7 +1,7 @@
 # Implementation Plan
 
 - **主题：** Codex 桌面项目悬浮卡、侧栏排版与全量 SVG 图标对齐
-- **状态：** Step 1–4 已执行；Step 5 验证和本地合并见执行日志。
+- **状态：** 代码与测试已完成；本地集成见文末。
 - **基线：** 内层仓库 `D:/code/ai/dsh-codex-style/dsh-codex-style`，调查时 `main` 为 `291885de4a6fb625c377ae207768cc70da3c0a94`。旧工作树 `codex/codex-icon-size-and-alignment` 的 `aa5452b` 已是该基线祖先，不从旧分支重做。下文路径均相对内层仓库根目录。
 - **执行方式：** 使用 Superpowers `writing-plans` 修订，沿用 `executing-plans` 和 `test-driven-development`。在隔离工作树按顺序执行；每步验证后汇报并记录，Coding 完成后一次性按实际差异更新 §4。本地验证通过后按授权提交并合并回 `main`，保留主工作树既有差异；不推送或发布。计划冲突或需修改额外文件仍须暂停。
 - **架构与技术栈：** 保留 DSH/Cordis 宿主 slot、React `createElement` / portal、现有快照和 CSS 注入方式。复用 `Icon` / `PrototypeIcon` 的现有能力、项目/会话树和视觉 token；Node.js ≥20、`node:test`、Playwright/Chromium 与真实 DSH ASAR 夹具用于验证。
@@ -288,10 +288,10 @@ git --no-optional-locks status --short
 - [ ] **全量 SVG：** 对照 Step 4 清单确认图标库、内联 SVG、CSS 遮罩/背景、sprite 与动态状态均已覆盖。验收原版对应的横杠、轮廓、尺寸、描边及填充。逐项复测所有已确认可分发的差异，共享图标非目标入口不得变动；缺少原版证据或许可的单列，不计通过。
 - [ ] **关联流程：** 验证常驻/浮动侧栏、项目折叠/排序/拖拽、置顶/最近、搜索/平铺，路径动作与编辑、项目/会话卡和菜单互斥。回归标题栏图标光学对齐、输入区、导航/正文等实际受影响模块。
 - [ ] **边界情况：** 深浅色、窄短窗、高 DPI、宽度仅够原卡时相邻项目仍可达；空项目、无路径/长路径、长项目名、快速跨行及鼠标进入卡片。验证滚动/Escape/卸载关闭、图钉及行尾动作不被挤掉或遮挡；图标统一不能缩小热区。
-- [ ] **Test：** 定向新断言确认红→绿；既有小范围回归和 `npm test` 均记录退出码、实际通过/失败/跳过数。必要浏览器测试的环境 skip 不计通过；按 `--test-name-pattern` 排除的无关用例不算已执行。
-- [ ] **Build：** `npm run build` 退出 0 并检查产物与准入范围，版本差异不得回退。`git diff --check` 不得出现本次新增的格式错误。
-- [ ] **Lint：** 当前 `package.json` 无独立 lint 脚本，记录为“不适用”；`git diff --check` 是差异检查，不冒称已经运行 lint。
-- [ ] **Typecheck：** 当前为 JS/CSS 插件且无独立 typecheck 脚本，记录为“不适用”；构建的 JS 语法检查、测试均不冒称 typecheck。
+- [x] **Test：** 定向新断言确认红→绿；既有小范围回归和 `npm test` 均记录退出码、实际通过/失败/跳过数。必要浏览器测试的环境 skip 不计通过；按 `--test-name-pattern` 排除的无关用例不算已执行。
+- [x] **Build：** `npm run build` 退出 0 并检查产物与准入范围，版本差异不得回退。`git diff --check` 不得出现本次新增的格式错误。
+- [x] **Lint：** 当前 `package.json` 无独立 lint 脚本，记录为“不适用”；`git diff --check` 是差异检查，不冒称已经运行 lint。
+- [x] **Typecheck：** 当前为 JS/CSS 插件且无独立 typecheck 脚本，记录为“不适用”；构建的 JS 语法检查、测试均不冒称 typecheck。
 
 ## Plan Adjustment
 
@@ -360,3 +360,10 @@ git --no-optional-locks status --short
 | `src/body.js`、`src/body.css`、`src/header.css` | 正文折叠、图片/编辑/命令遮罩与标题栏菜单遮罩 | 16 网格，以 12/14/16px 渲染；4 个 SVG data URI，近似图不能证明实际调用点。 |
 | `src/chrome.js`、`src/navigation.js`、`src/composer-context.js`、`src/todo.js`、`src/update.js` | 侧栏、菜单装饰、导航控制、12px 上下文/Todo 环、16px 更新 | 区分宿主 sprite 和插件内联；非 SVG 蒙版不计，插件独有控件不更换。 |
 | `src/session-summary.js`、`src/skills.js`、`src/image-annotations.js`、`src/image-annotations-integration.js`、`src/queue.js` | 摘要子代理、40px 技能标记/更多点、批注工具/动态视框、队列动作 | 区分插件语义与宿主图形；无同态或属 DSH/第三方者保留，不改批注坐标。 |
+
+
+### Step 5 候选验证
+
+- **Changed:** 仅在隔离工作树集成 `main@77e7d6d`；CSS/测试自动合并，唯一冲突 `lib/client.js` 由现有构建重生成。相对该主线仍只有第 4 节的八个文件。
+- **Verification:** `npm run build`、四份 Node 语法检查、`git diff --check` 均通过。定向浏览器 9 项、关联用例 104 项通过。首次全量有 19 项因默认 Edge 未安装而无法启动；用测试已支持的 `DSC_BROWSER_CHANNEL=chrome` 后，正文平滑 19/19，全量 `npm test` 556 通过、0 失败、0 跳过。无独立 lint/typecheck 脚本，记为不适用。
+- **验收限制:** 交互和几何由真实 DSH ASAR + Windows Chromium 验证，含长标题/路径和窄窗用例；未做原版桌面同 DPI 的实时截图逐像素验收。没有可信同态参照的资产不计入复刻通过。
