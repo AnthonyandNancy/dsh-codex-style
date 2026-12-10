@@ -3554,6 +3554,7 @@ async function bootHeroWorkspaceFixture(options = {}) {
   const panelInfo = source({ activePanelId: null });
   const sessions = source({ phase: 'ready', ids: ['fixture-main', 'fixture-other'], byId: {
     'fixture-main': { id: 'fixture-main', cwd: 'D:/fixture/p1', retainedBy: {} },
+    'fixture-same': { id: 'fixture-same', cwd: 'D:/fixture/p1', retainedBy: {} },
     'fixture-other': { id: 'fixture-other', cwd: 'D:/fixture/p2', retainedBy: {} }
   } });
   let directoryRequest, adoptionRequest;
@@ -3570,12 +3571,18 @@ async function bootHeroWorkspaceFixture(options = {}) {
     { name: 'p1', path: home + '/p1', hidden: false },
     { name: 'p2', path: home + '/p2', hidden: false }
   ]]]);
-  const listDirectory = async (path = home) => ({ path, home, truncated: false,
+  let listingError, folderError;
+  const listDirectory = async (path = home) => {
+    calls.push({ kind: 'listDirectory', path });
+    if (listingError) { const message = listingError; listingError = undefined; throw Error(message); }
+    return ({ path, home, truncated: false,
     crumbs: path === home ? [{ name: 'fixture', path: home }]
       : [{ name: 'fixture', path: home }, { name: path.split('/').at(-1), path }],
     entries: folders.get(path) ?? []
-  });
+  }); };
   const createDirectory = async (path, name) => {
+    calls.push({ kind: 'createDirectory', path, name });
+    if (folderError) { const message = folderError; folderError = undefined; throw Error(message); }
     const created = path + '/' + name;
     folders.set(path, [...folders.get(path) ?? [], { name, path: created, hidden: false }]);
     folders.set(created, []);
@@ -3693,6 +3700,21 @@ async function bootHeroWorkspaceFixture(options = {}) {
       if (!adoptionRequest) throw Error('No pending workspace adoption');
       const request = adoptionRequest; adoptionRequest = undefined; request.reject(new Error(message));
     },
+    drainMicrotasks: async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); await new Promise(resolve => setTimeout(resolve, 0)); },
+    getItems: () => list.getSnapshot().items,
+    failNextListing: message => { listingError = message; },
+    failNextFolder: message => { folderError = message; },
+    setHeroPhase: phase => document.querySelector('[data-conversation-content]').setAttribute('data-content-phase', phase),
+    updateUnrelatedSession() {
+      const snapshot = sessions.getSnapshot();
+      sessions.set({ ...snapshot, byId: { ...snapshot.byId,
+        'fixture-other': { ...snapshot.byId['fixture-other'], updatedAt: Date.now() } } });
+    },
+    setMultipleMainOwners() {
+      const snapshot = sessions.getSnapshot();
+      sessions.set({ ...snapshot, byId: Object.fromEntries(Object.entries(snapshot.byId).map(([id, row]) =>
+        [id, { ...row, retainedBy: { ...row.retainedBy, mainView: 1 } }])) });
+    },
     setDirectoryMode,
     setLanguage: active => locale.set({ active, revision: locale.getSnapshot().revision + 1 }),
     setPanelId: activePanelId => panelInfo.set({ activePanelId }),
@@ -3704,6 +3726,7 @@ async function bootHeroWorkspaceFixture(options = {}) {
       } };
       sessions.set({ ...snapshot, ids: Object.keys(byId), byId });
     },
+    updateConnection: () => ctx.connection.state.set({ connected: true, revision: Date.now() }),
     resetConnection: () => ctx.emit('connection/reset'),
     showHero: visible => owner.set({ ...owner.getSnapshot(), visible }),
     remountHero: () => owner.set({ ...owner.getSnapshot(), visible: true, incarnation: owner.getSnapshot().incarnation + 1 })
@@ -3923,6 +3946,258 @@ test('hero workspace add delegates once to the persistent host factory', { skip:
     { kind: 'onPick', workspaceId: 'new' }
   ]);
 });
+
+async function startHeroAdoption(page, path = 'D:/fixture/late') {
+  await page.locator('[data-dsc-composer-context] > button').click();
+  await page.getByRole('menuitem', { name: /^添加工作区(?:…)?$/ }).click();
+  await page.waitForFunction(() => window.heroWorkspaceFixture.calls.some(x => x.kind === 'pick'));
+  await page.evaluate(path => window.heroWorkspaceFixture.resolveDirectory(path), path);
+  await page.waitForFunction(() => window.heroWorkspaceFixture.calls.some(x => x.kind === 'create'));
+}
+async function finishHeroAdoption(page, id = 'late') {
+  await page.evaluate(async id => {
+    const f = window.heroWorkspaceFixture;
+    f.resolveCreateWorkspace({ workspaceId: id, path: 'D:/fixture/' + id, title: id,
+      sessionIds: [], createdAt: 1, updatedAt: 1 });
+    await f.drainMicrotasks();
+  }, id);
+}
+for (const [name, invalidate] of [
+  ['unmount', async page => {
+    await page.evaluate(() => window.heroWorkspaceFixture.showHero(false));
+    await page.locator('[data-dsc-composer-context]').waitFor({ state: 'detached' });
+    await page.evaluate(() => window.heroWorkspaceFixture.remountHero());
+    await page.locator('[data-dsc-composer-context]').waitFor();
+  }],
+  ['same workspace main Session change', page => page.evaluate(async () => {
+    const f = window.heroWorkspaceFixture; f.setMainSessionId('fixture-same'); await f.drainMicrotasks();
+  })],
+  ['panel away and back', page => page.evaluate(async () => {
+    const f = window.heroWorkspaceFixture; f.setPanelId('plugins'); await f.drainMicrotasks();
+    f.setPanelId(null); await f.drainMicrotasks();
+  })],
+  ['selectedId away and back', page => page.evaluate(async () => {
+    const f = window.heroWorkspaceFixture; f.setSelectedId('p2'); await f.drainMicrotasks();
+    f.setSelectedId('p1'); await f.drainMicrotasks();
+  })],
+  ['connection reset', page => page.evaluate(async () => {
+    const f = window.heroWorkspaceFixture; f.resetConnection(); await f.drainMicrotasks();
+  })],
+  ['new request replaces old', async page => {
+    await page.locator('[data-dsc-composer-context] > button').click();
+    await page.getByRole('menu').waitFor();
+  }]
+]) {
+  test('hero workspace add rejects late adoption after ' + name, { skip: modelPickerBrowserSkip }, async t => {
+    const page = await chromeMenuFixture(t, 'hero');
+    if (name === 'same workspace main Session change') await page.evaluate(() => window.heroWorkspaceFixture.setMainSessionId('fixture-main'));
+    await startHeroAdoption(page);
+    await invalidate(page);
+    await finishHeroAdoption(page);
+    assert.deepEqual(await page.evaluate(() => window.heroWorkspaceFixture.calls.filter(x => x.kind === 'onPick')), []);
+    assert.equal(await page.evaluate(() => window.heroWorkspaceFixture.getItems().some(x => x.workspaceId === 'late')), true,
+      'successful host creation remains in the public workspace snapshot');
+  });
+}
+for (const name of ['normal upsert', 'unrelated Session update', 'stable connection update']) {
+  test('hero workspace add accepts adoption after ' + name, { skip: modelPickerBrowserSkip }, async t => {
+    const page = await chromeMenuFixture(t, 'hero');
+    await startHeroAdoption(page);
+    if (name === 'unrelated Session update') await page.evaluate(() => window.heroWorkspaceFixture.updateUnrelatedSession());
+    if (name === 'stable connection update') await page.evaluate(() => window.heroWorkspaceFixture.updateConnection());
+    await finishHeroAdoption(page);
+    assert.deepEqual(await page.evaluate(() => window.heroWorkspaceFixture.calls.filter(x => x.kind === 'onPick')),
+      [{ kind: 'onPick', workspaceId: 'late' }]);
+  });
+}
+
+async function openHeroAdd(page) {
+  await page.locator('[data-dsc-composer-context] > button').click();
+  await page.getByRole('menuitem', { name: /^添加工作区(?:…)?$/ }).click();
+}
+async function heroCalls(page, kind) {
+  return page.evaluate(kind => window.heroWorkspaceFixture.calls.filter(x => x.kind === kind), kind);
+}
+for (const name of ['native cancel', 'picker error retry', 'create error retry']) {
+  test('hero workspace add ' + name + ' uses the host flow', { skip: modelPickerBrowserSkip }, async t => {
+    const page = await chromeMenuFixture(t, 'hero');
+    await openHeroAdd(page);
+    await page.waitForFunction(() => window.heroWorkspaceFixture.calls.filter(x => x.kind === 'pick').length === 1);
+    if (name === 'native cancel') {
+      await page.evaluate(async () => { const f = window.heroWorkspaceFixture; f.resolveDirectory(null); await f.drainMicrotasks(); });
+      assert.deepEqual(await heroCalls(page, 'create'), []);
+      assert.deepEqual(await heroCalls(page, 'onPick'), []);
+      await openHeroAdd(page);
+    } else {
+      if (name === 'picker error retry') await page.evaluate(() => window.heroWorkspaceFixture.rejectDirectory('picker denied'));
+      else {
+        await page.evaluate(() => window.heroWorkspaceFixture.resolveDirectory('D:/fixture/error'));
+        await page.waitForFunction(() => window.heroWorkspaceFixture.calls.some(x => x.kind === 'create'));
+        await page.evaluate(() => window.heroWorkspaceFixture.rejectCreateWorkspace('create denied'));
+      }
+      await page.getByRole('alert').filter({ hasText: name === 'picker error retry' ? 'picker denied' : 'create denied' }).waitFor();
+      assert.deepEqual(await heroCalls(page, 'onPick'), []);
+      await page.getByRole('button', { name: /重新选择|Choose again/ }).click();
+    }
+    await page.waitForFunction(() => window.heroWorkspaceFixture.calls.filter(x => x.kind === 'pick').length === 2);
+    await page.evaluate(() => window.heroWorkspaceFixture.resolveDirectory('D:/fixture/retry'));
+    await page.waitForFunction(count => window.heroWorkspaceFixture.calls.filter(x => x.kind === 'create').length === count, name === 'create error retry' ? 2 : 1);
+    await finishHeroAdoption(page, 'retry');
+    assert.deepEqual(await heroCalls(page, 'onPick'), [{ kind: 'onPick', workspaceId: 'retry' }]);
+    assert.equal((await heroCalls(page, 'pick')).length, 2);
+  });
+}
+for (const phase of ['ready', 'pending']) {
+  test('hero workspace add empty ' + phase + ' follows host baseline semantics', { skip: modelPickerBrowserSkip }, async t => {
+    const page = await chromeMenuFixture(t, 'hero');
+    await page.evaluate(phase => { const f = window.heroWorkspaceFixture; f.setItems([]); f.setPhase(phase); }, phase);
+    await page.locator('[data-dsc-composer-context] > button').click();
+    if (phase === 'pending') {
+      await page.getByRole('status').waitFor();
+      assert.deepEqual(await heroCalls(page, 'pick'), []);
+      await page.evaluate(() => window.heroWorkspaceFixture.setPhase('ready'));
+    }
+    await page.waitForFunction(() => window.heroWorkspaceFixture.calls.filter(x => x.kind === 'pick').length === 1);
+    await page.evaluate(() => window.heroWorkspaceFixture.resolveDirectory('D:/fixture/empty'));
+    await page.waitForFunction(() => window.heroWorkspaceFixture.calls.some(x => x.kind === 'create'));
+    await finishHeroAdoption(page, 'empty');
+    assert.deepEqual(await heroCalls(page, 'onPick'), [{ kind: 'onPick', workspaceId: 'empty' }]);
+  });
+}
+test('hero workspace add no flow retains existing selection and empty stays inert', { skip: modelPickerBrowserSkip }, async t => {
+  const page = await chromeMenuFixture(t, 'hero');
+  await page.evaluate(() => window.heroWorkspaceFixture.setDirectoryMode('none'));
+  await page.locator('[data-dsc-composer-context] > button').click();
+  assert.equal(await page.getByRole('menuitem', { name: /^添加工作区(?:…)?$/ }).count(), 0);
+  await page.getByRole('menuitem', { name: '第二项目', exact: true }).click();
+  assert.deepEqual(await heroCalls(page, 'onPick'), [{ kind: 'onPick', workspaceId: 'p2' }]);
+  await page.evaluate(() => window.heroWorkspaceFixture.setItems([]));
+  await page.locator('[data-dsc-composer-context] > button').click();
+  await page.evaluate(() => window.heroWorkspaceFixture.drainMicrotasks());
+  assert.equal(await page.getByRole('menu').count(), 0);
+  assert.deepEqual(await heroCalls(page, 'pick'), []);
+});
+test('hero workspace add consecutive requests stay host busy until adoption settles', { skip: modelPickerBrowserSkip }, async t => {
+  const page = await chromeMenuFixture(t, 'hero');
+  await openHeroAdd(page);
+  await page.waitForFunction(() => window.heroWorkspaceFixture.calls.some(x => x.kind === 'pick'));
+  const trigger = page.locator('[data-dsc-composer-context] > button');
+  await trigger.click();
+  assert.equal(await page.getByRole('menuitem', { name: /^添加工作区(?:…)?$/ }).isDisabled(), true);
+  assert.equal(await page.getByRole('menuitem', { name: '第二项目', exact: true }).isDisabled(), true);
+  assert.equal((await heroCalls(page, 'pick')).length, 1);
+  await trigger.click();
+  await page.evaluate(() => window.heroWorkspaceFixture.resolveDirectory('D:/fixture/busy'));
+  await page.waitForFunction(() => window.heroWorkspaceFixture.calls.some(x => x.kind === 'create'));
+  await trigger.click();
+  assert.equal(await page.getByRole('menuitem', { name: /^添加工作区(?:…)?$/ }).isDisabled(), true);
+  await finishHeroAdoption(page, 'busy');
+  assert.deepEqual(await heroCalls(page, 'onPick'), [], 'new owner does not adopt the previous busy request');
+  assert.equal((await heroCalls(page, 'create')).length, 1);
+});
+for (const name of ['mode withdrawal', 'multiple main owners', 'hero phase withdrawal']) {
+  test('hero workspace add ' + name + ' fails closed', { skip: modelPickerBrowserSkip }, async t => {
+    const page = await chromeMenuFixture(t, 'hero');
+    if (name === 'mode withdrawal') {
+      await openHeroAdd(page);
+      await page.waitForFunction(() => window.heroWorkspaceFixture.calls.some(x => x.kind === 'pick'));
+      await page.evaluate(async () => {
+        const f = window.heroWorkspaceFixture; f.setDirectoryMode('none'); await f.drainMicrotasks();
+        f.resolveDirectory('D:/fixture/withdrawn'); await f.drainMicrotasks();
+      });
+      assert.deepEqual(await heroCalls(page, 'create'), []);
+      await page.locator('[data-dsc-composer-context] > button').click();
+      await page.getByRole('menuitem', { name: '第二项目', exact: true }).click();
+      assert.deepEqual(await heroCalls(page, 'onPick'), [{ kind: 'onPick', workspaceId: 'p2' }]);
+    } else {
+      if (name === 'multiple main owners') await page.evaluate(() => window.heroWorkspaceFixture.setMultipleMainOwners());
+      await startHeroAdoption(page);
+      if (name === 'hero phase withdrawal') await page.evaluate(async () => {
+        const f = window.heroWorkspaceFixture; f.setHeroPhase('conversation'); await f.drainMicrotasks();
+        f.setHeroPhase('hero'); await f.drainMicrotasks();
+      });
+      await finishHeroAdoption(page);
+      assert.deepEqual(await heroCalls(page, 'onPick'), []);
+    }
+  });
+}
+test('hero workspace add capability withdrawal disables host retry and restoration reuses flow', { skip: modelPickerBrowserSkip }, async t => {
+  const page = await chromeMenuFixture(t, 'hero');
+  await openHeroAdd(page);
+  await page.waitForFunction(() => window.heroWorkspaceFixture.calls.some(x => x.kind === 'pick'));
+  await page.evaluate(() => window.heroWorkspaceFixture.rejectDirectory('permission denied'));
+  await page.getByRole('alert').filter({ hasText: 'permission denied' }).waitFor();
+  // Fixture simulates the access layer's public slot withdrawal, not an
+  // authenticated remoteAccess service or a real liveshare permission change.
+  await page.evaluate(() => window.heroWorkspaceFixture.setDirectoryMode('none'));
+  const retry = page.getByRole('button', { name: /重新选择|Choose again/ });
+  await retry.waitFor();
+  assert.equal(await retry.isDisabled(), true);
+  await page.evaluate(() => window.heroWorkspaceFixture.setDirectoryMode('native'));
+  await retry.click();
+  await page.waitForFunction(() => window.heroWorkspaceFixture.calls.filter(x => x.kind === 'pick').length === 2);
+  await page.evaluate(() => window.heroWorkspaceFixture.resolveDirectory('D:/fixture/access'));
+  await page.waitForFunction(() => window.heroWorkspaceFixture.calls.some(x => x.kind === 'create'));
+  await finishHeroAdoption(page, 'access');
+  assert.deepEqual(await heroCalls(page, 'onPick'), [{ kind: 'onPick', workspaceId: 'access' }]);
+});
+
+async function openHeroBrowse(page) {
+  await page.evaluate(() => window.heroWorkspaceFixture.setDirectoryMode('browse'));
+  await openHeroAdd(page);
+  const dialog = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: '选择工作区目录', exact: true }) });
+  await dialog.getByRole('button', { name: '打开', exact: true }).waitFor();
+  await page.waitForFunction(() => window.heroWorkspaceFixture.calls.some(x => x.kind === 'listDirectory'));
+  return dialog;
+}
+for (const name of ['confirm', 'cancel', 'create adoption retry', 'new folder', 'new folder error retry', 'listing error recovery']) {
+  test('hero workspace add browse ' + name + ' uses real components', { skip: modelPickerBrowserSkip }, async t => {
+    const page = await chromeMenuFixture(t, 'hero');
+    if (name === 'listing error recovery') await page.evaluate(() => window.heroWorkspaceFixture.failNextListing('listing denied'));
+    const dialog = await openHeroBrowse(page);
+    if (name === 'cancel') {
+      await dialog.getByRole('button', { name: '取消', exact: true }).click();
+      await dialog.waitFor({ state: 'detached' });
+      assert.deepEqual(await heroCalls(page, 'create'), []);
+      assert.deepEqual(await heroCalls(page, 'onPick'), []);
+      return;
+    }
+    if (name === 'listing error recovery') {
+      await dialog.getByRole('alert').filter({ hasText: 'listing denied' }).waitFor();
+      await dialog.getByRole('button', { name: '编辑路径', exact: true }).click();
+      await dialog.getByRole('textbox', { name: '编辑路径', exact: true }).fill('D:/fixture');
+      await dialog.getByRole('textbox', { name: '编辑路径', exact: true }).press('Enter');
+    }
+    await dialog.getByRole('button', { name: '新建文件夹', exact: true }).waitFor();
+    if (name.startsWith('new folder')) {
+      if (name.endsWith('error retry')) await page.evaluate(() => window.heroWorkspaceFixture.failNextFolder('folder conflict'));
+      await dialog.getByRole('button', { name: '新建文件夹', exact: true }).click();
+      const input = page.getByRole('textbox', { name: '文件夹名称', exact: true });
+      await input.fill('created');
+      await page.getByRole('button', { name: '创建', exact: true }).click();
+      if (name.endsWith('error retry')) {
+        await page.getByRole('alert').filter({ hasText: 'folder conflict' }).waitFor();
+        await page.getByRole('button', { name: '创建', exact: true }).click();
+      }
+      await input.waitFor({ state: 'detached' });
+      assert.equal((await heroCalls(page, 'createDirectory')).length, name.endsWith('error retry') ? 2 : 1);
+    }
+    await dialog.getByRole('button', { name: '打开', exact: true }).click();
+    await page.waitForFunction(() => window.heroWorkspaceFixture.calls.some(x => x.kind === 'create'));
+    assert.equal(await dialog.getByRole('button', { name: '打开', exact: true }).isDisabled(), true);
+    if (name === 'create adoption retry') {
+      await page.evaluate(() => window.heroWorkspaceFixture.rejectCreateWorkspace('browse adoption denied'));
+      await page.getByRole('alert').filter({ hasText: 'browse adoption denied' }).waitFor();
+      await page.getByRole('button', { name: /重新选择|Choose again/ }).click();
+      await dialog.getByRole('button', { name: '打开', exact: true }).click();
+      await page.waitForFunction(() => window.heroWorkspaceFixture.calls.filter(x => x.kind === 'create').length === 2);
+    }
+    await finishHeroAdoption(page, 'browse');
+    assert.deepEqual(await heroCalls(page, 'onPick'), [{ kind: 'onPick', workspaceId: 'browse' }]);
+    assert.deepEqual(await heroCalls(page, 'pick'), [], 'browse does not launch native chooser');
+    if (name.startsWith('new folder')) assert.equal((await heroCalls(page, 'create'))[0].path, 'D:/fixture/created');
+  });
+}
 
 test('hero workspace add honors the host open request', { skip: modelPickerBrowserSkip }, async t => {
   const page = await chromeMenuFixture(t, 'hero', { open: true });
