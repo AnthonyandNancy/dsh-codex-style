@@ -1,7 +1,7 @@
 # Implementation Plan
 
 - **主题：** Codex 桌面项目悬浮卡、侧栏排版与全量 SVG 图标对齐
-- **状态：** 代码与测试已完成；本地集成见文末。
+- **状态：** 已完成本地集成；原版实机像素与缺少同态参照的图形不计通过。
 - **基线：** 内层仓库 `D:/code/ai/dsh-codex-style/dsh-codex-style`，调查时 `main` 为 `291885de4a6fb625c377ae207768cc70da3c0a94`。旧工作树 `codex/codex-icon-size-and-alignment` 的 `aa5452b` 已是该基线祖先，不从旧分支重做。下文路径均相对内层仓库根目录。
 - **执行方式：** 使用 Superpowers `writing-plans` 修订，沿用 `executing-plans` 和 `test-driven-development`。在隔离工作树按顺序执行；每步验证后汇报并记录，Coding 完成后一次性按实际差异更新 §4。本地验证通过后按授权提交并合并回 `main`，保留主工作树既有差异；不推送或发布。计划冲突或需修改额外文件仍须暂停。
 - **架构与技术栈：** 保留 DSH/Cordis 宿主 slot、React `createElement` / portal、现有快照和 CSS 注入方式。复用 `Icon` / `PrototypeIcon` 的现有能力、项目/会话树和视觉 token；Node.js ≥20、`node:test`、Playwright/Chromium 与真实 DSH ASAR 夹具用于验证。
@@ -367,3 +367,10 @@ git --no-optional-locks status --short
 - **Changed:** 仅在隔离工作树集成 `main@77e7d6d`；CSS/测试自动合并，唯一冲突 `lib/client.js` 由现有构建重生成。相对该主线仍只有第 4 节的八个文件。
 - **Verification:** `npm run build`、四份 Node 语法检查、`git diff --check` 均通过。定向浏览器 9 项、关联用例 104 项通过。首次全量有 19 项因默认 Edge 未安装而无法启动；用测试已支持的 `DSC_BROWSER_CHANNEL=chrome` 后，正文平滑 19/19，全量 `npm test` 556 通过、0 失败、0 跳过。无独立 lint/typecheck 脚本，记为不适用。
 - **验收限制:** 交互和几何由真实 DSH ASAR + Windows Chromium 验证，含长标题/路径和窄窗用例；未做原版桌面同 DPI 的实时截图逐像素验收。没有可信同态参照的资产不计入复刻通过。
+
+
+### Step 5 Completed
+
+- **Changed:** 本地 `main` 从 `77e7d6d` 快进至验收候选 `094da2c`。在原有 0.5.7 清单下重建。没有移动、重置或暂存其他用户文件。
+- **Summary:** 主工作树的 `CHANGELOG.md`、`README.md`、`package-lock.json`、`package.json` 与备份逐字节相同；生成客户端相对提交版仍只有原有 0.5.6 → 0.5.7 版本常量差异。未推送、未发布。
+- **Verification:** 候选全量 556/0/0；实际 `main` 构建成功，浏览器定向 9/0/0，素材、主题、置顶和最近 104/0/0，`git diff --check` 通过。并列保留未完成的 Windows 原版实时对拍及缺证据资产。
