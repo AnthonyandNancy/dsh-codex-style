@@ -1708,7 +1708,7 @@ function makeHeroWorkspace(ctx) {
         key: row.workspaceId,
         title: row.title || row.path || '未命名项目',
         detail: row.path,
-        icon: 'folder',
+        leading: h(PrototypeIcon, { name: 'projectFolderClosed', className: 'dsc-project-picker-icon' }),
         selected: row.workspaceId === selectedId,
         onClick: () => choose(row.workspaceId)
       })),

@@ -36,13 +36,14 @@ const localPaths = new Set([...sources.client.matchAll(/^  ([a-zA-Z]+): '/gm)].m
 test('icon manifest has unique keys and parses', () => {
   const rawKeys = [...raw.matchAll(/^\s*"([^"]+)"\s*:/gm)].map(match => match[1]);
   assert.equal(new Set(rawKeys).size, rawKeys.length, 'duplicate JSON property names');
-  assert.equal(rawKeys.length, 29);
+  assert.equal(rawKeys.length, 31);
   assert.deepEqual(Object.keys(icons).sort(), rawKeys.sort());
   assert.deepEqual(rawKeys, [
     ...Object.keys(SITE_VIEWBOX),
     'home', 'tasks', 'plugins', 'settings', 'newChat', 'more',
     'siteSessionSummary', 'todoPending', 'todoInProgress', 'todoCompleted',
-    'siteArchiveDialogClose', 'queueLead', 'queueSteer', 'notificationBell'
+    'siteArchiveDialogClose', 'queueLead', 'queueSteer', 'notificationBell',
+    'projectFolderClosed', 'projectFolderOpen'
   ].sort());
 });
 
@@ -57,6 +58,16 @@ test('sprite-backed site icons keep their source grid and fill mode', () => {
     assert.doesNotMatch(svg, /class=/, `${key} must not carry classes`);
     assert.match(svg, /aria-hidden="true"/, `${key} aria-hidden`);
   }
+});
+
+test('project folders use two distinct local 16px outline assets', () => {
+  for (const name of ['projectFolderClosed', 'projectFolderOpen']) {
+    assert.match(icons[name], /viewBox="0 0 16 16"/);
+    assert.match(icons[name], /fill="none" stroke="currentColor" stroke-width="1"/);
+    assert.match(icons[name], /aria-hidden="true"/);
+  }
+  assert.notEqual(icons.projectFolderClosed, icons.projectFolderOpen);
+  assert.match(sources.client, /open \? 'projectFolderOpen' : 'projectFolderClosed'/);
 });
 
 test('summary uses a local two-dot glyph on the 12px reference grid', () => {

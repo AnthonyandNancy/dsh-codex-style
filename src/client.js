@@ -12,7 +12,6 @@ const headerPresentation = createSnapshotStore(false);
 // 自绘图标沿用本项目原型；功能与目录全部来自宿主。
 const paths = {
   folder: 'M2.3 6.1c0-.75.6-1.35 1.35-1.35H6.2l1.5 1.6h4.85c.75 0 1.35.6 1.35 1.35v4.9c0 .75-.6 1.35-1.35 1.35h-8.9c-.75 0-1.35-.6-1.35-1.35Z',
-  folderOpen: 'M2.1 12.2V4.4c0-.8.6-1.4 1.4-1.4h2.9l1.4 1.6h4c.8 0 1.4.6 1.4 1.4v1M2.1 12.2l2.2-4.8h9.3a.8.8 0 0 1 .7 1.1l-1.8 4a1.5 1.5 0 0 1-1.4.9H3.5a1.4 1.4 0 0 1-1.4-1.2Z',
   chat: 'M13 7.5a5 5 0 0 1-5 5H3l-1 1V7.5a5.5 5.5 0 1 1 11 0Z',
   pencil: 'M8.1 2.8H4.6a2 2 0 0 0-2 2v6.6a2 2 0 0 0 2 2h6.6a2 2 0 0 0 2-2V7.9m-2.3-5.2-5.3 5.3L5 10.4l2.4-.6 5.3-5.3a1.3 1.3 0 0 0-1.8-1.8ZM9.8 3.8l1.8 1.8',
   search: 'M10.5 10.5 14 14M11.5 7a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0Z',
@@ -841,12 +840,14 @@ function PinMark({ filled }) {
 function ProjectHoverCard({ data, anchor, onReveal, onEdit, ...root }) {
   return h(HoverCard, { anchor, kind: 'project', ...root },
     h('div', { className: 'dsc-row-pop__head' },
-      h('span', { className: 'dsc-row-pop__name' }, h(Icon, { name: 'folder' }), h('span', null, data.title)),
+      h('span', { className: 'dsc-row-pop__name' },
+        h(PrototypeIcon, { name: 'projectFolderClosed', className: 'dsc-row-pop__name-icon' }),
+        h('span', { className: 'dsc-row-pop__name-text' }, data.title)),
       h('span', { className: 'dsc-row-pop__pin', role: 'img', title: data.pinned ? '已置顶' : '未置顶（DSH 暂不支持工作区置顶）', 'aria-label': data.pinned ? '已置顶' : '未置顶' }, h(PinMark, { filled: data.pinned }))),
     h('div', { className: 'dsc-row-pop__line dsc-row-pop__line--count' }, h(Icon, { name: 'chat' }), h('span', null, `${data.count} 次聊天`)),
     data.path && h('div', { className: 'dsc-row-pop__sep' }),
     data.path && h('button', { type: 'button', className: 'dsc-row-pop__line dsc-row-pop__line--path', title: '在文件资源管理器中显示', onClick: onReveal },
-      h(Icon, { name: 'folder' }), h('span', { className: 'dsc-row-pop__path' }, data.path), h(Icon, { name: 'arrowUpRight', size: 14, className: 'dsc-row-pop__arrow' })),
+      h(PrototypeIcon, { name: 'projectFolderClosed', className: 'dsc-row-pop__path-icon' }), h('span', { className: 'dsc-row-pop__path' }, data.path), h(Icon, { name: 'arrowUpRight', size: 14, className: 'dsc-row-pop__arrow' })),
     h('div', { className: 'dsc-row-pop__sep' }),
     h('button', { type: 'button', className: 'dsc-row-pop__line dsc-row-pop__line--action', onClick: onEdit }, h(Icon, { name: 'settings' }), h('span', null, '编辑项目')));
 }
@@ -1953,7 +1954,7 @@ function makeWorkspaceTree(ctx, completionStore, archive) {
         'data-drop-before': dragOver === 'before' ? '' : undefined,
         'data-drop-after': dragOver === 'after' ? '' : undefined,
       }, h('div', { className: 'dsc-project', 'data-contains-current': containsCurrent ? '' : undefined, ...dragProps, onPointerEnter: e => enterHover(e.currentTarget, { kind: 'project', id: w.workspaceId, workspace: w, title: w.title || '未命名项目', count: children.length, path: w.path, pinned: w.pinned === true }), onPointerLeave: closeHover },
-        h('button', { type: 'button', className: 'dsc-project-main', onClick: () => { hideHover(); setMenu(null); setProjectMenu(null); setExpanded(previous => ({ ...previous, [w.workspaceId]: !(previous[w.workspaceId] ?? w.sessionIds.includes(currentId)) })); }, 'aria-expanded': open }, h(Icon, { name: open ? 'folderOpen' : 'folder' }), h('span', null, w.title || '未命名项目')),
+        h('button', { type: 'button', className: 'dsc-project-main', onClick: () => { hideHover(); setMenu(null); setProjectMenu(null); setExpanded(previous => ({ ...previous, [w.workspaceId]: !(previous[w.workspaceId] ?? w.sessionIds.includes(currentId)) })); }, 'aria-expanded': open }, h(PrototypeIcon, { name: open ? 'projectFolderOpen' : 'projectFolderClosed', className: 'dsc-project-main__icon' }), h('span', { className: 'dsc-project-main__title' }, w.title || '未命名项目')),
         h('button', { type: 'button', className: 'dsc-row-action', title: '项目菜单', 'aria-label': '项目菜单', 'aria-haspopup': 'menu', 'aria-expanded': projectOpen && projectId === w.workspaceId, onClick: e => openProjectMenu(w.workspaceId, e.currentTarget) }, '⋯'),
         h('button', { type: 'button', className: 'dsc-row-action', title: '在此项目新建对话', 'aria-label': '在此项目新建对话', onClick: () => { ctx.uiWorkspace.startSession(w.workspaceId); onNavigate?.(); } }, h(Icon, { name: 'pencil', size: 14 }))),
         h(ProjectFold, { open }, () => h('div', { className: 'dsc-project-children' }, children.length

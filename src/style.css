@@ -766,6 +766,14 @@ body[data-dsh-codex-chrome] [data-conversation-content][data-content-phase="hero
 .dsc-ui.dsc-window-sidebar-toggle .dsc-icon-button:hover, .dsc-ui.dsc-window-sidebar-toggle .dsc-icon-button:focus-visible { color: var(--cx-sidebar-text); }
 .dsc-tree-scroll { flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; padding: 0 8px; }
 .dsc-section-title { padding: 12px 8px 6px; font-size: 12px; font-weight: 500; color: var(--cx-sidebar-muted); }
+/* Windows Codex 的三组标题共用 text-base / font-medium；搜索和平铺保留原样。 */
+.dsc-tree-scroll > [data-dsc-sidebar-section="pinned"] > .dsc-section-title,
+.dsc-tree-scroll > [data-dsc-sidebar-section="projects"] .dsc-projects-toggle > .dsc-tree-tools-label,
+.dsc-tree-scroll > [data-dsc-sidebar-section="recent"] > .dsc-section-title {
+  font-size: var(--cx-text-sm, 14px);
+  line-height: 1.5;
+  font-weight: var(--cx-weight-medium, 500);
+}
 .dsc-tree-scroll > [data-dsc-sidebar-section] { display: block; min-width: 0; }
 .dsc-tree-scroll > [data-dsc-sidebar-section] + [data-dsc-sidebar-section] { margin-top: 4px; }
 .dsc-tree-scroll > [data-dsc-sidebar-section="projects"] > #dsc-sidebar-projects-title { position: relative; }
@@ -777,7 +785,7 @@ body[data-dsh-codex-chrome] [data-conversation-content][data-content-phase="hero
 .dsc-thread.is-active .dsc-thread-title-text { font-weight: 500; }
 .dsc-project[data-contains-current] .dsc-project-main { color: var(--cx-text); }
 .dsc-ui .dsc-thread-main, .dsc-ui .dsc-project-main { display: flex; flex: 1; align-items: center; gap: 7px; min-width: 0; height: 100%; padding: 0 8px; text-align: left; color: var(--cx-sidebar-text); }
-.dsc-thread-title, .dsc-project-main > span { min-width: 0; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dsc-thread-title, .dsc-project-main > .dsc-project-main__title { min-width: 0; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dsc-ui .dsc-thread-main { padding-right: 68px; }
 .dsc-thread-title-text { display: inline-block; width: max-content; max-width: none; vertical-align: top; }
 .dsc-thread-title[data-overflow=true] { text-overflow: clip; mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent); }
@@ -1054,8 +1062,12 @@ body[data-dsh-codex-chrome] [data-conversation-content][data-content-phase="hero
 .dsc-row-pop__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 8px 8px 10px; border-bottom: 1px solid var(--cx-border-l2); }
 .dsc-row-pop--project .dsc-row-pop__head { align-items: center; height: 26px; padding: 0 2px 0 0; border-bottom: 0; }
 .dsc-row-pop__name { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 14px; font-weight: 500; color: var(--cx-text); }
-.dsc-row-pop__name > svg { flex: none; }
-.dsc-row-pop__name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dsc-row-pop--project .dsc-row-pop__name { line-height: 24px; }
+.dsc-row-pop__name > .dsc-row-pop__name-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dsc-ui .dsc-row-pop__name-icon svg,
+.dsc-ui .dsc-row-pop__path-icon svg,
+.dsc-ui .dsc-project-picker-icon svg,
+.dsc-ui .dsc-project-main__icon svg { width: var(--cx-icon-sm, 16px); height: var(--cx-icon-sm, 16px); stroke-width: 1; }
 .dsc-row-pop__pin { display: inline-flex; align-items: center; flex: none; color: var(--cx-text-3); }
 .dsc-row-pop__excerpt { margin: 0; font-size: 13px; line-height: 20px; color: var(--cx-text); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .dsc-row-pop__meta { display: flex; align-items: center; gap: 6px; flex: none; font-size: 12px; color: var(--cx-text-3); white-space: nowrap; }

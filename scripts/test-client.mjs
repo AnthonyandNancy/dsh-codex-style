@@ -3607,6 +3607,34 @@ fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture')
   return page;
 }
 
+test('project visual parity: composer project picker uses the closed folder divider', { skip: modelPickerBrowserSkip }, async t => {
+  const page = await chromeMenuFixture(t, 'hero');
+  const trigger = page.locator('.dsc-composer-context').getByRole('button', { name: '隔离项目' });
+  assert.equal(await trigger.locator('svg').getAttribute('viewBox'), '0 0 20 20');
+  await trigger.click();
+  const menu = page.getByRole('menu', { name: '选择项目' });
+  const option = menu.getByRole('menuitemradio', { name: '隔离项目' });
+  await option.waitFor();
+  assert.equal(await option.getAttribute('aria-checked'), 'true');
+  const glyph = await option.locator('svg').first().evaluate(svg => {
+    const shape = svg.querySelector('path');
+    const box = svg.getBoundingClientRect();
+    return {
+      bar: [4, 8, 12].map(x => shape.isPointInStroke(new DOMPoint(x, 7.35))),
+      grid: svg.getAttribute('viewBox'),
+      size: [box.width, box.height],
+      weight: getComputedStyle(shape).strokeWidth
+    };
+  });
+  assert.deepEqual(glyph.bar, [true, true, true], 'the local project option renders the divider');
+  assert.equal(glyph.grid, '0 0 16 16');
+  assert.ok(glyph.size.every(size => Math.abs(size - 16) < 0.1), 'the menu icon fits a 16px box');
+  assert.equal(glyph.weight, '1px');
+  await page.keyboard.press('Escape');
+  await menu.waitFor({ state: 'detached' });
+  assert.equal(await trigger.getAttribute('aria-expanded'), 'false');
+});
+
 test('settings launcher: uses host profile and shortcut', { skip: modelPickerBrowserSkip }, async t => {
   const page = await chromeMenuFixture(t, 'gear');
   const gear = page.locator('.dsc-gear-button');
@@ -9630,6 +9658,110 @@ test('intrinsic project Popover keeps the anchor, flips and scrolls at viewport 
   await threadMenu.waitFor();
 });
 
+test('project visual parity: hover heading and folder states', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, project } = await workspaceOverlayFixture(t);
+  const card = page.getByRole('dialog', { name: '项目详情' });
+  await project('项目 A').hover();
+  await card.getByText('0 次聊天').waitFor();
+
+  const geometry = node => {
+    const box = node.getBoundingClientRect();
+    const ink = node.getBBox();
+    const drawn = (x, y) => [...node.querySelectorAll('path, rect, line')].some(shape => {
+      const point = new DOMPoint(x, y);
+      const style = getComputedStyle(shape);
+      return (style.fill !== 'none' && shape.isPointInFill(point)) ||
+        (style.stroke !== 'none' && shape.isPointInStroke(point));
+    });
+    return {
+      size: [box.width, box.height],
+      grid: node.getAttribute('viewBox'),
+      centerY: box.top + box.height / 2,
+      inkY: ink.y + ink.height / 2,
+      horizontal: [4, 8, 12].map(x => drawn(x, 7.35)),
+      frontLip: [4, 8, 12].map(x => drawn(x, 7)),
+      bellyOpen: !drawn(8, 10),
+      silhouette: [...node.querySelectorAll('path, rect, line')].map(shape => shape.outerHTML).join(''),
+    };
+  };
+  const heading = card.locator('.dsc-row-pop__name');
+  const mark = await heading.locator('svg').evaluate(geometry);
+  assert.deepEqual(mark.horizontal, [true, true, true], 'closed folder has a full-width divider');
+  assert.equal(mark.bellyOpen, true);
+  assert.deepEqual(mark.size, [16, 16]);
+  assert.equal(mark.grid, '0 0 16 16');
+  assert.ok(Math.abs(mark.inkY - 8) <= 0.65, 'folder ink is centered on its artwork grid');
+  const label = await heading.locator('span:not([aria-hidden])').evaluate(node => {
+    const box = node.getBoundingClientRect();
+    const s = getComputedStyle(node);
+    return { centerY: box.top + box.height / 2, font: [s.fontSize, s.lineHeight, s.fontWeight] };
+  });
+  assert.deepEqual(label.font, ['14px', '24px', '500']);
+  assert.ok(Math.abs(mark.centerY - label.centerY) <= 1);
+  assert.equal(await card.getByRole('img', { name: '未置顶' }).count(), 1);
+  await page.keyboard.press('Escape');
+  await card.waitFor({ state: 'detached' });
+
+  await project('项目 B').hover();
+  const pathIcon = await card.locator('.dsc-row-pop__line--path svg').first().evaluate(geometry);
+  assert.deepEqual(pathIcon.horizontal, [true, true, true], 'path reveal uses the closed folder divider');
+  assert.equal(pathIcon.silhouette, mark.silhouette);
+  await page.keyboard.press('Escape');
+  await card.waitFor({ state: 'detached' });
+
+  const row = project('项目 B').locator('.dsc-project-main');
+  const children = page.locator('.dsc-project-list section').filter({ has: row }).locator('.dsc-project-children');
+  const readIcon = () => row.locator('svg').evaluate(geometry);
+  assert.equal(await row.getAttribute('aria-expanded'), 'true');
+  assert.equal(await children.isVisible(), true);
+  const open = await readIcon();
+  assert.deepEqual(open.frontLip, [true, true, true], 'open folder shows its horizontal front lip');
+  assert.deepEqual(open.size, [16, 16]);
+  assert.notEqual(open.silhouette, mark.silhouette);
+
+  await row.click();
+  assert.equal(await row.getAttribute('aria-expanded'), 'false');
+  assert.equal(await children.isVisible(), false);
+  const closed = await readIcon();
+  assert.equal(closed.silhouette, mark.silhouette);
+  assert.deepEqual(closed.size, [16, 16]);
+
+  await row.click();
+  assert.equal(await row.getAttribute('aria-expanded'), 'true');
+  assert.equal(await children.isVisible(), true);
+  assert.equal((await readIcon()).silhouette, open.silhouette);
+});
+
+test('project visual parity: grouped sidebar label typography', { skip: modelPickerBrowserSkip }, async t => {
+  const { page } = await workspaceOverlayFixture(t);
+  const section = key => page.locator('[data-dsc-sidebar-section="' + key + '"]');
+  const pinned = section('pinned');
+  const projects = section('projects').getByRole('button', { name: '项目', exact: true });
+  const recent = section('recent').getByRole('button', { name: '最近', exact: true });
+  await page.evaluate(() => overlayFixture.ctx.uiWorkspace.pinSession('s2'));
+  await pinned.waitFor();
+
+  const labels = [pinned.locator('.dsc-section-title'), projects.locator('.dsc-tree-tools-label'), recent];
+  const font = node => {
+    const style = getComputedStyle(node);
+    return [style.fontSize, style.lineHeight, style.fontWeight];
+  };
+  for (const scheme of ['light', 'dark']) {
+    await page.evaluate(value => { document.body.dataset.dscColorScheme = value; }, scheme);
+    for (const label of labels) assert.deepEqual(await label.evaluate(font), ['14px', '21px', '500']);
+  }
+  for (const toggle of [projects, recent]) {
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+    await toggle.click();
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+    assert.equal(await toggle.isVisible(), true);
+    await toggle.click();
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+  }
+  await page.evaluate(() => overlayFixture.ctx.uiWorkspace.unpinSession('s2'));
+  await pinned.waitFor({ state: 'detached' });
+});
+
 test('project and thread hover cards keep separate content and share the light surface', { skip: modelPickerBrowserSkip }, async t => {
   const { page, project } = await workspaceOverlayFixture(t);
   const card = page.getByRole('dialog', { name: '项目详情' });
@@ -9647,7 +9779,7 @@ test('project and thread hover cards keep separate content and share the light s
   await card.getByText('2 次聊天').waitFor();
   assert.equal(await card.getByText('0 次聊天').count(), 0);
   assert.equal(await card.locator('.dsc-row-pop__sep').count(), 2);
-  for (const selector of ['.dsc-row-pop__name > span', '.dsc-row-pop__path']) {
+  for (const selector of ['.dsc-row-pop__name-text', '.dsc-row-pop__path']) {
     assert.equal(await card.locator(selector).evaluate(node =>
       node.scrollWidth > node.clientWidth && getComputedStyle(node).textOverflow === 'ellipsis'), true, selector);
   }
