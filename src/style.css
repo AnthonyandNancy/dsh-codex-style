@@ -83,9 +83,14 @@ body[data-dsh-codex-style] [data-dsc-todo-trigger]:hover { background: transpare
 .dsc-todo-ring-track { opacity: .16; }
 .dsc-todo-ring-fill { transition: stroke-dashoffset 120ms ease-out; }
 .dsc-todo-ring-fill[data-initial] { transition-duration: 300ms; }
-body[data-dsh-codex-style] [data-dsc-todo-popover] { --dsc-todo-popover-fill: #2d2d2d; --dsc-todo-popover-text: #dfdfdf; position: fixed; z-index: 10002; box-sizing: border-box; width: max-content; max-width: min(384px, calc(100vw - 40px)); padding: 12px; border: 1px solid color-mix(in srgb, var(--dsc-todo-popover-text) 5%, transparent); border-radius: 20px; corner-shape: superellipse(1.5); background: var(--dsc-todo-popover-fill); color: var(--dsc-todo-popover-text); box-shadow: 0 8px 18px #0f172a33; backdrop-filter: none; font: 430 13px/18px var(--cx-font-sans); letter-spacing: -.15px; -webkit-app-region: no-drag; }
-body[data-dsh-codex-style][data-dsc-color-scheme="light"] [data-dsc-todo-popover] { --dsc-todo-popover-fill: #1a1c1f; --dsc-todo-popover-text: #ffffff; }
+body[data-dsh-codex-style] [data-dsc-todo-popover] { --dsc-todo-popover-fill: #2d2d2d; --dsc-todo-popover-text: #dfdfdf; position: fixed; z-index: 10002; box-sizing: border-box; width: max-content; max-width: min(384px, calc(100vw - 40px)); padding: 12px; border: 1px solid color-mix(in srgb, var(--dsc-todo-popover-text) 5%, transparent); border-radius: 20px; corner-shape: superellipse(1.5); background: var(--dsc-todo-popover-fill); color: var(--dsc-todo-popover-text); box-shadow: 0 8px 18px #0f172a33; backdrop-filter: none; font: 430 13px/18px var(--cx-font-sans); letter-spacing: -.15px; -webkit-app-region: no-drag; --dsc-todo-scrollbar-thumb: color-mix(in oklab, #fff 8%, transparent); --dsc-todo-scrollbar-thumb-active: color-mix(in oklab, #fff 16%, transparent); }
+body[data-dsh-codex-style][data-dsc-color-scheme="light"] [data-dsc-todo-popover] { --dsc-todo-popover-fill: #1a1c1f; --dsc-todo-popover-text: #ffffff; --dsc-todo-scrollbar-thumb: color-mix(in oklab, #1a1c1f 8%, transparent); --dsc-todo-scrollbar-thumb-active: color-mix(in oklab, #1a1c1f 12%, transparent); }
 .dsc-todo-list { display: flex; flex-direction: column; gap: 8px; width: max-content; min-width: 0; max-width: min(320px, 100%); max-height: 320px; margin: 0; padding: 0; list-style: none; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; --dsc-todo-fade-top: 0px; --dsc-todo-fade-bottom: 0px; mask-image: linear-gradient(to bottom, transparent, #000 var(--dsc-todo-fade-top), #000 calc(100% - var(--dsc-todo-fade-bottom)), transparent); }
+body[data-dsh-codex-style] [data-dsc-todo-popover] .dsc-todo-list { scrollbar-color: var(--dsc-todo-scrollbar-thumb) transparent; }
+body[data-dsh-codex-style] [data-dsc-todo-popover] .dsc-todo-list:where(:hover, :active) { scrollbar-color: var(--dsc-todo-scrollbar-thumb-active) transparent; }
+@media (prefers-contrast: more) {
+  body[data-dsh-codex-style] [data-dsc-todo-popover] .dsc-todo-list { scrollbar-color: CanvasText Canvas; }
+}
 .dsc-todo-list[data-fade-top] { --dsc-todo-fade-top: 16px; }
 .dsc-todo-list[data-fade-bottom] { --dsc-todo-fade-bottom: 16px; }
 .dsc-todo-list:focus-visible { outline: 2px solid var(--cx-focus); outline-offset: -2px; }
