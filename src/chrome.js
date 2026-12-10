@@ -1723,6 +1723,7 @@ function makeHeroWorkspace(ctx) {
           ref: projectAnchor,
           type: 'button',
           title: project?.label,
+          'data-dsc-hero-project-selected': project ? '' : undefined,
           'aria-haspopup': 'menu',
           'aria-expanded': pane === 'project',
           onClick: () => {

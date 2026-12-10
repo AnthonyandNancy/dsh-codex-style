@@ -357,9 +357,18 @@ body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"
   width: max(0px, calc(min(calc(100% - 32px), var(--dsh-composer-card-max-width)) - 24px));
   height: 40px; min-height: 40px; margin: 0 auto -2px; padding: 0 12px;
   background: var(--dsc-hero-strip-fill, var(--cx-dock-surface)); color: var(--cx-text-2);
-  border-radius: 12px 12px 0 0; overflow: visible;
+  border-radius: var(--cx-radius-2xl) var(--cx-radius-2xl) 0 0; overflow: visible;
 }
-body[data-dsh-codex-style][data-dsc-color-scheme="light"] [data-content-phase="hero"] [data-dsc-hero-workspace-row] { --dsc-hero-strip-fill: #f3f3f3; }
+@supports (corner-shape: superellipse(1.5)) {
+  body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-dsc-hero-workspace-row]:has([data-dsc-composer-context]) {
+    border-radius: calc(var(--cx-radius-2xl) * 1.25) calc(var(--cx-radius-2xl) * 1.25) 0 0;
+    corner-shape: superellipse(1.5);
+  }
+}
+body[data-dsh-codex-style][data-dsc-color-scheme="light"] [data-content-phase="hero"] [data-dsc-hero-workspace-row] {
+  --dsc-hero-strip-fill: #f3f3f3;
+  --dsc-hero-project-ink: #000;
+}
 body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-dsc-hero-workspace-row]:has([data-dsc-composer-context]) [data-dsc-hero-workspace-trigger] { display: none; }
 /* 只收缩文字，原生预设图标和 More 命中区不缩。 */
 body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-dsc-hero-workspace-row]:has([data-dsc-composer-context]) [data-slot="conversation.hero.agentPreset"] { display: inline-flex; flex: 0 1 auto; min-width: 0; max-width: 100%; }
@@ -370,6 +379,9 @@ body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"
 .dsc-composer-context { box-sizing: border-box; display: flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 0; min-height: 28px; margin: 0; padding: 0; background: transparent; color: inherit; overflow: visible; }
 .dsc-composer-context > button, .dsc-hero-more-seat > button { box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; height: 28px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: inherit; cursor: pointer; font-size: 13px; font-weight: 500; line-height: 20px; white-space: nowrap; }
 :is(.dsc-composer-context, .dsc-hero-more-seat) > button:is(:hover, [aria-expanded="true"]) { background: var(--cx-hover); color: var(--cx-text); }
+body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-dsc-hero-workspace-row] [data-dsc-composer-context] > button[data-dsc-hero-project-selected] {
+  color: var(--dsc-hero-project-ink, var(--cx-text));
+}
 :is(.dsc-composer-context, .dsc-hero-more-seat) > button:focus-visible { outline: 2px solid var(--cx-focus); outline-offset: 1px; }
 .dsc-composer-context > button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .dsc-hero-more-seat { display: flex; flex: none; margin-left: auto; }

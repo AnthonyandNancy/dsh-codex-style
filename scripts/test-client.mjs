@@ -3505,7 +3505,10 @@ const {createElement: h, useEffect, useRef, useState} = fixtureModules.react;
 const style = document.createElement('style');
 style.textContent = CSS_TEXT;
 document.head.append(style);
-const snapshot = {items: [{workspaceId: 'p1', title: '隔离项目'}]};
+const snapshot = {items: [
+  {workspaceId: 'p1', title: '隔离项目'},
+  {workspaceId: 'p2', title: '第二项目'}
+]};
 const Workspace = makeHeroWorkspace({workspaces: {list: {getSnapshot: () => snapshot, subscribe: () => () => {}}}});
 function ForgeFixture() {
   const [pending, setPending] = useState(false);
@@ -3518,9 +3521,15 @@ function ForgeFixture() {
 }
 function Hero() {
   const nativeAnchor = useRef(null);
-  return h('div', {'data-content-phase': 'hero'}, h('div', null,
+  const [selectedId, setSelectedId] = useState('p1');
+  window.setHeroFixtureSelection = setSelectedId;
+  return h('div', {
+    'data-conversation-content': '',
+    'data-content-phase': 'hero',
+    'data-conversation-region': 'composer'
+  }, h('div', null,
     h('button', {ref: nativeAnchor}, '宿主项目入口'),
-    h(Workspace, {anchorRef: nativeAnchor, selectedId: 'p1'}),
+    h(Workspace, {anchorRef: nativeAnchor, selectedId, onPick: setSelectedId}),
     h('button', null, '标准模式'), h(ForgeFixture)));
 }
 function View() {
@@ -3655,6 +3664,75 @@ test('project visual parity: composer project picker uses the closed folder divi
   await page.keyboard.press('Escape');
   await menu.waitFor({ state: 'detached' });
   assert.equal(await trigger.getAttribute('aria-expanded'), 'false');
+});
+
+test('hero project strip uses primary ink only for resolved projects', { skip: modelPickerBrowserSkip }, async t => {
+  const page = await chromeMenuFixture(t, 'hero');
+  const trigger = page.locator('[data-dsc-composer-context] > button');
+  const more = page.getByRole('button', { name: '更多设置' });
+  const color = locator => locator.evaluate(el => getComputedStyle(el).color);
+  const projectInk = () => trigger.evaluate(el => [
+    getComputedStyle(el.lastElementChild).color,
+    getComputedStyle(el.querySelector('svg path')).fill
+  ]);
+  const theme = value => page.evaluate(value => { document.body.dataset.dscColorScheme = value; }, value);
+  const black = ['rgb(0, 0, 0)', 'rgb(0, 0, 0)'];
+
+  await trigger.waitFor();
+  await theme('light');
+  assert.deepEqual(await projectInk(), black, 'the resolved project must not inherit the muted row color');
+  assert.equal(await color(more), 'rgb(80, 80, 80)');
+  await trigger.hover();
+  assert.deepEqual(await projectInk(), black);
+  await trigger.click();
+  const menu = page.getByRole('menu', { name: '选择项目' });
+  await menu.waitFor();
+  assert.equal(await trigger.getAttribute('aria-expanded'), 'true');
+  assert.deepEqual(await projectInk(), black);
+  await menu.getByRole('menuitemradio', { name: '第二项目', exact: true }).click();
+  await menu.waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: '第二项目', exact: true }).waitFor();
+  await page.mouse.move(0, 0);
+  assert.deepEqual(await projectInk(), black);
+
+  await theme('dark');
+  assert.deepEqual(await projectInk(), ['rgb(252, 252, 252)', 'rgb(252, 252, 252)']);
+  for (const selectedId of ['missing', undefined]) {
+    await page.evaluate(id => window.setHeroFixtureSelection(id), selectedId);
+    await page.getByRole('button', { name: '选择项目', exact: true }).waitFor();
+    for (const [scheme, muted] of [
+      ['light', 'rgb(80, 80, 80)'],
+      ['dark', 'rgba(255, 255, 255, 0.7)']
+    ]) {
+      await theme(scheme);
+      assert.deepEqual(await projectInk(), [muted, muted]);
+      assert.equal(await color(more), muted);
+    }
+  }
+});
+
+test('hero project strip rounds only the exposed top corners', { skip: modelPickerBrowserSkip }, async t => {
+  const page = await chromeMenuFixture(t, 'hero');
+  const row = page.locator('[data-dsc-hero-workspace-row]');
+  await row.waitFor();
+  for (const width of [900, 375]) {
+    await page.setViewportSize({ width, height: 600 });
+    const result = await row.evaluate(el => {
+      const css = getComputedStyle(el);
+      return {
+        supports: CSS.supports('corner-shape: superellipse(1.5)'),
+        top: [css.borderTopLeftRadius, css.borderTopRightRadius],
+        bottom: [css.borderBottomLeftRadius, css.borderBottomRightRadius],
+        shape: css.cornerShape, height: el.getBoundingClientRect().height, overflow: css.overflow
+      };
+    });
+    const radius = result.supports ? '20px' : '16px';
+    assert.deepEqual(result.top, [radius, radius]);
+    assert.deepEqual(result.bottom, ['0px', '0px']);
+    if (result.supports) assert.equal(result.shape, 'superellipse(1.5)');
+    assert.equal(result.height, 40);
+    assert.equal(result.overflow, 'visible');
+  }
 });
 
 test('settings launcher: uses host profile and shortcut', { skip: modelPickerBrowserSkip }, async t => {

@@ -317,7 +317,12 @@ test('hero composer context strip and card styles ship in the generated bundle',
   assert.ok(strip, 'gray background must live on the hero row');
   assert.match(strip, /background:\s*var\(--dsc-hero-strip-fill,\s*var\(--cx-dock-surface\)\)/);
   assert.match(strip, /width:\s*max\(0px,\s*calc\(min\(calc\(100% - 32px\),\s*var\(--dsh-composer-card-max-width\)\) - 24px\)\)/);
-  assert.match(strip, /height:\s*40px[^}]*margin:\s*0 auto -2px[^}]*padding:\s*0 12px[^}]*border-radius:\s*12px 12px 0 0/);
+  assert.match(strip, /height:\s*40px[^}]*margin:\s*0 auto -2px[^}]*padding:\s*0 12px/);
+  assert.match(strip, /border-radius:\s*var\(--cx-radius-2xl\)\s+var\(--cx-radius-2xl\)\s+0 0/);
+  const enhancedStrip = css.match(/@supports \(corner-shape: superellipse\(1\.5\)\)\s*\{[^{}]*\[data-dsc-hero-workspace-row\]:has\(\[data-dsc-composer-context\]\)\s*\{([^}]*)\}/)?.[1];
+  assert.ok(enhancedStrip, 'the hero strip gets its own enhanced radius rule');
+  assert.match(enhancedStrip, /border-radius:\s*calc\(var\(--cx-radius-2xl\)\s*\*\s*1\.25\)\s+calc\(var\(--cx-radius-2xl\)\s*\*\s*1\.25\)\s+0 0/);
+  assert.match(enhancedStrip, /corner-shape:\s*superellipse\(1\.5\)/);
   assert.match(css, /\[data-dsc-color-scheme="light"\][^{]*\[data-dsc-hero-workspace-row\][^{]*\{[^}]*--dsc-hero-strip-fill:\s*#f3f3f3/);
   assert.match(css, /\.dsc-hero-more-seat > \.dsc-composer-context-more\s*\{[^}]*flex:\s*none[^}]*width:\s*28px/);
   assert.match(css, /\[data-dsc-hero-workspace-row\] \[data-dsc-hero-more-panel\]\s*\{[^}]*position:\s*fixed[^}]*width:\s*min\(260px,[^}]*box-shadow:/);
