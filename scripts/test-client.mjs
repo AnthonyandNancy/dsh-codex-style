@@ -3499,6 +3499,18 @@ async function bootHeroWorkspaceFixture(options = {}) {
     };
   }
   const modules = window.fixtureModules, loaded = new Map();
+  // The truncated bootstrap has no app sprite bank. Keep the original host SVGs
+  // so native selection checks and Add icons are visible, not only DOM nodes.
+  const spriteBank = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  spriteBank.setAttribute('aria-hidden', 'true');
+  spriteBank.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden;pointer-events:none';
+  for (const name of ['dsw-icon-folder-close-regular', 'dsw-icon-plus-outline-regular', 'dsw-icon-check-outline-regular']) {
+    const source = modules['@deepseek-ai/dsh-client-ui-primitives'].ICON_SYMBOLS[name];
+    const svg = new DOMParser().parseFromString(source, 'image/svg+xml').documentElement;
+    svg.setAttribute('id', name);
+    spriteBank.appendChild(document.importNode(svg, true));
+  }
+  document.body.appendChild(spriteBank);
   window.__ModuleLoader__ = { load: ({ id, factory }) => {
     loaded.set(id, factory(Object.assign(name => {
       if (loaded.has(name)) return loaded.get(name);
@@ -3588,7 +3600,7 @@ async function bootHeroWorkspaceFixture(options = {}) {
     folders.set(created, []);
     return created;
   };
-  for (const [name, value] of Object.entries({
+  const heroServices = {
     workspaces: { list, create: createWorkspace },
     sessions: { list: sessions, open: unexpectedNavigation },
     layout: { panelInfo, selectPanel: unexpectedNavigation },
@@ -3596,7 +3608,16 @@ async function bootHeroWorkspaceFixture(options = {}) {
     uiWorkspace: { pickDirectory, listDirectory, createDirectory,
       startSession: unexpectedNavigation, openWorkspace: unexpectedNavigation, openSession: unexpectedNavigation },
     pluginNavigation: { open: unexpectedNavigation }
-  })) ctx.reflect.provide(name, value);
+  };
+  if (options.registrationScope) {
+    // Sibling providers match the app: root-owned services would be inherited
+    // by every descendant and hide missing inject declarations in Cordis.
+    await ctx.plugin({ apply(scope) {
+      for (const [name, value] of Object.entries(heroServices)) scope.provide(name, value);
+    } }).await();
+  } else {
+    for (const [name, value] of Object.entries(heroServices)) ctx.reflect.provide(name, value);
+  }
   ctx.slots.provideRoot({ hooks: { workspaces: list, sessions, panelInfo } });
   // The renderer's root always installs a session-maybe provider, including
   // this hero-only page with no selected session.
@@ -3650,11 +3671,17 @@ async function bootHeroWorkspaceFixture(options = {}) {
     children: { [hole]: { kind: 'single', scope: 'root' } },
     inject: () => ({ createWorkspace, hooks: { directoryFlow } })
   }, W.WorkspacePickerFactory);
-  const HeroWorkspace = P.makeHeroWorkspace(ctx);
-  const heroEntry = options.renderFactoryMissing
-    ? function HeroWithoutRenderFactory({ renderFactorySlot, ...input }) { return h(HeroWorkspace, input); }
-    : HeroWorkspace;
-  ctx.slots.register({ name: hero, priority: -1, registrant: 'fixture-codex-hero' }, heroEntry);
+  if (options.registrationScope) {
+    // Run the bundle's exact registration code under its actual plugin inject.
+    ctx.reflect.provide('theme', {});
+    await ctx.plugin({ inject: loaded.get('@anthony/dsh-codex-style').inject, apply: P.registerHero }).await();
+  } else {
+    const HeroWorkspace = P.makeHeroWorkspace(ctx);
+    const heroEntry = options.renderFactoryMissing
+      ? function HeroWithoutRenderFactory({ renderFactorySlot, ...input }) { return h(HeroWorkspace, input); }
+      : HeroWorkspace;
+    ctx.slots.register({ name: hero, priority: -1, registrant: 'fixture-codex-hero' }, heroEntry);
+  }
   // The real browse module installs its own dictionaries. Its other slot
   // injections wait for the absent sidebar declaration; mode switches below
   // register only the actual occupant of this fixture's factory child.
@@ -3769,8 +3796,13 @@ async function chromeMenuFixture(t, mode, options = {}) {
       }
     }
   } finally { asar.close(); }
-  const bundle = (await readFile(new URL('../lib/client.js', import.meta.url), 'utf8'))
-    .replace('    return module.exports;', 'module.exports.fixture = { makeHeroWorkspace, makeGearLauncher, Popover, CSS_TEXT }; return module.exports;');
+  const productionBundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
+  const registerSource = productionBundle.match(/  const register = \(scope, name, component, inject\) =>[\s\S]*?\n  \};/)?.[0];
+  const heroRegistration = productionBundle.match(/  ctx\.inject\(\['workspaces'\][\s\S]*?\n  \/\/ 由宿主等待目录/)?.[0]?.replace(/\n  \/\/ 由宿主等待目录$/, '');
+  assert.ok(registerSource && heroRegistration, 'extract the exact shared register and production hero injection boundary');
+  const bundle = productionBundle.replace('    return module.exports;',
+    'module.exports.fixture = { makeHeroWorkspace, makeGearLauncher, Popover, CSS_TEXT, registerHero(ctx) {\n'
+      + registerSource + '\n' + heroRegistration + '\n} }; return module.exports;');
   const html = mode === 'hero'
     ? '<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,">'
       + '<link rel="stylesheet" href="/vendor.css"><link rel="stylesheet" href="/index.css">'
@@ -3919,6 +3951,16 @@ fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture')
   }
   return page;
 }
+
+test('hero workspace actual registration scope mounts the strip and native factory', { skip: modelPickerBrowserSkip }, async t => {
+  const page = await chromeMenuFixture(t, 'hero', { registrationScope: true });
+  assert.equal(await page.locator('[data-dsc-composer-context]').count(), 1, 'the gray strip survives the real injected scope');
+  await page.locator('[data-dsc-composer-context] > button').click();
+  const menu = page.getByRole('menu').filter({ has: page.getByRole('menuitem', { name: /^添加工作区(?:…)?$/ }) });
+  await menu.waitFor();
+  assert.equal(await menu.getByRole('menuitem', { name: '隔离项目', exact: true }).count(), 1);
+  assert.equal(await menu.getByRole('menuitem', { name: /^添加工作区(?:…)?$/ }).count(), 1, 'the real native factory footer is retained');
+});
 
 test('hero workspace add delegates once to the persistent host factory', { skip: modelPickerBrowserSkip }, async t => {
   const page = await chromeMenuFixture(t, 'hero');
@@ -4297,6 +4339,8 @@ test('hero workspace native glyph seats preserve host nodes and native selection
   await menu.waitFor();
   const selected = menu.getByRole('menuitem', { name: '隔离项目', exact: true });
   assert.equal(await selected.locator('svg[data-icon="dsw-icon-check-outline-regular"]').count(), 1);
+  assert.equal(await selected.locator('svg[data-icon="dsw-icon-check-outline-regular"]').evaluate(svg => svg.getBBox().width > 0), true);
+  assert.equal(await menu.locator('svg[data-icon="dsw-icon-plus-outline-regular"]').evaluate(svg => svg.getBBox().width > 0), true);
   assert.equal(await menu.locator('button[role="menuitemradio"]').count(), 0, 'host roles are untouched');
   assert.equal(await selected.locator('[data-dsc-hero-project-glyph-seat] .dsc-project-picker-icon svg').count(), 1,
     'the native folder receives one owned replacement glyph');
@@ -8182,6 +8226,11 @@ test('composer context entries derive the computer and current project', async (
     { kind: 'project', workspaceId: 'p2', label: 'D:/code/no-title' }
   ]);
   assert.deepEqual(entries({ items: [] }, 'missing'), []);
+});
+
+test('hero workspace registration keeps brand workspaces-only and declares guard services', async () => {
+  const bundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
+  assert.match(bundle, /ctx\.inject\(\['workspaces'\], scope => \{\s*register\(scope, 'conversation\.hero\.brand\.mark', EmptyHero\);\s*\}\);\s*ctx\.inject\(\['workspaces', 'sessions', 'layout'\], scope => \{\s*register\(scope, 'conversation\.hero\.workspace', makeHeroWorkspace\(scope\)\);\s*\}\);/);
 });
 
 test('hero workspace separates project picker and more settings', async () => {
