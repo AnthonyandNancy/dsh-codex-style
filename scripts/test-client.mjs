@@ -7103,6 +7103,65 @@ else overlayFixture.render(true);
   return { page, project, trigger, menu, open, errors };
 }
 
+test('Windows selected project session title gets subtle emphasis', { skip: modelPickerBrowserSkip }, async t => {
+  const { page } = await workspaceOverlayFixture(t);
+  const project = '.dsc-project-children > .dsc-thread';
+  const recent = '[data-dsc-sidebar-section="recent"] .dsc-thread';
+  const row = (selector, title) => page.locator(selector).filter({ has: page.getByText(title, { exact: true }) });
+  const readTitle = locator => locator.locator('.dsc-thread-title-text').evaluate(node => {
+    const css = getComputedStyle(node);
+    return {
+      stroke: Number.parseFloat(css.webkitTextStrokeWidth),
+      weight: css.fontWeight,
+      width: node.getBoundingClientRect().width,
+      height: node.closest('.dsc-thread').offsetHeight
+    };
+  });
+  const alpha = '会话摘要 Alpha', beta = '会话摘要 Beta';
+  const alphaProject = row(project, alpha), betaProject = row(project, beta);
+  const activeAlpha = row(project + '.is-active', alpha);
+  const activeBeta = row(project + '.is-active', beta);
+  const activeRecentBeta = row(recent + '.is-active', beta);
+
+  await page.evaluate(() => document.documentElement.setAttribute('data-windows-titlebar', ''));
+  await activeAlpha.waitFor();
+  assert.equal((await readTitle(betaProject)).stroke, 0);
+  await betaProject.locator('.dsc-thread-main').click();
+  assert.deepEqual(await page.evaluate(() => window.calls.openSession), ['s2']);
+  assert.equal(await activeAlpha.count(), 1, 'selection follows the host snapshot, not the click');
+
+  await page.evaluate(() => {
+    const source = window.overlayFixture.ctx.sessions.list;
+    const snapshot = source.getSnapshot();
+    const { s1, s2 } = snapshot.byId;
+    source.set({ ...snapshot, byId: { ...snapshot.byId,
+      s1: { ...s1, retainedBy: { ...s1.retainedBy, mainView: 0 } },
+      s2: { ...s2, retainedBy: { ...s2.retainedBy, mainView: 1 } }
+    } });
+  });
+  await page.mouse.move(850, 600);
+  await activeBeta.waitFor();
+  await activeRecentBeta.waitFor();
+  const active = await readTitle(betaProject);
+  assert.equal(active.weight, '500');
+  assert.ok(active.stroke > 0, 'the Windows selected project title has a small text stroke');
+  assert.equal(await activeAlpha.count(), 0);
+  assert.equal((await readTitle(alphaProject)).stroke, 0);
+  assert.equal((await readTitle(activeRecentBeta)).stroke, 0);
+
+  await page.evaluate(() => document.documentElement.removeAttribute('data-windows-titlebar'));
+  assert.equal(await activeBeta.count(), 1);
+  assert.deepEqual(await readTitle(betaProject), { ...active, stroke: 0 },
+    'without the Windows marker the stroke disappears without changing text width or row height');
+
+  await page.evaluate(() => {
+    document.documentElement.setAttribute('data-windows-titlebar', '');
+    window.overlayFixture.ctx.layout.panelInfo.set({ activePanelId: 'plugins' });
+  });
+  await activeBeta.waitFor({ state: 'detached' });
+  assert.equal((await readTitle(betaProject)).stroke, 0);
+});
+
 function archiveRow(page, title = '会话摘要 Alpha') {
   return page.locator('.dsc-thread').filter({ hasText: title }).last();
 }

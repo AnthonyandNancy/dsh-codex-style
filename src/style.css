@@ -780,6 +780,10 @@ body[data-dsh-codex-chrome] [data-conversation-content][data-content-phase="hero
 /* 激活会话只加重标题字重；字号继续继承 .dsc-ui，避免行高和布局跳动。 */
 .dsc-thread.is-active .dsc-thread-title,
 .dsc-thread.is-active .dsc-thread-title-text { font-weight: 500; }
+/* Windows 回退字体可能让 400 和 500 使用同一字形；仅补偿项目内选中标题。 */
+html[data-windows-titlebar] .dsc-project-children > .dsc-thread.is-active .dsc-thread-title-text {
+  -webkit-text-stroke: 0.15px currentColor;
+}
 .dsc-project[data-contains-current] .dsc-project-main { color: var(--cx-text); }
 .dsc-ui .dsc-thread-main, .dsc-ui .dsc-project-main { display: flex; flex: 1; align-items: center; gap: 7px; min-width: 0; height: 100%; padding: 0 8px; text-align: left; color: var(--cx-sidebar-text); }
 .dsc-thread-title, .dsc-project-main > span { min-width: 0; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
