@@ -140,7 +140,6 @@ body[data-dsh-codex-style] .dsc-menu.dsc-session-summary {
 .dsc-session-summary .dsc-summary-change-add { color: var(--cx-diff-add-mark); }
 .dsc-session-summary .dsc-summary-change-del { color: var(--cx-diff-del-mark); }
 
-.dsc-summary-edited-heading { font-size: 12px; color: var(--cx-text-2); }
 .dsc-session-summary :is(button, div).dsc-summary-edited-row {
   padding: 4px 8px;
   border-radius: 8px;

@@ -5989,7 +5989,8 @@ test('summary shows edited workspace files before turn settlement', { skip: mode
   const paths = [tree + 'a #.md', tree + 'b.md', tree + 'a #.md'];
   const produced = paths.map(path => ({ path }));
   await set({ produced });
-  await outputs.getByText('编辑记录 · 2 个文件', { exact: true }).waitFor();
+  await preview('b.md').waitFor();
+  assert.deepEqual((await outputs.innerText()).trim().split(/\n+/), ['输出内容', 'a #.md', 'b.md']);
   assert.equal(await preview('a #.md').getAttribute('title'), paths[0]);
   assert.equal(await outputs.getByRole('button', { name: '创建输出内容', exact: true }).count(), 0);
   assert.deepEqual([requests, changeRequests, changeDiffRequests, await page.evaluate(() => window.reviews)], [[], [], [], []]);
@@ -6027,10 +6028,12 @@ test('summary shows edited workspace files before turn settlement', { skip: mode
   assert.deepEqual([requests, changeRequests, changeDiffRequests], [[], [], []]);
 
   await set({ produced, presented: [{ path: paths[0], seq: 33, index: 4 }] });
-  await outputs.getByText('编辑记录 · 1 个文件', { exact: true }).waitFor();
+  const delivered = outputs.getByRole('button', { name: 'a #.md', exact: true });
+  await delivered.waitFor();
   assert.equal(await preview('a #.md').count(), 0);
   await preview('b.md').waitFor();
-  await outputs.getByRole('button', { name: 'a #.md', exact: true }).click();
+  assert.deepEqual((await outputs.innerText()).trim().split(/\n+/), ['输出内容', 'a #.md', 'b.md']);
+  await delivered.click();
   await page.waitForFunction(() => document.querySelector('.dsc-session-summary [role=status]')?.textContent.includes('打开失败'));
   assert.deepEqual(requests, [{ method: 'POST', params: { sessionId: 'a', seq: '33', index: '4' } }]);
   assert.deepEqual([changeRequests, changeDiffRequests, errors], [[], [], []]);
@@ -6250,7 +6253,10 @@ test('summary changes stays separate and opens the original native review index'
   assert.equal(await changes.getByRole('button').count(), 0, 'no native review type yet');
   assert.equal(await panel.getByRole('region', { name: '输出内容' }).count(), 0);
   await page.evaluate(() => window.setSummaryReview(true));
-  await changes.getByRole('button', { name: '查看 y/a.md 的变更', exact: true }).click();
+  const review = changes.getByRole('button', { name: '查看 y/a.md 的变更', exact: true });
+  await review.waitFor();
+  assert.deepEqual(await review.locator('.dsc-summary-change-stats span').allTextContents(), ['+2', '−1']);
+  await review.click();
   await changes.getByRole('button', { name: '在审阅中查看其余 1 个文件', exact: true }).click();
   assert.deepEqual(await page.evaluate(() => window.reviews), [1, 3].map(index =>
     ['dsh-resource://changes-review/session/a/41/3', { kind: 'changes-review', params: { index } }]));

@@ -15,7 +15,6 @@
     "changeBinary": "Binary",
     "changeOversized": "File too large",
     "outputs": "Outputs",
-    "editedOutputs": "Edited files · {count}",
     "previewEditedOutput": "Preview edited file {name}",
     "collapseEditedOutputs": "Show less",
     "createOutput": "Create an output",

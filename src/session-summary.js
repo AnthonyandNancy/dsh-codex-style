@@ -571,8 +571,6 @@ function SummaryEditedOutputs({ ctx, scope, capabilities, registry, rows, t, rem
   const previewCount = 3;
   const visible = expanded ? rows : rows.slice(0, previewCount);
   return h('div', null,
-    h('div', { className: 'dsc-summary-row dsc-summary-edited-heading' },
-      t('editedOutputs').replace('{count}', String(rows.length))),
     h('div', { id: listId }, ...visible.map(row => {
       const name = row.key.slice(row.key.lastIndexOf('/') + 1);
       const props = { className: 'dsc-summary-row dsc-summary-edited-row', title: row.path };

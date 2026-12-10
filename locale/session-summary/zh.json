@@ -15,7 +15,6 @@
     "changeBinary": "二进制",
     "changeOversized": "文件过大",
     "outputs": "输出内容",
-    "editedOutputs": "编辑记录 · {count} 个文件",
     "previewEditedOutput": "预览已编辑文件 {name}",
     "collapseEditedOutputs": "收起",
     "createOutput": "创建输出内容",
