@@ -3849,11 +3849,11 @@ async function bootHeroWorkspaceFixture(options = {}) {
       subscribe: listener => ctx.slots.subscribe(originalHole, listener)
     } } })
   }, W.WorkspacePicker);
-  if (options.factory !== false) ctx.slots.registerFactory({
+  let releaseFactory = options.factory !== false ? ctx.slots.registerFactory({
     name: 'workspace.picker', scope: 'root', locale: 'workspace',
     children: { [hole]: { kind: 'single', scope: 'root' } },
     inject: () => ({ createWorkspace, hooks: { directoryFlow } })
-  }, W.WorkspacePickerFactory);
+  }, W.WorkspacePickerFactory) : undefined;
   if (options.registrationScope) {
     // Run the bundle's exact registration code under its actual plugin inject.
     ctx.reflect.provide('theme', {});
@@ -3926,6 +3926,15 @@ async function bootHeroWorkspaceFixture(options = {}) {
         [id, { ...row, retainedBy: { ...row.retainedBy, mainView: 1 } }])) });
     },
     setDirectoryMode,
+    withdrawFactory() { releaseDirectory?.(); releaseDirectory = undefined; releaseFactory?.(); },
+    restoreFactory() {
+      releaseFactory = ctx.slots.registerFactory({
+        name: 'workspace.picker', scope: 'root', locale: 'workspace',
+        children: { [hole]: { kind: 'single', scope: 'root' } },
+        inject: () => ({ createWorkspace, hooks: { directoryFlow } })
+      }, W.WorkspacePickerFactory);
+      setDirectoryMode('native');
+    },
     setLanguage: active => locale.set({ active, revision: locale.getSnapshot().revision + 1 }),
     setPanelId: activePanelId => panelInfo.set({ activePanelId }),
     setMainSessionId(id) {
@@ -4224,6 +4233,169 @@ for (const [name, invalidate] of [
       'successful host creation remains in the public workspace snapshot');
   });
 }
+// Resolve the native picker only AFTER a replacement UI request. The native
+// occupant forwards its latest callback, unlike an already-started adoption.
+for (const [name, mutate] of [
+  ['main Session changed', page => page.evaluate(async () => {
+    const f = window.heroWorkspaceFixture; f.setMainSessionId('fixture-same'); await f.drainMicrotasks();
+  })],
+  ['panel away/back', page => page.evaluate(async () => {
+    const f = window.heroWorkspaceFixture; f.setPanelId('plugins'); await f.drainMicrotasks();
+    f.setPanelId(null); await f.drainMicrotasks();
+  })],
+  ['same context replacement', async () => {}],
+  ['selected away/back', page => page.evaluate(async () => {
+    const f = window.heroWorkspaceFixture; f.setSelectedId('p2'); await f.drainMicrotasks();
+    f.setSelectedId('p1'); await f.drainMicrotasks();
+  })]
+]) {
+  test('hero workspace add pending native chooser rejects ' + name + ' then reopen', { skip: modelPickerBrowserSkip }, async t => {
+    const page = await chromeMenuFixture(t, 'hero', { registrationScope: true });
+    await openHeroAdd(page);
+    await page.waitForFunction(() => window.heroWorkspaceFixture.calls.filter(x => x.kind === 'pick').length === 1);
+    await mutate(page);
+    await page.locator('[data-dsc-composer-context] > button').click();
+    const add = page.getByRole('menuitem', { name: /^添加工作区(?:…)?$/ });
+    await add.waitFor();
+    assert.equal(await add.isDisabled(), true, 'old native picker still owns the host flow');
+    await page.evaluate(() => window.heroWorkspaceFixture.resolveDirectory('D:/fixture/late'));
+    await page.waitForFunction(() => window.heroWorkspaceFixture.calls.some(x => x.kind === 'create'));
+    await finishHeroAdoption(page);
+    assert.deepEqual(await heroCalls(page, 'onPick'), [], 'a new UI request cannot authorize the old native picker');
+    assert.equal((await heroCalls(page, 'pick')).length, 1);
+    assert.equal((await heroCalls(page, 'create')).length, 1);
+    assert.equal(await page.evaluate(() => window.heroWorkspaceFixture.getItems().some(x => x.workspaceId === 'late')), true);
+  });
+}
+for (const empty of [false, true]) {
+  test('hero workspace add pending native cancel permits fresh request with ' + (empty ? 'empty' : 'listed') + ' menu', { skip: modelPickerBrowserSkip }, async t => {
+    const page = await chromeMenuFixture(t, 'hero', { registrationScope: true });
+    if (empty) {
+      await page.evaluate(() => window.heroWorkspaceFixture.setItems([]));
+      await page.locator('[data-dsc-composer-context] > button').click();
+    } else await openHeroAdd(page);
+    await page.waitForFunction(() => window.heroWorkspaceFixture.calls.filter(x => x.kind === 'pick').length === 1);
+    // Reopen while busy, then cancel WITHOUT closing the reopened menu.
+    await page.locator('[data-dsc-composer-context] > button').click();
+    if (!empty) await page.getByRole('menu').waitFor();
+    await page.evaluate(async () => { const f = window.heroWorkspaceFixture; f.resolveDirectory(null); await f.drainMicrotasks(); });
+    if (!empty) {
+      const add = page.getByRole('menuitem', { name: /^添加工作区(?:…)?$/ });
+      await page.waitForFunction(() => [...document.querySelectorAll('button[role="menuitem"]')].some(x => !x.disabled));
+      await add.click();
+    } // Empty ready list auto-starts a fresh flow on cancellation.
+    await page.waitForFunction(() => window.heroWorkspaceFixture.calls.filter(x => x.kind === 'pick').length === 2);
+    await page.evaluate(() => window.heroWorkspaceFixture.resolveDirectory('D:/fixture/fresh'));
+    await page.waitForFunction(() => window.heroWorkspaceFixture.calls.some(x => x.kind === 'create'));
+    await finishHeroAdoption(page, 'fresh');
+    assert.deepEqual(await heroCalls(page, 'onPick'), [{ kind: 'onPick', workspaceId: 'fresh' }]);
+  });
+  test('hero workspace add pending native chooser rejects replacement with ' + (empty ? 'empty' : 'listed') + ' menu', { skip: modelPickerBrowserSkip }, async t => {
+    const page = await chromeMenuFixture(t, 'hero', { registrationScope: true });
+    if (empty) {
+      await page.evaluate(() => window.heroWorkspaceFixture.setItems([]));
+      await page.locator('[data-dsc-composer-context] > button').click();
+    } else await openHeroAdd(page);
+    await page.waitForFunction(() => window.heroWorkspaceFixture.calls.filter(x => x.kind === 'pick').length === 1);
+    await page.locator('[data-dsc-composer-context] > button').click();
+    if (!empty) await page.getByRole('menu').waitFor();
+    await page.evaluate(() => window.heroWorkspaceFixture.resolveDirectory('D:/fixture/late'));
+    await page.waitForFunction(() => window.heroWorkspaceFixture.calls.some(x => x.kind === 'create'));
+    await finishHeroAdoption(page);
+    assert.deepEqual(await heroCalls(page, 'onPick'), []);
+  });
+}
+
+test('hero workspace add stable pending native chooser accepts normal snapshot updates', { skip: modelPickerBrowserSkip }, async t => {
+  const page = await chromeMenuFixture(t, 'hero', { registrationScope: true });
+  await openHeroAdd(page);
+  await page.waitForFunction(() => window.heroWorkspaceFixture.calls.some(x => x.kind === 'pick'));
+  await page.evaluate(async () => {
+    const f = window.heroWorkspaceFixture; f.updateConnection(); f.updateUnrelatedSession(); await f.drainMicrotasks();
+  });
+  await page.evaluate(() => window.heroWorkspaceFixture.resolveDirectory('D:/fixture/stable'));
+  await page.waitForFunction(() => window.heroWorkspaceFixture.calls.some(x => x.kind === 'create'));
+  await finishHeroAdoption(page, 'stable');
+  assert.deepEqual(await heroCalls(page, 'onPick'), [{ kind: 'onPick', workspaceId: 'stable' }]);
+});
+test('hero workspace add pending cancel allows existing choice in the reopened menu', { skip: modelPickerBrowserSkip }, async t => {
+  const page = await chromeMenuFixture(t, 'hero', { registrationScope: true });
+  await openHeroAdd(page);
+  await page.waitForFunction(() => window.heroWorkspaceFixture.calls.some(x => x.kind === 'pick'));
+  await page.locator('[data-dsc-composer-context] > button').click();
+  await page.getByRole('menu').waitFor();
+  await page.evaluate(async () => { const f = window.heroWorkspaceFixture; f.resolveDirectory(null); await f.drainMicrotasks(); });
+  await page.getByRole('menuitem', { name: '第二项目', exact: true }).click();
+  assert.deepEqual(await heroCalls(page, 'onPick'), [{ kind: 'onPick', workspaceId: 'p2' }]);
+  assert.deepEqual(await heroCalls(page, 'create'), []);
+});
+test('hero workspace add factory withdrawal permits fallback choice after old pending flow', { skip: modelPickerBrowserSkip }, async t => {
+  const page = await chromeMenuFixture(t, 'hero', { registrationScope: true });
+  await openHeroAdd(page);
+  await page.waitForFunction(() => window.heroWorkspaceFixture.calls.some(x => x.kind === 'pick'));
+  await page.evaluate(async () => {
+    const f = window.heroWorkspaceFixture; f.withdrawFactory(); await f.drainMicrotasks();
+    f.resolveDirectory('D:/fixture/withdrawn'); await f.drainMicrotasks();
+  });
+  await page.locator('[data-dsc-composer-context] > button').click();
+  await page.getByRole('menuitemradio', { name: /第二项目/ }).click();
+  assert.deepEqual(await heroCalls(page, 'onPick'), [{ kind: 'onPick', workspaceId: 'p2' }]);
+  assert.deepEqual(await heroCalls(page, 'create'), []);
+});
+test('hero workspace add pending replacement error permits a fresh host retry', { skip: modelPickerBrowserSkip }, async t => {
+  const page = await chromeMenuFixture(t, 'hero', { registrationScope: true });
+  await openHeroAdd(page);
+  await page.waitForFunction(() => window.heroWorkspaceFixture.calls.some(x => x.kind === 'pick'));
+  const trigger = page.locator('[data-dsc-composer-context] > button');
+  await trigger.click();
+  await page.getByRole('menu').waitFor();
+  await trigger.click();
+  await page.evaluate(() => window.heroWorkspaceFixture.rejectDirectory('old picker error'));
+  await page.getByRole('alert').filter({ hasText: 'old picker error' }).waitFor();
+  await page.getByRole('button', { name: /重新选择|Choose again/ }).click();
+  await page.waitForFunction(() => window.heroWorkspaceFixture.calls.filter(x => x.kind === 'pick').length === 2);
+  await page.evaluate(() => window.heroWorkspaceFixture.resolveDirectory('D:/fixture/retry'));
+  await page.waitForFunction(() => window.heroWorkspaceFixture.calls.some(x => x.kind === 'create'));
+  await finishHeroAdoption(page, 'retry');
+  assert.deepEqual(await heroCalls(page, 'onPick'), [{ kind: 'onPick', workspaceId: 'retry' }]);
+});
+test('hero workspace add surviving adoption cannot borrow restored factory fresh operation', { skip: modelPickerBrowserSkip }, async t => {
+  const page = await chromeMenuFixture(t, 'hero', { registrationScope: true });
+  await page.evaluate(() => window.heroWorkspaceFixture.setMainSessionId('fixture-main'));
+  await startHeroAdoption(page, 'D:/fixture/old-adoption');
+  await page.evaluate(async () => { const f = window.heroWorkspaceFixture; f.withdrawFactory(); await f.drainMicrotasks(); });
+  await page.locator('[data-dsc-composer-context] > button').click();
+  await page.getByRole('menuitemradio', { name: /第二项目/ }).waitFor();
+  await page.evaluate(async () => { const f = window.heroWorkspaceFixture; f.restoreFactory(); await f.drainMicrotasks(); });
+  const add = page.getByRole('menuitem', { name: /^添加工作区(?:…)?$/ });
+  await add.waitFor();
+  assert.equal(await add.isDisabled(), false);
+  await add.click();
+  await page.waitForFunction(() => window.heroWorkspaceFixture.calls.filter(x => x.kind === 'pick').length === 2);
+  await finishHeroAdoption(page, 'old-adoption');
+  assert.deepEqual(await heroCalls(page, 'onPick'), [], 'old adoption cannot read the future operation owner');
+  assert.equal(await page.evaluate(() => window.heroWorkspaceFixture.getItems().some(x => x.workspaceId === 'old-adoption')), true);
+  await page.evaluate(() => window.heroWorkspaceFixture.resolveDirectory('D:/fixture/fresh-operation'));
+  await page.waitForFunction(() => window.heroWorkspaceFixture.calls.filter(x => x.kind === 'create').length === 2);
+  await finishHeroAdoption(page, 'fresh-operation');
+  assert.deepEqual(await heroCalls(page, 'onPick'), [{ kind: 'onPick', workspaceId: 'fresh-operation' }]);
+  assert.equal((await heroCalls(page, 'pick')).length, 2);
+  assert.equal((await heroCalls(page, 'create')).length, 2);
+});
+
+test('hero workspace add keyboard command pins native operation across replacement', { skip: modelPickerBrowserSkip }, async t => {
+  const page = await chromeMenuFixture(t, 'hero', { registrationScope: true });
+  await page.locator('[data-dsc-composer-context] > button').click();
+  await page.getByRole('menuitem', { name: /^添加工作区(?:…)?$/ }).press('Enter');
+  await page.waitForFunction(() => window.heroWorkspaceFixture.calls.some(x => x.kind === 'pick'));
+  await page.locator('[data-dsc-composer-context] > button').click();
+  await page.getByRole('menu').waitFor();
+  await page.evaluate(() => window.heroWorkspaceFixture.resolveDirectory('D:/fixture/late'));
+  await page.waitForFunction(() => window.heroWorkspaceFixture.calls.some(x => x.kind === 'create'));
+  await finishHeroAdoption(page);
+  assert.deepEqual(await heroCalls(page, 'onPick'), []);
+});
+
 for (const name of ['normal upsert', 'unrelated Session update', 'stable connection update']) {
   test('hero workspace add accepts adoption after ' + name, { skip: modelPickerBrowserSkip }, async t => {
     const page = await chromeMenuFixture(t, 'hero');
@@ -8447,7 +8619,7 @@ test('hero workspace separates project picker and more settings', async () => {
   const hero = bundle.match(/function makeHeroWorkspace\(ctx\) \{[\s\S]*?\n\}/)?.[0];
   assert.ok(hero, 'hero workspace factory is shipped');
   assert.match(hero, /const fallbackMenu = pane === 'project' && h\(Popover, \{ anchor:\s*projectAnchor,\s*label:\s*'选择项目'/);
-  assert.match(hero, /const menu = typeof renderFactorySlot === 'function'\s*\? renderFactorySlot\('workspace\.picker', \{\s*open: pane === 'project',\s*anchorRef: projectAnchor,\s*selectedId,\s*onPick: choose,\s*onClose: closeProject\s*\}, \{ fallback: fallbackMenu \}\)\s*: fallbackMenu;/);
+  assert.match(hero, /const menu = typeof renderFactorySlot === 'function'\s*\? renderFactorySlot\('workspace\.picker', \{\s*open: pane === 'project',\s*anchorRef: projectAnchor,\s*selectedId,\s*onPick: choose,\s*onClose: closeNativeProject\s*\}, \{ fallback: fallbackMenu \}\)\s*: fallbackMenu;/);
   assert.equal(hero.match(/renderFactorySlot\('workspace\.picker'/g)?.length, 1, 'the single unkeyed factory call stays mounted independently of pane');
   assert.match(hero, /ref:\s*moreAnchor[\s\S]*?'aria-label':\s*'更多设置'[\s\S]*?'aria-haspopup':\s*'dialog'/);
   assert.match(hero, /pane === 'more' && h\(HeroMorePanel, \{/);

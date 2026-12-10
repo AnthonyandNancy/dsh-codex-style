@@ -1764,6 +1764,16 @@ function makeHeroWorkspace(ctx) {
     const [pane, setPane] = useState(() => open ? 'project' : null);
     const alive = useRef(false);
     const requestOwner = useRef(null);
+    // Native flow forwards its latest callbacks. Pin the operation lineage,
+    // not the latest UI request; only a real enabled command may replace it.
+    const directoryOwner = useRef(null);
+    const [directoryRequest, setDirectoryRequest] = useState(null);
+    const pinDirectory = owner => {
+      directoryOwner.current = owner;
+      // Add/retry can run with pane already closed. Publish a new callback
+      // snapshot before the native occupant delivers its latest outcome.
+      setDirectoryRequest(owner);
+    };
     const [request, setRequest] = useState(null);
     const selection = useRef(selectedId);
     // 回调捕获本次 owner；迟到结果不能借用后来请求的 token。
@@ -1808,6 +1818,21 @@ function makeHeroWorkspace(ctx) {
         invalidate();
         offSessions(); offPanel(); offReset(); observer.disconnect();
       };
+    }, []);
+    useLayoutEffect(() => {
+      const command = event => {
+        const menu = findHeroWorkspaceMenu(projectAnchor.current);
+        const button = event.target.closest?.('button[role="menuitem"]');
+        if (!menu || !button || !menu.contains(button) || button.disabled ||
+            button.getAttribute('aria-disabled') === 'true') return;
+        // Observe the host command before React handles it, without changing
+        // the event or the host nodes. Keyboard activation also emits click.
+        if (button.querySelector('svg[data-icon="dsw-icon-plus-outline-regular"]')) {
+          pinDirectory(requestOwner.current);
+        } else directoryOwner.current = null;
+      };
+      document.addEventListener('click', command, true);
+      return () => document.removeEventListener('click', command, true);
     }, []);
     // 输入卡的宿主请求只打开项目选择；More 不向宿主选择任何工作区。
     useLayoutEffect(() => {
@@ -1855,8 +1880,24 @@ function makeHeroWorkspace(ctx) {
       setPane(current => current === 'project' ? null : current);
       onClose?.();
     }, [onClose]);
-    const choose = workspaceId => {
-      const owner = request;
+    const nativeCloseContext = useRef(null);
+    nativeCloseContext.current = { pane, closeProject };
+    const closeNativeProject = useCallback(() => {
+      // The host calls onClose before a real Add/retry. Ready-empty Add has
+      // no menu; retry may run with the menu closed or enabled after an error.
+      // A still-pending chooser's reopened menu is entirely disabled, so its
+      // ordinary dismissal must NOT reauthorize that old operation. Plugin
+      // dismissal uses closeProject directly, never this factory-only arm.
+      const snapshot = ctx.workspaces.list.getSnapshot();
+      const menu = findHeroWorkspaceMenu(projectAnchor.current);
+      const enabled = menu?.querySelector('button[role="menuitem"]:not(:disabled):not([aria-disabled="true"])');
+      if (nativeCloseContext.current.pane !== 'project' || enabled ||
+          (snapshot?.phase === 'ready' && !snapshot.items?.length)) {
+        pinDirectory(requestOwner.current);
+      }
+      nativeCloseContext.current.closeProject();
+    }, []);
+    const chooseWithOwner = (workspaceId, owner) => {
       if (!alive.current || !owner || requestOwner.current?.token !== owner.token ||
           !owner.content?.isConnected || owner.content.getAttribute('data-content-phase') !== 'hero' ||
           contextRef.current?.closest('[data-conversation-content]') !== owner.content ||
@@ -1864,10 +1905,16 @@ function makeHeroWorkspace(ctx) {
           heroWorkspaceMainSession(ctx) !== owner.mainSessionId ||
           ctx.layout.panelInfo.getSnapshot()?.activePanelId !== owner.panelId) return;
       requestOwner.current = null;
+      directoryOwner.current = null;
       setPane(null);
       projectAnchor.current?.focus({ preventScroll: true });
       onPick?.(workspaceId);
     };
+    // The ref only distinguishes a synchronous ordinary command (cleared by
+    // capture) from directory completion. Never borrow its future identity:
+    // a surviving adoption must retain this render's immutable owner snapshot.
+    const choose = workspaceId => chooseWithOwner(workspaceId,
+      directoryOwner.current ? directoryRequest : request);
     const closeMore = useCallback(restoreFocus => {
       if (restoreFocus) moreAnchor.current?.focus({ preventScroll: true });
       setPane(current => current === 'more' ? null : current);
@@ -1885,7 +1932,7 @@ function makeHeroWorkspace(ctx) {
         detail: row.path,
         leading: h(PrototypeIcon, { name: 'projectFolderClosed', className: 'dsc-project-picker-icon' }),
         selected: row.workspaceId === selectedId,
-        onClick: () => choose(row.workspaceId)
+        onClick: () => { directoryOwner.current = null; chooseWithOwner(row.workspaceId, request); }
       })),
       !items.length && h('div', { className: 'dsc-empty' }, '当前宿主未提供目录选择器'));
     const menu = typeof renderFactorySlot === 'function'
@@ -1894,7 +1941,7 @@ function makeHeroWorkspace(ctx) {
           anchorRef: projectAnchor,
           selectedId,
           onPick: choose,
-          onClose: closeProject
+          onClose: closeNativeProject
         }, { fallback: fallbackMenu })
       : fallbackMenu;
 
