@@ -6887,9 +6887,16 @@ function sidebarNativeMenuFixture(store, calls, kinds) {
   };
 }
 
-async function workspaceOverlayFixture(t, { showArchiveSettings = false, withHostCorners = false, nativeMenuTargets } = {}) {
+function readHostThemeSheets(asar) {
+  const styles = 'dsh/node_modules/@deepseek-ai/dsh-client-ui-theme/src/styles/';
+  return ['base', 'corner-shape', 'design-platform', 'focus', 'onboarding', 'scrollbar', 'gradient-shadow-text', 'shiki']
+    .map(name => asar.read(styles + name + '.css').toString('utf8')).join('\n');
+}
+
+async function workspaceOverlayFixture(t, { showArchiveSettings = false, withHostCorners = false, withHostTheme = false, withPermission = false, mountWindow = null, hostWindows = {}, nativeMenuTargets } = {}) {
   const asar = openModelPickerAsar(asarPath);
   const routes = new Map();
+  let releaseVersion;
   try {
     const prefix = 'dsh/node_modules/@deepseek-ai/dsh-web-frontend/dist/assets/';
     const asset = pattern => {
@@ -6898,6 +6905,18 @@ async function workspaceOverlayFixture(t, { showArchiveSettings = false, withHos
       return { name: path.basename(key), body: asar.read(key) };
     };
     const host = asset(/^index-.*\.js$/).body.toString('utf8');
+    if (Object.keys(hostWindows).length) {
+      const packages = 'dsh/node_modules/@deepseek-ai/';
+      releaseVersion = JSON.parse(asar.read(packages + 'dsh-client-modules/package.json')).version;
+      for (const [name, expose] of Object.entries(hostWindows)) {
+        const entry = asar.read(packages + 'dsh-client-ui-' + name + '/lib/client.js').toString('utf8');
+        const marker = 'return module.exports}});';
+        assert.ok(entry.includes(marker), 'missing installed host factory marker: ' + name);
+        routes.set('/window-' + name + '.js', ['text/javascript', entry.replace(marker,
+          'module.exports.fixture={' + expose + '};' + marker)]);
+      }
+    }
+
     const boot = host.match(/(?:const|let|var)\s+([$\w]+)=globalThis\.dshDesktopBoot/);
     const table = host.match(/function ([$\w]+)\(\)\{return\{react:/);
     assert.ok(boot && table, 'host module table must be discoverable');
@@ -6906,19 +6925,30 @@ async function workspaceOverlayFixture(t, { showArchiveSettings = false, withHos
     routes.set('/' + vendor.name, ['text/javascript', vendor.body]);
     routes.set('/host.css', ['text/css', asset(/^index-.*\.css$/).body]);
     routes.set('/vendor.css', ['text/css', asset(/^vendor-.*\.css$/).body]);
-    if (withHostCorners) routes.set('/host-corners.css', ['text/css', asar.read('dsh/node_modules/@deepseek-ai/dsh-client-ui-theme/src/styles/corner-shape.css')]);
+    if (withHostTheme) routes.set('/host-theme.css', ['text/css', readHostThemeSheets(asar)]);
+    else if (withHostCorners) routes.set('/host-corners.css', ['text/css', asar.read('dsh/node_modules/@deepseek-ai/dsh-client-ui-theme/src/styles/corner-shape.css')]);
   } finally { asar.close(); }
 
   const bundle = (await readFile(new URL('../lib/client.js', import.meta.url), 'utf8'))
-    .replace('    return module.exports;', 'module.exports.fixture = { makeWorkspaceTree, CSS_TEXT, createArchiveFlow, createArchiveNotice, ArchiveNotice, ArchiveConfirmation, ArchiveSettingsSection, useWorkspaceView, useArchiveVisibility }; return module.exports;');
+    .replace('    return module.exports;', 'module.exports.fixture = { makeWorkspaceTree, CSS_TEXT, createArchiveFlow, createArchiveNotice, ArchiveNotice, ArchiveConfirmation, ArchiveSettingsSection, useWorkspaceView, useArchiveVisibility, makePermissionPicker, SkillsDetail, ImageAnnotationViewer, SKILLS_CSS_TEXT, IMAGE_ANNOTATIONS_CSS_TEXT, mountCodexTheme }; return module.exports;');
   routes.set('/plugin.js', ['text/javascript', bundle]);
-  routes.set('/', ['text/html', `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/host.css"><link rel="stylesheet" href="/vendor.css">${withHostCorners ? '<link rel="stylesheet" href="/host-corners.css">' : ''}</head><body data-dsh-codex-style="fixture" data-dsc-color-scheme="light" style="margin:0"><div id="fixture" style="width:min(320px, 100vw); margin-top:40px"></div><script type="module">
+  routes.set('/', ['text/html', `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/host.css"><link rel="stylesheet" href="/vendor.css">${withHostTheme ? '<link rel="stylesheet" href="/host-theme.css">' : withHostCorners ? '<link rel="stylesheet" href="/host-corners.css">' : ''}</head><body data-dsh-codex-style="fixture" data-dsc-color-scheme="light" style="margin:0"><div id="fixture" style="width:min(320px, 100vw); margin-top:40px"></div><script type="module">
 import '/host.js';
+const hostWindowModules=new Map();
 let plugin;
-window.__ModuleLoader__={load:d=>{plugin=d.factory(Object.assign(id=>{if(!(id in fixtureModules))throw Error('Missing '+id);return fixtureModules[id];},{asset:x=>'/fixture-asset/'+x}));}};
+window.__ModuleLoader__={load:d=>{
+  const value=d.factory(Object.assign(id=>{
+    if(hostWindowModules.has(id))return hostWindowModules.get(id);
+    if(!(id in fixtureModules))throw Error('Missing '+id);
+    return fixtureModules[id];
+  },{asset:x=>'/fixture-asset/'+x}));
+  if(d.id.startsWith('@deepseek-ai/dsh-client-ui-')) hostWindowModules.set(d.id,value);
+  else plugin=value;
+}};
+for (const name of ${JSON.stringify(Object.keys(hostWindows))}) await import('/window-'+name+'.js');
 await import('/plugin.js');
 const React=fixtureModules.react,h=React.createElement;
-const {makeWorkspaceTree,CSS_TEXT,createArchiveFlow,createArchiveNotice,ArchiveNotice,ArchiveConfirmation,ArchiveSettingsSection,useWorkspaceView,useArchiveVisibility}=plugin.fixture;
+const {makeWorkspaceTree,CSS_TEXT,createArchiveFlow,createArchiveNotice,ArchiveNotice,ArchiveConfirmation,ArchiveSettingsSection,useWorkspaceView,useArchiveVisibility,makePermissionPicker}=plugin.fixture;
 const style=document.createElement('style');style.textContent=CSS_TEXT;document.head.append(style);
 const store=value=>{
   const listeners=new Set();
@@ -6931,7 +6961,7 @@ const catalog=store({phase:'ready',ids:['s1','s2'],byId:{
   s1:{id:'s1',title:'会话摘要 Alpha',updatedAt:100,retainedBy:{mainView:1}},
   s2:{id:'s2',title:'会话摘要 Beta',cwd:'C:/test/session-beta',updatedAt:200}
 }});
-const calls=window.calls={reveal:[],order:[],delete:[],rename:[],archive:[],unarchive:[],fork:[],pins:[],openSession:[],nativeMenuTargets:[],nativeMenuSelections:[],nativeMenuDisposals:[],nativeMenuDetaches:[],nativeMenuOpens:0};
+const calls=window.calls={reveal:[],order:[],delete:[],rename:[],archive:[],unarchive:[],fork:[],pins:[],openSession:[],nativeMenuTargets:[],nativeMenuSelections:[],nativeMenuDisposals:[],nativeMenuDetaches:[],nativeMenuOpens:0,permission:[]};
 const nativeKinds=${JSON.stringify(nativeMenuTargets ?? null)};
 const nativeMenus=nativeKinds && (${sidebarNativeMenuFixture.toString()})(store,calls,nativeKinds);
 const resetListeners=new Set();
@@ -7005,6 +7035,14 @@ ctx.uiWorkspace={
 };
 const notice=createArchiveNotice(id=>ctx.uiWorkspace.unarchiveSession(id));
 const archive=createArchiveFlow(ctx,notice);
+const permissions=store({revision:1,value:{options:[
+  {value:'workspace-write'}, {value:'auto'}, {value:'danger-full-access'}
+]}});
+const permissionProjection=()=>({currentValue:'workspace-write'});
+ctx.sessions.binding=id=>({session:{command:async command=>{
+  calls.permission.push([id,command]);return {ok:true,value:{matched:true}};
+}}});
+const PermissionPicker=makePermissionPicker(ctx,{store:permissions},()=>archive.confirmation.getSnapshot()!=null);
 const completions=store(new Set());
 const WorkspaceTree=makeWorkspaceTree(ctx,completions,archive);
 function FixtureTree({active}){
@@ -7018,6 +7056,7 @@ window.overlayFixture={ctx, a, b, nativeMenus,
   resetConnection:()=>{archive.reset();for(const listener of resetListeners) listener();},
   finishDelete:result=>pendingDeletes.shift()(result), rejectDelete:message=>pendingDeletes.shift()(null,message),
   updateWorkspaceItems:items=>workspaces.set({...workspaces.getSnapshot(),items}),
+  replaceCatalog:catalog.set,
   setCompletions:ids=>completions.set(new Set(ids)),
   setArchiveActivity:activity=>{archiveActivity=activity;}, archiveFromElsewhere,
   deferArchiveRefusal:()=>{deferRefusal=true;}, releaseArchiveRefusal:()=>{releaseRefusal();releaseRefusal=undefined;},
@@ -7027,12 +7066,19 @@ window.overlayFixture={ctx, a, b, nativeMenus,
   render:(active,showTree=true)=>root.render(h(React.Fragment,null,
     h('div',{className:'dsc-window-sidebar-toggle'},h('button',{type:'button'},'切换侧栏')),
     showTree && h(FixtureTree,{active}),
+    ${withPermission} && h('div',{style:{position:'fixed',inset:'8px 12px auto auto'}},
+      h(PermissionPicker,{sessionId:'s1',useProjection:permissionProjection})),
     ${showArchiveSettings} && h('article',{style:{position:'absolute',inset:'32px 24px auto 380px'}},h(ArchiveSettingsSection,{ctx,archiveFallback})),
     h(ArchiveNotice,{notice}),
     h(ArchiveConfirmation,{archive,locale:ctx.locale,workspaces}))),
   unmountTree:()=>overlayFixture.render(true,false),
   unmount:()=>{archive.dispose();notice.dispose();root.unmount();}};
-overlayFixture.render(true);
+if (${Boolean(mountWindow)}) await (${mountWindow?.toString() ?? '() => {}'})(React, plugin.fixture, root, {
+  style, archive, mountTheme: (${mountFixtureWindowTheme.toString()}), releaseVersion: ${JSON.stringify(releaseVersion)},
+  pick: name => hostWindowModules.get('@deepseek-ai/dsh-client-ui-'+name)?.fixture,
+  archiveUI: h(ArchiveConfirmation,{archive,locale:ctx.locale,workspaces})
+});
+else overlayFixture.render(true);
 </script></body></html>`]);
 
   const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
@@ -7049,7 +7095,7 @@ overlayFixture.render(true);
   await page.goto('http://workspace-overlays.fixture/');
   const project = title => page.locator('.dsc-project').filter({ hasText: title });
   const trigger = title => project(title).getByRole('button', { name: '项目菜单', exact: true });
-  try { await trigger('项目 A').waitFor(); }
+  try { await (mountWindow ? page.locator('[data-window-fixture-ready]') : trigger('项目 A')).waitFor(); }
   catch (error) { throw new Error('workspace fixture failed to mount: ' + errors.join(' | '), { cause: error }); }
   const menu = page.getByRole('menu', { name: '项目菜单', exact: true });
   const open = async title => { const button = trigger(title); await button.focus(); await button.press('Enter'); await menu.waitFor(); };
@@ -7205,6 +7251,27 @@ test('sidebar thread menu returns focus to the same row when its inline trigger 
   assert.equal(await main.evaluate(node => node === document.activeElement), true, 'focus stays with the clicked row occurrence');
   assert.deepEqual(await page.evaluate(() => calls.archive), []);
   assert.deepEqual(errors, []);
+});
+
+test('sidebar thread rename restores the same row when its inline trigger is hidden', { skip: modelPickerBrowserSkip }, async t => {
+  const { page } = await workspaceOverlayFixture(t);
+  const row = archiveRow(page, '会话摘要 Beta');
+  const main = row.locator('.dsc-thread-main');
+  const actions = row.locator('.dsc-thread-actions');
+  const menu = page.getByRole('menu', { name: '对话菜单', exact: true });
+  const rename = menu.getByRole('menuitem', { name: '重命名', exact: true });
+  const dialog = page.getByRole('dialog', { name: '重命名聊天', exact: true });
+  await row.hover();
+  await row.getByRole('button', { name: '归档聊天', exact: true }).click({ button: 'right' });
+  await rename.hover();
+  await actions.waitFor({ state: 'hidden' });
+  await rename.click();
+  await dialog.waitFor();
+  await actions.waitFor({ state: 'hidden' });
+  await dialog.getByRole('textbox').press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+  assert.equal(await main.evaluate(node => node === document.activeElement), true,
+    'a hidden inline button falls back to its own live row, not the sidebar toggle');
 });
 
 test('sidebar copy submenu uses the clicked session for each native action', { skip: modelPickerBrowserSkip }, async t => {
@@ -7424,7 +7491,7 @@ test('sidebar command access keys are local and honor disabled state', { skip: m
   const pin = command(thread, '置顶');
   const archive = command(thread, '归档');
   const copy = command(thread, '复制');
-  const renameDialog = page.getByRole('dialog', { name: '重命名对话', exact: true });
+  const renameDialog = page.getByRole('dialog', { name: '重命名聊天', exact: true });
   const dispatch = (key, init) => page.evaluate(([key, init]) => document.activeElement.dispatchEvent(
     new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init })
   ), [key, init]);
@@ -7553,7 +7620,7 @@ test('sidebar thread rename rechecks the menu target at submission and connectio
   });
   const beta = archiveRow(page, '会话摘要 Beta').locator('.dsc-thread-main');
   const menu = page.getByRole('menu', { name: '对话菜单', exact: true });
-  const dialog = page.getByRole('dialog', { name: '重命名对话', exact: true });
+  const dialog = page.getByRole('dialog', { name: '重命名聊天', exact: true });
   const save = dialog.getByRole('button', { name: '保存', exact: true });
   const edit = async () => {
     await beta.press('Shift+F10');
@@ -7581,7 +7648,7 @@ test('sidebar thread rename rechecks the menu target at submission and connectio
 });
 
 test('thread rename uses compact geometry without changing submit behavior', { skip: modelPickerBrowserSkip }, async t => {
-  const { page } = await workspaceOverlayFixture(t, { withHostCorners: true });
+  const { page } = await workspaceOverlayFixture(t, { withHostTheme: true });
   await page.evaluate(() => {
     overlayFixture.ctx.sessions.using = (id, { source }, use) => use({
       binding: { session: { async rename(title) {
@@ -7594,16 +7661,91 @@ test('thread rename uses compact geometry without changing submit behavior', { s
   await row.locator('.dsc-thread-main').press('Shift+F10');
   await page.getByRole('menu', { name: '对话菜单', exact: true })
     .getByRole('menuitem', { name: '重命名', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: '重命名对话', exact: true });
+  const dialog = page.locator('.dsc-modal__panel--rename-thread');
+  await dialog.waitFor();
+  assert.equal(await dialog.getByRole('heading', { name: '重命名聊天', exact: true }).count(), 1);
+  assert.equal(await dialog.getAttribute('data-dsc-window'), 'rename-thread');
   const input = dialog.getByRole('textbox', { name: '对话名称', exact: true });
   const save = dialog.getByRole('button', { name: '保存', exact: true });
   for (const theme of ['light', 'dark']) {
-    await page.evaluate(value => { document.body.dataset.dscColorScheme = value; }, theme);
+    await page.evaluate(value => {
+      document.body.dataset.dscColorScheme = value;
+      document.body.toggleAttribute('data-ds-dark-theme', value === 'dark');
+    }, theme);
+    await input.focus();
     const metrics = await readOverlayGeometry(dialog);
     assert.equal(metrics.width, 420);
     assert.equal(metrics.padding, '20px');
-    assert.equal(metrics.radius, metrics.squircle ? '20px' : '16px');
+    assert.equal(metrics.radius, '20px');
+    const details = await dialog.evaluate(panel => {
+      const field = panel.querySelector('.dsc-modal__field');
+      const buttons = [...panel.querySelectorAll('.dsc-modal__actions button')];
+      const bounds = node => node.getBoundingClientRect();
+      const fg = getComputedStyle(field);
+      const marker = getComputedStyle(panel).getPropertyValue('corner-shape');
+      const round = marker === 'round' || marker === 'superellipse(1)';
+      return {
+        title: document.getElementById(panel.getAttribute('aria-labelledby'))?.textContent,
+        description: document.getElementById(panel.getAttribute('aria-describedby'))?.textContent,
+        height: bounds(panel).height, round,
+        field: [bounds(field).width, bounds(field).height, bounds(field).top - bounds(panel).top],
+        icons: field.querySelectorAll('svg').length,
+        fieldColor: fg.backgroundColor, fieldBorder: fg.borderTopColor,
+        gap: bounds(buttons[1]).left - bounds(buttons[0]).right,
+        actions: buttons.map(button => {
+          const style = getComputedStyle(button);
+          return [bounds(button).width, bounds(button).height, style.backgroundColor, style.borderTopColor, style.color];
+        })
+      };
+    });
+    assert.equal(details.title, '重命名聊天');
+    assert.equal(details.description, '保持简短且易于识别');
+    assert.equal(details.height, 184);
+    if (metrics.squircle) assert.ok(details.round, 'standard rounded corners, not the host superellipse');
+    assert.deepEqual(details.field, [380, 36, 84]);
+    assert.equal(details.icons, 0);
+    assert.equal(details.gap, 12);
+    for (const action of details.actions) assert.deepEqual(action.slice(0, 2), [62, 32]);
+    if (theme === 'light') {
+      assert.equal(details.fieldColor, 'rgb(255, 255, 255)');
+      assert.equal(details.fieldBorder, 'rgb(0, 122, 204)');
+      assert.deepEqual(details.actions[0].slice(2, 4), ['rgb(255, 255, 255)', 'rgb(230, 230, 230)']);
+      assert.equal(details.actions[1][2], 'rgb(0, 0, 0)');
+    } else {
+      assert.equal(details.fieldBorder, 'rgb(51, 156, 255)');
+      assert.deepEqual([details.actions[1][2], details.actions[1][4]], ['rgb(245, 245, 245)', 'rgb(13, 13, 13)']);
+    }
     assertOverlayMaterial(metrics, theme, 'blur(24px)');
+  }
+  // Emulate an engine that drops the optional paint rules, not just its CSS.supports result.
+  const glassRulesRemoved = await page.evaluate(() => {
+    let removed = 0;
+    const prune = owner => {
+      for (let index = owner.cssRules.length - 1; index >= 0; index--) {
+        const rule = owner.cssRules[index];
+        if (rule instanceof CSSSupportsRule
+          && rule.conditionText.includes('backdrop-filter: blur(24px)')
+          && rule.cssText.includes('.dsc-modal__panel--rename-thread')) {
+          owner.deleteRule(index);
+          removed++;
+        } else {
+          rule.style?.removeProperty('corner-shape');
+          if (rule.cssRules) prune(rule);
+        }
+      }
+    };
+    for (const sheet of document.styleSheets) prune(sheet);
+    return removed;
+  });
+  assert.equal(glassRulesRemoved, 1);
+  for (const [theme, fill] of [['light', 'rgb(255, 255, 255)'], ['dark', 'rgb(45, 45, 45)']]) {
+    await page.evaluate(value => {
+      document.body.dataset.dscColorScheme = value;
+      document.body.toggleAttribute('data-ds-dark-theme', value === 'dark');
+    }, theme);
+    const metrics = await readOverlayGeometry(dialog);
+    assert.deepEqual([metrics.width, metrics.radius, metrics.fill], [420, '20px', fill]);
+    assert.ok(!metrics.blur || metrics.blur === 'none');
   }
   await input.fill('  修改后的对话  ');
   await save.click();
@@ -7619,6 +7761,1204 @@ test('thread rename uses compact geometry without changing submit behavior', { s
     ['s1', 'workspaceOperation', '修改后的对话'],
     ['s1', 'workspaceOperation', '修改后的对话']
   ]);
+});
+
+test('window form geometry: project short viewport', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, menu, open } = await workspaceOverlayFixture(t, { withHostTheme: true });
+  await open('项目 B');
+  await menu.getByRole('menuitem', { name: '编辑', exact: true }).click();
+  const edit = page.getByRole('dialog', { name: '编辑项目', exact: true });
+  await edit.waitFor();
+  const field = edit.locator('.dsc-modal__field');
+  const source = edit.locator('.dsc-modal__source');
+  assert.equal((await field.boundingBox()).height, 36);
+  assert.equal(await field.locator('svg').count(), 1);
+  assert.equal(await edit.getAttribute('data-dsc-window'), 'edit-workspace');
+  assert.equal((await edit.boundingBox()).width, 520);
+  assert.equal((await source.boundingBox()).height, 48);
+  assert.equal(await source.locator('input,button').count(), 0);
+  assert.equal(await source.locator('.dsc-modal__path').getAttribute('title'), await page.evaluate(() => overlayFixture.b.path));
+  await page.setViewportSize({ width: 278, height: 135 });
+  const box = await edit.boundingBox();
+  assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= 278 && box.y + box.height <= 135, JSON.stringify(box));
+  assert.equal(await edit.evaluate(node => node.scrollWidth <= node.clientWidth && node.scrollHeight > node.clientHeight), true);
+  await edit.getByRole('button', { name: '保存', exact: true }).click();
+  await edit.waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => calls.rename), []);
+});
+
+function bootOwnWindowDetails(React, exports, root) {
+  const { SkillsDetail, ImageAnnotationViewer, SKILLS_CSS_TEXT, IMAGE_ANNOTATIONS_CSS_TEXT } = exports;
+  for (const css of [SKILLS_CSS_TEXT, IMAGE_ANNOTATIONS_CSS_TEXT]) {
+    document.head.appendChild(document.createElement('style')).textContent = css;
+  }
+  const h = React.createElement;
+  const scope = { sessionId: 'skill-fixture', cwd: 'C:/fixture' };
+  const docs = [
+    '# Window fixture',
+    ('path-' + 'MixedLongPath项目'.repeat(60) + '\n\n').repeat(14),
+    '~~~text\n' + 'longCodeColumn_'.repeat(100) + '\n~~~'
+  ].join('\n\n');
+  const skill = sample => ({
+    name: sample === 'long' ? '技能' + 'SkillFixture名称'.repeat(28)
+      : sample === 'boundary' ? '技能' + 'SkillFixture名称'.repeat(4) + '0123456789' : sample,
+    description: 'C:/fixture/' + 'LongPathWithoutBreaks'.repeat(60),
+    path: 'C:/fixture/SKILL.md', invocation: { userInvocable: sample === 'long' || sample === 'boundary' }
+  });
+  const controller = {
+    async content({ name }) {
+      if (name === 'error') throw new Error('Cannot read fixture skill');
+      return { content: name === 'empty' ? '' : docs };
+    }
+  };
+  const calls = window.detailCalls = { paths: [], downloads: [], complete: [] };
+  const ctx = { remote: { session: { async openWorkspacePath(value) { calls.paths.push(value); return { ok: true }; } } } };
+  const src = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="800" height="500"><rect width="800" height="500" fill="teal"/></svg>');
+  const images = [
+    { key: 'first', name: '图像名称'.repeat(36) + '.png', src, width: 800, height: 500 },
+    { key: 'second', name: '第二张 · second.png', src, width: 800, height: 500 }
+  ];
+  function Fixture() {
+    const [selected, setSelected] = React.useState('');
+    const opener = React.useRef(null);
+    const open = (event, sample) => { opener.current = event.currentTarget; setSelected(sample); };
+    const close = () => setSelected('');
+    return h('div', { 'data-window-fixture-ready': '' },
+      ...['long', 'boundary', 'error', 'empty', 'media'].map(sample => h('button', { key: sample, onClick: event => open(event, sample) }, sample)),
+      selected === 'media' ? h(ImageAnnotationViewer, {
+        images, onClose: close, onDownload: image => calls.downloads.push(image.key),
+        onComplete: payload => { calls.complete.push(payload); }
+      }) : selected && h(SkillsDetail, { ctx, controller, scope, skill: skill(selected), onClose: close,
+        restoreFocus: () => opener.current?.focus() }));
+  }
+  root.render(h(Fixture));
+}
+
+async function assertWithinViewport(locator, width, height) {
+  const box = await locator.boundingBox();
+  assert.ok(box && box.width > 0 && box.height > 0 && box.x >= -.5 && box.y >= -.5
+    && box.x + box.width <= width + .5 && box.y + box.height <= height + .5,
+  'expected ' + JSON.stringify(box) + ' to fit ' + width + '×' + height);
+  return box;
+}
+
+test('window detail geometry: Markdown and short-window scroll have separate owners', { skip: modelPickerBrowserSkip }, async t => {
+  const { page } = await workspaceOverlayFixture(t, { withHostTheme: true, mountWindow: bootOwnWindowDetails });
+  const opener = name => page.getByRole('button', { name, exact: true });
+  const dialog = page.locator('.dsc-skills-dialog');
+  const preview = dialog.locator('.dsc-skills-preview');
+  const close = dialog.getByRole('button', { name: '关闭', exact: true });
+  const more = dialog.getByRole('button', { name: '更多', exact: true });
+  const read = () => dialog.evaluate(node => {
+    const geometry = el => ({ overflow: getComputedStyle(el).overflowY, height: el.clientHeight,
+      scroll: el.scrollHeight, width: el.clientWidth, scrollWidth: el.scrollWidth });
+    const body = node.querySelector('.dsc-skills-preview');
+    const code = body.querySelector('pre');
+    return { shell: geometry(node), body: geometry(body), desc: geometry(node.querySelector('.dsc-skills-dialog-desc')),
+      code: code && geometry(code), fill: getComputedStyle(node).backgroundColor };
+  });
+  await opener('long').click();
+  await preview.locator('pre').waitFor();
+  const normal = await read();
+  assert.equal((await assertWithinViewport(dialog, 900, 640)).width, 600);
+  assert.ok(normal.body.scroll > normal.body.height && normal.body.height > 0 && normal.body.overflow === 'auto', JSON.stringify(normal));
+  await more.click();
+  const menu = page.getByRole('menu', { name: '技能操作' });
+  await menu.getByRole('menuitem', { name: '复制 Markdown' }).waitFor();
+  await page.keyboard.press('Escape');
+  await menu.waitFor({ state: 'detached' });
+  assert.ok(await dialog.isVisible());
+  await more.click();
+  await menu.getByRole('menuitem', { name: '在文件资源管理器中显示' }).click();
+  assert.deepEqual(await page.evaluate(() => detailCalls.paths), [{ path: 'C:/fixture/SKILL.md', action: 'reveal' }]);
+  await more.focus();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+  assert.ok(await opener('long').evaluate(node => document.activeElement === node));
+
+  await page.evaluate(() => {
+    document.body.dataset.dscColorScheme = 'dark';
+    document.body.setAttribute('data-ds-dark-theme', '');
+  });
+  await page.setViewportSize({ width: 278, height: 135 });
+  await opener('long').click();
+  await preview.locator('pre').waitFor();
+  await assertWithinViewport(dialog, 278, 135);
+  const short = await read();
+  assert.notEqual(short.fill, normal.fill);
+  assert.ok(short.shell.scroll > short.shell.height && short.shell.overflow === 'auto', JSON.stringify(short));
+  assert.equal(short.body.scroll, short.body.height, 'no second vertical preview scroller in a short window');
+  assert.equal(short.desc.scroll, short.desc.height, 'no nested description scroller in a short window');
+  for (const sample of [normal, short]) {
+    assert.equal(sample.shell.scrollWidth, sample.shell.width);
+    assert.equal(sample.body.scrollWidth, sample.body.width);
+    assert.ok(sample.code.scrollWidth > sample.code.width, 'a long code line scrolls locally');
+  }
+  const tryButton = dialog.getByRole('button', { name: '立即试用' });
+  await tryButton.scrollIntoViewIfNeeded();
+  await assertWithinViewport(tryButton, 278, 135);
+  await close.click();
+  for (const [sample, message] of [['error', /Cannot read fixture skill/], ['empty', /该技能没有正文/]]) {
+    await opener(sample).click();
+    await preview.getByText(message).waitFor();
+    assert.equal(await dialog.getByRole('button', { name: '立即试用' }).count(), 0);
+    await close.click();
+  }
+});
+
+test('window detail geometry: the preview stays readable across the short-window breakpoint', { skip: modelPickerBrowserSkip }, async t => {
+  const { page } = await workspaceOverlayFixture(t, { withHostTheme: true, mountWindow: bootOwnWindowDetails });
+  const dialog = page.locator('.dsc-skills-dialog');
+  const preview = dialog.locator('.dsc-skills-preview');
+  await page.getByRole('button', { name: 'boundary', exact: true }).click();
+  await preview.locator('pre').waitFor();
+  for (const height of [360, 361, 400, 480]) {
+    await page.setViewportSize({ width: 278, height });
+    await assertWithinViewport(dialog, 278, height);
+    await preview.locator('h1').scrollIntoViewIfNeeded();
+    const metrics = await preview.evaluate(node => {
+      const style = getComputedStyle(node);
+      const heading = node.querySelector('h1').getBoundingClientRect();
+      const shell = node.closest('.dsc-skills-dialog').getBoundingClientRect();
+      const end = Math.min(node.getBoundingClientRect().bottom, shell.bottom);
+      return {
+        content: node.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom),
+        headingFits: heading.top >= shell.top && heading.bottom <= end + .5,
+        overflow: style.overflowY, width: node.clientWidth, scrollWidth: node.scrollWidth
+      };
+    });
+    assert.ok(metrics.content >= 40 && metrics.headingFits, height + ': ' + JSON.stringify(metrics));
+    assert.equal(metrics.overflow, height === 360 ? 'visible' : 'auto');
+    assert.equal(metrics.scrollWidth, metrics.width);
+  }
+});
+
+test('window media geometry: top and bottom controls preserve the full-screen stage', { skip: modelPickerBrowserSkip }, async t => {
+  const { page } = await workspaceOverlayFixture(t, { withHostTheme: true, mountWindow: bootOwnWindowDetails });
+  const opener = page.getByRole('button', { name: 'media', exact: true });
+  const viewer = page.getByRole('dialog', { name: '图片预览与批注' });
+  const stage = viewer.locator('.dsc-ia-stage');
+  const canvas = stage.locator('.dsc-ia-canvas');
+  const top = viewer.locator('.dsc-ia-top');
+  const zoom = viewer.getByRole('button', { name: '缩放比例' });
+  const menu = viewer.getByRole('menu', { name: '缩放比例' });
+  const stageBox = { x: 0, y: 0, width: 900, height: 640 };
+  await opener.click();
+  assert.deepEqual(await stage.boundingBox(), stageBox);
+  const atOne = await canvas.boundingBox();
+  assert.equal((await top.boundingBox()).y, 0);
+  await page.evaluate(() => document.documentElement.setAttribute('data-windows-titlebar', ''));
+  assert.equal((await top.boundingBox()).y, 36);
+  assert.deepEqual(await stage.boundingBox(), stageBox);
+  await zoom.click();
+  await menu.getByRole('menuitem', { name: '200%' }).click();
+  assert.equal((await canvas.boundingBox()).width, atOne.width * 2);
+  await page.mouse.move(450, 250);
+  await page.mouse.down();
+  await page.mouse.move(490, 280, { steps: 4 });
+  await page.mouse.up();
+  assert.ok(Math.abs((await canvas.boundingBox()).x - (atOne.x - atOne.width / 2 + 40)) < 1);
+  await viewer.getByRole('button', { name: '适应窗口' }).click();
+  assert.deepEqual(await canvas.boundingBox(), atOne);
+  await zoom.click();
+  await menu.waitFor();
+  await page.keyboard.press('Escape');
+  await menu.waitFor({ state: 'detached' });
+  assert.ok(await viewer.isVisible());
+  await viewer.getByRole('button', { name: '下载图片' }).click();
+  assert.deepEqual(await page.evaluate(() => detailCalls.downloads), ['first']);
+  await viewer.getByRole('button', { name: '下一张图片' }).click();
+  await stage.getByRole('img', { name: '第二张 · second.png' }).waitFor();
+  await viewer.getByRole('button', { name: '添加评论', exact: true }).click();
+
+  const image = await canvas.boundingBox();
+  const makeDraft = () => page.mouse.click(image.x + image.width * .35, image.y + image.height * .55);
+  const draft = viewer.locator('.dsc-ia-popup-input');
+  await makeDraft();
+  await draft.fill('不提交此草稿');
+  await draft.press('Escape');
+  await draft.waitFor({ state: 'detached' });
+  assert.ok(await viewer.isVisible());
+  await makeDraft();
+  await draft.fill('保留这条备注');
+  await draft.press('Enter');
+  await draft.waitFor({ state: 'detached' });
+
+  const lightFill = await zoom.evaluate(node => getComputedStyle(node).backgroundColor);
+  await page.evaluate(() => {
+    document.body.dataset.dscColorScheme = 'dark';
+    document.body.setAttribute('data-ds-dark-theme', '');
+  });
+  await page.setViewportSize({ width: 278, height: 135 });
+  assert.deepEqual(await stage.boundingBox(), { x: 0, y: 0, width: 278, height: 135 });
+  assert.equal((await top.boundingBox()).y, 36);
+  assert.notEqual(await zoom.evaluate(node => getComputedStyle(node).backgroundColor), lightFill);
+  for (const button of await viewer.locator('.dsc-ia-actions button').all()) {
+    const box = await assertWithinViewport(button, 278, 135);
+    assert.ok(box.width >= 28 && box.height >= 28, JSON.stringify(box));
+    assert.ok(await button.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      return node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    }), await button.getAttribute('aria-label'));
+  }
+  await zoom.click();
+  await assertWithinViewport(menu, 278, 135);
+  await menu.getByRole('menuitem', { name: '200%' }).click();
+  const bottom = viewer.getByRole('toolbar', { name: '批注操作' });
+  const grip = bottom.getByRole('button', { name: '拖动批注栏' });
+  const beforeDrag = await assertWithinViewport(bottom, 278, 135);
+  const handle = await grip.boundingBox();
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(270, handle.y + handle.height / 2, { steps: 4 });
+  await page.mouse.up();
+  const afterDrag = await assertWithinViewport(bottom, 278, 135);
+  assert.ok(afterDrag.x > beforeDrag.x && afterDrag.x + afterDrag.width <= 270.5);
+  const done = viewer.getByRole('button', { name: '完成批注' });
+  await assertWithinViewport(done, 278, 135);
+  await done.click();
+  await viewer.waitFor({ state: 'detached' });
+  assert.ok(await opener.evaluate(node => document.activeElement === node));
+  const saved = await page.evaluate(() => detailCalls.complete);
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].image.key, 'second');
+  assert.deepEqual(saved[0].all.map(item => item.key), ['first', 'second']);
+  assert.equal(saved[0].state.comments.length, 1);
+  const { text, x, y } = saved[0].state.comments[0];
+  assert.equal(text, '保留这条备注');
+  assert.ok(Math.abs(x - .35) < .005 && Math.abs(y - .55) < .005, JSON.stringify({ x, y }));
+});
+
+function mountFixtureWindowTheme(plugin, style, releaseVersion) {
+  let disposeTheme = () => {};
+  let scheme = 'light', sync;
+  const color = value => {
+    scheme = value;
+    document.body.toggleAttribute('data-ds-dark-theme', value === 'dark');
+    sync?.({ active: { colorScheme: scheme } });
+  };
+  const disable = () => {
+    disposeTheme(); disposeTheme = () => {};
+    style.sheet.disabled = true;
+    document.body.removeAttribute('data-dsh-codex-style');
+  };
+  const enable = (version = releaseVersion) => {
+    disable();
+    const cleanups = [];
+    const theme = { getTheme: () => ({ active: { colorScheme: scheme } }), overrideTokens: () => () => {} };
+    const modules = version === null ? undefined : { manifest: { release: { version } } };
+    const ctx = { theme, get: name => name === 'modules' ? modules : undefined,
+      effect: run => cleanups.push(run()), on: (_event, listener) => { sync = listener; return () => { sync = undefined; }; } };
+    plugin.mountCodexTheme(ctx, {}, {});
+    disposeTheme = () => cleanups.reverse().forEach(dispose => dispose?.());
+    style.sheet.disabled = false;
+    document.body.dataset.dshCodexStyle = 'fixture';
+  };
+  return { enable, disable, color };
+}
+
+function bootHostWindowGeometry(R, plugin, root, { style, pick, releaseVersion, archive, archiveUI, mountTheme }) {
+  const h = R.createElement;
+  const { Modal, Button, RiskConfirmation } = fixtureModules['@deepseek-ai/dsh-client-ui-primitives'];
+  const { DirectoryBrowser } = pick('directory-picker-browse');
+  const { RenameForm, WorkspaceDialogs } = pick('workspace');
+  const { InstallDialog } = pick('plugin-manager');
+  const calls = { create: [], choose: [], rename: [], warning: 0, retry: 0, back: 0, list: [] };
+  const t = (key, params) => params?.name ? key + ' ' + params.name : key;
+
+  const { enable, disable, color } = mountTheme(plugin, style, releaseVersion);
+
+  const home = '/fixture/home';
+  const folders = Array.from({ length: 22 }, (_, index) => ({ name: 'Folder ' + index,
+    path: home + '/Folder ' + index, hidden: false }));
+  const listDirectory = async (requested = home) => {
+    const path = requested.replace(/\/$/, '');
+    calls.list.push(path);
+    return { path, home, truncated: false,
+      crumbs: path === home ? [{ path: home, name: 'Home' }]
+        : [{ path: home, name: 'Home' }, { path, name: path.split('/').at(-1) }],
+      entries: path === home ? folders : [] };
+  };
+  const createDirectory = async (path, name) => {
+    calls.create.push([path, name]);
+    if (calls.create.length === 1) throw new Error('Fixture creation failed');
+    const created = path + '/' + name;
+    folders.unshift({ name, path: created, hidden: false });
+    return created;
+  };
+  const rename = async (...args) => { calls.rename.push(args); };
+  const long = 'Averylongidentifierwithoutlinebreaks'.repeat(16);
+  function Fixture() {
+    const [window, setWindow] = R.useState('');
+    const [checked, setChecked] = R.useState(false);
+    const [detailsOpen, setDetailsOpen] = R.useState(true);
+    const close = R.useCallback(() => setWindow(''), []);
+    const install = { phase: 'failed', open: true, spec: 'fixture-package', runs: [], attempts: null, detailsOpen,
+      failure: null, logPath: null, installed: null, subject: { name: 'Fixture package', description: long } };
+    return h('div', { 'data-window-fixture-ready': '' },
+      ...['standard', 'risk', 'chat', 'project', 'directory', 'wizard'].map(name => h('button', {
+        key: name, onClick: () => { setChecked(false); setWindow(name); }
+      }, name)),
+      h('button', { id: 'start-archive', onClick: event => archive.request('s1', [event.currentTarget]) }, 'archive'),
+      h('input', { className: 'GAkraW_renameInput', 'data-modal-autofocus': true, 'aria-label': 'Unrelated inline field' }),
+      h(Modal, { open: window === 'standard', onClose: close, title: 'Standard host window', closeLabel: 'Dismiss standard',
+        description: 'A standard modal description.',
+        footer: h(Button, { variant: 'primary', onClick: close }, 'Accept standard') },
+        h('p', null, 'Standard body ' + long)),
+      h(RiskConfirmation, { open: window === 'risk', title: 'Risk warning', acknowledgeLabel: 'I understand',
+        description: 'Risk ' + long, cancelLabel: 'Cancel risk', closeLabel: 'Dismiss risk', confirmLabel: 'Confirm risk',
+        acknowledged: checked, onAcknowledgedChange: setChecked, onCancel: close, onConfirm: () => { calls.warning++; close(); } }),
+      window === 'chat' && h(RenameForm, { request: { sessionId: 'native-chat', currentTitle: 'Original chat' },
+        renameSession: rename, onSettle: close, t }),
+      window === 'project' && h(WorkspaceDialogs, { request: { action: 'rename', workspaceId: 'native-project',
+        displayTitle: 'Original workspace', storedTitle: 'Original workspace' }, workspaces: [],
+        renameWorkspace: rename, settleWorkspaceAction: close, t }),
+      h(DirectoryBrowser, { open: window === 'directory', listDirectory, createDirectory, busy: false, t,
+        onOpen: path => { calls.choose.push(path); close(); }, onClose: close }),
+      window === 'wizard' && h(InstallDialog, { install, t, onClose: close, onToggleDetails: () => setDetailsOpen(old => !old),
+        onRun: () => { calls.retry++; close(); }, onCancel: () => { calls.back++; close(); } }),
+      archiveUI);
+  }
+  enable();
+  globalThis.hostWindowsFixture = { calls, enable, disable, color, releaseVersion };
+  root.render(h(Fixture));
+}
+
+const hostGeometryModules = {
+  'directory-picker-browse': 'DirectoryBrowser',
+  'workspace': 'RenameForm, WorkspaceDialogs',
+  'plugin-manager': 'InstallDialog'
+};
+const hostGeometryFixture = t => workspaceOverlayFixture(t, { withHostTheme: true,
+  mountWindow: bootHostWindowGeometry, hostWindows: hostGeometryModules });
+
+test('host window geometry: actual standard and risk dialogs fit inside the frame', { skip: modelPickerBrowserSkip }, async t => {
+  const { page } = await hostGeometryFixture(t);
+  const open = name => page.getByRole('button', { name, exact: true }).click();
+  const standard = page.getByRole('dialog', { name: 'Standard host window' });
+  const risk = page.getByRole('dialog', { name: 'Risk warning' });
+  await open('standard');
+  await standard.waitFor();
+  assert.equal((await standard.boundingBox()).width, 380);
+  const light = await standard.evaluate(node => getComputedStyle(node).backgroundColor);
+  await page.evaluate(() => {
+    hostWindowsFixture.color('dark');
+    document.body.style.setProperty('--dsh-frame-overlay-top', '36px');
+  });
+  await page.setViewportSize({ width: 278, height: 135 });
+  const box = await assertWithinViewport(standard, 278, 135);
+  assert.ok(box.y >= 36);
+  const geometry = await standard.evaluate(node => ({ x: node.scrollWidth, w: node.clientWidth, y: node.scrollHeight,
+    h: node.clientHeight, ink: getComputedStyle(node).backgroundColor, overflow: getComputedStyle(node).overflowY }));
+  assert.equal(geometry.x, geometry.w);
+  assert.ok(geometry.y > geometry.h);
+  assert.equal(geometry.overflow, 'auto');
+  assert.notEqual(geometry.ink, light);
+  await standard.getByRole('button', { name: 'Accept standard' }).click();
+  await standard.waitFor({ state: 'detached' });
+  await page.waitForFunction(() => document.activeElement?.textContent === 'standard');
+
+  await page.setViewportSize({ width: 900, height: 640 });
+  await open('risk');
+  await risk.waitFor();
+  assert.equal((await risk.boundingBox()).width, 440);
+  const checkbox = risk.getByRole('checkbox', { name: 'I understand' });
+  const confirm = risk.getByRole('button', { name: 'Confirm risk' });
+  assert.equal((await checkbox.boundingBox()).width, 14);
+  assert.ok(await confirm.isDisabled());
+  await page.setViewportSize({ width: 278, height: 135 });
+  await assertWithinViewport(risk, 278, 135);
+  assert.equal(await risk.evaluate(node => node.scrollWidth - node.clientWidth), 0);
+  await checkbox.check();
+  await confirm.click();
+  await risk.waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => hostWindowsFixture.calls.warning), 1);
+});
+
+test('host window signatures: native name forms use compact fields only on the installed release', { skip: modelPickerBrowserSkip }, async t => {
+  const { page } = await hostGeometryFixture(t);
+  const marker = () => page.locator('body').getAttribute('data-dsc-host-windows');
+  assert.equal(await page.evaluate(() => hostWindowsFixture.releaseVersion), '0.2.2-rc.5');
+  assert.equal(await marker(), '0.2.2-rc.5');
+  const fieldSelector = '.GAkraW_renameInput[data-modal-autofocus], .wnFoaW_renameInput[data-modal-autofocus]';
+  const inline = page.getByRole('textbox', { name: 'Unrelated inline field' });
+  const original = await inline.evaluate(node => getComputedStyle(node).height);
+  const measure = field => field.evaluate(node => {
+    const s = getComputedStyle(node);
+    return [s.height, s.borderRadius, s.backgroundColor, s.borderTopColor];
+  });
+  for (const name of ['chat', 'project']) {
+    await page.getByRole('button', { name, exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: name === 'chat' ? 'rename.session.title' : 'rename.workspace.title' });
+    const field = dialog.locator(fieldSelector);
+    await field.waitFor();
+    const [height, radius, fill, focusEdge] = await measure(field);
+    assert.deepEqual([height, radius, fill, focusEdge], ['36px', '8px', 'rgb(255, 255, 255)', 'rgb(0, 122, 204)']);
+    assert.equal(await inline.evaluate(node => getComputedStyle(node).height), original);
+    await field.fill('Validated ' + name);
+    await dialog.getByRole('button', { name: 'rename', exact: true }).click();
+    await dialog.waitFor({ state: 'detached' });
+  }
+  await page.getByRole('button', { name: 'chat', exact: true }).click();
+  const field = page.getByRole('dialog', { name: 'rename.session.title' }).locator(fieldSelector);
+  const active = await measure(field);
+
+  for (const version of ['0.2.2-rc.6', null]) {
+    await page.evaluate(value => hostWindowsFixture.enable(value), version);
+    assert.equal(await marker(), null);
+    assert.notEqual((await measure(field))[0], active[0]);
+  }
+  await page.evaluate(() => hostWindowsFixture.enable());
+  assert.deepEqual(await measure(field), active);
+  const unrelated = await field.evaluate(node => {
+    const wrapper = node.closest('._root_1ytzq_6').cloneNode(true);
+    wrapper.querySelector('._mask_1ytzq_18').className = 'fixture-next-host-mask';
+    document.body.appendChild(wrapper);
+    const height = getComputedStyle(wrapper.querySelector('input')).height;
+    wrapper.remove();
+    return height;
+  });
+  assert.notEqual(unrelated, active[0], 'a changed host signature fails closed');
+  await page.evaluate(() => hostWindowsFixture.disable());
+  assert.equal(await marker(), null);
+  assert.equal(await page.locator('body').getAttribute('data-dsh-codex-style'), null);
+  assert.notEqual((await measure(field))[0], active[0]);
+  assert.deepEqual(await page.evaluate(() => hostWindowsFixture.calls.rename),
+    [['native-chat', 'Validated chat'], ['native-project', 'Validated project']]);
+});
+
+test('host window geometry: real directory parent and child keep separate scroll and Escape ownership', { skip: modelPickerBrowserSkip }, async t => {
+  const { page } = await hostGeometryFixture(t);
+  const opener = page.getByRole('button', { name: 'directory', exact: true });
+  const parent = page.getByRole('dialog', { name: 'browser.title' });
+  const child = page.getByRole('dialog', { name: 'browser.newFolder' });
+  const trigger = parent.getByRole('button', { name: 'browser.newFolder' });
+  const create = child.getByRole('button', { name: 'browser.create' });
+  const field = child.getByRole('textbox', { name: 'browser.folderName' });
+  const archiveDialog = page.locator('.dsc-archive-confirm__panel');
+  await opener.click();
+  await parent.getByRole('button', { name: 'Folder 0' }).waitFor();
+  const normal = await parent.boundingBox();
+  assert.deepEqual([normal.width, normal.height], [680, 500]);
+  const editor = parent.getByRole('button', { name: 'browser.editPath' });
+  await editor.click();
+  const pathInput = parent.locator('._3zXc5G_pathInput');
+  await pathInput.waitFor();
+  assert.ok((await pathInput.inputValue()).startsWith('/fixture/home/'));
+  await pathInput.press('Escape');
+  await pathInput.waitFor({ state: 'detached' });
+  assert.ok(await parent.isVisible());
+
+  await page.setViewportSize({ width: 278, height: 135 });
+  await assertWithinViewport(parent, 278, 135);
+  const directory = await parent.evaluate(node => ({
+    scroll: node.scrollHeight, height: node.clientHeight, width: node.clientWidth, scrollWidth: node.scrollWidth,
+    column: node.querySelector('._3zXc5G_column').clientHeight
+  }));
+  assert.ok(directory.scroll > directory.height && directory.column >= 96, JSON.stringify(directory));
+  assert.equal(directory.width, directory.scrollWidth);
+  await trigger.click();
+  await assertWithinViewport(child, 278, 135);
+  assert.equal((await field.boundingBox()).height, 36);
+  assert.equal(await field.evaluate(node => node === document.activeElement), true);
+  await page.locator('#start-archive').evaluate(button => button.click());
+  await page.waitForFunction(() => overlayFixture.archivePending() === 's1');
+  assert.equal(await archiveDialog.count(), 0);
+  await page.keyboard.press('Escape');
+  await child.waitFor({ state: 'detached' });
+  assert.ok(await parent.isVisible());
+  assert.equal(await archiveDialog.count(), 0);
+  await page.keyboard.press('Escape');
+  await parent.waitFor({ state: 'detached' });
+  await archiveDialog.waitFor();
+  await page.keyboard.press('Escape');
+  await archiveDialog.waitFor({ state: 'detached' });
+  assert.deepEqual(await archiveCalls(page), [['s1', false]]);
+
+  await opener.click();
+  await trigger.click();
+  await field.fill('新建项目');
+  await create.click();
+  await child.getByRole('alert').filter({ hasText: 'Fixture creation failed' }).waitFor();
+  assert.equal(await field.inputValue(), '新建项目');
+  await create.click();
+  await child.waitFor({ state: 'detached' });
+  const chosenRow = parent.locator('._3zXc5G_column').getByRole('button', { name: '新建项目', exact: true });
+  await chosenRow.waitFor();
+  assert.equal(await chosenRow.getAttribute('aria-current'), 'true');
+  await parent.getByRole('button', { name: 'browser.open' }).click();
+  await parent.waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => hostWindowsFixture.calls.create), [
+    ['/fixture/home', '新建项目'], ['/fixture/home', '新建项目']
+  ]);
+  assert.deepEqual(await page.evaluate(() => hostWindowsFixture.calls.choose), ['/fixture/home/新建项目']);
+});
+
+test('host window geometry: real install wizard keeps its short-window actions reachable', { skip: modelPickerBrowserSkip }, async t => {
+  const { page } = await hostGeometryFixture(t);
+  const opener = page.getByRole('button', { name: 'wizard', exact: true });
+  const wizard = page.locator('._dialog_1ytzq_33.V7pFBG_installDialog:has(.V7pFBG_wizard)');
+  const scroll = wizard.locator('.V7pFBG_wizardScroll');
+  await opener.click();
+  await wizard.waitFor();
+  assert.equal((await wizard.boundingBox()).width, 560);
+  assert.equal(await scroll.evaluate(node => getComputedStyle(node).overflowY), 'auto');
+  await page.setViewportSize({ width: 278, height: 135 });
+  await assertWithinViewport(wizard, 278, 135);
+  assert.equal(await scroll.evaluate(node => getComputedStyle(node).overflowY), 'visible');
+  assert.ok(await wizard.evaluate(node => node.scrollHeight > node.clientHeight && node.scrollWidth === node.clientWidth));
+  await wizard.getByRole('button', { name: 'installRetry', exact: true }).click();
+  await wizard.waitFor({ state: 'detached' });
+  await opener.click();
+  await wizard.locator('.V7pFBG_wizardBack').click();
+  await wizard.waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => [hostWindowsFixture.calls.retry, hostWindowsFixture.calls.back]), [1, 1]);
+});
+
+function bootHostWindowShell(R, plugin, root, { style, pick, releaseVersion, mountTheme, archive, archiveUI }) {
+  const h = R.createElement;
+  const { ImageLightbox } = fixtureModules['@deepseek-ai/dsh-client-ui-primitives'];
+  const { SettingsRoot } = pick('settings-general');
+  const { ShortcutReference } = pick('shortcuts');
+  const { PlatformOverlay, OnboardingSurface, OnboardingConfirmation, SignInDialog, SignOutDialog } = pick('settings-account');
+  const theme = mountTheme(plugin, style, releaseVersion);
+  const app = document.getElementById('fixture');
+  app.id = 'root';
+  app.removeAttribute('style');
+  app.style.opacity = '0.88';
+  const frame = platform => {
+    const html = document.documentElement;
+    html.toggleAttribute('data-windows-titlebar', platform === 'windows');
+    if (platform === 'darwin') html.dataset.platform = 'darwin';
+    else delete html.dataset.platform;
+    html.style.setProperty('--dsh-frame-overlay-top', platform === 'windows' ? '36px' : platform === 'darwin' ? '44px' : '24px');
+    html.style.setProperty('--dsh-frame-chrome-top', platform === 'windows' ? '36px' : '0px');
+    html.style.setProperty('--dsh-windows-titlebar-height', '36px');
+  };
+  const calls = { recording: [], edits: [], applied: [], open: [], bounds: [], close: 0, signIn: 0, signOut: 0, skip: 0 };
+  const bridge = {
+    async open(page, rect) {
+      calls.open.push({ page, rect });
+      if (calls.open.length === 1) throw Error('stub bridge open failed');
+    },
+    async setBounds(rect) { calls.bounds.push(rect); },
+    async close() { calls.close++; }
+  };
+  const t = (key, params) => ({
+    trigger: 'Open settings', title: 'Keyboard shortcuts', search: 'Search shortcuts',
+    'edit-label': 'Edit ' + params?.command, record: 'Record shortcut', 'reset-all': 'Reset all shortcuts',
+    'reset-title': 'Reset custom shortcuts?', 'modified-count': params?.count + ' modified',
+    reset: 'Reset', cancel: 'Cancel', close: 'Close', 'clear-search': 'Clear search', empty: 'No shortcuts',
+    loginTitle: 'Sign in', signIn: 'Continue to sign in', signOut: 'Sign out',
+    onboardingSkipTitle: 'Skip onboarding?', onboardingKeepSetting: 'Keep setting up', onboardingEnter: 'Enter',
+    loginDescription: 'Continue in the browser. '.repeat(14),
+    signOutRunningDescription: 'A session is still running. '.repeat(14),
+    onboardingSkipDescription: 'You can finish setting up later. '.repeat(14)
+  })[key] ?? key;
+  const sections = Array.from({ length: 24 }, (_, index) => ({
+    id: 'section-' + index, label: 'Settings section ' + index
+  }));
+  const renderSlot = (name, props, options) => {
+    if (name === 'settings.launcher') return options.fallback;
+    if (name === 'settings.header') return 'Settings';
+    if (name === 'settings.close') return 'Close settings';
+    if (name === 'settings.trigger') return 'Settings gear';
+    if (name === 'settings.section') return h('div', null,
+      ...Array.from({ length: 28 }, (_, index) => h('p', { key: index }, options.only + ' · option ' + index)),
+      options.only === 'section-5' && h('p', null, 'C:/fixture/' + 'LongSettingValueWithoutBreaks'.repeat(8)),
+      h('button', { type: 'button', style: { width: 80, height: 28 },
+        onClick: () => calls.applied.push(options.only) }, 'Apply'));
+    return null;
+  };
+  const shortcuts = Array.from({ length: 28 }, (_, index) => ({
+    id: index === 0 ? 'inbox.open' : 'fixture.' + index,
+    label: index === 0 ? 'Open inbox' : 'Command ' + index,
+    aliases: [], keys: index ? ['Control', '+', 'K'] : ['Control', '+', 'I'],
+    aria: index ? 'Control+K' : 'Control+I', modified: index === 0,
+    binding: { code: index ? 'KeyK' : 'KeyI', modifiers: ['control'] }
+  }));
+  const configInitial = { status: 'ready', revision: 12, document: { profiles: {
+    'web:windows': { 'inbox.open': { code: 'KeyI', modifiers: ['control'] } }
+  } } };
+  const recording = async active => { calls.recording.push(active); };
+  const describeBinding = binding => ({ binding, conflicts: [], issue: null, keys: ['Control', '+', '/'] });
+  const src = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="760" height="470"><rect width="760" height="470" fill="teal"/></svg>');
+  const noop = () => {};
+  const readySession = { phase: 'ready', byId: { s1: { retainedBy: { mainView: 1 }, blank: false } } };
+  const closedAccount = { view: { status: 'idle' } };
+  function Fixture() {
+    const [active, setActive] = R.useState('');
+    const [section, setSection] = R.useState('section-0');
+    const [query, setQuery] = R.useState('');
+    const [config, setConfig] = R.useState(configInitial);
+    const [skip, setSkip] = R.useState(false);
+    const close = R.useCallback(() => setActive(''), []);
+    const settings = { open: active === 'settings', activeId: section };
+    const edit = async (operation, revision) => {
+      calls.edits.push({ operation, revision });
+      setConfig(previous => ({ ...previous, revision: previous.revision + 1,
+        document: operation.type === 'reset-all' ? { profiles: {} } : previous.document }));
+      return { status: 'saved' };
+    };
+    const finish = () => { setSkip(false); close(); };
+    return h('div', { 'data-window-fixture-ready': '' },
+      archiveUI,
+      h('button', { onClick: event => archive.request('s1', [event.currentTarget]) }, 'Archive fixture chat'),
+      h(SettingsRoot, {
+        wide: true, t, renderSlot, useStore: selector => selector(settings), reconnect: noop,
+        useConnectionState: selector => selector('connected'), useSessions: selector => selector(readySession),
+        useSections: selector => selector(sections), useOnboardingSteps: selector => selector([]),
+        useDesktopUpdate: selector => selector({}), useShortcuts: selector => selector([]), openDesktopUpdate: noop,
+        actions: { open: () => setActive('settings'), close, select: setSection,
+          openSection: id => { setSection(id); setActive('settings'); } }
+      }),
+      ...['shortcuts', 'platform', 'onboarding', 'sign-in', 'sign-out', 'lightbox'].map(name =>
+        h('button', { key: name, onClick: () => setActive(name) }, name)),
+      h(ShortcutReference, {
+        useStore: selector => selector({ open: active === 'shortcuts', query, focusRequest: 0 }),
+        useCatalog: selector => selector(shortcuts), useFixedCatalog: selector => selector([]),
+        useConfig: selector => selector(config), actions: { close, search: setQuery },
+        t, edit, recording, describeBinding, platform: 'windows', runtime: 'web'
+      }),
+      active === 'platform' && h(PlatformOverlay, {
+        bridge, page: 'billing', loadingLabel: 'Loading platform', failureLabel: 'Cannot load platform',
+        retryLabel: 'Retry platform', backLabel: 'Back to application', onClose: close
+      }),
+      active === 'onboarding' && h(OnboardingSurface, null,
+        h('article', null, h('h2', null, 'Onboarding'),
+          h('button', { onClick: () => setSkip(true) }, 'Skip setup'),
+          h('button', { onClick: finish }, 'Finish setup')),
+        skip && h(OnboardingConfirmation, { t, kind: 'skip', busy: false, onContinueSetup: () => setSkip(false),
+          onClose: () => setSkip(false), onSkip: () => { calls.skip++; finish(); } })),
+      active === 'sign-in' && h(SignInDialog, {
+        account: closedAccount, t, colorScheme: 'light', close, useApiKey: close,
+        start: async () => { calls.signIn++; throw Error('stub login failed'); }, cancel: async () => {}
+      }),
+      active === 'sign-out' && h(SignOutDialog, { t, running: true, close,
+        signOut: async () => { calls.signOut++; if (calls.signOut === 1) throw Error('stub logout failed'); } }),
+      active === 'lightbox' && h(ImageLightbox, {
+        src, alt: '附件图像'.repeat(35) + '.png', labels: { dialog: 'Attachment preview', close: 'Close preview' },
+        onClose: close
+      }));
+  }
+  theme.enable();
+  frame('windows');
+  globalThis.windowShellFixture = { calls, frame, ...theme };
+  root.render(h(Fixture));
+}
+
+const hostShellFixture = t => workspaceOverlayFixture(t, { withHostTheme: true, mountWindow: bootHostWindowShell,
+  hostWindows: {
+    'settings-general': 'SettingsRoot',
+    'shortcuts': 'ShortcutReference',
+    'settings-account': 'PlatformOverlay, OnboardingSurface, OnboardingConfirmation, SignInDialog, SignOutDialog'
+  }
+});
+
+test('host window shell: settings keeps its own scroll regions and frame layout', { skip: modelPickerBrowserSkip }, async t => {
+  const { page } = await hostShellFixture(t);
+  const trigger = page.getByRole('button', { name: 'Open settings' });
+  const panel = page.getByRole('dialog', { name: 'Settings', exact: true });
+  const optionList = panel.locator('.AnXs9G_options');
+  const nav = panel.locator('.AnXs9G_navList');
+  const section = index => nav.getByRole('button', { name: 'Settings section ' + index, exact: true });
+  const close = panel.getByRole('button', { name: 'Close settings' });
+  const read = () => panel.evaluate(node => {
+    const s = getComputedStyle(node), row = getComputedStyle(node.querySelector('.AnXs9G_navCell'));
+    return [s.backgroundColor, s.borderRadius, row.height];
+  });
+  const scroll = locator => locator.evaluate(node => ({ y: node.scrollHeight, h: node.clientHeight, x: node.scrollWidth, w: node.clientWidth }));
+  await trigger.click();
+  assert.deepEqual(await panel.boundingBox(), { x: 50, y: 36, width: 800, height: 568 });
+  assert.ok(await section(0).evaluate(el => document.activeElement === el));
+  const windows = await read();
+  assert.deepEqual(windows, ['rgb(255, 255, 255)', '20px', '36px']);
+  for (const pane of [nav, optionList]) {
+    const box = await scroll(pane);
+    assert.ok(box.y > box.h && box.h > 0 && box.x === box.w, JSON.stringify(box));
+  }
+  await section(20).click();
+  await optionList.getByText('section-20 · option 0', { exact: true }).waitFor();
+  assert.equal(await section(20).getAttribute('aria-current'), 'true');
+  await page.evaluate(() => { windowShellFixture.frame('darwin'); windowShellFixture.color('dark'); });
+  assert.deepEqual(await panel.boundingBox(), { x: 50, y: 44, width: 800, height: 552 });
+  assert.deepEqual(await read(), ['rgb(45, 45, 45)', '20px', '36px']);
+  await page.evaluate(() => windowShellFixture.enable('future-release'));
+  assert.deepEqual(await panel.boundingBox(), { x: 50, y: 44, width: 800, height: 552 });
+  assert.notEqual((await read())[2], '36px', 'unknown releases retain native density');
+  await page.evaluate(() => windowShellFixture.enable());
+  const changedSignature = await panel.evaluate(node => {
+    const mask = node.previousElementSibling, original = mask.className;
+    mask.className = 'changed-settings-mask';
+    const value = getComputedStyle(node.querySelector('.AnXs9G_navCell')).height;
+    mask.className = original;
+    return value;
+  });
+  assert.notEqual(changedSignature, '36px');
+  await page.evaluate(() => windowShellFixture.frame('web'));
+  await page.setViewportSize({ width: 278, height: 135 });
+  assert.deepEqual(await panel.boundingBox(), { x: 0, y: 0, width: 278, height: 135 });
+  assert.equal((await read())[1], '0px', 'the host web breakpoint owns the flat shell');
+  const horizontal = await scroll(nav);
+  assert.ok(horizontal.x > horizontal.w && horizontal.y === horizontal.h, JSON.stringify(horizontal));
+  const narrowOptions = await scroll(optionList);
+  assert.ok(narrowOptions.y > narrowOptions.h && narrowOptions.h > 0 && narrowOptions.x === narrowOptions.w);
+  await section(5).click();
+  await optionList.getByText('section-5 · option 0', { exact: true }).waitFor();
+  await page.evaluate(() => windowShellFixture.frame('windows'));
+  const shortWindows = await assertWithinViewport(panel, 278, 135);
+  assert.equal(shortWindows.y, 36);
+  assert.ok((await scroll(nav)).h >= 24);
+  await assertWithinViewport(close, 278, 135);
+  await close.click();
+  await panel.waitFor({ state: 'detached' });
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Open settings');
+});
+
+test('host window shell: extremely narrow desktop settings keep the details readable and clickable', { skip: modelPickerBrowserSkip }, async t => {
+  const { page } = await hostShellFixture(t);
+  await page.setViewportSize({ width: 278, height: 135 });
+  const trigger = page.getByRole('button', { name: 'Open settings' });
+  const panel = page.getByRole('dialog', { name: 'Settings', exact: true });
+  const nav = panel.locator('.AnXs9G_navList');
+  const options = panel.locator('.AnXs9G_options');
+  const section = nav.getByRole('button', { name: 'Settings section 5', exact: true });
+  await trigger.click();
+  assert.deepEqual(await assertWithinViewport(panel, 278, 135), { x: 24, y: 36, width: 230, height: 63 });
+  await section.click();
+  assert.equal(await section.getAttribute('aria-current'), 'true');
+  const paragraph = options.getByText('section-5 · option 0', { exact: true });
+  const details = () => options.evaluate(node => ({
+    width: node.clientWidth, scrollWidth: node.scrollWidth, height: node.clientHeight,
+    scrollHeight: node.scrollHeight, paragraphWidth: node.querySelector('p').getBoundingClientRect().width
+  }));
+  const usable = await details();
+  assert.ok(usable.paragraphWidth >= 80 && usable.scrollWidth === usable.width
+    && usable.scrollHeight > usable.height && usable.height >= 28, JSON.stringify(usable));
+  await paragraph.scrollIntoViewIfNeeded();
+  const navScroll = await nav.evaluate(node => node.scrollTop);
+  const apply = options.getByRole('button', { name: 'Apply', exact: true });
+  await apply.scrollIntoViewIfNeeded();
+  assert.ok(await apply.evaluate(button => {
+    const b = button.getBoundingClientRect(), host = button.closest('.AnXs9G_options').getBoundingClientRect();
+    return b.left >= host.left && b.right <= host.right && b.top >= host.top && b.bottom <= host.bottom + 1;
+  }), 'the whole action must be reachable, not only a clipped fragment');
+  await apply.click();
+  assert.ok(await options.evaluate(node => node.scrollTop > 0));
+  assert.equal(await nav.evaluate(node => node.scrollTop), navScroll);
+  assert.deepEqual(await page.evaluate(() => windowShellFixture.calls.applied), ['section-5']);
+
+  await page.evaluate(() => windowShellFixture.enable('future-release'));
+  const native = await details();
+  assert.ok(native.paragraphWidth < usable.paragraphWidth && native.width < usable.width,
+    'unknown releases retain the unmodified desktop grid');
+  await page.evaluate(() => windowShellFixture.enable());
+  await panel.getByRole('button', { name: 'Close settings' }).click();
+  await panel.waitFor({ state: 'detached' });
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Open settings');
+});
+
+test('host window shell: shortcut search recording and nested reset stay reachable', { skip: modelPickerBrowserSkip }, async t => {
+  const { page } = await hostShellFixture(t);
+  const open = page.getByRole('button', { name: 'shortcuts', exact: true });
+  const panel = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
+  const search = panel.getByRole('searchbox', { name: 'Search shortcuts' });
+  const field = panel.getByRole('search', { name: 'Search shortcuts' });
+  const edit = panel.getByRole('button', { name: 'Edit Open inbox', exact: true });
+  const list = panel.locator('.St8tea_list');
+  await open.click();
+  assert.equal((await panel.boundingBox()).width, 480);
+  assert.ok(await search.evaluate(node => node === document.activeElement));
+  assert.deepEqual(await field.evaluate(node => {
+    const s = getComputedStyle(node); return [s.height, s.borderRadius, s.borderColor];
+  }), ['36px', '8px', 'rgb(0, 122, 204)']);
+  assert.ok(await list.evaluate(node => node.scrollHeight > node.clientHeight && getComputedStyle(node).overflowY === 'auto'));
+  await page.evaluate(() => windowShellFixture.color('dark'));
+  await page.setViewportSize({ width: 278, height: 135 });
+  const narrow = await assertWithinViewport(panel, 278, 135);
+  assert.ok(narrow.y >= 36 && narrow.height >= 50);
+  const contents = panel.locator('.St8tea_contents');
+  assert.ok(await contents.evaluate(node => node.scrollHeight > node.clientHeight && node.scrollWidth === node.clientWidth
+    && getComputedStyle(node).overflowY === 'auto'));
+  await search.fill('Open inbox');
+  assert.equal(await edit.count(), 1);
+  assert.equal(await panel.getByRole('button', { name: 'Edit Command 1', exact: true }).count(), 0);
+  await edit.click();
+  const recorder = panel.getByRole('button', { name: 'Record shortcut' });
+  await recorder.waitFor();
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Record shortcut');
+  await recorder.press('Escape');
+  await recorder.waitFor({ state: 'detached' });
+  assert.ok(await panel.isVisible());
+  await edit.click();
+  await recorder.press('Control+/');
+  await recorder.waitFor({ state: 'detached' });
+  const resetAll = panel.getByRole('button', { name: 'Reset all shortcuts' });
+  const resetDialog = page.getByRole('dialog', { name: 'Reset custom shortcuts?' });
+  await resetAll.click();
+  await assertWithinViewport(resetDialog, 278, 135);
+  await page.keyboard.press('Escape');
+  await resetDialog.waitFor({ state: 'detached' });
+  assert.ok(await resetAll.evaluate(node => document.activeElement === node));
+  await resetAll.click();
+  await resetDialog.getByRole('button', { name: 'Reset', exact: true }).click();
+  await resetDialog.waitFor({ state: 'detached' });
+  assert.ok(await resetAll.isDisabled());
+  const calls = await page.evaluate(() => windowShellFixture.calls);
+  assert.deepEqual(calls.recording, [true, false, true, false]);
+  assert.deepEqual(calls.edits, [
+    { operation: { type: 'set', id: 'inbox.open', binding: { code: 'Slash', modifiers: ['control'] } }, revision: 12 },
+    { operation: { type: 'reset-all' }, revision: 13 }
+  ]);
+  await panel.getByRole('button', { name: 'Close', exact: true }).click();
+  await panel.waitFor({ state: 'detached' });
+  assert.ok(await open.evaluate(node => document.activeElement === node));
+});
+
+test('host window shell: platform styling preserves native viewport bounds and background inertness', { skip: modelPickerBrowserSkip }, async t => {
+  const { page } = await hostShellFixture(t);
+  const open = page.getByRole('button', { name: 'platform', exact: true });
+  const overlay = page.getByRole('dialog', { name: 'Back to application' });
+  const viewport = overlay.locator('.MKE-pW_viewport');
+  const header = overlay.locator('.MKE-pW_header');
+  const back = overlay.getByRole('button', { name: 'Back to application' });
+  const bounds = async locator => {
+    const rect = await locator.boundingBox();
+    assert.ok(rect);
+    return rect;
+  };
+  const color = locator => locator.evaluate(node => getComputedStyle(node).backgroundColor);
+  await open.click();
+  assert.ok(await page.locator('#root').evaluate(node => node.inert));
+  assert.ok(await back.evaluate(node => node === document.activeElement));
+  assert.equal(await header.getAttribute('data-window-drag'), 'true');
+  const failure = overlay.getByText('Cannot load platform');
+  await failure.waitFor();
+  const initial = { x: 0, y: 84, width: 900, height: 556 };
+  assert.deepEqual(await bounds(viewport), initial);
+  assert.deepEqual(await page.evaluate(() => windowShellFixture.calls.open), [{ page: 'billing', rect: initial }]);
+  assert.equal(await color(overlay), 'rgb(243, 243, 243)');
+  // The portal can appear under the pointer from the opener click.
+  await back.hover();
+  assert.equal(await color(back), 'rgb(245, 245, 245)');
+  await page.mouse.move(890, 620);
+  assert.equal(await color(back), 'rgb(255, 255, 255)');
+  await page.evaluate(() => windowShellFixture.enable('future-release'));
+  assert.deepEqual(await bounds(viewport), initial);
+  assert.notEqual(await color(back), 'rgb(255, 255, 255)');
+  await page.evaluate(() => { windowShellFixture.enable(); windowShellFixture.color('dark'); });
+  assert.deepEqual(await bounds(viewport), initial);
+  assert.equal(await color(overlay), 'rgb(15, 15, 15)');
+  await overlay.getByRole('button', { name: 'Retry platform' }).click();
+  await failure.waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => windowShellFixture.calls.open[1]), { page: 'billing', rect: initial });
+  await page.setViewportSize({ width: 278, height: 135 });
+  assert.deepEqual(await bounds(viewport), { x: 0, y: 84, width: 278, height: 51 });
+  await page.waitForFunction(() => windowShellFixture.calls.bounds.at(-1)?.height === 51);
+  assert.deepEqual(await page.evaluate(() => windowShellFixture.calls.bounds.at(-1)), { x: 0, y: 84, width: 278, height: 51 });
+  await back.click();
+  await overlay.waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => windowShellFixture.calls.close), 2);
+  assert.ok(await open.evaluate(node => document.activeElement === node && !document.querySelector('#root').inert));
+});
+
+test('host window shell: onboarding and account confirmations preserve their own dismissal flows', { skip: modelPickerBrowserSkip }, async t => {
+  const { page } = await hostShellFixture(t);
+  const open = name => page.getByRole('button', { name, exact: true }).click();
+  const overlay = page.locator('.kBGKfW_onboardingOverlay');
+  const stage = overlay.locator('.kBGKfW_onboardingStage');
+  const dialog = name => page.getByRole('dialog', { name, exact: true });
+  const rootState = () => page.locator('#root').evaluate(node => [node.inert, node.style.opacity]);
+  const paint = () => overlay.evaluate(node => getComputedStyle(node).backgroundColor);
+  await open('onboarding');
+  assert.deepEqual(await rootState(), [true, '0']);
+  assert.equal(await paint(), 'rgb(243, 243, 243)');
+  assert.deepEqual(await stage.boundingBox(), { x: 0, y: 0, width: 900, height: 640 });
+  assert.equal(await overlay.locator('.kBGKfW_dragBand').getAttribute('data-window-drag'), 'true');
+  assert.equal(await stage.getAttribute('data-window-drag-controls'), 'true');
+  await page.evaluate(() => windowShellFixture.frame('darwin'));
+  assert.equal(await paint(), 'rgba(0, 0, 0, 0)', 'native macOS background is not painted over');
+  await page.evaluate(() => { windowShellFixture.frame('windows'); windowShellFixture.color('dark'); });
+  assert.equal(await paint(), 'rgb(15, 15, 15)');
+  await page.setViewportSize({ width: 278, height: 135 });
+  const prompt = dialog('Skip onboarding?');
+  const skip = stage.getByRole('button', { name: 'Skip setup' });
+  await skip.click();
+  await assertWithinViewport(prompt, 278, 135);
+  await prompt.getByRole('button', { name: 'Keep setting up' }).click();
+  await prompt.waitFor({ state: 'detached' });
+  assert.deepEqual(await rootState(), [true, '0']);
+  await skip.click();
+  await prompt.getByRole('button', { name: 'Enter', exact: true }).click();
+  await overlay.waitFor({ state: 'detached' });
+  assert.deepEqual(await rootState(), [false, '0.88']);
+  assert.equal(await page.evaluate(() => windowShellFixture.calls.skip), 1);
+  await open('sign-in');
+  const login = dialog('Sign in');
+  await assertWithinViewport(login, 278, 135);
+  await login.getByRole('button', { name: 'Continue to sign in' }).click();
+  const failure = dialog('failureTitle');
+  await assertWithinViewport(failure, 278, 135);
+  await failure.getByRole('button', { name: 'Close', exact: true }).click();
+  await failure.waitFor({ state: 'detached' });
+  await open('sign-out');
+  const logout = dialog('Sign out');
+  await assertWithinViewport(logout, 278, 135);
+  const submit = logout.getByRole('button', { name: 'Sign out', exact: true });
+  await submit.click();
+  await logout.getByRole('alert').waitFor();
+  await submit.click();
+  await logout.waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => [windowShellFixture.calls.signIn, windowShellFixture.calls.signOut]), [1, 2]);
+});
+
+for (const outcome of ['resume', 'reset', 'already archived']) {
+  test('archive dialog: defers a late refusal behind real onboarding — ' + outcome, { skip: modelPickerBrowserSkip }, async t => {
+    const { page } = await hostShellFixture(t);
+    const request = page.getByRole('button', { name: 'Archive fixture chat' });
+    const opener = page.getByRole('button', { name: 'onboarding', exact: true });
+    const surface = page.locator('.kBGKfW_onboardingOverlay');
+    const finish = surface.getByRole('button', { name: 'Finish setup' });
+    const confirm = page.locator('.dsc-archive-confirm__panel');
+    const focused = locator => locator.evaluate(node => node === document.activeElement);
+    await page.evaluate(() => overlayFixture.deferArchiveRefusal());
+    await request.click();
+    assert.deepEqual(await archiveCalls(page), [['s1', false]]);
+    await opener.click();
+    await surface.waitFor();
+    assert.equal(await surface.getAttribute('role'), 'presentation');
+    assert.ok(await page.locator('#root').evaluate(node => node.inert));
+    await finish.focus();
+    await page.evaluate(() => overlayFixture.releaseArchiveRefusal());
+    await page.waitForFunction(() => overlayFixture.archivePending() === 's1');
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await confirm.count(), 0, 'the pending request cannot mount its modal over onboarding');
+    assert.ok(await focused(finish), 'onboarding keeps the original focus owner');
+
+    if (outcome === 'resume') {
+      await surface.getByRole('button', { name: 'Skip setup' }).click();
+      const skip = page.getByRole('dialog', { name: 'Skip onboarding?', exact: true });
+      await skip.waitFor();
+      await page.keyboard.press('Escape');
+      await skip.waitFor({ state: 'detached' });
+      assert.equal(await confirm.count(), 0, 'dismissal of a child dialog does not resume the archive early');
+    }
+    if (outcome === 'reset') await page.evaluate(() => overlayFixture.resetArchive());
+    if (outcome === 'already archived') await page.evaluate(() => overlayFixture.archiveFromElsewhere('s1'));
+    if (outcome !== 'resume') await page.waitForFunction(() => overlayFixture.archivePending() === undefined);
+    await finish.click();
+    await surface.waitFor({ state: 'detached' });
+    if (outcome === 'resume') {
+      await confirm.waitFor();
+      assert.ok(await focused(confirm.locator('[data-modal-autofocus]')));
+      await page.keyboard.press('Escape');
+      await confirm.waitFor({ state: 'detached' });
+      await page.waitForFunction(() => document.activeElement?.textContent === 'Archive fixture chat');
+    } else {
+      assert.equal(await confirm.count(), 0, 'settled requests do not mount again after onboarding leaves');
+    }
+    assert.equal(await page.evaluate(() => overlayFixture.archivePending()), undefined);
+    assert.deepEqual(await archiveCalls(page), [['s1', false]]);
+  });
+}
+
+test('host window shell: native image lightbox keeps the stage, image bounds and focus', { skip: modelPickerBrowserSkip }, async t => {
+  const { page } = await hostShellFixture(t);
+  const open = page.getByRole('button', { name: 'lightbox', exact: true });
+  const panel = page.getByRole('dialog', { name: 'Attachment preview' });
+  const stage = panel.locator('._stage_19zw2_9');
+  const mask = stage.locator('._mask_19zw2_19');
+  const close = panel.getByRole('button', { name: 'Close preview' });
+  const image = panel.getByRole('img');
+  const color = locator => locator.evaluate(node => getComputedStyle(node).backgroundColor);
+  await open.click();
+  await page.waitForFunction(() => document.querySelector('._image_19zw2_26')?.naturalWidth === 760);
+  assert.deepEqual(await panel.boundingBox(), { x: 0, y: 0, width: 900, height: 640 });
+  assert.deepEqual(await stage.boundingBox(), { x: 0, y: 36, width: 900, height: 604 });
+  const fullImage = await image.boundingBox();
+  assert.equal(await color(close), 'rgb(255, 255, 255)');
+  const lightMask = await color(mask);
+  assert.ok(await close.evaluate(node => document.activeElement === node));
+  await page.evaluate(() => windowShellFixture.disable());
+  assert.deepEqual(await image.boundingBox(), fullImage);
+  assert.notEqual(await color(mask), lightMask);
+  await page.evaluate(() => { windowShellFixture.enable(); windowShellFixture.color('dark'); });
+  assert.deepEqual(await image.boundingBox(), fullImage);
+  assert.equal(await color(mask), 'rgba(0, 0, 0, 0.65)');
+  await page.setViewportSize({ width: 278, height: 135 });
+  assert.deepEqual(await stage.boundingBox(), { x: 0, y: 36, width: 278, height: 99 });
+  await assertWithinViewport(image, 278, 135);
+  await assertWithinViewport(close, 278, 135);
+  await page.keyboard.press('Tab');
+  assert.ok(await close.evaluate(node => document.activeElement === node));
+  await page.keyboard.press('Escape');
+  await panel.waitFor({ state: 'detached' });
+  assert.ok(await open.evaluate(node => document.activeElement === node));
+});
+
+test('window form behavior: project ignores IME and submits each draft only once', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, project, trigger, menu, open } = await workspaceOverlayFixture(t);
+  await page.evaluate(() => {
+    overlayFixture.ctx.workspaces.rename = (...args) => {
+      calls.rename.push(args);
+      return new Promise((resolve, reject) => {
+        overlayFixture.finishRename = () => {
+          const snapshot = overlayFixture.ctx.workspaces.list.getSnapshot();
+          overlayFixture.updateWorkspaceItems(snapshot.items.map(item => item.workspaceId === args[0]
+            ? { ...item, title: args[1] } : item));
+          resolve();
+        };
+        overlayFixture.failRename = () => reject(new Error('项目重命名失败'));
+      });
+    };
+  });
+  await open('项目 A');
+  await menu.getByRole('menuitem', { name: '编辑', exact: true }).press('Enter');
+  const edit = page.getByRole('dialog', { name: '编辑项目', exact: true });
+  const field = edit.getByRole('textbox');
+  const save = edit.getByRole('button', { name: '保存', exact: true });
+  const close = edit.getByRole('button', { name: '关闭', exact: true });
+  const isFocused = locator => locator.evaluate(node => document.activeElement === node);
+  const renames = () => page.evaluate(() => calls.rename);
+  await field.fill('  输入法测试项目  ');
+  const escapePrevented = await field.evaluate(input => {
+    const key = init => input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }));
+    input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+    key({ key: 'Enter' });
+    key({ key: 'Enter', isComposing: true });
+    const accepted = key({ key: 'Escape', isComposing: true });
+    input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+    key({ key: 'Enter', keyCode: 229 });
+    key({ key: 'Enter', repeat: true });
+    return !accepted;
+  });
+  assert.deepEqual(await renames(), [], 'composition and held Enter are never saves');
+  assert.equal(escapePrevented, false, 'composing Escape is available to the IME');
+  assert.equal(await edit.isVisible(), true);
+  await close.focus();
+  await page.keyboard.press('Shift+Tab');
+  assert.equal(await isFocused(save), true);
+  await page.keyboard.press('Tab');
+  assert.equal(await isFocused(close), true);
+  await field.fill('   ');
+  await field.press('Enter');
+  await edit.getByRole('alert').filter({ hasText: '项目名称不能为空' }).waitFor();
+  assert.deepEqual(await renames(), []);
+  await field.fill('  输入法测试项目  ');
+  await field.evaluate(input => {
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    input.closest('[role=dialog]').querySelector('.dsc-modal__save').click();
+  });
+  assert.deepEqual(await renames(), [['a', '输入法测试项目']]);
+  await page.keyboard.press('Escape');
+  await page.locator('.dsc-modal__mask').click({ position: { x: 10, y: 10 } });
+  assert.equal(await close.isDisabled(), true);
+  assert.equal(await edit.isVisible(), true);
+  await page.evaluate(() => overlayFixture.failRename());
+  await edit.getByRole('alert').filter({ hasText: '项目重命名失败' }).waitFor();
+  assert.equal(await field.inputValue(), '  输入法测试项目  ');
+  await field.press('Enter');
+  await page.evaluate(() => overlayFixture.finishRename());
+  await edit.waitFor({ state: 'detached' });
+  await project('输入法测试项目').waitFor();
+  assert.equal(await isFocused(trigger('输入法测试项目')), true);
+  assert.deepEqual(await renames(), [['a', '输入法测试项目'], ['a', '输入法测试项目']]);
+});
+
+test('window form behavior: chat restores the live row or sidebar fallback', { skip: modelPickerBrowserSkip }, async t => {
+  const { page } = await workspaceOverlayFixture(t);
+  const row = archiveRow(page);
+  const opener = row.locator('.dsc-thread-main');
+  const edit = page.getByRole('dialog', { name: '重命名聊天', exact: true });
+  const field = edit.getByRole('textbox');
+  const fallback = page.getByRole('button', { name: '切换侧栏' });
+  const menu = page.getByRole('menu', { name: '对话菜单', exact: true });
+  const open = async how => {
+    if (how === 'right') await row.click({ button: 'right' });
+    else await opener.press(how);
+    await menu.getByRole('menuitem', { name: '重命名', exact: true }).press('Enter');
+    await field.waitFor();
+    assert.deepEqual(await field.evaluate(node => [document.activeElement === node, node.selectionStart, node.selectionEnd]),
+      [true, 0, '会话摘要 Alpha'.length]);
+  };
+  for (const how of ['Shift+F10', 'ContextMenu', 'right']) {
+    await open(how);
+    await field.press('Escape');
+    await edit.waitFor({ state: 'detached' });
+    assert.equal(await opener.evaluate(node => document.activeElement === node), true);
+  }
+  await open('ContextMenu');
+  await page.evaluate(() => {
+    const catalog = overlayFixture.ctx.sessions.list.getSnapshot();
+    overlayFixture.replaceCatalog({ ...catalog, ids: catalog.ids.filter(id => id !== 's1') });
+  });
+  await opener.waitFor({ state: 'detached' });
+  await field.press('Escape');
+  await edit.waitFor({ state: 'detached' });
+  assert.equal(await fallback.evaluate(node => document.activeElement === node), true);
+});
+
+test('window form behavior: project detail returns to its row and respects another focus owner', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, project, trigger, menu, open } = await workspaceOverlayFixture(t);
+  const row = project('项目 A').locator('.dsc-project-main');
+  const edit = page.getByRole('dialog', { name: '编辑项目', exact: true });
+  await row.hover();
+  await page.getByRole('dialog', { name: '项目详情' }).getByRole('button', { name: '编辑项目' }).click();
+  await edit.getByRole('textbox').press('Escape');
+  await edit.waitFor({ state: 'detached' });
+  assert.equal(await row.evaluate(node => document.activeElement === node), true);
+  await open('项目 A');
+  await menu.getByRole('menuitem', { name: '编辑', exact: true }).press('Enter');
+  await edit.waitFor();
+  const other = page.getByRole('button', { name: '切换侧栏' });
+  await other.focus();
+  await edit.getByRole('button', { name: '取消', exact: true }).evaluate(button => button.click());
+  await edit.waitFor({ state: 'detached' });
+  assert.equal(await other.evaluate(node => document.activeElement === node), true);
+  assert.equal(await trigger('项目 A').isVisible(), true);
+});
+
+test('window form behavior: chat blocks composing keys and publishes only the accepted rename', { skip: modelPickerBrowserSkip }, async t => {
+  const { page } = await workspaceOverlayFixture(t);
+  await page.evaluate(() => {
+    overlayFixture.ctx.sessions.using = (id, { source }, use) => use({
+      binding: { session: { rename(title) {
+        calls.rename.push([id, source, title]);
+        return new Promise(resolve => {
+          overlayFixture.finishThreadRename = () => {
+            const snapshot = overlayFixture.ctx.sessions.list.getSnapshot();
+            overlayFixture.replaceCatalog({ ...snapshot, byId: {
+              ...snapshot.byId, [id]: { ...snapshot.byId[id], title }
+            } });
+            resolve({ ok: true });
+          };
+        });
+      } } }
+    });
+  });
+  const row = archiveRow(page).locator('.dsc-thread-main');
+  await row.press('Shift+F10');
+  await page.getByRole('menu', { name: '对话菜单', exact: true }).getByRole('menuitem', { name: '重命名' }).press('Enter');
+  const form = page.getByRole('dialog', { name: '重命名聊天' });
+  const input = form.getByRole('textbox');
+  await input.fill('  Accepted title  ');
+  const defaults = await input.evaluate(node => {
+    const key = init => node.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }));
+    node.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+    const during = key({ key: 'Enter' });
+    const escape = key({ key: 'Escape', isComposing: true });
+    node.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+    return [during, escape, key({ key: 'Enter', keyCode: 229 }), key({ key: 'Enter', repeat: true })];
+  });
+  assert.deepEqual(defaults, [false, true, false, false]);
+  assert.deepEqual(await page.evaluate(() => calls.rename), []);
+  await form.evaluate(node => { node.requestSubmit(); node.requestSubmit(); });
+  assert.deepEqual(await page.evaluate(() => calls.rename), [['s1', 'workspaceOperation', 'Accepted title']]);
+  assert.equal(await row.isVisible(), true, 'the old snapshot remains authoritative during the request');
+  await page.evaluate(() => overlayFixture.finishThreadRename());
+  await form.waitFor({ state: 'detached' });
+  const updated = archiveRow(page, 'Accepted title').locator('.dsc-thread-main');
+  assert.equal(await updated.evaluate(node => node === document.activeElement), true);
 });
 
 async function clickArchive(row) {
@@ -7768,6 +9108,111 @@ for (const afterRefusal of ['close removal', 'already archived', 'reset', 'dispo
     assert.deepEqual(await archiveCalls(page), [['s1', false]]);
   });
 }
+
+async function openFixturePermission(page, mode, covered = false) {
+  const opener = page.locator('button[title="更改权限"]');
+  if (covered) await opener.evaluate(node => node.click());
+  else await opener.press('Enter');
+  const option = page.getByRole('menu', { name: '更改权限' })
+    .getByRole('menuitemradio', { name: mode === 'auto' ? /自动审查/ : /完全访问/ });
+  if (covered) await option.evaluate(node => node.click());
+  else await option.press('Enter');
+  const risk = page.locator('dialog.dsc-permission-dialog:modal');
+  await risk.waitFor();
+  assert.equal(await risk.getAttribute('data-mode'), mode);
+  assert.equal(await risk.getByRole('button', { name: '取消' }).evaluate(node => node === document.activeElement), true);
+  return { risk, opener };
+}
+
+test('archive dialog: native permission owns Escape across a late refusal', { skip: modelPickerBrowserSkip }, async t => {
+  const { page } = await workspaceOverlayFixture(t, { withHostTheme: true, withPermission: true });
+  const archive = page.locator('.dsc-archive-confirm__panel');
+  await page.evaluate(() => overlayFixture.deferArchiveRefusal());
+  await clickArchive(archiveRow(page));
+  const { risk, opener } = await openFixturePermission(page, 'danger-full-access');
+  await risk.getByRole('button', { name: '了解更多' }).click();
+  assert.equal(await risk.locator('.dsc-permission-dialog__help').isVisible(), true);
+  await page.evaluate(() => overlayFixture.releaseArchiveRefusal());
+  await page.waitForFunction(() => overlayFixture.archivePending() === 's1');
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await archive.count(), 0, 'no lower archive stack entry while a native modal is active');
+  await page.keyboard.press('Escape');
+  await risk.waitFor({ state: 'detached' });
+  await archive.waitFor();
+  assert.equal(await archive.locator('[data-modal-autofocus]').evaluate(node => node === document.activeElement), true);
+  await page.keyboard.press('Escape');
+  await archive.waitFor({ state: 'detached' });
+  assert.deepEqual(await archiveCalls(page), [['s1', false]]);
+  assert.deepEqual(await page.evaluate(() => calls.permission), []);
+
+  const auto = (await openFixturePermission(page, 'auto')).risk;
+  assert.equal((await auto.boundingBox()).width, 520);
+  await page.evaluate(() => {
+    document.body.dataset.dscColorScheme = 'dark';
+    document.body.setAttribute('data-ds-dark-theme', '');
+  });
+  await page.setViewportSize({ width: 278, height: 135 });
+  const box = await auto.boundingBox();
+  assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= 278 && box.y + box.height <= 135);
+  assert.equal(await auto.evaluate(node => node.scrollWidth <= node.clientWidth && node.scrollHeight > node.clientHeight), true);
+  await auto.getByRole('button', { name: '了解更多' }).click();
+  assert.equal(await auto.locator('.dsc-permission-dialog__help').isVisible(), true);
+  await auto.getByRole('button', { name: '确认', exact: true }).click();
+  await auto.waitFor({ state: 'detached' });
+  await page.waitForFunction(() => document.activeElement?.title === '更改权限');
+  assert.equal(await opener.evaluate(node => node === document.activeElement), true);
+  assert.deepEqual(await page.evaluate(() => calls.permission), [['s1', '/permission auto']]);
+});
+
+test('archive dialog: withdraws without consuming a request and cannot resurrect settled work', { skip: modelPickerBrowserSkip }, async t => {
+  const { page } = await workspaceOverlayFixture(t, { withPermission: true });
+  const archive = page.locator('.dsc-archive-confirm__panel');
+  for (const outcome of ['resume', 'reset', 'already archived']) {
+    await clickArchive(archiveRow(page));
+    await archive.waitFor();
+    const { risk } = await openFixturePermission(page, 'auto', true);
+    await archive.waitFor({ state: 'detached' });
+    assert.equal(await page.evaluate(() => overlayFixture.archivePending()), 's1');
+    if (outcome === 'reset') await page.evaluate(() => overlayFixture.resetArchive());
+    if (outcome === 'already archived') await page.evaluate(() => overlayFixture.archiveFromElsewhere('s1'));
+    await page.keyboard.press('Escape');
+    await risk.waitFor({ state: 'detached' });
+    if (outcome === 'resume') {
+      await archive.waitFor();
+      await page.keyboard.press('Escape');
+      await archive.waitFor({ state: 'detached' });
+    } else {
+      assert.equal(await page.evaluate(() => overlayFixture.archivePending()), undefined);
+      assert.equal(await archive.count(), 0);
+    }
+  }
+  assert.deepEqual(await archiveCalls(page), [['s1', false], ['s1', false], ['s1', false]]);
+  assert.deepEqual(await page.evaluate(() => calls.permission), []);
+});
+
+test('archive dialog: ordinary dialogs and invisible aria modals do not block it', { skip: modelPickerBrowserSkip }, async t => {
+  const { page } = await workspaceOverlayFixture(t);
+  await page.evaluate(() => {
+    const light = document.body.appendChild(document.createElement('dialog'));
+    light.style.cssText = 'position:fixed;inset:5px 5px auto auto';
+    light.textContent = 'Ordinary dialog';
+    light.show();
+    const hover = document.body.appendChild(document.createElement('div'));
+    hover.setAttribute('role', 'dialog');
+    hover.textContent = 'Anchored nonmodal';
+    const hidden = document.body.appendChild(document.createElement('div'));
+    hidden.setAttribute('role', 'dialog');
+    hidden.setAttribute('aria-modal', 'true');
+    hidden.style.visibility = 'hidden';
+    hidden.textContent = 'Not open';
+  });
+  await clickArchive(archiveRow(page));
+  await activeArchiveDialog(page).waitFor();
+  await page.keyboard.press('Escape');
+  await activeArchiveDialog(page).waitFor({ state: 'detached' });
+  assert.equal(await page.locator('dialog[open]:not(:modal)').count(), 1);
+  assert.deepEqual(await archiveCalls(page), [['s1', false]]);
+});
 
 test('archive dialog: cancellation, focus wrapping and menu or sidebar focus return', { skip: modelPickerBrowserSkip }, async t => {
   const { page } = await workspaceOverlayFixture(t);

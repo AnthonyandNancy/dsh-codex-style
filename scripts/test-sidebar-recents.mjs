@@ -525,6 +525,17 @@ test('recent follows rename, activity, timestamps, archive visibility and remova
     assert.equal(all(row, n => n.props.title === 'Renamed').length, 1);
     assert.equal(all(row, n => n.props['aria-label'] === '对话进行中').length, 1);
   }
+  assert.deepEqual(ids(f.render({ query: 'Alpha' })), [], 'the old name no longer appears in search');
+  assert.deepEqual(ids(f.render({ query: 'Renamed' })), ['a']);
+  const pinned = f.catalog.getSnapshot();
+  f.catalog.set({ ...pinned, byId: { ...pinned.byId, p: { ...pinned.byId.p, title: 'Pinned after rename' } } });
+  openProject(f.render(), 'one');
+  const pinnedRows = rows(f.render()).filter(node => node.props.key === 'p');
+  assert.ok(pinnedRows.length >= 2, 'the project and Recent both render the pinned session');
+  for (const row of pinnedRows) {
+    assert.equal(all(row, n => n.props.title === 'Pinned after rename').length, 1);
+    assert.equal(all(row, n => n.props.label === '取消置顶聊天').length, 1);
+  }
   const ws = f.workspaces.getSnapshot(); f.workspaces.set({ ...ws, archivedSessionIds: ['archived', 'a'] });
   tree = f.render(); assert.deepEqual(ids(recent(tree)), ['b', 'p']);
   f.viewActions.setArchivedFilter('show');

@@ -58,22 +58,24 @@
 
 .dsc-skills-overlay {
   position: fixed; inset: 0; z-index: 900; display: flex; align-items: center; justify-content: center;
-  padding: 36px 24px; background: #00000026;
+  --dsc-skills-window-inset: 72px; padding: 36px 24px; background: #00000026;
 }
 .dsc-skills-dialog {
-  display: flex; flex-direction: column; box-sizing: border-box; overflow: hidden;
-  width: min(600px, calc(100vw - 48px)); max-height: calc(100vh - 72px); padding: 20px;
-  border: 0; border-radius: 20px;
+  display: flex; flex-direction: column; box-sizing: border-box; overflow: auto; overscroll-behavior: contain;
+  width: min(600px, calc(100vw - 48px)); min-inline-size: 0;
+  max-height: calc(100vh - var(--dsc-skills-window-inset));
+  max-height: calc(100dvh - var(--dsc-skills-window-inset)); padding: 20px;
+  border: 0; border-radius: 20px; corner-shape: round; overflow-wrap: anywhere;
   background: var(--cx-popover-fill, var(--dsc-skills-dialog-fill, #2d2d2d)); color: #dfdfdf;
   box-shadow: 0 0 0 .5px var(--cx-overlay-edge, var(--dsc-skills-dialog-edge, #ffffff14)),
     var(--cx-shadow-2xl, 0 16px 32px -8px #00000030);
 }
-.dsc-skills-dialog-headrow { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.dsc-skills-dialog-headrow { display: flex; flex: none; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .dsc-skills-dialog-icon { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 10px; background: #141414; }
-.dsc-skills-dialog-headactions { display: flex; align-items: center; gap: 4px; }
+.dsc-skills-dialog-headactions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .dsc-skills-dialog-headactions .dsc-icon-button { width: 30px; height: 30px; border-radius: 8px; color: #989898; }
 .dsc-skills-dialog-headactions .dsc-icon-button:hover { background: #ffffff14; color: #dfdfdf; }
-.dsc-skills-dialog-title { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+.dsc-skills-dialog-title { display: flex; flex: none; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
 .dsc-skills-dialog-title h2 { margin: 0; font-size: 20px; line-height: 26px; font-weight: 600; }
 .dsc-skills-dialog-kind { color: #989898; font-size: 14px; }
 .dsc-skills-dialog-desc {
@@ -81,12 +83,13 @@
   max-height: 28vh; overflow: auto; overflow-wrap: anywhere;
 }
 .dsc-skills-preview {
-  flex: 1 1 auto; min-height: 96px; max-height: 160px; overflow: auto; padding: 12px 14px;
+  /* 给正文至少两行的高度（含上下留白）；长标题挤占时由外壳兜底滚动。 */
+  flex: 1 1 auto; min-block-size: 64px; min-inline-size: 0; max-height: 160px; overflow: auto; padding: 12px 14px;
   border-radius: 12px; background: #232222; color: #c9c9c9; font-size: 13px; line-height: 20px;
 }
 .dsc-skills-preview-note { color: #989898; font-size: 13px; }
 .dsc-skills-plain { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/20px ui-monospace, "Cascadia Mono", Consolas, monospace; }
-.dsc-skills-dialog-foot { display: flex; align-items: center; justify-content: flex-end; gap: 12px; flex: none; margin-top: 14px; }
+.dsc-skills-dialog-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 12px; flex: none; margin-top: 14px; }
 .dsc-skills-dialog-notice { margin-right: auto; color: #fa6665; font-size: 12px; line-height: 18px; }
 .dsc-ui .dsc-skills-try {
   display: inline-flex; align-items: center; gap: 5px; corner-shape: round;
@@ -100,6 +103,7 @@
 .dsc-skills-preview :is(h1, h2, h3, h4, h5, h6) { font: 600 14px/22px "Segoe UI", "Microsoft YaHei", sans-serif; margin: 12px 0 8px; }
 .dsc-skills-preview :is(h1, h2, h3):first-child { margin-top: 0; }
 .dsc-skills-preview p { margin: 8px 0; }
+.dsc-skills-preview pre:not(.dsc-skills-plain) { max-inline-size: 100%; overflow-x: auto; overflow-wrap: normal; }
 
 @media (max-width: 900px) {
   .dsc-skills-page { padding: 22px 18px 40px; }
@@ -110,16 +114,18 @@
   .dsc-skills-header { flex-direction: column; }
   .dsc-skills-toolbar { width: 100%; }
   .dsc-skills-search { flex: 1; width: auto; }
-  .dsc-skills-overlay { padding: 16px; }
-  .dsc-skills-dialog { padding: 16px; border-radius: 16px; max-height: calc(100vh - 32px); }
+  .dsc-skills-overlay { --dsc-skills-window-inset: 32px; padding: 16px; }
+  .dsc-skills-dialog { padding: 16px; border-radius: 16px; }
   .dsc-skills-dialog-desc { font-size: 15px; line-height: 22px; max-height: 22vh; }
   .dsc-skills-preview { max-height: 34vh; }
 }
-@media (max-height: 560px) {
-  .dsc-skills-dialog { overflow-y: auto; }
-  .dsc-skills-dialog > * { flex-shrink: 0; }
-  .dsc-skills-dialog-desc { max-height: 20vh; }
-  .dsc-skills-preview { flex: none; min-height: 64px; max-height: 20vh; }
+@media (max-height: 360px) {
+  .dsc-skills-overlay { --dsc-skills-window-inset: 24px; padding-block: 12px; }
+  /* 低窗口由对话框统一滚动，只有 Markdown 的代码块仍可横向滚动。 */
+  .dsc-skills-dialog :is(.dsc-skills-dialog-desc, .dsc-skills-preview) {
+    flex: none; max-height: none; overflow: visible;
+  }
+  .dsc-skills-preview { min-block-size: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   .dsc-skill-card, .dsc-skills-try { transition: none; }
