@@ -770,7 +770,12 @@ test('summary inventory keeps one entry and updates its default without remounti
   const entry = f.summaryEntry(), messages = f.dictionaries.get('codexStyleSessionSummary');
   assert.ok(messages?.zh?.title);
   assert.ok(messages?.en?.title);
-  for (const key of ['changes', 'changesTurn', 'changesTruncated',
+  assert.equal(messages.zh.changesTurn, undefined);
+  assert.equal(messages.en.changesTurn, undefined);
+  assert.equal(messages.zh.changesFiles, '分支差异 · {count} 个文件');
+  assert.equal(messages.en.changesFiles, 'Branch diff · {count} file(s)');
+  for (const key of ['changes', 'changesFiles', 'changesTruncated', 'changesReturnedTotals',
+    'changeRenamed', 'changeDeleted', 'changeUntracked', 'changeAdded', 'changeModified', 'changePreviousPath',
     'reviewChange', 'reviewMoreChanges', 'changeReviewUnavailable', 'changeReviewError', 'changeBinary', 'changeOversized',
     'completedAgentsCount', 'subagentDetails', 'openSubagentDetails', 'unknownGroup', 'showMoreAgents', 'showFewerAgents',
     'unnamedAttachment']) {
@@ -817,95 +822,237 @@ test('summary inventory keeps one entry and updates its default without remounti
   assert.equal(f.events.size, 0);
 });
 
-test('summary changes reads only the latest announced turn and preserves native file indexes', async () => {
-  const requests = [];
-  let response;
-  const { selectSummaryChange, readSummaryChanges } = await loadClientExports(
-    'selectSummaryChange: typeof selectSummaryChange === "function" ? selectSummaryChange : undefined, ' +
-    'readSummaryChanges: typeof readSummaryChanges === "function" ? readSummaryChanges : undefined',
-    { fetch: async (url, options) => { requests.push({ url, options }); return response; } }
+// Test-only access to the internal adapter in the actual generated client bundle.
+async function summaryForgeReader(globals = {}) {
+  const { readForgeSummaryChanges } = await loadClientExports(
+    "readForgeSummaryChanges: typeof readForgeSummaryChanges === 'function' ? readForgeSummaryChanges : undefined", globals
   );
-  assert.equal(typeof selectSummaryChange, 'function');
-  const chat = entries => ({ timeline: {
-    turnOrder: entries.map(([turn]) => turn),
-    turns: new Map(entries.map(([turn, data]) => [turn, { data: new Map([['deliverables', data]]) }]))
-  } });
-  assert.equal(selectSummaryChange(chat([[1, { produced: [{ path: 'x' }] }]])), null);
-  const change = selectSummaryChange(chat([
-    [1, { changes: { seq: 11 } }], [4, { produced: [{ path: 'only-written' }] }],
-    [3, { changes: { seq: 41 } }], [5, { changes: { seq: -1 } }]
-  ]));
-  assert.equal(JSON.stringify(change), '{"turn":3,"seq":41}');
+  assert.equal(typeof readForgeSummaryChanges, 'function', 'the shipped client provides the internal Forge branch-diff adapter');
+  return readForgeSummaryChanges;
+}
 
-  const scope = { sessionId: 'tree A/测' }, signal = new AbortController().signal;
-  const body = { turn: 3, total: 7, added: 349, deleted: 43, files: [
-    { path: 'd/a.txt', display: 'd/a.txt', added: 2, deleted: 1 },
-    { path: 'e/a.txt', display: 'e/a.txt', added: 1, deleted: 0 }
-  ] };
-  response = { ok: true, json: async () => body };
-  const result = await readSummaryChanges({ scope, ...change }, signal);
-  assert.equal(result.state, 'ready');
-  assert.equal(result.data.total, 7);
-  assert.equal(result.data.files[1].path, 'e/a.txt');
-  assert.equal(result.data.files[1].index, 1);
-  assert.deepEqual(Object.fromEntries(new URL(requests[0].url, 'http://fixture/').searchParams),
-    { sessionId: scope.sessionId, seq: '41' });
-  assert.equal(requests[0].options.method, 'GET');
-  assert.equal(requests[0].options.signal, signal);
-  response = { ok: false, status: 404 };
-  assert.equal((await readSummaryChanges({ scope, ...change }, signal)).state, 'missing');
-  response = { ok: true, json: async () => ({ ...body, turn: 1 }) };
-  assert.equal((await readSummaryChanges({ scope, ...change }, signal)).state, 'unavailable');
-  response = { ok: true, json: async () => ({ ...body, total: 1 }) };
-  assert.equal((await readSummaryChanges({ scope, ...change }, signal)).state, 'unavailable');
-  const aborted = new AbortController(); aborted.abort();
-  assert.equal(await readSummaryChanges({ scope, ...change }, aborted.signal), null);
-  assert.equal(requests.length, 4);
+const summaryForgeResult = (files = [], fields = {}) => ({ ok: true, value: { base: null, omitted: 0, files, ...fields } });
+
+const summaryForgeFile = (fields = {}) => ({
+  path: 'src/a.js', previousPath: null, status: 'modified',
+  binary: false, oversized: false, untracked: false,
+  additions: 4, deletions: 2, hunks: [], layer: 'implementation', digest: 'fixture-digest', ...fields
 });
 
-test('summary changes capabilities appear independently and revoke the prior permit', async t => {
+test('summary Forge refresh ignores transient chunks and observes only durable diff invalidation', async () => {
+  const { summaryForgeRefreshSource } = await loadClientExports(
+    'summaryForgeRefreshSource: typeof summaryForgeRefreshSource === "function" ? summaryForgeRefreshSource : undefined'
+  );
+  assert.equal(typeof summaryForgeRefreshSource, 'function', 'Forge refresh must filter the public durable event delta');
+  const controller = new AbortController(), listeners = new Set();
+  let snapshot = { revision: 0, change: { kind: 'replace', entries: [] } }, notices = 0;
+  const eventSource = { getSnapshot: () => snapshot, subscribe: listener => {
+    listeners.add(listener); return () => listeners.delete(listener);
+  } };
+  const scope = { signal: controller.signal, isCurrent: () => !controller.signal.aborted, binding: { eventSource } };
+  const source = summaryForgeRefreshSource(scope), off = source.subscribe(() => { notices++; });
+  const set = change => {
+    snapshot = { revision: snapshot.revision + 1, change };
+    for (const listener of [...listeners]) listener();
+  };
+  for (const entries of [undefined, null, {}, [null, {}]]) {
+    assert.doesNotThrow(() => set({ kind: 'append', entries }));
+  }
+  set({ kind: 'append', entries: [{ type: 'transient', event: { type: 'tool/result' } }] });
+  set({ kind: 'append', entries: [{ type: 'transient', event: { type: 'assistant/live-chunk' } }] });
+  set({ kind: 'append', entries: [{ type: 'event', event: { type: 'assistant/message' } }] });
+  assert.equal(source.getSnapshot(), 0); assert.equal(notices, 0);
+  for (const type of ['tool/result', 'working-directory/change', 'sandbox/mode']) {
+    set({ kind: 'append', entries: [{ type: 'event', event: { type } }] });
+  }
+  assert.equal(source.getSnapshot(), 3); assert.equal(notices, 3);
+  set({ kind: 'prepend', entries: [{ type: 'event', event: { type: 'tool/result' } }] });
+  assert.equal(source.getSnapshot(), 3, 'loading older history is not a new edit');
+  set({ kind: 'replace', entries: [] });
+  assert.equal(source.getSnapshot(), 4);
+  controller.abort(); assert.equal(listeners.size, 0);
+  set({ kind: 'append', entries: [{ type: 'event', event: { type: 'tool/result' } }] });
+  assert.equal(source.getSnapshot(), 4); off();
+});
+
+test('summary Forge reads a branch success envelope without turn data and preserves native indexes', async () => {
+  const read = await summaryForgeReader(), calls = [], signal = new AbortController().signal;
+  const files = [
+    summaryForgeFile({ path: 'z/new.js', previousPath: 'z/old.js', status: 'renamed' }),
+    summaryForgeFile({ path: 'a/new.bin', status: 'added', binary: true, untracked: true, additions: 3, deletions: 0 }),
+    summaryForgeFile({ path: 'a/removed.js', status: 'deleted', oversized: true, additions: 0, deletions: 5 }),
+    summaryForgeFile({ path: 'src/a.js', additions: 7, deletions: 1 })
+  ];
+  const forgePanel = { localDiff: async (...args) => {
+    calls.push(args);
+    return { ok: true, value: { base: null, omitted: 1, files } };
+  } };
+  const result = await read(forgePanel, 'session A/测', signal);
+  assert.equal(result.state, 'ready');
+  assert.deepEqual(calls.map(([sessionId, scope, passedSignal]) => [sessionId, { ...scope }, passedSignal]),
+    [['session A/测', { kind: 'branch', base: null, commits: null }, signal]]);
+  assert.equal(calls[0].length, 3);
+  assert.deepEqual(Array.from(result.data.files, file => [file.index, file.path, file.status, file.previousPath,
+    file.binary, file.oversized, file.untracked, file.added, file.deleted]),
+  files.map((file, index) => [index, file.path, file.status, file.previousPath,
+    file.binary, file.oversized, file.untracked, file.additions, file.deletions]));
+  assert.deepEqual([result.data.total, result.data.omitted, result.data.added, result.data.deleted], [5, 1, 14, 8]);
+  assert.equal(Object.hasOwn(result.data, 'turn'), false);
+  assert.equal(Object.hasOwn(result.data, 'seq'), false);
+});
+
+test('summary Forge failures and malformed or unwrapped envelopes are unavailable, never empty diffs', async () => {
+  const read = await summaryForgeReader(), signal = new AbortController().signal;
+  const value = { base: null, omitted: 0, files: [] };
+  const envelopes = [
+    { ok: false, error: { code: 'forgePanel/not-git', message: 'not git' } },
+    { ok: false, error: { code: 'forgePanel/not-git', message: 'not git' }, value },
+    value, undefined, null, [], {}, { ok: true }, { ok: 'true', value },
+    { ok: true, value: null }, { ok: true, base: null, omitted: 0, files: [] }
+  ];
+  for (const [index, envelope] of envelopes.entries()) {
+    const result = await read({ localDiff: async () => envelope }, 'a', signal);
+    assert.equal(result.state, 'unavailable', 'invalid RemoteResult case ' + index);
+    assert.equal(result.data, undefined, 'invalid envelopes do not fabricate ready data');
+  }
+});
+
+test('summary Forge rejects malformed native fields instead of dropping files into a fake empty diff', async () => {
+  const read = await summaryForgeReader(), signal = new AbortController().signal;
+  const value = { base: null, omitted: 0, files: [summaryForgeFile()] };
+  const malformed = [
+    ['missing files', { base: null, omitted: 0 }], ['non-array files', { ...value, files: {} }],
+    ['missing base', { omitted: 0, files: value.files }], ['invalid base', { ...value, base: 1 }],
+    ['missing omitted', { base: null, files: value.files }],
+    ...[-1, 0.5, '1', null, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1].map(omitted => ['invalid omitted', { ...value, omitted }]),
+    ...[null, [], {}, summaryForgeFile({ path: ' ' }), summaryForgeFile({ path: 'src/\0a.js' })]
+      .map(file => ['invalid file', { ...value, files: [file] }]),
+    ...Object.entries({ previousPath: 3, status: 'unknown', binary: 'false', oversized: 1,
+      untracked: null, hunks: null, layer: null, digest: '' }).map(([field, invalid]) =>
+      ['invalid ' + field, { ...value, files: [summaryForgeFile({ [field]: invalid })] }]),
+    ...['path', 'previousPath', 'status', 'binary', 'oversized', 'untracked', 'hunks', 'layer', 'digest'].map(field => {
+      const file = summaryForgeFile(); delete file[field];
+      return ['missing ' + field, { ...value, files: [file] }];
+    }),
+    ...['additions', 'deletions'].flatMap(field => [-1, 0.5, '2', undefined, null, NaN, Infinity,
+      Number.MAX_SAFE_INTEGER + 1].map(invalid =>
+      ['invalid ' + field, { ...value, files: [summaryForgeFile({ [field]: invalid })] }]))
+  ];
+  for (const [label, invalid] of malformed) {
+    const result = await read({ localDiff: async () => ({ ok: true, value: invalid }) }, 'a', signal);
+    assert.equal(result.state, 'unavailable', label);
+    assert.equal(result.data, undefined, label + ' must not fake an empty diff');
+  }
+});
+
+test('summary Forge rejects total and aggregate counts beyond safe integers', async () => {
+  const read = await summaryForgeReader(), signal = new AbortController().signal;
+  for (const value of [
+    { base: null, omitted: Number.MAX_SAFE_INTEGER, files: [summaryForgeFile()] },
+    { base: null, omitted: 0, files: [summaryForgeFile({ additions: Number.MAX_SAFE_INTEGER }), summaryForgeFile()] },
+    { base: null, omitted: 0, files: [summaryForgeFile({ deletions: Number.MAX_SAFE_INTEGER }), summaryForgeFile()] }
+  ]) {
+    const result = await read({ localDiff: async () => ({ ok: true, value }) }, 'a', signal);
+    assert.equal(result.state, 'unavailable');
+  }
+});
+
+test('summary Forge missing line counts remain unknown rather than defaulting to zero', async () => {
+  const read = await summaryForgeReader(), signal = new AbortController().signal;
+  for (const missing of [['additions'], ['deletions'], ['additions', 'deletions']]) {
+    const file = summaryForgeFile();
+    for (const field of missing) delete file[field];
+    const result = await read({ localDiff: async () => ({ ok: true, value: { base: null, omitted: 0, files: [file] } }) }, 'a', signal);
+    assert.equal(result.state, 'ready');
+    assert.equal(result.data.total, 1);
+    for (const [native, mapped] of [['additions', 'added'], ['deletions', 'deleted']]) {
+      if (missing.includes(native)) {
+        assert.equal(result.data.files[0][mapped] ?? null, null, mapped + ' is unknown on the file');
+        assert.equal(result.data[mapped] ?? null, null, mapped + ' is unknown in the total');
+      } else {
+        assert.equal(result.data.files[0][mapped], file[native]);
+        assert.equal(result.data[mapped], file[native]);
+      }
+    }
+  }
+});
+
+test('summary Forge legitimate empty and omitted-only successes stay ready with the correct total', async () => {
+  const read = await summaryForgeReader(), signal = new AbortController().signal;
+  for (const omitted of [0, 3]) {
+    const result = await read({ localDiff: async () => ({ ok: true, value: { base: null, omitted, files: [] } }) }, 'a', signal);
+    assert.equal(result.state, 'ready');
+    assert.equal(result.data.files.length, 0);
+    assert.equal(result.data.total, omitted);
+    assert.equal(result.data.omitted, omitted);
+  }
+});
+
+test('summary Forge already-aborted input returns null without a remote call', async () => {
+  const read = await summaryForgeReader(), controller = new AbortController(), calls = [];
+  controller.abort();
+  assert.equal(await read({ localDiff: async (...args) => { calls.push(args); } }, 'a', controller.signal), null);
+  assert.equal(calls.length, 0);
+});
+
+test('summary Forge late abort discards an awaited successful remote result', async () => {
+  const read = await summaryForgeReader(), controller = new AbortController();
+  let reply;
+  const pending = read({ localDiff: () => new Promise(resolve => { reply = resolve; }) }, 'a', controller.signal);
+  await Promise.resolve();
+  assert.equal(typeof reply, 'function', 'the remote request is pending before revocation');
+  controller.abort();
+  reply({ ok: true, value: { base: null, omitted: 0, files: [summaryForgeFile()] } });
+  assert.equal(await pending, null);
+});
+
+test('summary Forge missing service or method is unavailable without an HTTP fallback', async () => {
+  const requests = [], read = await summaryForgeReader({ fetch: async (...args) => {
+    requests.push(args);
+    return { ok: true, json: async () => ({ turn: 1, total: 0, added: 0, deleted: 0, files: [] }) };
+  } });
+  const signal = new AbortController().signal;
+  for (const forgePanel of [undefined, null, {}, { localDiff: undefined }, { localDiff: null }, { localDiff: 'missing' }]) {
+    const result = await read(forgePanel, 'a', signal);
+    assert.equal(result.state, 'unavailable');
+    assert.equal(result.data, undefined);
+  }
+  assert.deepEqual(requests, [], 'Forge does not fall back to api/changes.summary');
+});
+
+test('summary Forge capabilities track independent optional remote and tabs lifetimes without configForms', async t => {
   const { mountSummaryChangesCapabilities } = await loadClientExports(
     'mountSummaryChangesCapabilities: typeof mountSummaryChangesCapabilities === "function" ? mountSummaryChangesCapabilities : undefined'
   );
   assert.equal(typeof mountSummaryChangesCapabilities, 'function');
   const ctx = new Context();
   t.after(() => ctx.fiber.dispose());
-  let capabilities, value = false;
-  const listeners = new Set();
-  const enabled = { getSnapshot: () => value, subscribe: fn => {
-    listeners.add(fn);
-    return () => listeners.delete(fn);
-  } };
-  const flush = () => new Promise(setImmediate);
+  let capabilities;
   await ctx.plugin({ apply(scope) { capabilities = mountSummaryChangesCapabilities(scope); } }).await();
-  assert.equal(capabilities.permission.getSnapshot(), undefined);
+  assert.ok(capabilities.forge, 'Forge capabilities expose a snapshot store without developerTools permission');
+  assert.equal(typeof capabilities.forge.getSnapshot, 'function');
+  assert.equal(typeof capabilities.tabs.getSnapshot, 'function');
+  assert.equal(capabilities.forge.getSnapshot(), undefined);
   assert.equal(capabilities.tabs.getSnapshot(), undefined);
-  const stopConfig = ctx.provide('configForms', { developerTools: { enabled } });
-  await flush();
-  assert.equal(capabilities.permission.getSnapshot(), null);
-  const set = next => { value = next; for (const fn of [...listeners]) fn(); };
-  set(true);
-  const first = capabilities.permission.getSnapshot();
-  assert.equal(first.aborted, false);
-  const registry = {};
+  assert.equal(capabilities.permission, undefined, 'the new contract has no configForms permission store');
+  const flush = () => new Promise(setImmediate), registry = { get: () => undefined };
   const stopTabs = ctx.provide('sidebarRightTabs', registry);
   await flush();
   assert.equal(capabilities.tabs.getSnapshot(), registry);
-  assert.equal(capabilities.permission.getSnapshot(), first);
-  set(false);
-  assert.equal(first.aborted, true);
-  assert.equal(capabilities.permission.getSnapshot(), null);
-  set(true);
-  const second = capabilities.permission.getSnapshot();
-  assert.notEqual(second, first);
-  await stopConfig();
+  assert.equal(capabilities.forge.getSnapshot(), undefined);
+  const forgePanel = { localDiff: async () => ({ ok: true, value: { base: null, omitted: 0, files: [] } }) };
+  const stopRemote = ctx.provide('remote', { forgePanel });
+  const stopForge = ctx.reflect.provide('remote.forgePanel', forgePanel);
   await flush();
-  assert.equal(second.aborted, true);
-  assert.equal(capabilities.permission.getSnapshot(), undefined);
-  assert.equal(capabilities.tabs.getSnapshot(), registry);
-  assert.equal(listeners.size, 0);
-  await stopTabs();
-  await flush();
+  const entry = capabilities.forge.getSnapshot();
+  assert.ok(entry, 'an available remote.forgePanel creates the Forge entry');
+  assert.equal(entry.remote, forgePanel);
+  assert.equal(entry.signal.aborted, false);
+  await stopForge(); await flush();
+  assert.equal(entry.signal.aborted, true, 'removing the namespace revokes its prior entry');
+  assert.equal(capabilities.forge.getSnapshot(), undefined);
+  assert.equal(capabilities.tabs.getSnapshot(), registry, 'remote removal does not remove the independent tabs store');
+  await stopRemote(); await stopTabs(); await flush();
   assert.equal(capabilities.tabs.getSnapshot(), undefined);
 });
 
@@ -934,26 +1081,27 @@ test('summary accepts only presented outputs and deduplicates the exact path by 
   assert.equal(facts.webSources.length, 0);
 });
 
-test('summary only lists proven edited output paths across worktrees', async () => {
+test('summary outputs ignore produced-only edits', async () => {
   const { collectSummaryChatFacts } = await loadClientExports('collectSummaryChatFacts');
-  const worktree = 'D:/trees/fix/src/readme.md', checkout = 'D:/repo/src/readme.md';
-  const delivered = { path: 'd:\\trees\\fix\\final.md', seq: 40, index: 2 };
-  const relativeDelivery = { path: 'src/readme.md', seq: 40, index: 0 };
-  const data = (paths, presented) => ({
-    data: new Map([['deliverables', { produced: paths.map(path => ({ path })), presented }]])
-  });
-  const facts = collectSummaryChatFacts({ timeline: { turnOrder: [1, 3, 3, 0], turns: new Map([
-    [1, data([checkout, worktree, '/project/readme.md', 'D:/trees/fix/final.md'])],
-    [3, data([
-      worktree, 'd:\\trees\\fix\\src\\readme.md', '\\\\server\\share\\file.md',
-      'src/readme.md', '', '   ', null, 'D:/', '//server/share', '/', 'D:/trees/../file.md',
-      'D:/./file.md', 'file:///tmp/wrong.md', '\\\\?\\C:\\file.md', 'D:/bad\0.md'
-    ], [relativeDelivery, delivered])],
-    [0, data(['/invalid/turn.md'])]
+  const facts = collectSummaryChatFacts({ timeline: { turnOrder: [1], turns: new Map([
+    [1, { data: new Map([['deliverables', { produced: [{ path: 'C:/repo/edited.txt' }] }]]) }]
   ]) } });
-  assert.deepEqual(Array.from(facts.editedOutputs ?? [], row => row.path),
-    [worktree, '\\\\server\\share\\file.md', checkout, '/project/readme.md']);
-  assert.deepEqual(JSON.parse(JSON.stringify(facts.outputs)), [delivered, relativeDelivery]);
+  assert.deepEqual(JSON.parse(JSON.stringify(facts.outputs)), []);
+  assert.equal(facts.editedOutputs, undefined);
+  assert.equal(Object.hasOwn(facts, 'editedOutputs'), false);
+});
+
+test('summary outputs preserve presented coordinates when produced overlaps', async () => {
+  const { collectSummaryChatFacts } = await loadClientExports('collectSummaryChatFacts');
+  const presented = { path: 'C:/repo/report.md', seq: 7, index: 2 };
+  const facts = collectSummaryChatFacts({ timeline: { turnOrder: [1], turns: new Map([
+    [1, { data: new Map([['deliverables', {
+      produced: [{ path: presented.path }], presented: [presented]
+    }]]) }]
+  ]) } });
+  assert.deepEqual(JSON.parse(JSON.stringify(facts.outputs)), [presented]);
+  assert.equal(facts.editedOutputs, undefined);
+  assert.equal(Object.hasOwn(facts, 'editedOutputs'), false);
 });
 
 test('summary takes durable attachments and settled root web sources, never echoes or arbitrary links', async () => {
@@ -1095,42 +1243,77 @@ function summaryActionFixture() {
   };
 }
 
-test('summary changes rejects a stale review click after reset or registry removal', async () => {
+test('summary Forge native navigation opens only exact live rows and rejects stale scopes or capabilities', async () => {
   const f = summaryActionFixture();
   const { watchSessionSummaryScope, openSummaryChange } = await loadClientExports(
-    'watchSessionSummaryScope, openSummaryChange: typeof openSummaryChange === "function" ? openSummaryChange : undefined'
+    'watchSessionSummaryScope: typeof watchSessionSummaryScope === "function" ? watchSessionSummaryScope : undefined, ' +
+    'openSummaryChange: typeof openSummaryChange === "function" ? openSummaryChange : undefined'
   );
+  assert.equal(typeof watchSessionSummaryScope, 'function');
   assert.equal(typeof openSummaryChange, 'function');
-  const permit = new AbortController().signal;
-  const file = { index: 0, path: 'a/b.md' }, data = { files: [file] };
-  const opened = [];
-  const definition = { canOpen: () => true };
-  let claimed = definition;
+  const opened = [], checked = [], kinds = [], permit = new AbortController(), lifetime = new AbortController();
+  const forgePanel = { localDiff: async () => assert.fail('navigation must not fetch or recompute changes') };
+  let entry = { remote: forgePanel, signal: permit.signal }, canOpen = true;
+  const definition = { canOpen: address => { checked.push(address); return canOpen; } };
+  let claimed = definition, registry = { get(kind) { kinds.push(kind); return kind === 'forge-changes' ? claimed : undefined; } };
+  const capabilities = { forge: { getSnapshot: () => entry }, tabs: { getSnapshot: () => registry } };
   f.ctx.sidebarRight.openResource = (address, options) => opened.push([address, options]);
-  const capabilities = { permission: { getSnapshot: () => permit }, tabs: { getSnapshot: () => ({
-    get(kind) { return kind === 'changes-review' ? claimed : undefined; }
-  }) } };
-  f.chat.set({ timeline: { turnOrder: [3], turns: new Map([
-    [3, { data: new Map([['deliverables', { changes: { seq: 41 } }]]) }]
-  ]) } });
-  const lifetime = new AbortController();
+  const file = { ...summaryForgeFile({ path: f.row.path }), index: 0, added: 4, deleted: 2 }, data = { files: [file] };
   let scope;
   const stop = watchSessionSummaryScope(f.ctx, 'a', lifetime.signal, next => { scope = next; });
   try {
-    const target = { scope, permit, turn: 3, seq: 41 };
-    const review = row => openSummaryChange(f.ctx, capabilities, target, data, row);
-    review({ ...file });
-    assert.equal(opened.length, 0, 'forged row does not inherit the original array index');
-    review(file);
+    const request = { scope, forge: entry };
+    const review = (target = request, row = file, snapshot = data) => {
+      let result;
+      assert.doesNotThrow(() => { result = openSummaryChange(f.ctx, capabilities, target, snapshot, row); },
+        'Forge navigation accepts {scope, forge} without legacy permit or turn data');
+      return result;
+    };
+    const reject = (message, target = request, row = file, snapshot = data) => {
+      const before = opened.length;
+      review(target, row, snapshot);
+      assert.equal(opened.length, before, message);
+    };
+    reject('a cloned row cannot inherit the native index', request, { ...file });
+    reject('only data.files[index] is accepted', request, file, { files: [{ ...file }] });
+    review();
+    assert.deepEqual(JSON.parse(JSON.stringify(opened)),
+      [['dsh-resource://forge-changes/a/local', { params: { path: file.path } }]]);
+    assert.deepEqual(kinds, ['forge-changes']);
+    assert.deepEqual(checked, ['dsh-resource://forge-changes/a/local']);
+    canOpen = false;
+    assert.equal(review(), 'changeReviewUnavailable');
     assert.equal(opened.length, 1);
-    claimed = undefined;
-    assert.equal(review(file), 'changeReviewUnavailable');
+    canOpen = true; claimed = undefined;
+    assert.equal(review(), 'changeReviewUnavailable');
     assert.equal(opened.length, 1);
     claimed = definition;
+    const liveRegistry = registry; registry = undefined;
+    reject('a removed tabs service cannot open');
+    registry = liveRegistry;
+    entry = { ...request.forge };
+    reject('a replaced entry invalidates old callbacks even before its signal aborts');
+    entry = undefined;
+    reject('a disappeared Forge service cannot open');
+    entry = request.forge; permit.abort();
+    reject('a revoked Forge entry cannot open');
+    entry = { remote: forgePanel, signal: new AbortController().signal };
+    const resetRequest = { scope, forge: entry };
     f.reset();
-    assert.notEqual(scope, target.scope);
-    review(file);
-    assert.equal(opened.length, 1, 'old callback cannot open against a reset scope with the same binding');
+    assert.notEqual(scope, resetRequest.scope);
+    assert.equal(resetRequest.scope.signal.aborted, true);
+    reject('reset invalidates the prior request with the same binding', resetRequest);
+    const switchedRequest = { scope, forge: entry };
+    f.mounted.set('b');
+    reject('a switched session cannot open its old row', switchedRequest);
+    f.mounted.set('a');
+    reject('returning to the session does not revive a stale scope', switchedRequest);
+    const replacedRequest = { scope, forge: entry };
+    f.replace();
+    reject('a replaced binding cannot open its old row', replacedRequest);
+    const unmountedRequest = { scope, forge: entry };
+    lifetime.abort();
+    reject('an unmounted summary cannot open', unmountedRequest);
   } finally {
     stop();
   }
@@ -5878,7 +6061,7 @@ test('conversation header aligns folder ink with the current title', {
   assert.deepEqual(errors, []);
 });
 
-async function summaryBrowser(t, { deviceScaleFactor = 1, changesResponse, defaultOpen = true } = {}) {
+async function summaryBrowser(t, { deviceScaleFactor = 1, forgeResponse, defaultOpen = true } = {}) {
   const asar = openModelPickerAsar(asarPath);
   const routes = new Map();
   try {
@@ -5910,11 +6093,11 @@ style.textContent=P.CSS_TEXT+'\\n'+P.SESSION_SUMMARY_CSS_TEXT+'\\n#fixture [data
 document.head.append(style);
 const makeStore=value=>{const listeners=new Set();return {getSnapshot:()=>value,subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},set(next){value=next;for(const listener of [...listeners])listener()},count:()=>listeners.size}};
 const summaryDefault=makeStore(${defaultOpen});
-const changePermission=makeStore(undefined), changeTabs=makeStore(undefined), reviewClaim=makeStore(undefined);
+const forgeCapability=makeStore(undefined), changeTabs=makeStore(undefined), reviewClaim=makeStore(undefined);
 const fileClaim=makeStore(false), fileDefinition={kind:'text-preview'};
 const candidateSnapshots=[[],[fileDefinition]];
 const reviewRegistry={
-  get:kind=>kind==='changes-review' ? reviewClaim.getSnapshot() : undefined,
+  get:kind=>kind==='forge-changes' ? reviewClaim.getSnapshot() : undefined,
   entries:()=>candidateSnapshots[Number(fileClaim.getSnapshot())],
   candidates:address=>address.startsWith('dsh-resource://file/session/') ? reviewRegistry.entries() : [],
   subscribe:listener=>{
@@ -5922,7 +6105,13 @@ const reviewRegistry={
     return ()=>{offReview();offFile()};
   }
 };
-let changePermit;
+let forgeController;
+window.forgeCalls=[];window.forgeSignals=[];
+const forgePanel={localDiff:async(sessionId,scope,signal)=>{
+  const call={sessionId,scope};
+  window.forgeCalls.push(call);window.forgeSignals.push(signal);
+  return window.fixtureForgeResponse(call);
+}};
 const mounted=makeStore('a'), list=makeStore({
   projectionsBySession:{a:{state:'ready',values:{subagentCatalog:[{id:'child',mode:'continuable',label:'Poincare'},{id:'remote',mode:'external',name:'Ramanujan'}]}}},
   byId:{a:{cwd:'D:/repo'},child:{projectionValues:{subagentTiming:{lastTurnCompleted:true}}}}
@@ -5938,7 +6127,8 @@ const makeBinding=(id,file,nodes=[])=>{
     timeline:{turnOrder:[1],turns:new Map([[1,{data:new Map([['deliverables',{presented:[{path:file,seq:21,index:2}]}]])}]])},
     nodes:{values:()=>nodes}
   });
-  const binding={id,ctx:{},session,chat};
+  const eventSource=makeStore({change:{kind:'replace',entries:[]}});
+  const binding={id,ctx:{},session,chat,eventSource};
   usedBindings.push(binding);
   return binding;
 };
@@ -5968,7 +6158,7 @@ const ctx={
 };
 const makeEntry=()=>{
   const lifetime=new AbortController();
-  return {lifetime,Entry:P.makeSessionSummaryEntry(ctx,lifetime.signal,{permission:changePermission,tabs:changeTabs},summaryDefault)};
+  return {lifetime,Entry:P.makeSessionSummaryEntry(ctx,lifetime.signal,{forge:forgeCapability,tabs:changeTabs},summaryDefault)};
 };
 const status=makeStore(new Map());
 const t=key=>P.SESSION_SUMMARY_MESSAGES.zh[key];
@@ -6004,13 +6194,16 @@ function Fixture(){
     h('button',{type:'button',id:'outside',style:{position:'fixed',bottom:8,left:8}},'外部按钮'));
 }
 window.drafts=[];window.refreshes=[];window.opened=[];window.reviews=[];window.moreSelections=0;
-window.setSummaryChangeRead=allowed=>{
-  changePermit?.abort();
-  changePermit=allowed===true ? new AbortController() : undefined;
-  changePermission.set(changePermit?.signal ?? (allowed===false ? null : undefined));
+window.setSummaryForge=available=>{
+  forgeController?.abort();
+  forgeController=available ? new AbortController() : undefined;
+  forgeCapability.set(available ? {remote:forgePanel,signal:forgeController.signal} : undefined);
 };
-window.setSummaryReview=available=>{
-  reviewClaim.set(available ? {canOpen:()=>true} : undefined);
+window.emitSummaryForge=(id,change={kind:'append',entries:[{type:'event',event:{type:'tool/result'}}]})=>
+  bindings[id].eventSource.set({change});
+window.setSummaryTabs=available=>changeTabs.set(available ? reviewRegistry : undefined);
+window.setSummaryReview=(available,canOpen=true)=>{
+  reviewClaim.set(available ? {canOpen:()=>canOpen} : undefined);
   if(available && !changeTabs.getSnapshot()) changeTabs.set(reviewRegistry);
 };
 window.setSummaryFilePreview=available=>{
@@ -6029,27 +6222,10 @@ window.setSummaryHistory=(id,patch)=>{
   const source=bindings[id].session;
   source.set({...source.getSnapshot(),...patch});
 };
-window.announceSummaryChanges=(id,turn,seq,changesOnly)=>{
-  const chat=bindings[id].chat,snapshot=chat.getSnapshot();
-  const turns=new Map(snapshot.timeline.turns);
-  const slot=turns.get(turn);
-  const data=new Map(slot?.data);
-  data.set('deliverables',{...data.get('deliverables'),changes:{seq}});
-  turns.set(turn,{...slot,data});
-  if(changesOnly) for(const [number,entry] of turns) {
-    const deliverables=entry.data.get('deliverables');
-    if(!deliverables?.presented) continue;
-    const data=new Map(entry.data);
-    data.set('deliverables',{...deliverables,presented:undefined,produced:[{path:'ordinary-write.md'}]});
-    turns.set(number,{...entry,data});
-  }
-  const turnOrder=Array.from(new Set([...snapshot.timeline.turnOrder,turn]));
-  chat.set({...snapshot,timeline:{turnOrder,turns}});
-};
 window.setSummaryDefault=value=>summaryDefault.set(value);
 window.summarySubscribers=()=>[mounted.count(),summaryDefault.count(),list.count(),resets.size,status.count(),
-  changePermission.count(),changeTabs.count(),reviewClaim.count(),fileClaim.count(),...Object.values(retained).map(store=>store.count()),
-  ...usedBindings.flatMap(({session,chat})=>[session.count(),chat.count()])];
+  forgeCapability.count(),changeTabs.count(),reviewClaim.count(),fileClaim.count(),...Object.values(retained).map(store=>store.count()),
+  ...usedBindings.flatMap(({session,chat,eventSource})=>[session.count(),chat.count(),eventSource.count()])];
 window.summaryChatReaders=()=>usedBindings.filter(({chat})=>chat.count()).map(({id})=>id);
 window.replaceSummaryBinding=(id,file)=>{
   bindings[id]=file ? makeBinding(id,file) : undefined;
@@ -6082,14 +6258,14 @@ fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture')
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 870, height: 660 }, deviceScaleFactor });
   page.setDefaultTimeout(5000);
-  const errors = [], requests = [], changeRequests = [], changeDiffRequests = [];
+  const errors = [], requests = [], changeRequests = [], changeDiffRequests = [], forgeRequests = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
     if (url.pathname === '/fixture/api/changes.summary') {
       const params = Object.fromEntries(url.searchParams);
       changeRequests.push({ method: route.request().method(), params });
-      return changesResponse ? changesResponse(route, params) : route.fulfill({ status: 404 });
+      return route.fulfill({ status: 404 }); // Any legacy HTTP diff call is a regression.
     }
     if (url.pathname === '/fixture/api/changes.diff') changeDiffRequests.push(url.href);
     if (url.pathname === '/fixture/api/present.open') {
@@ -6099,6 +6275,10 @@ fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture')
     const item = routes.get(url.pathname);
     return item ? route.fulfill({ contentType: item[0], body: item[1] }) : route.fulfill({ status: 404 });
   });
+  await page.exposeFunction('fixtureForgeResponse', call => {
+    forgeRequests.push(call);
+    return forgeResponse ? forgeResponse(call, forgeRequests.length) : summaryForgeResult();
+  });
   await page.goto('http://summary.fixture/fixture/');
   const toggle = page.getByRole('button', { name: '会话摘要', exact: true });
   const panel = page.getByRole('dialog', { name: '会话摘要', exact: true });
@@ -6106,7 +6286,7 @@ fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture')
   const waitForPanel = () => panel.waitFor({ state: 'visible' }).catch(error => {
     throw Error(error.message + '; page errors: ' + (errors.join(' | ') || 'none'));
   });
-  return { page, toggle, panel, waitForPanel, errors, requests, changeRequests, changeDiffRequests };
+  return { page, toggle, panel, waitForPanel, errors, requests, changeRequests, changeDiffRequests, forgeRequests };
 }
 
 
@@ -6182,68 +6362,42 @@ test('summary source names hide only recognizable clipped image annotation carri
   assert.deepEqual(errors, []);
 });
 
-test('summary shows edited workspace files before turn settlement', { skip: modelPickerBrowserSkip }, async t => {
-  const { page, panel, requests, changeRequests, changeDiffRequests, errors } = await summaryBrowser(t);
-  const tree = 'D:/trees/fix/src/';
+test('summary outputs exclude produced-only edits and open only overlapping presented delivery', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, panel, toggle, waitForPanel, requests, changeRequests, changeDiffRequests, errors } = await summaryBrowser(t);
   const outputs = panel.getByRole('region', { name: '输出内容', exact: true });
-  const preview = name => outputs.getByRole('button', { name: '预览已编辑文件 ' + name, exact: true });
   const set = value => page.evaluate(value => window.setSummaryDeliverables('a', 1, value), value);
+  const paths = ['D:/trees/fix/src/a #.md', 'D:/trees/fix/src/b.md', 'D:/trees/fix/src/a #.md'];
+  const produced = paths.map(path => ({ path }));
+  await waitForPanel();
+  await page.evaluate(() => window.setSummaryFilePreview(true));
+  await set({ produced });
+  await outputs.getByRole('button', { name: 'report.md', exact: true }).waitFor({ state: 'detached' });
+  assert.equal(await outputs.count(), 0, 'editing signals do not create an Outputs section');
+  assert.equal(await panel.getByRole('region', { name: '来源', exact: true }).count(), 1);
+  assert.equal(await panel.getByRole('region', { name: '子智能体', exact: true }).count(), 1);
+
   await page.evaluate(() => {
     window.setSummaryNodes([]);
     window.setSummaryAgents([]);
-    window.setSummaryFilePreview(true);
   });
-  const paths = [tree + 'a #.md', tree + 'b.md', tree + 'a #.md'];
-  const produced = paths.map(path => ({ path }));
-  await set({ produced });
-  await preview('b.md').waitFor();
-  assert.deepEqual((await outputs.innerText()).trim().split(/\n+/), ['输出内容', 'a #.md', 'b.md']);
-  assert.equal(await preview('a #.md').getAttribute('title'), paths[0]);
-  assert.equal(await outputs.getByRole('button', { name: '创建输出内容', exact: true }).count(), 0);
+  await panel.waitFor({ state: 'detached', timeout: 1600 }).catch(() => assert.fail('produced-only summary must detach when other facts are empty'));
+  assert.equal(await panel.count(), 0);
+  assert.equal(await outputs.count(), 0);
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(await toggle.getAttribute('aria-controls'), null);
   assert.deepEqual([requests, changeRequests, changeDiffRequests, await page.evaluate(() => window.reviews)], [[], [], [], []]);
-  await preview('a #.md').click();
-  assert.deepEqual(await page.evaluate(() => window.reviews),
-    [['dsh-resource://file/session/a/D:/trees/fix/src/a%20%23.md', undefined]]);
-  assert.deepEqual([requests, changeRequests, changeDiffRequests], [[], [], []]);
-
-  await preview('b.md').focus();
-  await page.evaluate(() => window.setSummaryFilePreview(false));
-  await preview('b.md').waitFor({ state: 'detached' });
-  assert.equal(await outputs.getByText('b.md', { exact: true }).count(), 1);
-  assert.equal(await panel.evaluate(node => node === document.activeElement), true);
-  await page.evaluate(() => window.setSummaryFilePreview(true));
-  await preview('b.md').waitFor();
-
-  await set({ produced: [...produced, { path: tree + 'c.md' }, { path: tree + 'd.md' }] });
-  const expand = outputs.getByRole('button', { name: '查看全部', exact: true });
-  await expand.waitFor();
-  await page.evaluate(() => { document.body.dataset.dscColorScheme = 'dark'; });
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.setViewportSize({ width: 300, height: 350 });
-  assert.equal(await preview('d.md').count(), 0);
-  await expand.press('Enter');
-  await preview('d.md').waitFor();
-  assert.equal(await outputs.getByRole('button', { name: '收起', exact: true }).getAttribute('aria-expanded'), 'true');
-  const geometry = await preview('a #.md').evaluate(node => {
-    const css = getComputedStyle(node), panel = node.closest('.dsc-session-summary');
-    return [css.borderRadius, css.padding, node.firstElementChild.offsetWidth,
-      node.getBoundingClientRect().height >= 30, panel.scrollWidth === panel.clientWidth];
-  });
-  assert.deepEqual(geometry, ['8px', '4px 8px', 20, true, true]);
-  await outputs.getByRole('button', { name: '收起', exact: true }).press('Enter');
-  await preview('d.md').waitFor({ state: 'detached' });
-  assert.deepEqual([requests, changeRequests, changeDiffRequests], [[], [], []]);
 
   await set({ produced, presented: [{ path: paths[0], seq: 33, index: 4 }] });
   const delivered = outputs.getByRole('button', { name: 'a #.md', exact: true });
   await delivered.waitFor();
-  assert.equal(await preview('a #.md').count(), 0);
-  await preview('b.md').waitFor();
-  assert.deepEqual((await outputs.innerText()).trim().split(/\n+/), ['输出内容', 'a #.md', 'b.md']);
+  assert.equal(await delivered.getAttribute('title'), paths[0]);
+  assert.deepEqual(await outputs.locator('.dsc-summary-row').allTextContents(), ['a #.md'],
+    'overlapping edits contribute no extra delivery rows');
+  assert.equal(await outputs.getByText('b.md', { exact: true }).count(), 0);
   await delivered.click();
   await page.waitForFunction(() => document.querySelector('.dsc-session-summary [role=status]')?.textContent.includes('打开失败'));
   assert.deepEqual(requests, [{ method: 'POST', params: { sessionId: 'a', seq: '33', index: '4' } }]);
-  assert.deepEqual([changeRequests, changeDiffRequests, errors], [[], [], []]);
+  assert.deepEqual([changeRequests, changeDiffRequests, await page.evaluate(() => window.reviews), errors], [[], [], [], []]);
 });
 
 test('summary detaches its panel until data is renderable', { skip: modelPickerBrowserSkip }, async t => {
@@ -6298,7 +6452,7 @@ test('summary detaches its panel until data is renderable', { skip: modelPickerB
 
 test('summary renders only nonempty sections', { skip: modelPickerBrowserSkip }, async t => {
   const { page, panel, toggle, waitForPanel, errors, requests, changeRequests } = await summaryBrowser(t, {
-    changesResponse: route => route.fulfill({ json: { turn: 3, total: 7, files: [], added: 3, deleted: 1 } })
+    forgeResponse: () => summaryForgeResult([], { omitted: 7 })
   });
   const expectSections = async (...names) => {
     assert.deepEqual(await panel.getByRole('region').evaluateAll(rows =>
@@ -6319,7 +6473,7 @@ test('summary renders only nonempty sections', { skip: modelPickerBrowserSkip },
   await expectSections('输出内容');
 
   await output.focus();
-  await page.evaluate(() => window.announceSummaryChanges('a', 3, 41, true));
+  await page.evaluate(() => window.setSummaryDeliverables('a', 1, { produced: [{ path: 'ordinary-write.md' }] }));
   await panel.waitFor({ state: 'detached' });
   assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
   assert.equal(await toggle.getAttribute('aria-controls'), null);
@@ -6344,23 +6498,23 @@ test('summary renders only nonempty sections', { skip: modelPickerBrowserSkip },
 
   await page.evaluate(() => {
     window.setSummaryAgents(undefined, 'ready');
-    window.setSummaryChangeRead(true);
+    window.setSummaryForge(true);
+    window.setSummaryReview(true);
   });
-  const total = panel.getByText('第 3 轮 · 7 个文件', { exact: true });
+  const total = panel.getByText('分支差异 · 7 个文件', { exact: true });
   await total.waitFor();
   await expectSections('变更');
-  assert.ok((await total.getAttribute('title')).includes('已记录 0 / 7 个文件'));
+  assert.ok((await total.getAttribute('title')).includes('已返回 0 个文件，另有 7 个文件未显示'));
   assert.equal(await panel.locator('.dsc-summary-row').count(), 1, 'host total survives an empty preview');
-  assert.deepEqual(changeRequests, [{ method: 'GET', params: { sessionId: 'a', seq: '41' } }]);
+  assert.deepEqual(changeRequests, []);
+  assert.equal(await page.evaluate(() => window.forgeCalls.length), 1);
   assert.deepEqual(requests, []);
   assert.deepEqual(errors, []);
 });
 
 test('summary keeps source navigation and action feedback scoped', { skip: modelPickerBrowserSkip }, async t => {
   const { page, panel, waitForPanel, errors, requests, changeRequests } = await summaryBrowser(t, {
-    changesResponse: route => route.fulfill({
-      json: { turn: 3, files: [{ path: 'changed.md', display: 'changed.md', added: 1, deleted: 0 }], total: 1, added: 1, deleted: 0 }
-    })
+    forgeResponse: () => summaryForgeResult([summaryForgeFile({ path: 'changed.md', additions: 1, deletions: 0 })])
   });
   const region = name => panel.getByRole('region', { name, exact: true });
   const sources = region('来源'), outputs = region('输出内容'), changes = region('变更');
@@ -6375,9 +6529,8 @@ test('summary keeps source navigation and action feedback scoped', { skip: model
 
   await waitForPanel();
   await page.evaluate(() => {
-    window.setSummaryChangeRead(true);
+    window.setSummaryForge(true);
     window.setSummaryReview(true);
-    window.announceSummaryChanges('a', 3, 41);
     window.summaryReviewFailure = true;
     window.summaryComposerFailure = true;
     window.summaryDraftBlocked = true;
@@ -6435,181 +6588,269 @@ test('summary keeps source navigation and action feedback scoped', { skip: model
   await page.evaluate(() => window.setSummaryNodes([]));
   await sources.waitFor({ state: 'detached' });
   assert.equal(await active(outside), true, 'live changes do not steal outside focus');
-  assert.deepEqual(changeRequests, [{ method: 'GET', params: { sessionId: 'a', seq: '41' } }]);
+  assert.deepEqual(changeRequests, []);
+  assert.equal(await page.evaluate(() => window.forgeCalls.length), 1);
   assert.deepEqual(requests, []);
   assert.deepEqual(errors, []);
 });
 
-test('summary changes stays separate and opens the original native review index', { skip: modelPickerBrowserSkip }, async t => {
-  const files = ['x/a.md', 'y/a.md', 'z/b.md', 'whole/c.md'].map(path =>
-    ({ path, display: path, added: 2, deleted: 1 }));
-  const { page, panel, waitForPanel, errors, requests, changeRequests, changeDiffRequests } = await summaryBrowser(t, {
-    changesResponse: route => route.fulfill({ json: { turn: 3, files, total: 7, added: 349, deleted: 43 } })
+test('summary Forge UI branch statuses keep identical Changes and Outputs paths independent', { skip: modelPickerBrowserSkip }, async t => {
+  const files = [summaryForgeFile({ path: 'report.md', previousPath: 'old/report.md', status: 'renamed' }),
+    summaryForgeFile({ path: 'gone.md', status: 'deleted' }), summaryForgeFile({ path: 'new.md', status: 'added', untracked: true })];
+  const { page, panel, waitForPanel, requests, changeRequests, changeDiffRequests, errors } = await summaryBrowser(t, {
+    forgeResponse: () => summaryForgeResult(files)
   });
   await waitForPanel();
   await page.evaluate(() => {
-    window.setSummaryChangeRead(true);
-    window.announceSummaryChanges('a', 3, 41, true);
+    window.setSummaryDeliverables('a', 1, { presented: [{ path: 'report.md', seq: 7, index: 2 }], produced: [{ path: 'report.md' }] });
+    window.setSummaryForge(true); window.setSummaryReview(true);
   });
   const changes = panel.getByRole('region', { name: '变更', exact: true });
-  await changes.getByText('第 3 轮 · 7 个文件', { exact: true }).waitFor();
-  const total = changes.getByText('第 3 轮 · 7 个文件', { exact: true });
-  assert.ok((await total.getAttribute('title')).includes('已记录 4 / 7 个文件'));
-  assert.equal(await changes.locator('.dsc-sr-only').textContent(), '已记录 4 / 7 个文件');
-  assert.equal(await changes.getByRole('status').count(), 0);
-  assert.equal(await changes.getByRole('button').count(), 0, 'no native review type yet');
-  assert.equal(await panel.getByRole('region', { name: '输出内容' }).count(), 0);
+  const outputs = panel.getByRole('region', { name: '输出内容', exact: true });
+  const renamed = changes.getByRole('button', { name: '查看 report.md 的变更', exact: true });
+  await renamed.click();
+  await outputs.getByRole('button', { name: 'report.md', exact: true }).click();
+  await outputs.getByRole('status').waitFor();
+  assert.deepEqual(await page.evaluate(() => window.reviews), [['dsh-resource://forge-changes/a/local', { params: { path: 'report.md' } }]]);
+  assert.deepEqual(requests, [{ method: 'POST', params: { sessionId: 'a', seq: '7', index: '2' } }]);
+  assert.equal(await outputs.locator('.dsc-summary-row').count(), 1);
+  assert.deepEqual([changeRequests, changeDiffRequests, errors], [[], [], []]);
+  assert.match(await changes.innerText(), /分支差异 · 3 个文件/);
+  assert.match(await renamed.innerText(), /已重命名/);
+  assert.match(await renamed.getAttribute('aria-description') ?? '', /已重命名/);
+  assert.match(await renamed.getAttribute('aria-description') ?? '', /原路径：old\/report\.md/);
+  assert.match(await changes.getByRole('button', { name: '查看 gone.md 的变更' }).getAttribute('aria-description') ?? '', /已删除/);
+  assert.match(await changes.getByRole('button', { name: '查看 new.md 的变更' }).getAttribute('aria-description') ?? '', /未跟踪/);
+  assert.ok((await renamed.getAttribute('title')).includes('report.md'));
+  assert.ok((await renamed.getAttribute('title')).includes('old/report.md'));
+  assert.match(await changes.getByRole('button', { name: '查看 gone.md 的变更' }).innerText(), /已删除/);
+  assert.match(await changes.getByRole('button', { name: '查看 new.md 的变更' }).innerText(), /未跟踪/);
+});
+
+test('summary Forge UI partial branch results show returned totals without fake missing or omitted-only stats', { skip: modelPickerBrowserSkip }, async t => {
+  const unknown = summaryForgeFile({ path: 'unknown.md' }); delete unknown.additions; delete unknown.deletions;
+  let response = summaryForgeResult([summaryForgeFile({ path: 'binary.bin', binary: true, additions: 0, deletions: 0 }),
+    summaryForgeFile({ path: 'huge.txt', oversized: true, additions: 0, deletions: 0 }), unknown], { omitted: 5 });
+  const { page, panel, waitForPanel, errors, changeRequests } = await summaryBrowser(t, { forgeResponse: () => response });
+  await waitForPanel();
+  await page.evaluate(() => { window.setSummaryForge(true); window.setSummaryReview(true); });
+  const changes = panel.getByRole('region', { name: '变更', exact: true });
+  await changes.getByRole('button', { name: '查看 unknown.md 的变更' }).waitFor();
+  const notice = changes.getByText('已返回 3 个文件，另有 5 个文件未显示', { exact: true });
+  assert.equal(await notice.isVisible(), true);
+  assert.equal(await notice.evaluate(node => node.classList.contains('dsc-summary-notice') && !node.classList.contains('dsc-sr-only')), true);
+  assert.match(await changes.innerText(), /已返回 3 个文件，另有 5 个文件未显示/);
+  assert.match(await changes.innerText(), /分支差异 · 8 个文件/);
+  for (const [name, marker] of [['binary.bin', '二进制'], ['huge.txt', '文件过大'], ['unknown.md', null]]) {
+    const row = changes.getByRole('button', { name: '查看 ' + name + ' 的变更' });
+    assert.equal(await row.locator('.dsc-summary-change-stats').count(), 0);
+    if (marker) {
+      assert.match(await row.innerText(), new RegExp(marker));
+      assert.match(await row.getAttribute('aria-description') ?? '', new RegExp(marker));
+    }
+  }
+  assert.doesNotMatch(await changes.innerText(), /undefined|\+0|−0/);
+  response = summaryForgeResult([summaryForgeFile({ path: 'known.md', additions: 7, deletions: 2 })], { omitted: 4 });
+  await page.evaluate(() => window.emitSummaryForge('a'));
+  await changes.getByRole('button', { name: '查看 known.md 的变更' }).waitFor();
+  assert.match(await changes.innerText(), /已返回 1 个文件，另有 4 个文件未显示/);
+  assert.match(await changes.innerText(), /已返回文件合计/);
+  assert.deepEqual(await changes.locator('.dsc-summary-change-stats').first().locator('span').allTextContents(), ['+7', '−2']);
+  response = summaryForgeResult([], { omitted: 9 });
+  await page.evaluate(() => window.emitSummaryForge('a'));
+  await changes.getByRole('button', { name: '查看 known.md 的变更' }).waitFor({ state: 'detached' });
+  assert.match(await changes.innerText(), /分支差异 · 9 个文件/);
+  assert.match(await changes.innerText(), /已返回 0 个文件，另有 9 个文件未显示/);
+  assert.equal(await changes.getByRole('button').count(), 0);
+  assert.equal(await changes.locator('.dsc-summary-change-stats').count(), 0);
+  assert.doesNotMatch(await changes.innerText(), /undefined|\+0|−0/);
+  assert.deepEqual([changeRequests, errors], [[], []]);
+});
+
+test('summary Forge UI long paths and safe large counters fit desktop narrow and dark panels', { skip: modelPickerBrowserSkip }, async t => {
+  const path = 'very-long-directory/'.repeat(20) + 'report.md', count = 100000000000000;
+  const files = [summaryForgeFile({ path, status: 'renamed', previousPath: 'old/' + path, additions: count, deletions: count }),
+    ...['deleted.md', 'new.md', 'fourth.md'].map(path => summaryForgeFile({ path, additions: count, deletions: count }))];
+  const { page, panel, toggle, waitForPanel, errors } = await summaryBrowser(t, { forgeResponse: () => summaryForgeResult(files) });
+  await waitForPanel();
+  await page.evaluate(() => { window.setSummaryForge(true); window.setSummaryReview(true); });
+  const changes = panel.getByRole('region', { name: '变更', exact: true });
+  const row = changes.getByRole('button', { name: '查看 ' + path + ' 的变更', exact: true });
+  await row.waitFor();
+  for (const [width, theme] of [[870, 'light'], [300, 'light'], [260, 'dark']]) {
+    await page.evaluate(theme => { document.body.dataset.dscColorScheme = theme; }, theme);
+    await page.setViewportSize({ width, height: 660 });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const metrics = await changes.evaluate(region => {
+      const panel = region.closest('[role=dialog]'), box = panel.getBoundingClientRect();
+      return { panel: [box.left, box.right, panel.scrollWidth, panel.clientWidth], rows: [...region.querySelectorAll('.dsc-summary-row')].map(row => {
+        const box = row.getBoundingClientRect();
+        return { width: row.clientWidth, scroll: row.scrollWidth, spans: [...row.querySelectorAll('.dsc-summary-meta, .dsc-summary-change-stats span')].map(span => {
+          const rect = span.getBoundingClientRect(); return [rect.left - box.left, rect.right - box.right];
+        }) };
+      }) };
+    });
+    assert.ok(metrics.panel[0] >= 0 && metrics.panel[1] <= width, JSON.stringify(metrics));
+    assert.ok(metrics.panel[2] <= metrics.panel[3] + 1, JSON.stringify(metrics));
+    for (const metric of metrics.rows) {
+      assert.ok(metric.scroll <= metric.width + 1, JSON.stringify({ width, metric }));
+      assert.ok(metric.spans.every(([left, right]) => left >= 0 && right <= 1), JSON.stringify({ width, metric }));
+    }
+  }
+  assert.ok((await row.getAttribute('title')).includes(path));
+  assert.equal(await row.locator('.dsc-summary-change-stats').getAttribute('title'), '+' + count + ' / −' + count);
+  await row.focus();
+  assert.equal(await row.evaluate(node => node === document.activeElement), true);
+  assert.notEqual(await row.evaluate(node => getComputedStyle(node).outlineStyle), 'none');
+  assert.equal(await toggle.getAttribute('aria-controls'), await panel.getAttribute('id'));
+  await changes.getByRole('button', { name: '在审阅中查看其余 1 个文件', exact: true }).click();
+  assert.deepEqual(await page.evaluate(() => window.reviews), [['dsh-resource://forge-changes/a/local', { params: { path: 'fourth.md' } }]]);
+  assert.deepEqual(errors, []);
+});
+
+test('summary Forge browser keeps Changes separate and opens native file paths', { skip: modelPickerBrowserSkip }, async t => {
+  const files = ['x/a.md', 'y/a.md', 'z/b.md', 'whole/c.md'].map(path =>
+    summaryForgeFile({ path, additions: 2, deletions: 1 }));
+  const { page, panel, waitForPanel, errors, requests, changeRequests, changeDiffRequests, forgeRequests } = await summaryBrowser(t, {
+    forgeResponse: () => summaryForgeResult(files, { omitted: 3 })
+  });
+  await waitForPanel();
+  await page.evaluate(() => {
+    window.setSummaryDeliverables('a', 1, { produced: [{ path: 'ordinary-write.md' }] });
+    window.setSummaryForge(true);
+  });
+  const changes = panel.getByRole('region', { name: '变更', exact: true });
+  assert.equal(await changes.count(), 0, 'no Forge tab means no read or section');
+  assert.deepEqual(forgeRequests, []);
   await page.evaluate(() => window.setSummaryReview(true));
+  const total = changes.getByText('分支差异 · 7 个文件', { exact: true });
+  await total.waitFor();
+  assert.ok((await total.getAttribute('title')).includes('已返回 4 个文件，另有 3 个文件未显示'));
+  assert.equal(await changes.locator('.dsc-summary-notice').textContent(), '已返回 4 个文件，另有 3 个文件未显示');
+  assert.equal(await panel.getByRole('region', { name: '输出内容' }).count(), 0);
   const review = changes.getByRole('button', { name: '查看 y/a.md 的变更', exact: true });
-  await review.waitFor();
   assert.deepEqual(await review.locator('.dsc-summary-change-stats span').allTextContents(), ['+2', '−1']);
+  assert.deepEqual(await changes.locator('.dsc-summary-change-stats').first().locator('span').allTextContents(), ['+8', '−4']);
   await review.click();
   await changes.getByRole('button', { name: '在审阅中查看其余 1 个文件', exact: true }).click();
-  assert.deepEqual(await page.evaluate(() => window.reviews), [1, 3].map(index =>
-    ['dsh-resource://changes-review/session/a/41/3', { kind: 'changes-review', params: { index } }]));
-  assert.deepEqual(changeRequests, [{ method: 'GET', params: { sessionId: 'a', seq: '41' } }]);
-  assert.deepEqual(changeDiffRequests, []);
-  assert.deepEqual(requests, []);
-  assert.deepEqual(errors, []);
+  assert.deepEqual(await page.evaluate(() => window.reviews), ['y/a.md', 'whole/c.md'].map(path =>
+    ['dsh-resource://forge-changes/a/local', { params: { path } }]));
+  assert.deepEqual(forgeRequests, [{ sessionId: 'a', scope: { kind: 'branch', base: null, commits: null } }]);
+  assert.deepEqual([changeRequests, changeDiffRequests, requests, errors], [[], [], [], []]);
 });
 
-test('summary changes handles missing, partial, malformed and empty host records without falling back', { skip: modelPickerBrowserSkip }, async t => {
-  const files = [
-    { path: '空 格/binary.bin', display: '空 格/binary.bin', added: 0, deleted: 0, binary: true },
-    { path: 'long.txt', display: 'long.txt', added: 0, deleted: 0, oversized: true }
-  ];
-  const { page, panel, waitForPanel, requests, changeRequests, changeDiffRequests, errors } = await summaryBrowser(t, {
-    changesResponse: (route, { seq }) => {
-      if (seq === '42') return route.fulfill({ status: 404 });
-      const body = seq === '41' ? { turn: 3, files, total: 2, added: 3, deleted: 1 }
-        : seq === '43' ? { turn: 1, files, total: 2, added: 3, deleted: 1 }
-          : { turn: 6, files: [], total: 0, added: 0, deleted: 0 };
-      return route.fulfill({ json: body });
-    }
+test('summary Forge browser hides unavailable and empty diffs and requires a live tab', { skip: modelPickerBrowserSkip }, async t => {
+  let response = summaryForgeResult([
+    summaryForgeFile({ path: '空 格/binary.bin', binary: true }),
+    summaryForgeFile({ path: 'long.txt', oversized: true })
+  ]);
+  const { page, panel, waitForPanel, forgeRequests, changeRequests, changeDiffRequests, errors } = await summaryBrowser(t, {
+    forgeResponse: () => response
   });
   const changes = panel.getByRole('region', { name: '变更', exact: true });
-  await waitForPanel();
   const settled = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  await page.evaluate(() => window.announceSummaryChanges('a', 3, 41));
+  await waitForPanel();
+  await page.evaluate(() => { window.setSummaryForge(true); window.emitSummaryForge('a'); });
   await settled();
-  assert.equal(await changes.count(), 0);
-  assert.deepEqual(changeRequests, []);
+  assert.equal(await changes.count(), 0); assert.equal(forgeRequests.length, 0);
   await page.evaluate(() => {
     window.setSummaryHistory('a', { openState: 'opening' });
-    window.setSummaryChangeRead(true);
     window.setSummaryReview(true);
   });
-  await settled();
-  assert.equal(await changes.count(), 0);
-  assert.deepEqual(changeRequests, []);
-  await page.evaluate(() => window.setSummaryHistory('a', { openState: 'open', historyLoadStatus: 'pendingConsumption' }));
-  await changes.getByText('第 3 轮 · 2 个文件').waitFor();
-  assert.equal(await panel.getByText('仅显示已加载的历史').count(), 0);
-  assert.deepEqual(await panel.getByRole('heading', { level: 2 }).allTextContents(), ['变更', '输出内容', '子智能体', '来源']);
+  await changes.getByText('分支差异 · 2 个文件', { exact: true }).waitFor();
   assert.equal(await changes.getByText('二进制').count(), 1);
   assert.equal(await changes.getByText('文件过大').count(), 1);
-  assert.equal(await panel.getByRole('button', { name: 'report.md' }).count(), 1, 'deliveries coexist independently');
   const binary = changes.getByRole('button', { name: '查看 空 格/binary.bin 的变更' });
   await binary.focus();
   await page.evaluate(() => window.setSummaryReview(false));
-  await binary.waitFor({ state: 'detached' });
-  assert.equal(await panel.evaluate(node => node === document.activeElement), true, 'review registry removal restores dialog focus');
-  await page.evaluate(() => window.setSummaryHistory('a', { historyLoadStatus: 'idle' }));
-  assert.equal(await changes.getByText('空 格/binary.bin').count(), 1, 'same registry removal makes rows read-only');
-  assert.equal(changeRequests.length, 1, 'partial to ready and registry changes do not reread');
-
-  for (const [turn, seq, status] of [[4, 42, 404], [5, 43, 200], [6, 44, 200]]) {
-    const response = page.waitForResponse(response => {
-      const url = new URL(response.url());
-      return url.pathname.endsWith('/api/changes.summary') && url.searchParams.get('seq') === String(seq);
-    });
-    await page.evaluate(([turn, seq]) => window.announceSummaryChanges('a', turn, seq), [turn, seq]);
-    const received = await response;
-    assert.equal(received.status(), status);
-    assert.equal(await received.finished(), null);
+  await changes.waitFor({ state: 'detached' });
+  assert.equal(await panel.evaluate(node => node === document.activeElement), true);
+  await page.evaluate(() => window.setSummaryReview(true, false));
+  await settled(); assert.equal(await changes.count(), 0);
+  await page.evaluate(() => window.setSummaryReview(true));
+  await binary.waitFor();
+  await page.evaluate(() => window.setSummaryTabs(false));
+  await changes.waitFor({ state: 'detached' });
+  await page.evaluate(() => window.setSummaryTabs(true));
+  await binary.waitFor();
+  for (const [next, count] of [
+    [{ ok: false, error: { code: 'forgePanel/not-git' } }, 0],
+    [{ ok: true, value: { base: null, files: [], omitted: -1 } }, 0],
+    [summaryForgeResult(), 0], [summaryForgeResult([], { omitted: 3 }), 1]
+  ]) {
+    response = next;
+    const before = forgeRequests.length;
+    await page.evaluate(() => window.emitSummaryForge('a'));
+    await page.waitForFunction(before => window.forgeCalls.length === before + 1, before);
     await settled();
-    assert.equal(await changes.count(), 0, 'no section for seq ' + seq);
-    assert.equal(await panel.getByRole('button', { name: 'report.md' }).count(), 1);
+    assert.equal(await changes.count(), count);
   }
-  assert.deepEqual(changeRequests.map(({ params }) => params.seq), ['41', '42', '43', '44']);
-  assert.deepEqual(changeDiffRequests, []);
-  assert.deepEqual(requests, []);
-  assert.deepEqual(errors, []);
+  const unknown = summaryForgeFile(); delete unknown.additions;
+  response = summaryForgeResult([unknown]);
+  await page.evaluate(() => window.emitSummaryForge('a'));
+  await changes.getByRole('button', { name: '查看 src/a.js 的变更' }).waitFor();
+  await settled();
+  assert.equal((await changes.textContent()).includes('undefined'), false);
+  assert.deepEqual(await changes.locator('.dsc-summary-change-stats').first().locator('span').allTextContents(), ['−2']);
+  assert.deepEqual([changeRequests, changeDiffRequests, errors], [[], [], []]);
 });
 
-test('summary changes abandons delayed requests on switch, reset and permission revoke', { skip: modelPickerBrowserSkip, timeout: 30000 }, async t => {
-  const held = new Map();
-  const hold = seq => new Promise(resolve => held.set(seq, resolve));
-  const summary = (turn, display) => ({
-    turn, files: [{ path: display, display, added: 1, deleted: 0 }], total: 1, added: 1, deleted: 0
-  });
-  const turns = { 41: 3, 42: 4, 43: 5, 44: 6, 91: 9 };
-  const { page, panel, waitForPanel, changeRequests, changeDiffRequests, errors } = await summaryBrowser(t, {
-    changesResponse: (route, { seq }) => {
-      const delayed = held.get(seq);
-      if (!delayed) return route.fulfill({ json: summary(turns[seq], 'current-' + seq + '.md') });
-      held.delete(seq);
-      delayed(() => route.fulfill({ json: summary(turns[seq], 'discard-' + seq + '.md') }).catch(() => {
-        // Chromium may cancel the intercepted request before the fixture releases it.
-      }));
+test('summary Forge browser aborts stale reads on durable refresh, switch, reset and removal', { skip: modelPickerBrowserSkip, timeout: 30000 }, async t => {
+  let held, release;
+  const hold = () => new Promise(resolve => { held = resolve; });
+  const { page, panel, waitForPanel, forgeRequests, changeRequests, errors } = await summaryBrowser(t, {
+    forgeResponse: ({ sessionId }, index) => {
+      if (held) {
+        const accept = held; held = undefined;
+        return new Promise(resolve => accept(() => resolve(summaryForgeResult([summaryForgeFile({ path: 'discard-' + index + '.md' })]))));
+      }
+      return summaryForgeResult([summaryForgeFile({ path: sessionId + '-current.md' })]);
     }
   });
-  await waitForPanel();
   const changes = panel.getByRole('region', { name: '变更', exact: true });
+  const current = id => changes.getByText(id + '-current.md', { exact: true });
   const settled = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  const current = seq => changes.getByText('current-' + seq + '.md', { exact: true });
-  let delayed = hold('41');
-  await page.evaluate(() => {
-    window.setSummaryReview(true);
-    window.setSummaryChangeRead(true);
-    window.announceSummaryChanges('b', 9, 91);
-    window.announceSummaryChanges('a', 3, 41);
-  });
-  let release = await delayed;
-  assert.equal(await changes.count(), 0, 'loading does not render a section');
-  assert.deepEqual(changeRequests.map(({ params }) => params.sessionId), ['a'], 'offscreen B does not read');
+  const signalAborted = index => page.evaluate(index => window.forgeSignals[index].aborted, index);
+  await waitForPanel();
+  let pending = hold();
+  await page.evaluate(() => { window.setSummaryForge(true); window.setSummaryReview(true); });
+  release = await pending;
+  assert.equal(await changes.count(), 0);
+  assert.deepEqual(forgeRequests.map(call => call.sessionId), ['a']);
   await page.evaluate(() => window.selectSession('b'));
-  await current('91').waitFor();
-  await release();
-  await settled();
-  assert.equal(await changes.getByText('discard-41.md').count(), 0);
-
-  delayed = hold('42');
-  await page.evaluate(() => {
-    window.announceSummaryChanges('a', 4, 42);
-    window.selectSession('a');
-  });
-  release = await delayed;
+  await current('b').waitFor(); assert.equal(await signalAborted(0), true);
+  await release(); await settled();
+  assert.equal(await changes.getByText('discard-1.md').count(), 0);
+  pending = hold();
+  await page.evaluate(() => window.selectSession('a')); release = await pending;
   await page.evaluate(() => window.resetSummary());
-  await current('42').waitFor();
-  await release();
-  await settled();
-  assert.equal(await changes.getByText('discard-42.md').count(), 0);
-  await page.getByRole('tab', { name: '轨迹' }).click();
-  await panel.getByRole('button', { name: '查看全部' }).click();
-  await panel.getByRole('heading', { name: '来源详情' }).waitFor();
-  await panel.getByRole('button', { name: '返回' }).click();
-  await current('42').waitFor();
-  assert.deepEqual(changeRequests.map(({ params }) => params.seq), ['41', '91', '42', '42']);
-
-  delayed = hold('43');
-  await page.evaluate(() => window.announceSummaryChanges('a', 5, 43));
-  release = await delayed;
+  await current('a').waitFor(); assert.equal(await signalAborted(2), true);
+  await release(); await settled(); assert.equal(await changes.getByText('discard-3.md').count(), 0);
+  const before = forgeRequests.length;
   await page.evaluate(() => {
-    window.setSummaryChangeRead(false);
-    window.announceSummaryChanges('a', 6, 44);
+    window.emitSummaryForge('a', { kind: 'append', entries: [{ type: 'transient', event: { type: 'tool/result' } }] });
+    window.emitSummaryForge('a', { kind: 'append', entries: [{ type: 'event', event: { type: 'assistant/message' } }] });
+    window.emitSummaryForge('a', { kind: 'prepend', entries: [{ type: 'event', event: { type: 'tool/result' } }] });
   });
-  await changes.waitFor({ state: 'detached' });
-  assert.equal(changeRequests.length, 5);
-  await page.evaluate(() => window.setSummaryChangeRead(true));
-  await current('44').waitFor();
-  await release();
-  await settled();
-  assert.equal(await changes.getByText('discard-43.md').count(), 0);
-  assert.deepEqual(changeRequests.map(({ params }) => params.seq), ['41', '91', '42', '42', '43', '44']);
-  assert.deepEqual(await page.evaluate(() => window.reviews), []);
-  assert.deepEqual(changeDiffRequests, []);
-  assert.deepEqual(errors, []);
+  await settled(); assert.equal(forgeRequests.length, before);
+  for (const kind of ['refresh', 'forge', 'tab']) {
+    pending = hold(); const index = forgeRequests.length;
+    await page.evaluate(() => window.emitSummaryForge('a')); release = await pending;
+    await page.evaluate(kind => {
+      if (kind === 'refresh') window.emitSummaryForge('a', { kind: 'replace', entries: [] });
+      if (kind === 'forge') window.setSummaryForge(false);
+      if (kind === 'tab') window.setSummaryTabs(false);
+    }, kind);
+    if (kind === 'refresh') await current('a').waitFor(); else await changes.waitFor({ state: 'detached' });
+    assert.equal(await signalAborted(index), true);
+    await release(); await settled();
+    assert.equal(await changes.getByText('discard-' + (index + 1) + '.md').count(), 0);
+    if (kind !== 'refresh') {
+      await page.evaluate(kind => kind === 'forge' ? window.setSummaryForge(true) : window.setSummaryTabs(true), kind);
+      await current('a').waitFor();
+    }
+  }
+  assert.deepEqual([changeRequests, errors], [[], []]);
 });
 
 test('summary toggle remembers manual visibility independently of the default and other sessions', { skip: modelPickerBrowserSkip }, async t => {
@@ -6667,60 +6908,30 @@ test('summary toggle remembers manual visibility independently of the default an
   assert.deepEqual(errors, []);
 });
 
-test('summary toggle aborts a pending change read and reopens only the latest turn', { skip: modelPickerBrowserSkip, timeout: 30000 }, async t => {
+test('summary Forge browser toggle aborts a pending read and reopens the current diff', { skip: modelPickerBrowserSkip, timeout: 30000 }, async t => {
   let accept;
-  const intercepted = new Promise(resolve => { accept = resolve; });
-  const files = path => [{ path, display: path, added: 1, deleted: 0 }];
-  const { page, toggle, panel, changeRequests, changeDiffRequests, errors } = await summaryBrowser(t, {
+  const pending = new Promise(resolve => { accept = resolve; });
+  const { page, toggle, panel, forgeRequests, changeRequests, errors } = await summaryBrowser(t, {
     defaultOpen: false,
-    changesResponse(route, { seq }) {
-      if (seq === '41') {
-        accept(() => route.fulfill({ json: { turn: 3, files: files('late.md'), total: 1, added: 1, deleted: 0 } })
-          .catch(() => {})); // Chromium may already have cancelled this request.
-        return;
-      }
-      return route.fulfill({ json: { turn: 4, files: files('current.md'), total: 1, added: 1, deleted: 0 } });
-    }
+    forgeResponse: (_call, index) => index === 1 ? new Promise(resolve =>
+      accept(() => resolve(summaryForgeResult([summaryForgeFile({ path: 'late.md' })]))))
+      : summaryForgeResult([summaryForgeFile({ path: 'current.md' })])
   });
-  const active = locator => locator.evaluate(node => node === document.activeElement);
-  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
-  assert.equal(await panel.count(), 0);
-  await page.evaluate(() => {
-    const fetch = window.fetch.bind(window);
-    window.fetch = (url, options) => {
-      if (url.startsWith('api/changes.summary?')) window.changeSignal = options.signal;
-      return fetch(url, options);
-    };
-    window.setSummaryChangeRead(true);
-    window.setSummaryReview(true);
-    window.announceSummaryChanges('a', 3, 41);
-  });
-  assert.deepEqual(await page.evaluate(() => window.summaryChatReaders()), []);
-  assert.deepEqual(changeRequests, []);
-  await toggle.click();
-  const changes = panel.getByRole('region', { name: '变更', exact: true });
-  const release = await intercepted;
-  assert.equal(await changes.count(), 0, 'loading does not render a section');
-  await toggle.click();
-  await panel.waitFor({ state: 'detached' });
-  assert.equal(await active(toggle), true);
-  assert.equal(await page.evaluate(() => window.changeSignal.aborted), true);
+  await page.evaluate(() => { window.setSummaryForge(true); window.setSummaryReview(true); });
+  assert.deepEqual(forgeRequests, []);
+  await toggle.click(); const release = await pending;
+  await toggle.click(); await panel.waitFor({ state: 'detached' });
+  assert.equal(await toggle.evaluate(node => node === document.activeElement), true);
+  assert.equal(await page.evaluate(() => window.forgeSignals[0].aborted), true);
   await page.waitForFunction(() => window.summarySubscribers().slice(2).every(count => count === 0));
-
-  await page.evaluate(() => {
-    window.announceSummaryChanges('a', 4, 42);
-    window.resetSummary();
-  });
-  assert.deepEqual(await page.evaluate(() => window.refreshes), ['a']);
-  assert.deepEqual(changeRequests.map(({ params }) => params.seq), ['41']);
+  await page.evaluate(() => { window.emitSummaryForge('a'); window.resetSummary(); });
+  assert.equal(forgeRequests.length, 1);
   await toggle.press('Enter');
-  await changes.getByRole('button', { name: '查看 current.md 的变更' }).waitFor();
+  await panel.getByRole('button', { name: '查看 current.md 的变更' }).waitFor();
   await release();
-  assert.equal(await changes.getByText('late.md').count(), 0);
-  assert.deepEqual(changeRequests.map(({ params }) => params.seq), ['41', '42']);
-  assert.deepEqual(changeDiffRequests, []);
-  assert.deepEqual(await page.evaluate(() => window.reviews), []);
-  assert.deepEqual(errors, []);
+  assert.equal(await panel.getByText('late.md').count(), 0);
+  assert.equal(forgeRequests.length, 2);
+  assert.deepEqual([changeRequests, errors], [[], []]);
 });
 
 test('summary popover keeps host tabs and independent keyboard focus', { skip: modelPickerBrowserSkip }, async t => {
@@ -6785,16 +6996,13 @@ for (const [variant, withChanges] of [['without optional capabilities', false], 
   test('summary keeps native actions and fits a cramped viewport ' + variant, { skip: modelPickerBrowserSkip }, async t => {
     const { page, toggle, panel, waitForPanel, errors, requests, changeRequests } = await summaryBrowser(t, {
       deviceScaleFactor: 1.25,
-      changesResponse: withChanges ? route => route.fulfill({
-        json: { turn: 3, files: [{ path: 'worktree.md', display: 'worktree.md', added: 1, deleted: 0 }], total: 1, added: 1, deleted: 0 }
-      }) : undefined
+      forgeResponse: withChanges ? () => summaryForgeResult([summaryForgeFile({ path: 'worktree.md', additions: 1, deletions: 0 })]) : undefined
     });
     await waitForPanel();
     if (withChanges) {
       await page.evaluate(() => {
-        window.setSummaryChangeRead(true);
+        window.setSummaryForge(true);
         window.setSummaryReview(true);
-        window.announceSummaryChanges('a', 3, 41);
       });
       await panel.getByRole('button', { name: '查看 worktree.md 的变更' }).waitFor();
     }
@@ -6859,7 +7067,8 @@ for (const [variant, withChanges] of [['without optional capabilities', false], 
     await panel.waitFor({ state: 'detached' });
     await toggle.waitFor({ state: 'detached' });
     await page.waitForFunction(() => window.summarySubscribers().every(count => count === 0));
-    assert.deepEqual(changeRequests.map(({ params }) => params.seq), withChanges ? ['41'] : []);
+    assert.deepEqual(changeRequests, []);
+    assert.equal(await page.evaluate(() => window.forgeCalls.length), withChanges ? 1 : 0);
     assert.deepEqual(errors, []);
   });
 }
@@ -7134,7 +7343,7 @@ test('summary subagents aggregates completed agents and pages named rows', { ski
 
 test('summary subagents keeps navigation and focus scoped during live changes', { skip: modelPickerBrowserSkip }, async t => {
   const { page, panel, waitForPanel, errors, changeRequests } = await summaryBrowser(t, {
-    changesResponse: route => route.fulfill({ json: { turn: 3, files: [], total: 0, added: 0, deleted: 0 } })
+    forgeResponse: () => summaryForgeResult()
   });
   const rows = [
     ...Array.from({ length: 8 }, (_, i) => ({ id: 'r' + i, running: true, completed: true, updatedAt: 90 - i })),
@@ -7153,13 +7362,12 @@ test('summary subagents keeps navigation and focus scoped during live changes', 
   const active = locator => locator.evaluate(node => node === document.activeElement);
 
   await waitForPanel();
-  const freshChanges = page.waitForResponse(response => response.url().endsWith('changes.summary?sessionId=a&seq=41'));
   await page.evaluate(rows => {
     window.setSummaryAgents(rows);
-    window.setSummaryChangeRead(true);
-    window.announceSummaryChanges('a', 3, 41);
+    window.setSummaryForge(true);
+    window.setSummaryReview(true);
   }, rows);
-  assert.equal(await (await freshChanges).finished(), null);
+  await page.waitForFunction(() => window.forgeCalls.length === 1);
   assert.equal(await panel.getByRole('region', { name: '变更' }).count(), 0);
   await overflow.press('Enter');
   await agent(agents, 'r7').waitFor();
@@ -7196,7 +7404,8 @@ test('summary subagents keeps navigation and focus scoped during live changes', 
   await count(5).waitFor();
   assert.equal(await active(count(5)), true);
   assert.equal(await overflow.getAttribute('aria-expanded'), 'true');
-  assert.equal(changeRequests.length, 1, 'detail entry and Back do not refetch Changes');
+  assert.equal(await page.evaluate(() => window.forgeCalls.length), 1, 'detail entry and Back do not refetch Changes');
+  assert.deepEqual(changeRequests, []);
 
   await overflow.focus();
   await status(['r0', { running: false }], ['r1', { running: false }]);
