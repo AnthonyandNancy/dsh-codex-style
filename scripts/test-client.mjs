@@ -7858,11 +7858,12 @@ test('window form geometry: project short viewport', { skip: modelPickerBrowserS
   await edit.waitFor();
   const field = edit.locator('.dsc-modal__field');
   const source = edit.locator('.dsc-modal__source');
-  assert.equal((await field.boundingBox()).height, 36);
+  const fieldHeight = (await field.boundingBox()).height;
+  assert.equal(fieldHeight, 36);
   assert.equal(await field.locator('svg').count(), 1);
   assert.equal(await edit.getAttribute('data-dsc-window'), 'edit-workspace');
   assert.equal((await edit.boundingBox()).width, 520);
-  assert.equal((await source.boundingBox()).height, 48);
+  assert.equal((await source.boundingBox()).height, fieldHeight, 'the read-only source folder matches the project name field');
   assert.equal(await source.locator('input,button').count(), 0);
   assert.equal(await source.locator('.dsc-modal__path').getAttribute('title'), await page.evaluate(() => overlayFixture.b.path));
   await page.setViewportSize({ width: 278, height: 135 });

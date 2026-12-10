@@ -1129,8 +1129,10 @@ html[data-windows-titlebar] .dsc-project-children > .dsc-thread.is-active .dsc-t
 .dsc-modal__panel--rename-thread .dsc-modal__head h2 { line-height: 24px; }
 .dsc-modal__panel--rename-thread .dsc-modal__close { width: 24px; height: 24px; }
 .dsc-modal__subtitle { margin: 4px 0 0; color: var(--cx-text-2); font-size: 14px; line-height: 20px; }
+.dsc-modal__panel[data-dsc-window] [data-dsc-window-control="name"],
+.dsc-modal__panel[data-dsc-window="edit-workspace"] .dsc-modal__source { height: 36px; }
 .dsc-modal__panel[data-dsc-window] [data-dsc-window-control="name"] {
-  display: flex; align-items: center; gap: 10px; height: 36px; margin-top: 20px; padding: 0 12px;
+  display: flex; align-items: center; gap: 10px; margin-top: 20px; padding: 0 12px;
   border: 1px solid var(--cx-border-strong); border-radius: 8px; corner-shape: round; color: var(--cx-text-2);
 }
 .dsc-modal__panel[data-dsc-window] [data-dsc-window-control="name"]:focus-within { border-color: var(--cx-window-name-focus); }
@@ -1138,7 +1140,7 @@ html[data-windows-titlebar] .dsc-project-children > .dsc-thread.is-active .dsc-t
 .dsc-modal__panel[data-dsc-window] .dsc-modal__input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: none; background: none; font: 14px/20px var(--cx-font-sans); color: var(--cx-text); }
 .dsc-modal__input::placeholder { color: var(--cx-text-3); }
 .dsc-modal__label { margin: 20px 0 8px; font-size: 13px; line-height: 18px; color: var(--cx-text-3); }
-.dsc-modal__source { display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 12px; border: 1px solid var(--cx-border-strong); border-radius: var(--cx-radius-md); color: var(--cx-text-2); font-size: 14px; }
+.dsc-modal__source { display: flex; align-items: center; gap: 10px; padding: 0 12px; border: 1px solid var(--cx-border-strong); border-radius: var(--cx-radius-md); color: var(--cx-text-2); font-size: 14px; }
 .dsc-modal__path { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dsc-modal .dsc-error { margin-top: 12px; }
 .dsc-modal__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 24px; }
