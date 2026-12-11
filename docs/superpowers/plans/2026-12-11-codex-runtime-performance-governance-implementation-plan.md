@@ -2126,7 +2126,7 @@ Expected: build prints `Built @anthony/dsh-codex-style@<package version>: client
 node --test --test-name-pattern='runtime mutation bus|mountCodexBody installs one body mutation observer|runtime derived source|summary facts projector|image annotation runtime notifies only|image annotation UI has no global' scripts/test-client.mjs
 ```
 
-Expected: 7 tests pass.
+Expected: 9 tests pass.
 
 - [ ] **Step 3: Run body and image regression suites**
 
@@ -2229,7 +2229,8 @@ git commit -m "test: verify runtime performance governance"
 - **Task 3:** `4fe41e0` `perf: scope sidebar row state and title measurement`
 - **Task 4:** `71a4039` `perf: project session summary facts incrementally`
 - **Task 5:** `b92d179` `perf: invalidate image annotations by key`
-- **Task 6:** 本执行记录提交（构建产物无额外差异）
+- **Task 6:** `a8232d1` `test: verify runtime performance governance`
+- **Final review fix wave:** `e754562` `fix: harden runtime performance contracts`
 
 ### Baseline and task verification
 
@@ -2245,13 +2246,13 @@ git commit -m "test: verify runtime performance governance"
 ### Final full-suite verification
 
 ```text
-tests 691
-pass 691
+tests 698
+pass 698
 fail 0
 cancelled 0
 skipped 0
 todo 0
-duration_ms 340616.6987
+duration_ms 391392.0888
 ```
 
 命令使用显式 Playwright、DSH ASAR、Chrome channel 环境；浏览器用例未跳过。
@@ -2268,8 +2269,8 @@ duration_ms 340616.6987
 ### Bundle record
 
 - Before（BASE `5848b2f`）：**1,033,097 bytes**；gzip **260,291 bytes**；SHA-256 `ab111621bb4f9b557fc878922fe8286389e9a9288933f332c4cd7c5a16c7b019`
-- After：**1,064,985 bytes**；gzip **266,367 bytes**；SHA-256 `15b3b36c29efe388cea5e3f4a480bacd35fc70e750b004a73553599b11398016`
-- Size delta：+31,888 bytes（+3.09%）；gzip delta：+6,076 bytes（+2.33%）。这是本次增量投影、keyed 路由和测试/注册代码的成本；不得据此声明生产 FPS 提升。
+- After final fix wave：**1,057,781 bytes**；gzip **265,736 bytes**；SHA-256 `5c119e0a27b5820b4b3d1dd1ddd710ac52d6bdfecb17c8fce51c127264393928`
+- Size delta：+24,684 bytes（+2.39%）；gzip delta：+5,445 bytes（+2.09%）。这是本次增量投影、keyed 路由和测试/注册代码的成本；不得据此声明生产 FPS 提升。
 
 ### Zero visual/style verification
 
@@ -2288,4 +2289,21 @@ duration_ms 340616.6987
 
 - Task 1：补一个抛错订阅者之后的正常订阅者、活跃订阅时 `dispose()` 清理、固定属性白名单说明。
 - Task 3：direct-render harness 以函数名识别 `SessionRowStatus`；hidden-remount 未重复断言 CSS 变量。
-- Task 5：`subscribeKey` 的 dispose 后注册与重复 unsubscribe 幂等性测试加固。
+- Task 5 的 `subscribeKey` dispose 后注册、重复 unsubscribe 与 stale cleanup 已在 `e754562` 修复并覆盖；不再遗留。
+
+### Post-review fix wave
+
+- Summary projector 现在在进入 keyed 模式前验证 Node/Turn 声明源的 `subscribe`/`getSnapshot` 能力；任一源不可用时在同一 update 内释放全部 keyed 订阅与贡献，只发布完整 full fallback，并新增 hybrid host 与 malformed Node content 回归。
+- 补齐 summary 生命周期回归：Node/Turn removal 释放订阅并移除 facts、多个 projector listeners 独立退订且仅最后一个释放 root/keyed sources、listener 异常隔离。
+- 新增通知面板关闭/打开时的 full items store 直接订阅计数测试，以及使用真实 `SessionRowStatus` render prop 的逐行渲染隔离测试。
+- `subscribeKey` 增加 disposed 后 no-op、局部幂等 unsubscribe 与 stale map 删除保护；`createTitleMeasurementBus` 增加同类 stale cleanup 保护和 focused regression。
+- Task 6 targeted structural test 的预期计数由 7 修正为实际的 9（其中 4 个 summary projector tests）。
+- 修复后全量 `npm test`：**698/698 pass，0 failed，0 skipped**（duration 391,392.0888 ms）。一次修复过程中曾出现通知 rail geometry 计时抖动，隔离测试通过且完整复跑全绿，未修改产品行为。
+
+### Same-fixture frame / long-task comparison
+
+- 夹具：既有 `workspaceOverlayFixture`，120 个 catalog 会话，实际挂载 20 个 `.dsc-thread`；初始化后对 20 个可见行执行 120 次状态更新（每 8 ms 一次），加载与测量总计约 6.5 秒。
+- 浏览器：同一 headless Chrome，同一 DSH ASAR fixture，`Emulation.setCPUThrottlingRate = 4`，baseline 与 final 各运行 3 次，取中位数。
+- Baseline bundle（`5848b2f`）：long tasks 中位数 **2**，总时长 **306 ms**，max **193 ms**；frame intervals 中位数 **16.7 ms**，p95 **16.8 ms**，max **166.7 ms**，>50 ms **1**。
+- Final bundle（`e754562`）：long tasks 中位数 **2**，总时长 **296 ms**，max **184 ms**；frame intervals 中位数 **16.7 ms**，p95 **16.8 ms**，max **166.7 ms**，>50 ms **1**。
+- 结论：在该合成工作负载下，长任务数量、帧间隔中位数/p95 与超 50 ms 帧数均未回归；总长任务耗时与单次最大长任务略低。该结果不构成生产 FPS 或固定毫秒收益承诺。临时 benchmark 测试已在测量后移除，不进入提交。

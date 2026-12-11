@@ -9629,6 +9629,212 @@ function readHostThemeSheets(asar) {
     .map(name => asar.read(styles + name + '.css').toString('utf8')).join('\n');
 }
 
+async function clientComponentFixture(t, expose, bootScript) {
+  const asar = openModelPickerAsar(asarPath);
+  let host, hostCss, vendorCss, vendorJs, vendorName;
+  try {
+    const prefix = 'dsh/node_modules/@deepseek-ai/dsh-web-frontend/dist/assets/';
+    const asset = pattern => [...asar.files.keys()].find(key => key.startsWith(prefix) && pattern.test(path.basename(key)));
+    const indexJs = asset(/^index-.*\.js$/), indexStyle = asset(/^index-.*\.css$/);
+    const vendorStyle = asset(/^vendor-.*\.css$/), vendorScript = asset(/^vendor-.*\.js$/);
+    assert.ok(indexJs && indexStyle && vendorStyle && vendorScript, 'host frontend assets must exist');
+    host = asar.read(indexJs).toString('utf8');
+    const boot = host.match(/(?:const|let|var)\s+([$\w]+)=globalThis\.dshDesktopBoot/);
+    const table = host.match(/function ([$\w]+)\(\)\{return\{react:/);
+    assert.ok(boot && table, 'host module table must be discoverable');
+    host = host.slice(0, boot.index) + `\nwindow.fixtureModules=${table[1]}();`;
+    hostCss = asar.read(indexStyle);
+    vendorCss = asar.read(vendorStyle);
+    vendorJs = asar.read(vendorScript);
+    vendorName = path.basename(vendorScript);
+  } finally { asar.close(); }
+
+  const bundle = (await readFile(new URL('../lib/client.js', import.meta.url), 'utf8'))
+    .replace('    return module.exports;', `module.exports.fixture = { ${expose} }; return module.exports;`);
+  const html = `<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/host.css"><link rel="stylesheet" href="/vendor.css"></head><body data-dsh-codex-style="fixture" style="margin:0;background:#181818;color:#eee;font:14px/24px 'Segoe UI',sans-serif"><div id="fixture" style="padding:40px"></div><script type="module">
+import '/host.js';
+window.loaded={};
+window.__ModuleLoader__={load:definition=>window.loaded[definition.id]=definition.factory(Object.assign(id=>{
+  if(!(id in fixtureModules)) throw Error('Missing '+id);
+  return fixtureModules[id];
+},{asset:x=>'/fixture-asset/'+x}))};
+await import('/plugin.js');
+const React=fixtureModules.react,h=React.createElement,P=window.loaded['@anthony/dsh-codex-style'].fixture;
+${bootScript}
+</script></body></html>`;
+  const routes = new Map([
+    ['/', ['text/html', html]],
+    ['/host.js', ['text/javascript', host]],
+    ['/plugin.js', ['text/javascript', bundle]],
+    ['/host.css', ['text/css', hostCss]],
+    ['/vendor.css', ['text/css', vendorCss]],
+    ['/' + vendorName, ['text/javascript', vendorJs]]
+  ]);
+  const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 900, height: 760 } });
+  page.setDefaultTimeout(5000);
+  const errors = [], consoleErrors = [], failedRequests = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()); });
+  page.on('response', response => { if (response.status() >= 400) failedRequests.push(`${response.status()} ${response.url()}`); });
+  page.on('requestfailed', request => failedRequests.push(`failed ${request.url()} ${request.failure()?.errorText || ''}`));
+  await page.route('**/*', route => {
+    const item = routes.get(new URL(route.request().url()).pathname);
+    if (!item) return route.fulfill({ status: 404, body: 'not found' });
+    return route.fulfill({ status: 200, contentType: item[0], body: item[1] });
+  });
+  await page.goto('http://client-component.fixture/');
+  try { await page.waitForFunction(() => window.ready === true); }
+  catch (error) {
+    throw new Error(`client component fixture did not boot: ${error.message}; page errors: ${errors.join(' | ') || 'none'}; console errors: ${consoleErrors.join(' | ') || 'none'}; failed requests: ${failedRequests.join(' | ') || 'none'}`);
+  }
+  return { page, errors, consoleErrors, failedRequests };
+}
+
+test('closed notification panel does not subscribe to the full items store', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors, consoleErrors, failedRequests } = await clientComponentFixture(t,
+    'createDerivedSource, notificationUnreadCount, NotificationPanelSeat', `
+const makeStore = value => {
+  const listeners = new Set();
+  return {
+    value,
+    subscribeCalls: 0,
+    unsubscribeCalls: 0,
+    getSnapshot() { return this.value; },
+    subscribe(listener) {
+      this.subscribeCalls += 1;
+      listeners.add(listener);
+      return () => { this.unsubscribeCalls += 1; listeners.delete(listener); };
+    },
+    set(next) { this.value = next; for (const listener of [...listeners]) listener(); },
+    listenerCount: () => listeners.size
+  };
+};
+const items = makeStore({ status: 'ready', items: [] });
+const actions = makeStore(new Map());
+const allRead = makeStore({ pending: false, error: '' });
+const history = makeStore(undefined);
+const unread = P.createDerivedSource(items, P.notificationUnreadCount);
+const sessions = makeStore({ phase: 'ready', ids: [], byId: {} });
+const workspaces = makeStore({ phase: 'ready', items: [], pinnedSessionIds: [] });
+const source = { store: items, actions, allRead, history, markAllRead() {} };
+const ctx = { sessions: { list: sessions }, workspaces: { list: workspaces }, uiWorkspace: {} };
+window.__items = items;
+function App() {
+  const [open, setOpen] = React.useState(false);
+  const count = React.useSyncExternalStore(unread.subscribe, unread.getSnapshot, unread.getSnapshot);
+  const anchor = React.useRef(null);
+  const panel = React.useRef(null);
+  window.__setPanelOpen = setOpen;
+  window.__setItems = next => items.set({ status: 'ready', items: next });
+  return h('div', null,
+    h('button', { id: 'bell', ref: anchor, onClick: () => setOpen(value => !value) }, '通知'),
+    h('span', { id: 'unread' }, String(count)),
+    open && h(P.NotificationPanelSeat, {
+      source, store: items, ctx, anchor, panelRef: panel, id: 'notification-fixture',
+      onClose: () => setOpen(false), anchorRevision: 0, canReadHistory: false
+    }));
+}
+fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture')).render(h(App));
+window.ready=true;
+`);
+  await page.waitForFunction(() => window.__setPanelOpen && window.__items && document.querySelector('#bell'));
+  assert.deepEqual(errors, [], 'notification fixture has no page errors');
+  assert.deepEqual(consoleErrors, [], 'notification fixture has no console errors');
+  assert.deepEqual(failedRequests, [], 'notification fixture has no failed requests');
+  const closed = await page.evaluate(() => ({
+    listeners: window.__items ? window.__items.listenerCount() : undefined,
+    subscribeCalls: window.__items ? window.__items.subscribeCalls : undefined,
+    unsubscribeCalls: window.__items ? window.__items.unsubscribeCalls : undefined,
+    text: document.querySelector('#unread')?.textContent
+  }));
+  assert.equal(closed.listeners, 1, 'only the unread-count path subscribes while the panel is closed');
+  assert.equal(closed.text, '0');
+  await page.evaluate(() => window.__setItems([{ id: 'a', sessionId: 's', kind: 'other', time: 1, read: false }]));
+  await page.waitForFunction(() => document.querySelector('#unread')?.textContent === '1');
+  const afterUnread = await page.evaluate(() => ({
+    listeners: window.__items.listenerCount(),
+    subscribeCalls: window.__items.subscribeCalls,
+    unsubscribeCalls: window.__items.unsubscribeCalls
+  }));
+  assert.equal(afterUnread.listeners, 1, 'a closed panel keeps only the unread-count subscription');
+  await page.click('#bell');
+  await page.waitForFunction(() => document.querySelector('#notification-fixture'));
+  const opened = await page.evaluate(() => ({
+    listeners: window.__items.listenerCount(),
+    subscribeCalls: window.__items.subscribeCalls,
+    unsubscribeCalls: window.__items.unsubscribeCalls
+  }));
+  assert.equal(opened.listeners, 2, 'opening the panel adds one full-store subscription');
+  assert.ok(opened.subscribeCalls > closed.subscribeCalls, 'opening the panel subscribes to the full items store');
+  await page.click('#bell');
+  await page.waitForFunction(() => !document.querySelector('#notification-fixture'));
+  await page.waitForFunction(() => window.__items.listenerCount() === 1);
+  const closedAgain = await page.evaluate(() => ({
+    listeners: window.__items.listenerCount(),
+    subscribeCalls: window.__items.subscribeCalls,
+    unsubscribeCalls: window.__items.unsubscribeCalls
+  }));
+  assert.equal(closedAgain.listeners, 1, 'closing the panel releases only its full-store subscription');
+  assert.ok(closedAgain.unsubscribeCalls > opened.unsubscribeCalls,
+    'closing the panel unsubscribes from the full items store');
+});
+
+test('sidebar row status renders independently per session', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors, consoleErrors, failedRequests } = await clientComponentFixture(t,
+    'SessionRowStatus', `
+const status = (() => {
+  let value = new Map([
+    ['a', { running: false }],
+    ['b', { running: false }],
+    ['c', { running: false }]
+  ]);
+  const listeners = new Set();
+  return {
+    getSnapshot: () => value,
+    subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+    set(next) { value = next; for (const listener of [...listeners]) listener(); }
+  };
+})();
+const counts = { a: 0, b: 0, c: 0 };
+function Row({ id }) {
+  return h(P.SessionRowStatus, {
+    source: status,
+    sessionId: id,
+    active: true,
+    render: state => {
+      counts[id] += 1;
+      return h('span', { 'data-row': id }, state?.running ? 'running' : 'idle');
+    }
+  });
+}
+function App() {
+  return h('div', null, ['a', 'b', 'c'].map(id => h(Row, { key: id, id })));
+}
+fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture')).render(h(App));
+window.__counts = counts;
+window.__setStatus = (id, value) => {
+  const next = new Map(status.getSnapshot());
+  next.set(id, value);
+  status.set(next);
+};
+window.ready=true;
+`);
+  await page.waitForFunction(() => window.__counts && document.querySelectorAll('[data-row]').length === 3);
+  const before = await page.evaluate(() => ({ ...window.__counts }));
+  assert.deepEqual(errors, [], 'row-status fixture has no page errors');
+  assert.deepEqual(consoleErrors, [], 'row-status fixture has no console errors');
+  assert.deepEqual(failedRequests, [], 'row-status fixture has no failed requests');
+  await page.evaluate(() => window.__setStatus('b', { running: true }));
+  await page.waitForFunction(before => window.__counts.b > before.b, before);
+  const after = await page.evaluate(() => ({ ...window.__counts }));
+  assert.equal(after.a, before.a, 'unrelated rows must not re-render');
+  assert.equal(after.c, before.c, 'unrelated rows must not re-render');
+  assert.ok(after.b > before.b, 'the changed row must re-render through its real render prop');
+  assert.equal(await page.locator('[data-row="b"]').textContent(), 'running');
+});
+
 async function workspaceOverlayFixture(t, { showArchiveSettings = false, withHostCorners = false, withHostTheme = false, withPermission = false, mountWindow = null, hostWindows = {}, nativeMenuTargets, initialActive = true, auditTitleObservers = false } = {}) {
   const asar = openModelPickerAsar(asarPath);
   const routes = new Map();
@@ -9889,6 +10095,31 @@ test('title measurement bus batches targets and pauses while hidden', async () =
   off2();
   off3();
   assert.equal(observers[1].disconnected, true);
+});
+
+test('title measurement stale cleanup cannot remove a replacement entry', async () => {
+  const observers = [];
+  class FakeResizeObserver {
+    constructor(callback) { this.callback = callback; this.targets = new Set(); observers.push(this); }
+    observe(target) { this.targets.add(target); }
+    unobserve(target) { this.targets.delete(target); }
+    disconnect() { this.targets.clear(); }
+  }
+  const { createTitleMeasurementBus } = await loadClientExports(
+    'createTitleMeasurementBus: typeof createTitleMeasurementBus === "function" ? createTitleMeasurementBus : undefined',
+    { ResizeObserver: FakeResizeObserver }
+  );
+  const bus = createTitleMeasurementBus();
+  const calls = [];
+  const viewport = {}, text = {};
+  const offFirst = bus.add(() => calls.push('first'), viewport, text);
+  const offSecond = bus.add(() => calls.push('second'), viewport, text);
+  offFirst();
+  observers[0].callback([{ target: viewport }, { target: text }]);
+  assert.deepEqual(calls, ['first', 'second', 'second'],
+    'a stale cleanup must not delete or unobserve the replacement entry');
+  offSecond();
+  assert.equal(observers[0].targets.size, 0);
 });
 
 test('Windows selected project session title uses weight 550 without stroke', { skip: modelPickerBrowserSkip }, async t => {
@@ -15277,6 +15508,223 @@ test('summary facts projector validates workspace turns like the full selector',
   projector.dispose();
 });
 
+test('summary source fallback equals full facts when keyed sources are unusable', async () => {
+  const { collectSummaryChatFacts, createSummaryFactsProjector } = await loadClientExports(
+    'collectSummaryChatFacts: typeof collectSummaryChatFacts === "function" ? collectSummaryChatFacts : undefined, ' +
+    'createSummaryFactsProjector: typeof createSummaryFactsProjector === "function" ? createSummaryFactsProjector : undefined'
+  );
+  const observable = initial => {
+    let value = initial;
+    const listeners = new Set();
+    return {
+      getSnapshot: () => value,
+      subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+      set(next) { value = next; for (const listener of [...listeners]) listener(); },
+      count: () => listeners.size
+    };
+  };
+  const plain = value => JSON.parse(JSON.stringify(value));
+  const attachment = { type: 'file', attachment: { attachmentId: 'turn-fallback', name: 'fallback.txt' } };
+  const deliverables = {
+    presented: [{ path: 'fallback/result.md', seq: 9, index: 0 }],
+    changes: { seq: 12 }
+  };
+  const run = chat => {
+    const expected = plain(collectSummaryChatFacts(chat));
+    const root = observable(undefined);
+    const projector = createSummaryFactsProjector(root);
+    const snapshots = [];
+    const off = projector.subscribe(() => snapshots.push(plain(projector.getSnapshot())));
+    root.set(chat);
+    assert.deepEqual(snapshots, [expected],
+      'an unusable declared source must publish only the complete full-fallback facts');
+    assert.deepEqual(plain(projector.getSnapshot()), expected);
+    off();
+    projector.dispose();
+    assert.equal(root.count(), 0);
+  };
+
+  const turnNode = {
+    key: 'u1', kind: 'user', anchorSeq: 1, data: { content: [attachment] }
+  };
+  const turnNodeSource = observable(turnNode);
+  const missingTurnSource = {
+    data: {
+      get: key => key === 'deliverables' ? deliverables : undefined,
+      source: key => key === 'deliverables' ? undefined : undefined
+    }
+  };
+  const turnChat = {
+    order: ['u1'],
+    nodes: {
+      get: key => key === 'u1' ? turnNode : undefined,
+      source: key => key === 'u1' ? turnNodeSource : undefined,
+      values: () => [turnNode]
+    },
+    timeline: { turnOrder: [1], turns: new Map([[1, missingTurnSource]]) }
+  };
+  run(turnChat);
+  assert.equal(turnNodeSource.count(), 0,
+    'turn-source fallback must release node subscriptions made during reconciliation');
+
+  const nodeTurnSource = observable(deliverables);
+  const invalidNode = {
+    key: 'u1', kind: 'user', anchorSeq: 1, data: { content: [attachment] }
+  };
+  const invalidNodeSource = { getSnapshot: () => invalidNode };
+  const nodeChat = {
+    order: ['u1'],
+    nodes: {
+      get: key => key === 'u1' ? invalidNode : undefined,
+      source: key => key === 'u1' ? invalidNodeSource : undefined,
+      values: () => [invalidNode]
+    },
+    timeline: {
+      turnOrder: [1],
+      turns: new Map([[1, {
+        data: {
+          get: key => key === 'deliverables' ? nodeTurnSource.getSnapshot() : undefined,
+          source: key => key === 'deliverables' ? nodeTurnSource : undefined
+        }
+      }]])
+    }
+  };
+  run(nodeChat);
+  assert.equal(nodeTurnSource.count(), 0,
+    'node-source fallback must release turn subscriptions made during reconciliation');
+});
+
+test('summary projector tolerates malformed node content', async () => {
+  const { createSummaryFactsProjector } = await loadClientExports(
+    'createSummaryFactsProjector: typeof createSummaryFactsProjector === "function" ? createSummaryFactsProjector : undefined'
+  );
+  const observable = initial => {
+    let value = initial;
+    const listeners = new Set();
+    return {
+      getSnapshot: () => value,
+      subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+      set(next) { value = next; for (const listener of [...listeners]) listener(); },
+      count: () => listeners.size
+    };
+  };
+  const nodeValues = new Map();
+  const nodeSources = new Map();
+  const nodeSource = key => {
+    let source = nodeSources.get(key);
+    if (!source) {
+      source = observable(nodeValues.get(key));
+      nodeSources.set(key, source);
+    }
+    return source;
+  };
+  const malformed = { key: 'u1', kind: 'user', anchorSeq: 1, data: { content: {} } };
+  nodeValues.set('u1', malformed);
+  const root = observable({
+    order: ['u1'],
+    nodes: {
+      get: key => nodeValues.get(key),
+      source: nodeSource,
+      values: () => [...nodeValues.values()]
+    },
+    timeline: { turnOrder: [], turns: new Map() }
+  });
+  const projector = createSummaryFactsProjector(root);
+  assert.deepEqual(JSON.parse(JSON.stringify(projector.getSnapshot().attachments)), [],
+    'construction must treat non-array content as an empty attachment contribution');
+  const off = projector.subscribe(() => {});
+  const valid = { ...malformed, data: { content: [
+    { type: 'file', attachment: { attachmentId: 'malformed-valid', name: 'valid.txt' } }
+  ] } };
+  nodeValues.set('u1', valid);
+  nodeSource('u1').set(valid);
+  assert.deepEqual(JSON.parse(JSON.stringify(projector.getSnapshot().attachments)),
+    [{ id: 'malformed-valid', type: 'file', name: 'valid.txt' }]);
+  const later = { ...malformed, data: { content: [] } };
+  nodeValues.set('u1', later);
+  assert.doesNotThrow(() => nodeSource('u1').set(later));
+  assert.deepEqual(JSON.parse(JSON.stringify(projector.getSnapshot().attachments)), [],
+    'a later source update with non-array content must remove the prior fact');
+  off();
+  projector.dispose();
+});
+
+test('summary lifecycle releases removed sources and isolates listeners', async () => {
+  const { createSummaryFactsProjector } = await loadClientExports(
+    'createSummaryFactsProjector: typeof createSummaryFactsProjector === "function" ? createSummaryFactsProjector : undefined'
+  );
+  const observable = initial => {
+    let value = initial;
+    const listeners = new Set();
+    return {
+      getSnapshot: () => value,
+      subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+      set(next) { value = next; for (const listener of [...listeners]) listener(); },
+      count: () => listeners.size
+    };
+  };
+  const nodeValue = {
+    key: 'u1', kind: 'user', anchorSeq: 1,
+    data: { content: [{ type: 'file', attachment: { attachmentId: 'lifecycle', name: 'life.txt' } }] }
+  };
+  let currentNode = nodeValue;
+  const nodeSource = observable(nodeValue);
+  const deliverables = observable({
+    presented: [{ path: 'lifecycle/result.md', seq: 3, index: 0 }],
+    changes: { seq: 4 }
+  });
+  const turn = {
+    data: {
+      get: key => key === 'deliverables' ? deliverables.getSnapshot() : undefined,
+      source: key => key === 'deliverables' ? deliverables : undefined
+    }
+  };
+  const nodes = {
+    get: key => key === 'u1' ? currentNode : undefined,
+    source: key => key === 'u1' ? nodeSource : undefined,
+    values: () => [currentNode]
+  };
+  const emptyTimeline = { turnOrder: [], turns: new Map() };
+  const chat = { order: ['u1'], nodes, timeline: { turnOrder: [1], turns: new Map([[1, turn]]) } };
+  const root = observable(chat);
+  const projector = createSummaryFactsProjector(root);
+  const first = [], second = [];
+  const offFirst = projector.subscribe(() => { first.push(1); throw new Error('listener failure'); });
+  const offSecond = projector.subscribe(() => second.push(1));
+  assert.equal(root.count(), 1);
+  currentNode = { ...nodeValue, data: { content: [] } };
+  nodeSource.set(currentNode);
+  assert.equal(second.length, 1, 'one throwing listener must not block later listeners');
+  assert.equal(first.length, 1);
+  offFirst();
+  assert.equal(root.count(), 1, 'one listener unsubscribe must keep shared sources alive');
+  assert.equal(nodeSource.count(), 1);
+  assert.equal(deliverables.count(), 1);
+  offSecond();
+  assert.equal(root.count(), 0, 'the last listener must release the root source');
+  assert.equal(nodeSource.count(), 0, 'the last listener must release keyed node sources');
+  assert.equal(deliverables.count(), 0, 'the last listener must release keyed turn sources');
+
+  const removalRoot = observable(chat);
+  const removal = createSummaryFactsProjector(removalRoot);
+  const offRemoval = removal.subscribe(() => {});
+  currentNode = nodeValue;
+  nodeSource.set(nodeValue);
+  assert.deepEqual(JSON.parse(JSON.stringify(removal.getSnapshot().attachments)),
+    [{ id: 'lifecycle', type: 'file', name: 'life.txt' }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(removal.getSnapshot().outputs)),
+    [{ path: 'lifecycle/result.md', seq: 3, index: 0 }]);
+  removalRoot.set({ order: [], nodes, timeline: emptyTimeline });
+  assert.equal(nodeSource.count(), 0, 'node removal must release its keyed source');
+  assert.equal(deliverables.count(), 0, 'turn removal must release its keyed source');
+  assert.deepEqual(JSON.parse(JSON.stringify(removal.getSnapshot().attachments)), []);
+  assert.deepEqual(JSON.parse(JSON.stringify(removal.getSnapshot().outputs)), []);
+  assert.equal(removal.getSnapshot().workspaceChange, null);
+  offRemoval();
+  removal.dispose();
+  projector.dispose();
+});
+
 test('image annotation runtime notifies only the changed attachment key', async () => {
   const { createImageAnnotationIntegrationRuntime } = await loadClientExports(
     'createImageAnnotationIntegrationRuntime: typeof createImageAnnotationIntegrationRuntime === "function" ? createImageAnnotationIntegrationRuntime : undefined'
@@ -15310,6 +15758,28 @@ test('image annotation runtime notifies only the changed attachment key', async 
   offA();
   offB();
   runtime.dispose();
+});
+
+test('image annotation key subscriptions ignore stale cleanup and disposed runtimes', async () => {
+  const { createImageAnnotationIntegrationRuntime } = await loadClientExports(
+    'createImageAnnotationIntegrationRuntime: typeof createImageAnnotationIntegrationRuntime === "function" ? createImageAnnotationIntegrationRuntime : undefined'
+  );
+  const runtime = createImageAnnotationIntegrationRuntime();
+  const seen = [];
+  const offFirst = runtime.subscribeKey('k', () => seen.push('first'));
+  offFirst();
+  const offSecond = runtime.subscribeKey('k', () => seen.push('second'));
+  offFirst();
+  runtime.bumpKey('k');
+  assert.deepEqual(seen, ['second'], 'stale cleanup must not remove a replacement listener');
+  offSecond();
+  offSecond();
+  runtime.dispose();
+  const offDisposed = runtime.subscribeKey('k', () => seen.push('disposed'));
+  runtime.bumpKey('k');
+  assert.deepEqual(seen, ['second'], 'subscriptions created after dispose must never receive events');
+  offDisposed();
+  offDisposed();
 });
 
 test('image annotation UI has no global revision subscriptions', async () => {

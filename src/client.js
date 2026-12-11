@@ -1166,11 +1166,15 @@ function createTitleMeasurementBus() {
         measure();
       }
       return () => {
+        const current = entries.get(viewport);
+        if (!current || current !== entry) return;
         entries.delete(viewport);
-        byTarget.delete(viewport);
-        byTarget.delete(text);
-        observer?.unobserve?.(viewport);
-        observer?.unobserve?.(text);
+        const ownsViewport = byTarget.get(viewport) === entry;
+        const ownsText = byTarget.get(text) === entry;
+        if (ownsViewport) byTarget.delete(viewport);
+        if (ownsText) byTarget.delete(text);
+        if (ownsViewport) observer?.unobserve?.(viewport);
+        if (ownsText) observer?.unobserve?.(text);
         if (entries.size > 0) return;
         observer?.disconnect();
         observer = null;

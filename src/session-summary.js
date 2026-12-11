@@ -224,10 +224,14 @@ const SUMMARY_EMPTY_FACTS = Object.freeze({
   webTruncated: false
 });
 
+const summarySourceUsable = source =>
+  typeof source?.subscribe === 'function' && typeof source?.getSnapshot === 'function';
+
 function summaryNodeAttachments(node) {
   if (!node || (node.kind !== 'user' && node.kind !== 'steering')) return [];
   const attachments = [];
-  for (const block of node.data?.content ?? []) {
+  const content = Array.isArray(node.data?.content) ? node.data.content : [];
+  for (const block of content) {
     const id = block?.attachment?.attachmentId;
     if ((block?.type !== 'file' && block?.type !== 'image') || !summaryText(id)) continue;
     const rawName = block.attachment.name;
@@ -452,7 +456,7 @@ function createSummaryFactsProjector(chatSource) {
 
   const reconcileNodes = next => {
     const nextOrder = next.order ?? [];
-    if (nextOrder === order) return;
+    if (nextOrder === order) return true;
     order = nextOrder;
     const wanted = new Set(nextOrder);
     for (const [key, sub] of [...nodeSubs]) {
@@ -477,12 +481,20 @@ function createSummaryFactsProjector(chatSource) {
       if (!node) return;
       const relevant = (node.kind === 'user' || node.kind === 'steering' || node.kind === 'tool-call');
       if (!relevant) return;
+      let upstream;
+      try {
+        upstream = next.nodes.source(key);
+      } catch {
+        return false;
+      }
+      if (!summarySourceUsable(upstream)) return false;
       const subscription = { off: null, index };
       nodeSubs.set(key, subscription);
-      subscription.off = next.nodes.source(key).subscribe(() =>
+      subscription.off = upstream.subscribe(() =>
         syncNode(key, nodeSubs.get(key)?.index ?? index));
       syncNode(key, index);
     });
+    return true;
   };
 
   const syncTurn = turn => {
@@ -495,7 +507,7 @@ function createSummaryFactsProjector(chatSource) {
 
   const reconcileTurns = next => {
     const nextOrder = next.timeline?.turnOrder ?? [];
-    if (nextOrder === turnOrder) return;
+    if (nextOrder === turnOrder) return true;
     turnOrder = nextOrder;
     const wanted = new Set(nextOrder);
     for (const [turn, sub] of [...turnSubs]) {
@@ -507,13 +519,19 @@ function createSummaryFactsProjector(chatSource) {
     for (const turn of nextOrder) {
       if (turnSubs.has(turn)) continue;
       const location = next.timeline?.turns?.get?.(turn);
-      const upstream = location?.data?.source?.('deliverables');
-      if (!upstream) continue;
+      let upstream;
+      try {
+        upstream = location?.data?.source?.('deliverables');
+      } catch {
+        return false;
+      }
+      if (!summarySourceUsable(upstream)) return false;
       const sub = { off: null };
       turnSubs.set(turn, sub);
       sub.off = upstream.subscribe(() => syncTurn(turn));
       syncTurn(turn);
     }
+    return true;
   };
 
   const turnSourceMissing = next => {
@@ -521,6 +539,28 @@ function createSummaryFactsProjector(chatSource) {
     if (!turns || typeof turns.values !== 'function') return true;
     for (const location of turns.values()) {
       if (typeof location?.data?.source !== 'function') return true;
+      let source;
+      try {
+        source = location.data.source('deliverables');
+      } catch {
+        return true;
+      }
+      if (!summarySourceUsable(source)) return true;
+    }
+    return false;
+  };
+
+  const nodeSourceMissing = next => {
+    for (const key of next.order ?? []) {
+      const node = next.nodes?.get?.(key);
+      if (!node || (node.kind !== 'user' && node.kind !== 'steering' && node.kind !== 'tool-call')) continue;
+      let source;
+      try {
+        source = next.nodes.source(key);
+      } catch {
+        return true;
+      }
+      if (!summarySourceUsable(source)) return true;
     }
     return false;
   };
@@ -546,6 +586,7 @@ function createSummaryFactsProjector(chatSource) {
     const supported = typeof next.nodes?.source === 'function'
       && typeof next.nodes?.get === 'function'
       && typeof next.timeline?.turns?.get === 'function'
+      && !nodeSourceMissing(next)
       && !turnSourceMissing(next);
     if (keyedMode && supported && chat && next.order === order && nextTurnOrder === turnOrder) {
       chat = next;
@@ -558,9 +599,17 @@ function createSummaryFactsProjector(chatSource) {
     keyedMode = true;
     chat = next;
     updating = true;
-    reconcileNodes(next);
-    reconcileTurns(next);
+    let complete = false;
+    try {
+      complete = reconcileNodes(next) && reconcileTurns(next);
+    } catch {
+      complete = false;
+    }
     updating = false;
+    if (!complete) {
+      enterFallback(next);
+      return;
+    }
     republish();
   };
 

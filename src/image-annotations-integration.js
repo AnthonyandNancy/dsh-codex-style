@@ -365,13 +365,16 @@ function createImageAnnotationIntegrationRuntime() {
   };
 
   runtime.subscribeKey = (key, listener) => {
-    if (typeof listener !== 'function' || typeof key !== 'string' || key === '') return () => {};
+    if (runtime.disposed || typeof listener !== 'function' || typeof key !== 'string' || key === '') return () => {};
     let list = keyListeners.get(key);
     if (!list) keyListeners.set(key, list = new Set());
     list.add(listener);
+    let active = true;
     return () => {
+      if (!active) return;
+      active = false;
       list.delete(listener);
-      if (!list.size) keyListeners.delete(key);
+      if (!list.size && keyListeners.get(key) === list) keyListeners.delete(key);
     };
   };
 
