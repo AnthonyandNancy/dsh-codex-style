@@ -2,7 +2,7 @@
 
 为 **DeepSeek Harness（DSH）** 提供 Codex 桌面端风格的深浅色主题。在 DSH 外观设置选择浅色或深色即可切换；选择跟随系统时，主题也跟随系统变化。
 
-本包版本 **0.5.12**。侧栏「最近」可以独立展开和收起，使用与「项目」相同的动画，重新展开时保留已显示的条数。「项目」旁的「＋」支持 DSH NEXT 的桌面目录选择桥接，也能在使用目录浏览模式的网页端打开宿主工作区菜单并添加目录。新建聊天的项目灰条、输入卡，以及输入框上方的任务、目标和队列组件按 Codex 桌面端的 composer 组件族统一几何与表面。
+本包版本 **0.5.13**。侧栏「最近」可以独立展开和收起，使用与「项目」相同的动画，重新展开时保留已显示的条数。「项目」旁的「＋」支持 DSH NEXT 的桌面目录选择桥接，也能在使用目录浏览模式的网页端打开宿主工作区菜单并添加目录。新建聊天的项目灰条、输入卡，以及输入框上方的任务、目标和队列组件按 Codex 桌面端的 composer 组件族统一几何与表面。
 
 本版在官方 DSH **0.2.2-rc.5** 宿主组件上完成自动回归。插件允许在其他 DSH 版本上安装和加载，界面兼容性以实际使用为准。具体变更见 [更新记录](CHANGELOG.md)。
 
@@ -34,11 +34,11 @@
 
 ## 安装
 
-本版插件标识为 `@anthony/dsh-codex-style`，通过本地归档安装，不需要从插件市场下载。将 `anthony-dsh-codex-style-0.5.12-windows.zip` 完整解压，退出 DSH，运行解压目录中的 `install.cmd`（需要 Node.js 20+），完成后重新启动 DSH。
+本版插件标识为 `@anthony/dsh-codex-style`，通过本地归档安装，不需要从插件市场下载。将 `anthony-dsh-codex-style-0.5.13-windows.zip` 完整解压，退出 DSH，运行解压目录中的 `install.cmd`（需要 Node.js 20+），完成后重新启动 DSH。
 
 兼容声明使用 `engines.dsh: "*"`，手动安装器允许所有有效 DSH 版本号，包括预发布版。推荐版本是测试基线，不是强制门禁；本版不新增外观设置页。
 
-从 [GitHub 仓库](https://github.com/AnthonyandNancy/dsh-codex-style) 获取源码后，可运行 `npm run build` 构建，再运行 `npm pack` 在本地生成 `anthony-dsh-codex-style-0.5.12.tgz`；打包不等于发布。版本变更见 [更新记录](CHANGELOG.md)。
+从 [GitHub 仓库](https://github.com/AnthonyandNancy/dsh-codex-style) 获取源码后，可运行 `npm run build` 构建，再运行 `npm pack` 在本地生成 `anthony-dsh-codex-style-0.5.13.tgz`；打包不等于发布。版本变更见 [更新记录](CHANGELOG.md)。
 
 检测到 DSH Desktop 社区版时，`install.cmd` 会说明它不是 DeepSeek 官方版、效果可能一般；找到有效 runtime 后可在提示后继续安装，不因版本号超出范围而拒绝。安装记录仅保存宿主路径和版本等环境信息，用于区分实际运行的官方版与社区版。社区版中主插件每次激活会在右下角提醒一次，6 秒后自动消失；官方版不提醒，子组件开关不单独提醒。社区版的完整界面兼容性尚未实机验证。
 
