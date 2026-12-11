@@ -215,14 +215,99 @@ function summaryImageAttachmentName(name) {
   return name.slice(0, start);
 }
 
+const SUMMARY_EMPTY_FACTS = Object.freeze({
+  outputs: Object.freeze([]),
+  workspaceChange: null,
+  attachments: Object.freeze([]),
+  webSources: Object.freeze([]),
+  hasWebSearch: false,
+  webTruncated: false
+});
+
+function summaryNodeAttachments(node) {
+  if (!node || (node.kind !== 'user' && node.kind !== 'steering')) return [];
+  const attachments = [];
+  for (const block of node.data?.content ?? []) {
+    const id = block?.attachment?.attachmentId;
+    if ((block?.type !== 'file' && block?.type !== 'image') || !summaryText(id)) continue;
+    const rawName = block.attachment.name;
+    const displayName = summaryText(rawName) && block.type === 'image'
+      ? summaryImageAttachmentName(rawName) : rawName;
+    attachments.push({
+      id,
+      type: block.type,
+      name: summaryText(displayName) ? displayName : undefined
+    });
+  }
+  return attachments;
+}
+
+function summaryNodeWeb(node) {
+  if (!node || node.kind !== 'tool-call') return null;
+  return summaryWebResult(node.data?.root);
+}
+
+function summaryTurnOutputs(turn) {
+  const presented = turn?.data?.get?.('deliverables')?.presented;
+  if (!Array.isArray(presented)) return [];
+  const rows = [];
+  for (const row of presented) {
+    if (!summaryText(row?.path) || !Number.isSafeInteger(row.seq) || row.seq < 0 ||
+        !Number.isSafeInteger(row.index) || row.index < 0) continue;
+    rows.push({ path: row.path, seq: row.seq, index: row.index });
+  }
+  return rows;
+}
+
+function summaryTurnContribution(turnNumber, value) {
+  const outputs = summaryTurnOutputs(value ? { data: { get: () => value } } : undefined);
+  const seq = value?.changes?.seq;
+  const validTurn = Number.isSafeInteger(turnNumber) && turnNumber >= 1;
+  return {
+    outputs,
+    workspaceChange: validTurn && Number.isSafeInteger(seq) && seq >= 0 ? { turn: turnNumber, seq } : null
+  };
+}
+
+function sameSummaryRows(left, right, keys) {
+  return left.length === right.length && left.every((row, index) =>
+    keys.every(key => row[key] === right[index][key]));
+}
+
+function sameNodeContribution(left, right) {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return left.index === right.index && left.anchorSeq === right.anchorSeq
+    && left.hasWebSearch === right.hasWebSearch && left.webTruncated === right.webTruncated
+    && sameSummaryRows(left.attachments, right.attachments, ['id', 'type', 'name'])
+    && sameSummaryRows(left.webSources, right.webSources, ['url', 'key', 'title']);
+}
+
+function sameTurnContribution(left, right) {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return sameSummaryRows(left.outputs, right.outputs, ['path', 'seq', 'index'])
+    && left.workspaceChange?.turn === right.workspaceChange?.turn
+    && left.workspaceChange?.seq === right.workspaceChange?.seq;
+}
+
+function sameSummaryFacts(left, right) {
+  if (left === right) return true;
+  if (left.hasWebSearch !== right.hasWebSearch || left.webTruncated !== right.webTruncated) return false;
+  if (left.workspaceChange?.turn !== right.workspaceChange?.turn ||
+      left.workspaceChange?.seq !== right.workspaceChange?.seq) return false;
+  return sameSummaryRows(left.outputs, right.outputs, ['path', 'seq', 'index'])
+    && sameSummaryRows(left.attachments, right.attachments, ['id', 'type', 'name'])
+    && sameSummaryRows(left.webSources, right.webSources, ['url', 'title']);
+}
+
 function collectSummaryChatFacts(chat) {
   const attachments = new Map(), webSources = new Map();
   const messages = [];
   let hasWebSearch = false, webTruncated = false;
   for (const node of chat?.nodes?.values() ?? []) {
     if (node.kind === 'user' || node.kind === 'steering') messages.push(node);
-    if (node.kind !== 'tool-call') continue;
-    const result = summaryWebResult(node.data?.root);
+    const result = summaryNodeWeb(node);
     if (!result) continue;
     hasWebSearch ||= result.search;
     webTruncated ||= result.truncated;
@@ -235,21 +320,288 @@ function collectSummaryChatFacts(chat) {
     }
   }
   for (const message of messages.sort((a, b) => a.anchorSeq - b.anchorSeq)) {
-    for (const block of message.data?.content ?? []) {
-      const id = block?.attachment?.attachmentId;
-      if ((block?.type !== 'file' && block?.type !== 'image') || !summaryText(id)) continue;
-      const rawName = block.attachment.name;
-      const displayName = summaryText(rawName) && block.type === 'image'
-        ? summaryImageAttachmentName(rawName) : rawName;
-      const name = summaryText(displayName) ? displayName : undefined;
-      const previous = attachments.get(id);
-      if (!previous) attachments.set(id, { id, type: block.type, name });
-      else if (!previous.name && name) attachments.set(id, { ...previous, name });
+    for (const row of summaryNodeAttachments(message)) {
+      const previous = attachments.get(row.id);
+      if (!previous) attachments.set(row.id, row);
+      else if (!previous.name && row.name) attachments.set(row.id, { ...previous, name: row.name });
     }
   }
-  const outputs = collectSummaryOutputs(chat);
-  return { outputs, attachments: [...attachments.values()],
-    webSources: [...webSources.values()], hasWebSearch, webTruncated };
+  return {
+    outputs: collectSummaryOutputs(chat),
+    workspaceChange: selectSummaryWorkspaceChange(chat),
+    attachments: [...attachments.values()],
+    webSources: [...webSources.values()],
+    hasWebSearch,
+    webTruncated
+  };
+}
+
+function createSummaryFactsProjector(chatSource) {
+  const listeners = new Set();
+  let facts = SUMMARY_EMPTY_FACTS;
+  let chat;
+  let order;
+  let turnOrder;
+  let updating = false;
+  let disposed = false;
+  let keyedMode = false;
+  const nodeSubs = new Map();
+  const turnSubs = new Map();
+  const nodeContribs = new Map();
+  const turnContribs = new Map();
+
+  const publish = next => {
+    if (sameSummaryFacts(facts, next)) return;
+    facts = next;
+    for (const listener of [...listeners]) {
+      try { listener(); } catch (error) { console.error('codex-style: summary facts listener failed', error); }
+    }
+  };
+
+  const build = () => {
+    const byOrder = [...nodeContribs.values()].sort((a, b) => a.index - b.index);
+    const byAnchor = [...nodeContribs.values()].sort((a, b) =>
+      a.anchorSeq - b.anchorSeq || a.index - b.index);
+    const attachmentById = new Map();
+    const webByUrl = new Map();
+    let hasWebSearch = false;
+    let webTruncated = false;
+    for (const contribution of byAnchor) {
+      for (const row of contribution.attachments) {
+        const previous = attachmentById.get(row.id);
+        if (!previous) attachmentById.set(row.id, { ...row });
+        else if (!previous.name && row.name) attachmentById.set(row.id, { ...previous, name: row.name });
+      }
+    }
+    for (const contribution of byOrder) {
+      for (const row of contribution.webSources) {
+        if (!webByUrl.has(row.key)) webByUrl.set(row.key, { url: row.url, title: row.title });
+      }
+      hasWebSearch ||= contribution.hasWebSearch;
+      webTruncated ||= contribution.webTruncated;
+    }
+    const outputsByPath = new Map();
+    let workspaceChange = null;
+    for (const turn of turnOrder ?? []) {
+      const contribution = turnContribs.get(turn);
+      for (const row of contribution?.outputs ?? []) {
+        const previous = outputsByPath.get(row.path);
+        if (!previous || row.seq > previous.seq || (row.seq === previous.seq && row.index > previous.index)) {
+          outputsByPath.set(row.path, row);
+        }
+      }
+      const change = contribution?.workspaceChange;
+      if (change && (!workspaceChange || change.turn > workspaceChange.turn)) workspaceChange = change;
+    }
+    return {
+      outputs: [...outputsByPath.values()].sort((a, b) => b.seq - a.seq || b.index - a.index),
+      workspaceChange,
+      attachments: [...attachmentById.values()],
+      webSources: [...webByUrl.values()],
+      hasWebSearch,
+      webTruncated
+    };
+  };
+
+  const clearKeyedSubscriptions = () => {
+    for (const sub of nodeSubs.values()) sub.off?.();
+    for (const sub of turnSubs.values()) sub.off?.();
+    nodeSubs.clear();
+    turnSubs.clear();
+    nodeContribs.clear();
+    turnContribs.clear();
+    order = undefined;
+    turnOrder = undefined;
+  };
+
+  const republish = () => {
+    if (updating || disposed) return;
+    publish(build());
+  };
+
+  const syncNode = (key, index) => {
+    const node = chat?.nodes?.get?.(key);
+    let contribution = null;
+    if (node) {
+      const attachments = summaryNodeAttachments(node);
+      const web = summaryNodeWeb(node);
+      const webSources = [];
+      for (const entry of web?.sources ?? []) {
+        const target = summaryWebUrl(entry.url);
+        if (!target) continue;
+        const url = target.href;
+        target.hash = '';
+        webSources.push({ url, key: target.href, title: entry.title });
+      }
+      if (attachments.length || web !== null) {
+        contribution = {
+          index,
+          anchorSeq: Number.isFinite(node.anchorSeq) ? node.anchorSeq : 0,
+          attachments,
+          webSources,
+          hasWebSearch: web?.search === true,
+          webTruncated: web?.truncated === true
+        };
+      }
+    }
+    if (sameNodeContribution(nodeContribs.get(key), contribution)) return;
+    if (contribution) nodeContribs.set(key, contribution);
+    else nodeContribs.delete(key);
+    republish();
+  };
+
+  const reconcileNodes = next => {
+    const nextOrder = next.order ?? [];
+    if (nextOrder === order) return;
+    order = nextOrder;
+    const wanted = new Set(nextOrder);
+    for (const [key, sub] of [...nodeSubs]) {
+      if (wanted.has(key)) continue;
+      sub.off?.();
+      nodeSubs.delete(key);
+      nodeContribs.delete(key);
+    }
+    const values = next.nodes?.values?.() ?? nextOrder
+      .map(key => next.nodes?.get?.(key))
+      .filter(Boolean);
+    const indexByKey = new Map(values.map((node, index) => [node.key, index]));
+    nextOrder.forEach(key => {
+      const index = indexByKey.has(key) ? indexByKey.get(key) : nextOrder.indexOf(key);
+      const existing = nodeSubs.get(key);
+      if (existing) {
+        existing.index = index;
+        syncNode(key, index);
+        return;
+      }
+      const node = next.nodes?.get?.(key);
+      if (!node) return;
+      const relevant = (node.kind === 'user' || node.kind === 'steering' || node.kind === 'tool-call');
+      if (!relevant) return;
+      const subscription = { off: null, index };
+      nodeSubs.set(key, subscription);
+      subscription.off = next.nodes.source(key).subscribe(() =>
+        syncNode(key, nodeSubs.get(key)?.index ?? index));
+      syncNode(key, index);
+    });
+  };
+
+  const syncTurn = turn => {
+    const value = chat?.timeline?.turns?.get?.(turn)?.data?.source?.('deliverables')?.getSnapshot?.();
+    const nextContribution = summaryTurnContribution(turn, value);
+    if (sameTurnContribution(turnContribs.get(turn), nextContribution)) return;
+    turnContribs.set(turn, nextContribution);
+    republish();
+  };
+
+  const reconcileTurns = next => {
+    const nextOrder = next.timeline?.turnOrder ?? [];
+    if (nextOrder === turnOrder) return;
+    turnOrder = nextOrder;
+    const wanted = new Set(nextOrder);
+    for (const [turn, sub] of [...turnSubs]) {
+      if (wanted.has(turn)) continue;
+      sub.off?.();
+      turnSubs.delete(turn);
+      turnContribs.delete(turn);
+    }
+    for (const turn of nextOrder) {
+      if (turnSubs.has(turn)) continue;
+      const location = next.timeline?.turns?.get?.(turn);
+      const upstream = location?.data?.source?.('deliverables');
+      if (!upstream) continue;
+      const sub = { off: null };
+      turnSubs.set(turn, sub);
+      sub.off = upstream.subscribe(() => syncTurn(turn));
+      syncTurn(turn);
+    }
+  };
+
+  const turnSourceMissing = next => {
+    const turns = next.timeline?.turns;
+    if (!turns || typeof turns.values !== 'function') return true;
+    for (const location of turns.values()) {
+      if (typeof location?.data?.source !== 'function') return true;
+    }
+    return false;
+  };
+
+  const enterFallback = next => {
+    keyedMode = false;
+    chat = next;
+    clearKeyedSubscriptions();
+    publish(collectSummaryChatFacts(next));
+  };
+
+  const update = () => {
+    if (disposed) return;
+    const next = chatSource?.getSnapshot?.();
+    if (!next) {
+      keyedMode = false;
+      chat = undefined;
+      clearKeyedSubscriptions();
+      publish(SUMMARY_EMPTY_FACTS);
+      return;
+    }
+    const nextTurnOrder = next.timeline?.turnOrder ?? [];
+    const supported = typeof next.nodes?.source === 'function'
+      && typeof next.nodes?.get === 'function'
+      && typeof next.timeline?.turns?.get === 'function'
+      && !turnSourceMissing(next);
+    if (keyedMode && supported && chat && next.order === order && nextTurnOrder === turnOrder) {
+      chat = next;
+      return;
+    }
+    if (!supported) {
+      enterFallback(next);
+      return;
+    }
+    keyedMode = true;
+    chat = next;
+    updating = true;
+    reconcileNodes(next);
+    reconcileTurns(next);
+    updating = false;
+    republish();
+  };
+
+  let started = false;
+  let offRoot;
+  const start = () => {
+    if (started || disposed) return;
+    started = true;
+    offRoot = chatSource?.subscribe?.(update) ?? (() => {});
+    update();
+  };
+  const stop = () => {
+    if (!started) return;
+    started = false;
+    offRoot?.();
+    offRoot = undefined;
+    clearKeyedSubscriptions();
+    chat = undefined;
+    keyedMode = false;
+  };
+
+  const initial = chatSource?.getSnapshot?.();
+  if (initial) facts = collectSummaryChatFacts(initial);
+
+  return {
+    getSnapshot: () => facts,
+    subscribe(listener) {
+      listeners.add(listener);
+      if (listeners.size === 1) start();
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0) stop();
+      };
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      stop();
+      listeners.clear();
+    }
+  };
 }
 
 function selectSummarySubagents(sessionId, sessionsSnapshot, statuses) {
@@ -299,6 +651,14 @@ function summaryChatSource(ctx, binding, registered) {
   try { return ctx.uiConversation.binding(binding).target('chat'); }
   catch { return SUMMARY_ABSENT; }
 }
+
+function useSummaryFacts(source) {
+  const projector = useMemo(() => createSummaryFactsProjector(source), [source]);
+  useEffect(() => () => projector.dispose(), [projector]);
+  return useSource(projector);
+}
+
+const SUMMARY_CHAT_PRESENT = snapshot => snapshot !== undefined;
 
 // Reuse the bound durable event delta, never Chat token revisions or a second follow stream.
 function summaryForgeRefreshSource(scope) {
@@ -754,11 +1114,11 @@ function SessionSummaryContent({ ctx, scope, marker, panelRef, t, useSessionStat
   const chatRegistered = views.some(entry => entry.target === 'chat');
   const deliverables = events.some(entry => entry.kind === 'deliverables');
   const source = useMemo(() => summaryChatSource(ctx, binding, chatRegistered), [ctx, binding, chatRegistered]);
-  const chat = useSource(source);
+  const chatPresent = useDerivedSource(source, SUMMARY_CHAT_PRESENT);
+  const facts = useSummaryFacts(source);
   const session = useSource(binding?.session ?? SUMMARY_ABSENT);
   const sessions = useSource(ctx.sessions.list);
   const statuses = useSessionStatus(value => value);
-  const facts = useMemo(() => collectSummaryChatFacts(chat), [chat]);
   const subagents = useMemo(() => binding ? selectSummarySubagents(sessionId, sessions, statuses) : [],
     [binding, sessionId, sessions, statuses]);
   const agentGroups = useMemo(() => {
@@ -864,9 +1224,9 @@ function SessionSummaryContent({ ctx, scope, marker, panelRef, t, useSessionStat
   const [outputStatus, setOutputStatus] = useState({});
   const pendingOutputs = useRef(new Set());
   const composerAvailable = editable && Boolean(binding) && typeof ctx.conversation.input?.for === 'function';
-  const coverage = summaryHistoryCoverage(session, source !== SUMMARY_ABSENT, Boolean(chat));
+  const coverage = summaryHistoryCoverage(session, source !== SUMMARY_ABSENT, chatPresent);
   const forgeChanges = useSummaryChanges(scope, changesCapabilities);
-  const announcedWorkspaceChange = useMemo(() => selectSummaryWorkspaceChange(chat), [chat]);
+  const announcedWorkspaceChange = facts.workspaceChange;
   const workspaceChanges = useSummaryWorkspaceChanges(scope, changesCapabilities, announcedWorkspaceChange);
   const changes = hasRenderableSummaryChanges(forgeChanges) ? forgeChanges
     : hasRenderableSummaryChanges(workspaceChanges) ? {

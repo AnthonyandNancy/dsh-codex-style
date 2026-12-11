@@ -14930,3 +14930,349 @@ test('runtime derived source publishes only selected changes and releases upstre
   offCustom();
   assert.equal(upstream.size, 0, 'custom listener releases upstream');
 });
+
+test('summary facts projector ignores assistant token publications', async () => {
+  const { createSummaryFactsProjector } = await loadClientExports(
+    'createSummaryFactsProjector: typeof createSummaryFactsProjector === "function" ? createSummaryFactsProjector : undefined'
+  );
+  assert.equal(typeof createSummaryFactsProjector, 'function', 'missing summary facts projector');
+
+  const observable = initial => {
+    let value = initial;
+    const listeners = new Set();
+    return {
+      getSnapshot: () => value,
+      subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+      set(next) { value = next; for (const listener of [...listeners]) listener(); },
+      count: () => listeners.size
+    };
+  };
+
+  const root = observable(undefined);
+  let nodeValues = new Map();
+  const nodeSources = new Map();
+  const nodeSource = key => {
+    let source = nodeSources.get(key);
+    if (!source) {
+      source = observable(nodeValues.get(key));
+      nodeSources.set(key, source);
+    }
+    return source;
+  };
+  const turnLocations = new Map();
+  const turnSources = new Map();
+  const deliverablesSource = turn => {
+    let source = turnSources.get(turn);
+    if (!source) {
+      source = observable(undefined);
+      turnSources.set(turn, source);
+    }
+    return source;
+  };
+  const chatNodes = {
+    get: key => nodeValues.get(key),
+    source: key => nodeSource(key),
+    values: () => [...nodeValues.values()]
+  };
+  const emptyTimeline = { turnOrder: [], turns: turnLocations };
+  const chat = {
+    order: [],
+    nodes: chatNodes,
+    timeline: emptyTimeline
+  };
+  const projector = createSummaryFactsProjector(root);
+  const plain = value => JSON.parse(JSON.stringify(value));
+  assert.equal(root.count(), 0, 'projector construction must not subscribe during render');
+  const snapshots = [];
+  const off = projector.subscribe(() => snapshots.push(projector.getSnapshot()));
+  assert.equal(root.count(), 1, 'first listener starts one root subscription');
+
+  const setNode = (key, node) => {
+    const value = { ...node, key };
+    nodeValues.set(key, value);
+    let source = nodeSources.get(key);
+    if (!source) {
+      source = observable(value);
+      nodeSources.set(key, source);
+    } else {
+      source.set(value);
+    }
+  };
+
+  setNode('u1', {
+    kind: 'user',
+    anchorSeq: 1,
+    data: { content: [{ type: 'file', attachment: { attachmentId: 'a1', name: 'report.pdf' } }] }
+  });
+  const orderWithUser = ['u1'];
+  root.set({ ...chat, order: orderWithUser });
+  assert.deepEqual(plain(projector.getSnapshot().attachments.map(row => row.name)), ['report.pdf']);
+
+  setNode('t1', {
+    kind: 'tool-call',
+    anchorSeq: 2,
+    data: {
+      root: {
+        kind: 'tool-result', isError: false,
+        call: { name: 'web_search', argsRaw: '{"queries":["fixture"]}' },
+        meta: { truncated: false, sources: [
+          { url: 'https://example.com/a#one', title: 'A' },
+          { url: 'https://example.com/a#two', title: 'B' },
+          { url: 'javascript:alert(1)', title: 'bad' }
+        ] }
+      }
+    }
+  });
+  const orderWithTool = ['u1', 't1'];
+  root.set({ ...chat, order: orderWithTool, timeline: emptyTimeline });
+  assert.deepEqual(plain(projector.getSnapshot().webSources), [{ url: 'https://example.com/a#one', title: 'A' }]);
+
+  const t2Node = {
+    kind: 'tool-call',
+    anchorSeq: 3,
+    data: {
+      root: {
+        kind: 'tool-result', isError: false,
+        call: { name: 'web_search', argsRaw: '{"queries":["second"]}' },
+        meta: { truncated: false, sources: [{ url: 'https://example.com/b', title: 'B' }] }
+      }
+    }
+  };
+  setNode('t2', t2Node);
+  const orderWithTwoTools = ['u1', 't1', 't2'];
+  root.set({ ...chat, order: orderWithTwoTools, timeline: emptyTimeline });
+  assert.deepEqual(plain(projector.getSnapshot().webSources.map(row => row.url)),
+    ['https://example.com/a#one', 'https://example.com/b']);
+
+  // Full fallback ordering follows nodes.values(), regardless of chat.order.
+  const orderReordered = ['u1', 't2', 't1'];
+  root.set({ ...chat, order: orderReordered, timeline: emptyTimeline });
+  assert.deepEqual(plain(projector.getSnapshot().webSources.map(row => row.url)),
+    ['https://example.com/a#one', 'https://example.com/b']);
+  setNode('t2', t2Node);
+  assert.deepEqual(plain(projector.getSnapshot().webSources.map(row => row.url)),
+    ['https://example.com/a#one', 'https://example.com/b'],
+    'a reordered node source update must keep the current value-order index');
+
+  const beforeToken = snapshots.length;
+  const orderWithAssistant = ['u1', 't2', 't1', 'a1'];
+
+  setNode('a1', { kind: 'assistant-step', anchorSeq: 2, data: { status: 'running', blocks: [{ kind: 'text', text: 'token' }] } });
+  root.set({ ...chat, order: orderWithAssistant, timeline: emptyTimeline });
+  assert.equal(nodeSources.get('a1').count(), 0, 'assistant node sources must never be subscribed');
+  assert.equal(snapshots.length, beforeToken, 'assistant nodes do not contribute summary facts');
+  const factsAfterAssistant = projector.getSnapshot();
+  setNode('a1', { kind: 'assistant-step', anchorSeq: 2, data: { status: 'running', blocks: [{ kind: 'text', text: 'token two' }] } });
+  assert.equal(snapshots.length, beforeToken, 'assistant token source updates must not publish facts');
+  assert.equal(projector.getSnapshot(), factsAfterAssistant, 'assistant token updates must preserve facts identity');
+  root.set({ ...chat, order: orderWithAssistant, timeline: emptyTimeline });
+  assert.equal(snapshots.length, beforeToken, 'token-only root publications must not publish facts');
+
+  turnLocations.set(1, { data: { get: () => deliverablesSource(1).getSnapshot(), source: () => deliverablesSource(1) } });
+  const finalTimeline = { turnOrder: [1], turns: turnLocations };
+  root.set({ ...chat, order: orderWithAssistant, timeline: finalTimeline });
+  deliverablesSource(1).set({
+    presented: [{ path: 'out/result.md', seq: 7, index: 0 }],
+    changes: { seq: 11 }
+  });
+  assert.deepEqual(plain(projector.getSnapshot().outputs), [{ path: 'out/result.md', seq: 7, index: 0 }]);
+  assert.deepEqual(plain(projector.getSnapshot().workspaceChange), { turn: 1, seq: 11 });
+
+  turnLocations.set(1, { data: { get: () => deliverablesSource(1).getSnapshot() } });
+  root.set({ ...chat, order: orderWithAssistant, timeline: finalTimeline });
+  assert.deepEqual(plain(projector.getSnapshot().outputs), [{ path: 'out/result.md', seq: 7, index: 0 }],
+    'same-reference capability downgrade must switch to full fallback');
+  assert.deepEqual(plain(projector.getSnapshot().workspaceChange), { turn: 1, seq: 11 });
+  assert.equal(nodeSources.get('u1').count(), 0, 'fallback must release keyed node subscriptions');
+  assert.equal(turnSources.get(1).count(), 0, 'fallback must release keyed turn subscriptions');
+
+  off();
+  projector.dispose();
+  assert.equal(root.count(), 0, 'root subscription must be released');
+  assert.equal(nodeSources.get('u1').count(), 0, 'node subscription must be released');
+  assert.equal(nodeSources.get('t1').count(), 0, 'tool node subscription must be released');
+  assert.equal(turnSources.get(1).count(), 0, 'turn subscription must be released');
+});
+
+test('summary facts projector falls back and releases keyed sources on mixed capability hosts', async () => {
+  const { createSummaryFactsProjector } = await loadClientExports(
+    'createSummaryFactsProjector: typeof createSummaryFactsProjector === "function" ? createSummaryFactsProjector : undefined'
+  );
+  const observable = initial => {
+    let value = initial;
+    const listeners = new Set();
+    return {
+      getSnapshot: () => value,
+      subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+      set(next) { value = next; for (const listener of [...listeners]) listener(); },
+      count: () => listeners.size
+    };
+  };
+  const emptyNodeSource = observable(undefined);
+  const root = observable(undefined);
+  const turn = {
+    data: {
+      get: key => key === 'deliverables'
+        ? { presented: [{ path: 'fallback/result.md', seq: 9, index: 0 }], changes: { seq: 12 } }
+        : undefined
+    }
+  };
+  const chat = {
+    order: [],
+    nodes: {
+      get: () => undefined,
+      source: () => emptyNodeSource,
+      values: () => []
+    },
+    timeline: { turnOrder: [1], turns: new Map([[1, turn]]) }
+  };
+  const projector = createSummaryFactsProjector(root);
+  const plain = value => JSON.parse(JSON.stringify(value));
+  const seen = [];
+  const off = projector.subscribe(() => seen.push(projector.getSnapshot()));
+  root.set(chat);
+  assert.deepEqual(plain(projector.getSnapshot().outputs),
+    [{ path: 'fallback/result.md', seq: 9, index: 0 }]);
+  assert.deepEqual(plain(projector.getSnapshot().workspaceChange), { turn: 1, seq: 12 });
+  assert.equal(emptyNodeSource.count(), 0,
+    'mixed capabilities must release keyed subscriptions and use the full fallback');
+  off();
+  projector.dispose();
+  assert.equal(root.count(), 0);
+});
+
+test('summary facts projector matches full fallback insertion order and first keyed publication', async () => {
+  const { collectSummaryChatFacts, createSummaryFactsProjector } = await loadClientExports(
+    'collectSummaryChatFacts: typeof collectSummaryChatFacts === "function" ? collectSummaryChatFacts : undefined, ' +
+    'createSummaryFactsProjector: typeof createSummaryFactsProjector === "function" ? createSummaryFactsProjector : undefined'
+  );
+  const observable = initial => {
+    let value = initial;
+    const listeners = new Set();
+    return {
+      getSnapshot: () => value,
+      subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+      set(next) { value = next; for (const listener of [...listeners]) listener(); },
+      count: () => listeners.size
+    };
+  };
+  const attachment = (id, name) => ({ type: 'file', attachment: { attachmentId: id, name } });
+  const web = (key, anchorSeq, url) => ({
+    key,
+    kind: 'tool-call',
+    anchorSeq,
+    data: { root: {
+      kind: 'tool-result', isError: false,
+      call: { name: 'web_search', argsRaw: '{"queries":["order"]}' },
+      meta: { truncated: false, sources: [{ url, title: key }] }
+    } }
+  });
+  const nodeValues = new Map([
+    ['t2', web('t2', 3, 'https://example.com/b')],
+    ['u2', { key: 'u2', kind: 'user', anchorSeq: 1, data: { content: [
+      attachment('z', 'z.txt'), attachment('dup')
+    ] } }],
+    ['t1', web('t1', 2, 'https://example.com/a#one')],
+    ['u1', { key: 'u1', kind: 'user', anchorSeq: 1, data: { content: [
+      attachment('a', 'a.txt'), attachment('dup', 'named.txt')
+    ] } }]
+  ]);
+  const nodeSources = new Map();
+  const nodes = {
+    get: key => nodeValues.get(key),
+    source: key => {
+      let source = nodeSources.get(key);
+      if (!source) { source = observable(nodeValues.get(key)); nodeSources.set(key, source); }
+      return source;
+    },
+    values: () => [...nodeValues.values()]
+  };
+  const deliverables = observable({
+    presented: [{ path: 'out/report.md', seq: 7, index: 0 }],
+    changes: { seq: 11 }
+  });
+  const turns = new Map([[1, {
+    data: {
+      get: key => key === 'deliverables' ? deliverables.getSnapshot() : undefined,
+      source: key => key === 'deliverables' ? deliverables : observable(undefined)
+    }
+  }]]);
+  const chat = {
+    order: ['u1', 't1', 'u2', 't2'],
+    nodes,
+    timeline: { turnOrder: [1], turns }
+  };
+  const plain = value => JSON.parse(JSON.stringify(value));
+  const expected = plain(collectSummaryChatFacts(chat));
+  assert.deepEqual(expected.webSources.map(row => row.url),
+    ['https://example.com/b', 'https://example.com/a#one']);
+  assert.deepEqual(expected.attachments, [
+    { id: 'z', type: 'file', name: 'z.txt' },
+    { id: 'dup', type: 'file', name: 'named.txt' },
+    { id: 'a', type: 'file', name: 'a.txt' }
+  ]);
+  assert.deepEqual(expected.outputs, [{ path: 'out/report.md', seq: 7, index: 0 }]);
+  assert.deepEqual(expected.workspaceChange, { turn: 1, seq: 11 });
+
+  const root = observable(chat);
+  const projector = createSummaryFactsProjector(root);
+  assert.deepEqual(plain(projector.getSnapshot()), expected,
+    'constructor initialization must match the full fallback');
+  const snapshots = [];
+  const off = projector.subscribe(() => snapshots.push(plain(projector.getSnapshot())));
+  assert.equal(snapshots.length, 0,
+    'first keyed synchronization must not expose an incomplete facts snapshot');
+  assert.deepEqual(plain(projector.getSnapshot()), expected,
+    'first keyed synchronization must preserve the complete full-scan facts');
+  off();
+  projector.dispose();
+});
+
+test('summary facts projector validates workspace turns like the full selector', async () => {
+  const { collectSummaryChatFacts, createSummaryFactsProjector } = await loadClientExports(
+    'collectSummaryChatFacts: typeof collectSummaryChatFacts === "function" ? collectSummaryChatFacts : undefined, ' +
+    'createSummaryFactsProjector: typeof createSummaryFactsProjector === "function" ? createSummaryFactsProjector : undefined'
+  );
+  const observable = initial => {
+    let value = initial;
+    const listeners = new Set();
+    return {
+      getSnapshot: () => value,
+      subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+      set(next) { value = next; for (const listener of [...listeners]) listener(); },
+      count: () => listeners.size
+    };
+  };
+  const turnOrder = [0, 5, 3, 7.5, '9', 8, 2, 1, -1];
+  const turns = new Map(turnOrder.map(turn => {
+    const source = observable({
+      presented: [],
+      changes: { seq: Number.isFinite(Number(turn)) ? Math.abs(Number(turn)) * 10 : 0 }
+    });
+    return [turn, {
+      data: {
+        get: key => key === 'deliverables' ? source.getSnapshot() : undefined,
+        source: key => key === 'deliverables' ? source : observable(undefined)
+      }
+    }];
+  }));
+  const emptyNodeSource = observable(undefined);
+  const chat = {
+    order: [],
+    nodes: {
+      get: () => undefined,
+      source: () => emptyNodeSource,
+      values: () => []
+    },
+    timeline: { turnOrder, turns }
+  };
+  const plain = value => JSON.parse(JSON.stringify(value));
+  const expected = plain(collectSummaryChatFacts(chat).workspaceChange);
+  assert.deepEqual(expected, { turn: 8, seq: 80 });
+  const root = observable(chat);
+  const projector = createSummaryFactsProjector(root);
+  const off = projector.subscribe(() => {});
+  assert.deepEqual(plain(projector.getSnapshot().workspaceChange), expected);
+  off();
+  projector.dispose();
+});
