@@ -24,12 +24,12 @@
 - 浏览器用例必须在安装版 DSH ASAR 环境运行，不得跳过。
 - `lib/client.js` 只能由 `npm run build` 重新生成，禁止手改。
 - 执行阶段每个任务提交一次；不合并、不推送、不发布，除非用户另行确认。
-- 本计划固定审计/实现基线为 `BASE=93c8ac8`。若执行时 `main` 已前进，先把本计划中的 `BASE=93c8ac8` 替换为实际起点并在执行记录中写明。若工作区已有发布/版本变更，先按用户要求提交或隔离，不得把无关改动混入性能提交。
+- 本计划代码审计基线为 `93c8ac8`，实际执行起点为 `BASE=5848b2f`（该提交只包含本次规格与计划修订）。若执行时分支起点再次前进，先把本计划中的 `BASE=5848b2f` 替换为实际起点并在执行记录中写明。若工作区已有发布/版本变更，先按用户要求提交或隔离，不得把无关改动混入性能提交。
 
 ## 审计基线
 
 - 当前代码基线：`main` @ `93c8ac8`，版本 `0.5.16`。
-- 执行前必须确认工作区干净，当前审计基线为 `93c8ac8`；若 main 已前进，替换计划中的 `BASE` 后执行。发布版本号以执行时 `package.json` 为准。
+- 执行前必须确认工作区干净，当前代码审计基线为 `93c8ac8`，实施分支起点为 `5848b2f`；若起点再次前进，替换计划中的 `BASE` 后执行。发布版本号以执行时 `package.json` 为准。
 - `lib/client.js`：1,033,097 字节，gzip 约 254 KiB。
 - 当前桌面 Chromium 合成夹具：解析/注册中位数约 10.5 ms，工厂物化约 2.0 ms。
 - 源码 22 个 MutationObserver 创建点、12 个 ResizeObserver 创建点。
@@ -2157,7 +2157,7 @@ Expected: all tests pass, 0 failed, 0 skipped. Record the exact pass/fail/skip c
 - [ ] **Step 5: Verify zero visual/style diff**
 
 ```bash
-BASE=93c8ac8
+BASE=5848b2f
 git diff --name-only "$BASE"..HEAD -- '*.css' 'assets/*.css'
 git diff --check
 git diff --check "$BASE"..HEAD
@@ -2197,7 +2197,7 @@ git commit -m "test: verify runtime performance governance"
 - **Summary:** token-only updates do not publish facts or re-render content; close stops scope and requests; Forge localDiff fallback and live-follow/stale-diff cleanup preserved.
 - **Image annotations:** keyed updates isolate one attachment; viewer, marks, recall, clear, drag/drop and history behavior unchanged.
 - **Zero visual diff:** no CSS changes, no DOM/class/ARIA changes, no animation timing changes.
-- **Commands:** `npm run build`, `node --check lib/client.js`, targeted suites, full `npm test`, `git diff --check`, `BASE=93c8ac8 && git diff --check "$BASE"..HEAD`, and the baseline CSS path diff.
+- **Commands:** `npm run build`, `node --check lib/client.js`, targeted suites, full `npm test`, `git diff --check`, `BASE=5848b2f && git diff --check "$BASE"..HEAD`, and the baseline CSS path diff.
 - **No skips:** browser tests must run with explicit Playwright path and browser channel.
 - **Cleanup:** every observer, source subscription, projector, keyed listener, event listener and visibility hook is disposed on unmount and source replacement.
 
