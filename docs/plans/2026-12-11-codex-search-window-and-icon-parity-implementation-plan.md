@@ -4,7 +4,7 @@
 
 **Feature:** Codex 风格搜索窗口与侧栏搜索图标尺寸对齐
 
-**Status:** Completed on 2026-12-11 in branch `search-window-icon-parity`; source, tests and generated bundle are implemented and verified. No Plan Adjustment was required.
+**Status:** Completed and merged to `main` on 2026-12-11 through merge commit `6d43a8e`; source, tests and generated bundle are implemented and verified. No scope-changing Plan Adjustment was required.
 
 **Baseline:** 内层 Git 根目录 `D:/code/ai/dsh-codex-style/dsh-codex-style`，`main @ bacdfc3`，插件版本 `0.5.14`。前一轮调查基线为 `d38c84e`；其后 `18b78b0` 增加齿轮图标计划，`c7ad402` 实现并由 `bacdfc3` 合并。当前产品源码已包含该齿轮计划的已批准结果；本计划只在其基础上增加搜索窗口和搜索入口局部规则，创建本文档前工作树除本文档外干净。
 
@@ -1183,7 +1183,8 @@ Verification:
 - 产品实现、测试和生成产物已完成。
 - 没有 Plan Conflict 或 Additional Change Required。
 - 未修改通知Host、DSH宿主、图标资产、package、locale或无关模块。
-- 未经用户另行要求，不推送、不发布、不安装到日用profile；用户已明确要求最终合并到 `main`。
+- 未经用户另行要求，不推送、不发布、不安装到日用profile。
+- 已按用户要求合并回 `main`，最终合并提交为 `6d43a8e`；合并后主工作树复跑构建、浏览器搜索回归和完整测试均通过。
 
 ---
 
@@ -1191,4 +1192,4 @@ Verification:
 
 - [x] 用户已批准本文档并进入Coding Execution。
 - [x] Step 1–6 已在隔离worktree执行并验证。
-- [x] 最终变更等待合并回 `main`（用户已明确授权）。
+- [x] 最终变更已合并回 `main`（`6d43a8e`）。
