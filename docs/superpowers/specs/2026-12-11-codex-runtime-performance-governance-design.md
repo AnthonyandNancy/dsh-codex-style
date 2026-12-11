@@ -2,8 +2,8 @@
 
 - **状态：** 推荐方向已由用户确认；本稿是实施前规格，尚未修改产品代码。
 - **创建日期：** 2026-12-11
-- **审计基线：** 审计起始于 `main` @ `2fe531a`；文档定稿时代码为 `main` @ `47c3d99`，版本 `0.5.11`。执行时的实现基线由 `BASE=$(git rev-parse HEAD)` 固定。
-- **验证基线：** Windows DSH Desktop `0.2.2-rc.5`；正文平滑浏览器回归 19/19 通过。
+- **审计基线：** 当前 `main` @ `93c8ac8`，版本 `0.5.16`。实现基线固定为 `BASE=93c8ac8`；若执行时 main 已前进，以实际起点替换并记录。
+- **验证基线：** Windows DSH Desktop `0.2.2-rc.5`；当前正文观察回归 27/27、侧栏/搜索/通知回归 34/34、摘要生命周期回归 18/18 通过，均 0 跳过。
 
 ## 1. 目标
 
@@ -21,14 +21,15 @@
 
 ### 2.1 量化基线
 
-- 客户端产物：`lib/client.js` 为 **990,782 字节**，gzip 约 **245 KiB**。
-- 当前桌面 Chromium 合成夹具中，bundle 解析/注册中位数约 **11.2 ms**，工厂物化约 **1.5 ms**。这不是生产 FPS 承诺，但说明代码求值不是当前最大成本。
+- 客户端产物：`lib/client.js` 为 **1,033,097 字节**，gzip 约 **254 KiB**。
+- 当前桌面 Chromium 合成夹具中，bundle 解析/注册中位数约 **10.5 ms**，工厂物化约 **2.0 ms**。这不是生产 FPS 承诺，但说明代码求值不是当前最大成本。
 - 源码有 **22 个 MutationObserver 创建点**、**12 个 ResizeObserver 创建点**。
 - 典型会话中仍有约 10 个 MutationObserver；其中 **4 个观察 `document.body` 子树**，另有 1 个观察 body childList。
 - 侧栏收起后，项目/会话树仍保持挂载。每个 `ThreadTitle` 创建 1 个 ResizeObserver 并观察 2 个节点；几十行即几十到上百个观察目标。
 - 会话摘要关闭时已卸载内容并中止作用域，这部分当前实现是正确的。
 - 图片批注任意 store 变化都会调用全局 `bump()`，所有已挂载历史图片与输入框包装器共享同一个 revision。
-- 通知预览已经按面板打开与视口懒加载；未读流为保证角标必须常驻。
+- 通知预览已经按面板打开与视口懒加载；通知收件箱流与 pending 互动流为保证角标/待处理状态必须常驻。
+- 0.5.16 新增的搜索窗口只在其打开时订阅 catalog/workspaces，并已有大目录隔离测试；它不是本次改造目标，但必须作为回归面保留。
 
 ### 2.2 本质原因
 
@@ -64,7 +65,9 @@
 - P3：JS/CSS 压缩与 source map。
 - P4：DSH 包内 `require.async` 懒分块。
 - 会话列表虚拟化、消息列表虚拟化。
-- 通知未读流按面板开关停止；该流为未读角标和完成状态所必需。
+- 通知收件箱流或 pending 互动流按面板开关停止；它们为未读角标、待处理状态和完成交互所必需。
+- 修改搜索窗口的筛选、键盘、焦点、目录投影或大目录行为；只做回归验证。
+- 修改 Forge live follow（`useSummaryChanges`）的启动、关闭、重连和 stale-diff 清理语义；摘要优化只替换 Chat facts 推导。
 - 重写正文平滑算法、改变揭示速率或修改布局策略。
 
 ## 4. 架构
@@ -240,6 +243,7 @@ function SessionRowStatus({ source, sessionId, active, render }) {
 ```js
 {
   outputs,
+  workspaceChange,
   attachments,
   webSources,
   hasWebSearch,
@@ -256,7 +260,7 @@ function SessionRowStatus({ source, sessionId, active, render }) {
   - `user` / `steering`：缓存附件贡献。
   - `tool-call`：缓存根网页工具结果贡献。
   - 其他 kind 不订阅，Assistant Token 或思考更新不触发摘要事实更新。
-- 对每个 Turn 订阅 `turn.data.source('deliverables')`，缓存输出贡献。
+- 对每个 Turn 订阅 `turn.data.source('deliverables')`，同时缓存 `presented` 输出和 `changes.seq`；`workspaceChange` 取最高 Turn 上的最新有效 seq。
 - 网页来源必须复用现有 `summaryWebUrl()` 校验：拒绝非 http/https、带 userinfo、非法 URL；清除 hash 作为去重键，但保留原始 URL（含原 hash）用于展示，与现状一致。
 - 任一贡献变化时重新收集已缓存贡献并生成聚合快照；聚合内容与上次相等时保持旧快照身份。
 - Node/Turn 离开加载窗口时取消对应订阅并移除贡献；Node 重排后，订阅回调必须读取该 key 的最新顺序索引。
@@ -268,10 +272,11 @@ function SessionRowStatus({ source, sessionId, active, render }) {
 - 附件按消息 `anchorSeq` 排序，再按附件 ID 去重；后出现的名称只补全已有条目的空名称。
 - 网页来源按 `chat.nodes.values()` 的当前出现顺序去重，与改动前一致。
 - 输出按 `seq`、`index` 最新坐标去重，再按 `seq` 降序、`index` 降序排序。
+- `workspaceChange` 与现有 `selectSummaryWorkspaceChange(chat)` 同语义，只由 Turn deliverables 驱动。
 - `hasWebSearch` 与 `webTruncated` 取所有有效根网页结果的并集。
 - 任何无效/危险网页 URL 不得进入 facts，不得作为 `<a href>` 的来源。
 
-摘要内容只订阅 projector 的稳定 facts 快照和 Chat 可用布尔派生源。Token 更新不得触发摘要内容重渲染。
+摘要内容只订阅 projector 的稳定 facts 快照和 Chat 可用布尔派生源；不得再直接订阅原始 Chat 快照。Coverage 使用 Chat 可用布尔值，Workspace Changes 使用 `facts.workspaceChange`。Token 更新不得触发摘要内容重渲染。
 
 ### 4.6 图片批注按 key 失效
 
@@ -332,7 +337,7 @@ DOM 结构必须保持不变：拆出的子组件返回当前已有的最外层 
   - 多 listener、独立取消订阅和最后一个 listener 释放上游。
   - 快照身份在等价结果下保持稳定。
 - 摘要 projector：
-  - 用户消息附件、工具网页来源、Turn outputs 与现有全量函数一致。
+  - 用户消息附件、工具网页来源、Turn outputs、Turn changes seq 与现有全量函数一致。
   - 非法 URL 被拒绝；同 URL 不同 hash 只保留首次出现的原始 URL。
   - Assistant Token/思考 Node 更新不发布新 facts。
   - 相关 Node/Turn 变化只更新对应贡献；重排后 Node source 更新仍使用最新索引。
@@ -357,6 +362,7 @@ DOM 结构必须保持不变：拆出的子组件返回当前已有的最外层 
   - 最后一个标题卸载后共享 observer 断开。
 - 侧栏状态：
   - 只更新一个会话状态时，其他会话行不重复测量或重渲染。
+  - 搜索窗口的筛选、键盘、焦点、浮层排他性和大目录响应保持现有 10 项回归通过。
   - 快速状态序列、完成、归档、置顶和菜单打开结果不变。
 - 通知：
   - 关闭通知面板时不订阅完整 items 列表。
@@ -364,13 +370,15 @@ DOM 结构必须保持不变：拆出的子组件返回当前已有的最外层 
   - 打开面板后列表、已读、归档和预览行为不变。
 - 摘要：
   - 打开状态、关闭状态、切换会话、连接重置和 Forge capability 变化保持现有行为。
+  - Forge live follow 只启动一条流，关闭/移除/切换会话即中止，follow 结束/失败时清理 stale diff；本计划不得改变这些语义。
+  - Workspace changes 仍由最新 Turn deliverables 的 `changes.seq` 触发；fallback 只在没有可渲染 Forge diff 时出现。
   - Assistant 流式 Token 更新不触发摘要内容提交。
   - 摘要在关闭后仍中止请求和观察。
 - 图片批注：
   - 多图草稿与多图历史中，更新一张图只影响该图胶囊与评论数。
   - 查看器、手绘、完成批注、清除、恢复和拖放行为不变。
 - 正文：
-  - 现有 19 个平滑测试全部通过。
+  - 现有 27 个正文观察/平滑/折叠/工作步骤测试全部通过。
   - 思考、工具标题、消息折叠、展开动画和减少动效行为不变。
 - 全局：
   - `npm run build` 成功。
@@ -381,7 +389,7 @@ DOM 结构必须保持不变：拆出的子组件返回当前已有的最外层 
 ### 6.3 性能验收
 
 - 同一会话、同一夹具、同一浏览器和同一 CPU 限速下比较改动前后。
-- 典型活跃会话中 body 级 MutationObserver 由 4 个正文订阅者合并为 1 个 observer。
+- 典型活跃会话中 body 级 MutationObserver 由 4 个正文订阅者合并为 1 个 observer；当前 27 项正文回归必须继续通过。
 - 默认侧栏渲染 N 行时，标题相关 ResizeObserver 实例数为 1 而不是 N；hover/focus 不创建新实例；观察目标数仍为每标题 2 个以保持外观。
 - 摘要内容在纯 Assistant Token 更新时提交次数为 0。
 - 图片批注单 key 更新触发的 UI revision 只对应一个 key，同一 microtask 内重复 bump 只通知一次。
@@ -399,6 +407,8 @@ DOM 结构必须保持不变：拆出的子组件返回当前已有的最外层 
 | 图片 keyed revision | 单图更新只影响单图 | 多图会话更稳 | 全局接口保留，keyed 与全局通知必须一致 |
 | 标题共享测量 | 每行不创建 observer，只保留一个共享 observer 实例 | observer 对象数由 N 降为 1，布局变化仍逐标题复测 | 保留每标题两个观察目标；回调按 target 定向测量 |
 
+Forge live follow 是本规格之外的另一条数据流；本次只优化 Chat facts 投影，不改变 follow 的启动、关闭、重连和 stale-diff 清理。搜索窗口同样只做回归，不进入改造范围。
+
 ## 8. 文件影响
 
 预计修改：
@@ -411,7 +421,8 @@ DOM 结构必须保持不变：拆出的子组件返回当前已有的最外层 
 - `src/image-annotations-integration.js`：keyed runtime 订阅与图片子组件拆分。
 - `scripts/test-client.mjs`：纯函数、结构、浏览器、侧栏、通知和图片批注回归。
 - `scripts/test-body-smoothing.mjs`、`scripts/test-body-reasoning.mjs`、`scripts/test-body-message-fold.mjs`、`scripts/test-body-work-steps.mjs`：bus 接入后的正文回归。
-- `scripts/test-image-annotations-integration.mjs`：图片批注 keyed 订阅回归。
+- `scripts/test-image-annotations-integration.mjs`：仅运行现有图片批注集成回归，不修改测试文件。
+- 搜索窗口：只运行现有 10 项回归，不修改 `SidebarSearchWindow`、`searchWindowProjection` 或其键盘/焦点/目录行为。
 - `lib/client.js`：只由 `npm run build` 重新生成。
 
 禁止修改：

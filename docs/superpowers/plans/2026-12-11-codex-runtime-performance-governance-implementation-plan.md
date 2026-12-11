@@ -16,24 +16,26 @@
 - 不卸载侧栏树；隐藏时只暂停外部订阅和测量，保留 DOM、本地展开状态、滚动和焦点容器。
 - 不改变宿主动作调用次数、参数、顺序或错误路径。
 - 不新增运行时依赖，不修改 DSH、profile、安装包、`engines.dsh` 或 `cordis.patch.yml`。
+- 不修改搜索窗口的 `SidebarSearchWindow`、`searchWindowProjection`、键盘/焦点/目录投影行为；只运行现有 10 项回归。
+- 不修改 `useSummaryChanges` 的 Forge live follow、localDiff fallback、关闭/重连/stale-diff 清理语义；摘要优化只替换 Chat facts 推导。
 - 不实现代码分块、压缩、虚拟化或 `content-visibility`；P3/P4 由规格单独决策。
 - 不以测试专用产品分支放行行为差异。
 - 每个任务先写失败测试，再实现最小改动，再跑任务测试；最后跑全量 `npm test`。
 - 浏览器用例必须在安装版 DSH ASAR 环境运行，不得跳过。
 - `lib/client.js` 只能由 `npm run build` 重新生成，禁止手改。
 - 执行阶段每个任务提交一次；不合并、不推送、不发布，除非用户另行确认。
-- 执行开始时记录 `BASE=$(git rev-parse HEAD)`；所有“相对实现前”的 diff 检查使用该 `BASE`。若工作区已有发布/版本变更，先按用户要求提交或隔离，不得把无关改动混入性能提交。
+- 本计划固定审计/实现基线为 `BASE=93c8ac8`。若执行时 `main` 已前进，先把本计划中的 `BASE=93c8ac8` 替换为实际起点并在执行记录中写明。若工作区已有发布/版本变更，先按用户要求提交或隔离，不得把无关改动混入性能提交。
 
 ## 审计基线
 
-- 审计基线：`main` @ `2fe531a`；编写计划时当前文档基线：`47c3d99`。
-- 执行前必须先确认工作区干净，并记录 `BASE=$(git rev-parse HEAD)`；发布版本号以执行时 `package.json` 为准。
-- `lib/client.js`：990,782 字节，gzip 约 245 KiB。
-- 当前桌面 Chromium 合成夹具：解析/注册中位数约 11.2 ms，工厂物化约 1.5 ms。
+- 当前代码基线：`main` @ `93c8ac8`，版本 `0.5.16`。
+- 执行前必须确认工作区干净，当前审计基线为 `93c8ac8`；若 main 已前进，替换计划中的 `BASE` 后执行。发布版本号以执行时 `package.json` 为准。
+- `lib/client.js`：1,033,097 字节，gzip 约 254 KiB。
+- 当前桌面 Chromium 合成夹具：解析/注册中位数约 10.5 ms，工厂物化约 2.0 ms。
 - 源码 22 个 MutationObserver 创建点、12 个 ResizeObserver 创建点。
 - 典型会话仍有 4 个观察 `document.body` 子树的 MutationObserver，另有 1 个观察 body childList。
 - 每个 `ThreadTitle` 创建一个 ResizeObserver、观察两个节点。
-- 正文平滑现有 19 个浏览器测试通过。
+- 当前正文观察/平滑/折叠/工作步骤回归 27/27 通过，0 跳过；侧栏/搜索/通知回归 34/34、摘要生命周期回归 18/18 通过。
 - 会话摘要关闭时已卸载内容并中止作用域；本计划不改变该语义。
 - 图片批注任意 store 写入都会触发全局 `bump()`。
 
@@ -43,16 +45,17 @@
 | --- | --- | --- |
 | `src/body.js` | 正文观察、平滑、折叠、工具/思考标题 | 新增 MutationBus，四个 body 订阅者改为共享 bus |
 | `src/client.js` | 主壳、侧栏树、标题、输入区 | 新增派生/门控源；侧栏行状态选择；隐藏订阅门控；标题共享测量总线 |
-| `src/chrome.js` | 侧栏、导航与通知面板呈现 | 通知未读/完整列表拆分 |
-| `src/session-summary.js` | 会话摘要数据与 UI | 新增增量 facts projector，移除 Chat 根快照驱动的全量重算 |
+| `src/chrome.js` | 侧栏、导航、搜索窗口与通知面板呈现 | 仅通知未读/完整列表拆分；搜索窗口不改，只回归 |
+| `src/session-summary.js` | 会话摘要数据与 UI | 新增增量 facts projector（含 workspaceChange），移除 SessionSummaryContent 的 Chat 根快照全量重算；Forge follow 不变 |
 | `src/image-annotations.js` | 图片批注 store | 全局变更通知携带 key，保持旧订阅兼容 |
 | `src/image-annotations-integration.js` | 图片批注运行时与 UI | 按 key 失效，拆分每图子组件，保留 DOM 结构 |
 | `scripts/test-client.mjs` | 主客户端单测/浏览器回归 | 新增 bus、derived source、通知、侧栏标题、摘要、图片 keyed 测试 |
-| `scripts/test-body-smoothing.mjs` | 正文平滑回归 | bus 接入后确认 19 项继续通过 |
+| `scripts/test-body-smoothing.mjs` | 正文平滑回归 | bus 接入后确认该文件 19 项继续通过；四个正文文件合计 27 项 |
 | `scripts/test-body-reasoning.mjs` | 思考观察回归 | bus 接入后确认思考更新仍不进正文揭示 |
 | `scripts/test-body-message-fold.mjs` | 用户消息折叠回归 | bus 接入后确认折叠行为 |
 | `scripts/test-body-work-steps.mjs` | 工具/回合展开回归 | bus 接入后确认展开动画 |
-| `scripts/test-image-annotations-integration.mjs` | 图片批注集成回归 | 新增 keyed revision 单测，保留全部 UI 回归 |
+| `scripts/test-image-annotations-integration.mjs` | 图片批注集成回归 | 仅运行现有测试，不修改；keyed revision 单测放在 `test-client.mjs` |
+| `scripts/test-client.mjs::SidebarSearchWindow` | 搜索窗口隔离/键盘/焦点/大目录回归 | 不修改搜索窗口，只确保通知/侧栏改动不破坏现有 10 项 |
 | `lib/client.js` | 构建产物 | 由 `npm run build` 生成 |
 
 ---
@@ -496,7 +499,7 @@ DSH_ASAR='D:/Program Files/DeepSeekHarness/resources/app.asar' \
 node --test scripts/test-body-smoothing.mjs scripts/test-body-reasoning.mjs scripts/test-body-message-fold.mjs scripts/test-body-work-steps.mjs
 ```
 
-Expected: all existing body tests pass; no skipped browser tests.
+Expected: 27 tests pass, 0 failed, 0 skipped.
 
 - [ ] **Step 9: Commit**
 
@@ -720,7 +723,7 @@ CODEX_PLAYWRIGHT_MODULE='D:/Develop/playwright-mcp/node_modules/playwright' \
 PLAYWRIGHT_MODULE='D:/Develop/playwright-mcp/node_modules/playwright' \
 DSC_BROWSER_CHANNEL=chrome \
 DSH_ASAR='D:/Program Files/DeepSeekHarness/resources/app.asar' \
-node --test --test-name-pattern='sidebar notifications|notification' scripts/test-client.mjs
+node --test --test-name-pattern='sidebar notifications|notification|search window' scripts/test-client.mjs
 ```
 
 Expected: all matching notification tests pass; no browser tests skipped.
@@ -1120,7 +1123,7 @@ CODEX_PLAYWRIGHT_MODULE='D:/Develop/playwright-mcp/node_modules/playwright' \
 PLAYWRIGHT_MODULE='D:/Develop/playwright-mcp/node_modules/playwright' \
 DSC_BROWSER_CHANNEL=chrome \
 DSH_ASAR='D:/Program Files/DeepSeekHarness/resources/app.asar' \
-node --test --test-name-pattern='workspace|session title|sidebar' scripts/test-client.mjs
+node --test --test-name-pattern='workspace|session title|sidebar|search window' scripts/test-client.mjs
 ```
 
 Expected: all matching tests pass; no row state, menu, pin, archive, rename, or drag behavior changes.
@@ -1146,11 +1149,12 @@ git commit -m "perf: scope sidebar row state and title measurement"
 - Produces: `createSummaryFactsProjector(chatSource) -> { getSnapshot, subscribe, dispose }`
 - Facts shape:
   ```js
-  { outputs, attachments, webSources, hasWebSearch, webTruncated }
+  { outputs, workspaceChange, attachments, webSources, hasWebSearch, webTruncated }
   ```
-- Produces: `useSummaryFacts(chatSource)` hook using the projector.
+- Produces: `useSummaryFacts(chatSource)` hook using the projector; `facts.workspaceChange` replaces raw `selectSummaryWorkspaceChange(chat)`.
 - Produces: `SUMMARY_EMPTY_FACTS` frozen object.
 - Existing `collectSummaryChatFacts(chat)` remains as the full-scan fallback.
+- Does not alter `useSummaryChanges`, Forge live follow, localDiff fallback, abort-on-close, or stale-diff clearing; those remain under the existing regression suite.
 
 - [ ] **Step 1: Write the failing projector test**
 
@@ -1301,14 +1305,17 @@ test('summary facts projector ignores assistant token publications', async () =>
   const finalTimeline = { turnOrder: [1], turns: turnLocations };
   root.set({ ...chat, order: orderWithAssistant, timeline: finalTimeline });
   deliverablesSource(1).set({
-    presented: [{ path: 'out/result.md', seq: 7, index: 0 }]
+    presented: [{ path: 'out/result.md', seq: 7, index: 0 }],
+    changes: { seq: 11 }
   });
   assert.deepEqual(projector.getSnapshot().outputs, [{ path: 'out/result.md', seq: 7, index: 0 }]);
+  assert.deepEqual(projector.getSnapshot().workspaceChange, { turn: 1, seq: 11 });
 
   turnLocations.set(1, { data: { get: () => deliverablesSource(1).getSnapshot() } });
   root.set({ ...chat, order: orderWithAssistant, timeline: finalTimeline });
   assert.deepEqual(projector.getSnapshot().outputs, [{ path: 'out/result.md', seq: 7, index: 0 }],
     'same-reference capability downgrade must switch to full fallback');
+  assert.deepEqual(projector.getSnapshot().workspaceChange, { turn: 1, seq: 11 });
   assert.equal(nodeSources.get('u1').count(), 0, 'fallback must release keyed node subscriptions');
   assert.equal(turnSources.get(1).count(), 0, 'fallback must release keyed turn subscriptions');
 
@@ -1339,7 +1346,7 @@ test('summary facts projector falls back and releases keyed sources on mixed cap
   const turn = {
     data: {
       get: key => key === 'deliverables'
-        ? { presented: [{ path: 'fallback/result.md', seq: 9, index: 0 }] }
+        ? { presented: [{ path: 'fallback/result.md', seq: 9, index: 0 }], changes: { seq: 12 } }
         : undefined
     }
   };
@@ -1358,6 +1365,7 @@ test('summary facts projector falls back and releases keyed sources on mixed cap
   root.set(chat);
   assert.deepEqual(projector.getSnapshot().outputs,
     [{ path: 'fallback/result.md', seq: 9, index: 0 }]);
+  assert.deepEqual(projector.getSnapshot().workspaceChange, { turn: 1, seq: 12 });
   assert.equal(emptyNodeSource.count(), 0,
     'mixed capabilities must release keyed subscriptions and use the full fallback');
   off();
@@ -1382,6 +1390,7 @@ In `src/session-summary.js`, add near `collectSummaryChatFacts`:
 ```js
 const SUMMARY_EMPTY_FACTS = Object.freeze({
   outputs: Object.freeze([]),
+  workspaceChange: null,
   attachments: Object.freeze([]),
   webSources: Object.freeze([]),
   hasWebSearch: false,
@@ -1423,6 +1432,15 @@ function summaryTurnOutputs(turn) {
   return rows;
 }
 
+function summaryTurnContribution(turnNumber, value) {
+  const outputs = summaryTurnOutputs(value ? { data: { get: () => value } } : undefined);
+  const seq = value?.changes?.seq;
+  return {
+    outputs,
+    workspaceChange: Number.isSafeInteger(seq) && seq >= 0 ? { turn: turnNumber, seq } : null
+  };
+}
+
 function sameSummaryRows(left, right, keys) {
   return left.length === right.length && left.every((row, index) =>
     keys.every(key => row[key] === right[index][key]));
@@ -1438,19 +1456,25 @@ function sameNodeContribution(left, right) {
 }
 
 function sameTurnContribution(left, right) {
-  return sameSummaryRows(left, right, ['path', 'seq', 'index']);
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return sameSummaryRows(left.outputs, right.outputs, ['path', 'seq', 'index'])
+    && left.workspaceChange?.turn === right.workspaceChange?.turn
+    && left.workspaceChange?.seq === right.workspaceChange?.seq;
 }
 
 function sameSummaryFacts(left, right) {
   if (left === right) return true;
   if (left.hasWebSearch !== right.hasWebSearch || left.webTruncated !== right.webTruncated) return false;
+  if (left.workspaceChange?.turn !== right.workspaceChange?.turn ||
+      left.workspaceChange?.seq !== right.workspaceChange?.seq) return false;
   return sameSummaryRows(left.outputs, right.outputs, ['path', 'seq', 'index'])
     && sameSummaryRows(left.attachments, right.attachments, ['id', 'type', 'name'])
     && sameSummaryRows(left.webSources, right.webSources, ['url', 'title']);
 }
 ```
 
-Then refactor the existing `collectSummaryChatFacts` attachment and web-result loops to call `summaryNodeAttachments(message)` and `summaryNodeWeb(node)` instead of maintaining duplicate parsing. The resulting full-scan facts must remain byte-for-byte equivalent in ordering and deduplication.
+Then refactor the existing `collectSummaryChatFacts` attachment and web-result loops to call `summaryNodeAttachments(message)` and `summaryNodeWeb(node)` instead of maintaining duplicate parsing. The resulting full-scan facts must remain byte-for-byte equivalent in ordering and deduplication, and must include `workspaceChange: selectSummaryWorkspaceChange(chat)`.
 
 - [ ] **Step 4: Implement the projector**
 
@@ -1502,16 +1526,21 @@ function createSummaryFactsProjector(chatSource) {
       webTruncated ||= contribution.webTruncated;
     }
     const outputsByPath = new Map();
+    let workspaceChange = null;
     for (const turn of turnOrder ?? []) {
-      for (const row of turnContribs.get(turn) ?? []) {
+      const contribution = turnContribs.get(turn);
+      for (const row of contribution?.outputs ?? []) {
         const previous = outputsByPath.get(row.path);
         if (!previous || row.seq > previous.seq || (row.seq === previous.seq && row.index > previous.index)) {
           outputsByPath.set(row.path, row);
         }
       }
+      const change = contribution?.workspaceChange;
+      if (change && (!workspaceChange || change.turn > workspaceChange.turn)) workspaceChange = change;
     }
     return {
       outputs: [...outputsByPath.values()].sort((a, b) => b.seq - a.seq || b.index - a.index),
+      workspaceChange,
       attachments: [...attachmentById.values()],
       webSources: [...webByUrl.values()],
       hasWebSearch,
@@ -1606,9 +1635,9 @@ function createSummaryFactsProjector(chatSource) {
 
   const syncTurn = turn => {
     const value = chat?.timeline?.turns?.get?.(turn)?.data?.source?.('deliverables')?.getSnapshot?.();
-    const nextOutputs = summaryTurnOutputs(value ? { data: { get: () => value } } : undefined);
-    if (sameTurnContribution(turnContribs.get(turn) ?? [], nextOutputs)) return;
-    turnContribs.set(turn, nextOutputs);
+    const nextContribution = summaryTurnContribution(turn, value);
+    if (sameTurnContribution(turnContribs.get(turn), nextContribution)) return;
+    turnContribs.set(turn, nextContribution);
     republish();
   };
 
@@ -1731,7 +1760,7 @@ The engineer must verify these behavior details while implementing and adjust on
 
 - `next.nodes.get(key)` returns a Chat view node with `.kind` and `.data`.
 - `next.nodes.source(key)` is an identity-stable observable.
-- `location.data.source('deliverables').getSnapshot()` returns `{ presented }` or `undefined`.
+- `location.data.source('deliverables').getSnapshot()` returns `{ presented, changes }` or `undefined`; `changes.seq` drives `workspaceChange`.
 - `chat.order` and `timeline.turnOrder` preserve identity when membership does not change.
 
 If any detail differs, preserve the same facts contract and add a compatibility fallback; do not fabricate data.
@@ -1750,10 +1779,11 @@ function useSummaryFacts(source) {
 const SUMMARY_CHAT_PRESENT = snapshot => snapshot !== undefined;
 ```
 
-In `SessionSummaryContent`, remove:
+In `SessionSummaryContent`, remove both raw-Chat derivations:
 
 ```js
   const chat = useSource(source);
+  const facts = useMemo(() => collectSummaryChatFacts(chat), [chat]);
 ```
 
 Add:
@@ -1763,7 +1793,14 @@ Add:
   const facts = useSummaryFacts(source);
 ```
 
-Replace all uses of `facts` derived from `collectSummaryChatFacts(chat)` with the projector facts. Keep `deliverables` registration detection unchanged. Replace `Boolean(chat)` in coverage with `chatPresent`. Keep section rendering and DOM exactly as-is.
+Replace all uses of `facts` derived from `collectSummaryChatFacts(chat)` with the projector facts. Keep `deliverables` registration detection unchanged. Replace `Boolean(chat)` in coverage with `chatPresent`, and replace `selectSummaryWorkspaceChange(chat)` with `facts.workspaceChange`:
+
+```js
+  const announcedWorkspaceChange = facts.workspaceChange;
+  const workspaceChanges = useSummaryWorkspaceChanges(scope, changesCapabilities, announcedWorkspaceChange);
+```
+
+Keep section rendering and DOM exactly as-is. Do not leave any direct `useSource(source)` or `selectSummaryWorkspaceChange(chat)` in `SessionSummaryContent`; `useSummaryChanges` and its Forge follow lifecycle remain untouched.
 
 - [ ] **Step 6: Run projector and summary regressions**
 
@@ -1774,7 +1811,7 @@ CODEX_PLAYWRIGHT_MODULE='D:/Develop/playwright-mcp/node_modules/playwright' \
 PLAYWRIGHT_MODULE='D:/Develop/playwright-mcp/node_modules/playwright' \
 DSC_BROWSER_CHANNEL=chrome \
 DSH_ASAR='D:/Program Files/DeepSeekHarness/resources/app.asar' \
-node --test --test-name-pattern='summary facts projector|summary Forge|summary accepts|summary outputs|summary detaches|summary renders|summary toggle|summary follows|summary avoids' scripts/test-client.mjs
+node --test --test-name-pattern='summary facts projector|summary Forge|summary panel live|summary accepts|summary takes durable|summary workspace changes|summary outputs|summary detaches|summary renders|summary toggle|summary follows|summary avoids' scripts/test-client.mjs
 ```
 
 Expected: all matching tests pass, including existing close-abort and stale-scope behavior.
@@ -2049,7 +2086,7 @@ CODEX_PLAYWRIGHT_MODULE='D:/Develop/playwright-mcp/node_modules/playwright' \
 PLAYWRIGHT_MODULE='D:/Develop/playwright-mcp/node_modules/playwright' \
 DSC_BROWSER_CHANNEL=chrome \
 DSH_ASAR='D:/Program Files/DeepSeekHarness/resources/app.asar' \
-node --test --test-name-pattern='image annotation|summary source names hide only recognizable|user message' scripts/test-client.mjs
+node --test --test-name-pattern='summary source names hide only recognizable|user message|window media geometry|image annotation' scripts/test-client.mjs
 ```
 
 Expected: all matching tests pass; no browser tests skipped.
@@ -2120,6 +2157,7 @@ Expected: all tests pass, 0 failed, 0 skipped. Record the exact pass/fail/skip c
 - [ ] **Step 5: Verify zero visual/style diff**
 
 ```bash
+BASE=93c8ac8
 git diff --name-only "$BASE"..HEAD -- '*.css' 'assets/*.css'
 git diff --check
 git diff --check "$BASE"..HEAD
@@ -2154,11 +2192,12 @@ git commit -m "test: verify runtime performance governance"
 
 - **Body:** one shared MutationObserver; existing smoothing, reasoning, fold, tool entrance and expansion tests pass.
 - **Sidebar:** hidden subscriptions pause without unmount; local state, focus and scroll remain; titles use one shared observer instance, no per-row observer instances, and idle long titles keep `data-overflow=true`.
-- **Notification:** closed panel does not subscribe to full items; unread count and open panel behavior unchanged.
-- **Summary:** token-only updates do not publish facts or re-render content; close stops scope and requests; Forge fallback preserved.
+- **Notification:** closed panel does not subscribe to full items; unread count, pending interactions and open panel behavior unchanged.
+- **Search window:** existing 10 search-window regressions pass; no changes to filter, keyboard, focus, directory projection or large-catalog behavior.
+- **Summary:** token-only updates do not publish facts or re-render content; close stops scope and requests; Forge localDiff fallback and live-follow/stale-diff cleanup preserved.
 - **Image annotations:** keyed updates isolate one attachment; viewer, marks, recall, clear, drag/drop and history behavior unchanged.
 - **Zero visual diff:** no CSS changes, no DOM/class/ARIA changes, no animation timing changes.
-- **Commands:** `npm run build`, `node --check lib/client.js`, targeted suites, full `npm test`, `git diff --check`, `git diff --check "$BASE"..HEAD`, and the baseline CSS path diff.
+- **Commands:** `npm run build`, `node --check lib/client.js`, targeted suites, full `npm test`, `git diff --check`, `BASE=93c8ac8 && git diff --check "$BASE"..HEAD`, and the baseline CSS path diff.
 - **No skips:** browser tests must run with explicit Playwright path and browser channel.
 - **Cleanup:** every observer, source subscription, projector, keyed listener, event listener and visibility hook is disposed on unmount and source replacement.
 
@@ -2169,9 +2208,10 @@ git commit -m "test: verify runtime performance governance"
   - Active subscription gating → Task 2 and Task 3.
   - Stable derived snapshots → Task 2.
   - Sidebar row state and title measurement → Task 3.
-  - Summary incremental projector → Task 4.
+  - Summary incremental projector → Task 4; Forge live follow/localDiff remains untouched and regression-tested.
   - Image keyed invalidation → Task 5.
+  - Search window → regression-only in Tasks 2, 3 and 6.
   - Full regression and metrics → Task 6.
 - **Placeholder scan:** no TBD/TODO or unspecified file path remains.
-- **Type consistency:** `createMutationBus`, `createDerivedSource`, `useDerivedSource`, `createSummaryFactsProjector`, `useSummaryFacts`, `subscribeKey`, `bumpKey` use consistent names across tasks.
+- **Type consistency:** `createMutationBus`, `createDerivedSource`, `useDerivedSource`, `useActiveSource`, `useActiveDerivedSource`, `createSummaryFactsProjector`, `useSummaryFacts`, `subscribeKey`, `bumpKey` use consistent names across tasks.
 - **Scope check:** all tasks produce independently testable runtime behavior; P3/P4 are explicitly excluded.
