@@ -2215,3 +2215,77 @@ git commit -m "test: verify runtime performance governance"
 - **Placeholder scan:** no TBD/TODO or unspecified file path remains.
 - **Type consistency:** `createMutationBus`, `createDerivedSource`, `useDerivedSource`, `useActiveSource`, `useActiveDerivedSource`, `createSummaryFactsProjector`, `useSummaryFacts`, `subscribeKey`, `bumpKey` use consistent names across tasks.
 - **Scope check:** all tasks produce independently testable runtime behavior; P3/P4 are explicitly excluded.
+
+---
+
+## Execution Record
+
+- **Execution date:** 2026-12-11（Asia/Singapore）
+- **Code audit baseline:** `main` @ `93c8ac8`, package `0.5.16`
+- **Implementation branch:** `codex-runtime-performance-governance`
+- **Branch start / BASE:** `5848b2f`（规格与计划修订提交）
+- **Task 1:** `5ab13f5` `perf: merge body mutation observers`
+- **Task 2:** `a996ddb` `perf: derive notification unread state lazily`
+- **Task 3:** `4fe41e0` `perf: scope sidebar row state and title measurement`
+- **Task 4:** `71a4039` `perf: project session summary facts incrementally`
+- **Task 5:** `b92d179` `perf: invalidate image annotations by key`
+- **Task 6:** 本执行记录提交（构建产物无额外差异）
+
+### Baseline and task verification
+
+- 初始隔离 `scripts/test-client.mjs`：292/292 通过，0 failed，0 skipped。
+- 初始并行 `npm test` 首次运行时，`test-client.mjs` 在 402 秒处出现一次 file-level timeout；同一基线的隔离运行 292/292 通过，复跑后全量通过。该现象记录为测试执行器并发/时长抖动，不是产品断言失败。
+- Task 1：focused mutation tests 2/2；正文四套回归 27/27；`test-client.mjs` 294/294；均 0 skipped。
+- Task 2：derived-source GREEN；通知/侧栏/搜索窗口回归 35/35；0 skipped。评审发现 equality 语义缺陷，修复后用 `NaN`、signed zero 和 custom equality 覆盖。
+- Task 3：direct sidebar 69/69；focused title/browser 13/13；sidebar/workspace/status/search-window 111/111；reviewer-fix 后全量 `npm test` 685/685，0 skipped。
+- Task 4：summary projector 4/4；summary/Forge 37/37；0 skipped。评审发现三项兼容性缺陷，修复为 fallback 同序、单次完整发布和 Turn id 校验。
+- Task 5：keyed/static 2/2；图片批注两套 64/64；图片相关浏览器回归 4/4；0 skipped。
+- Task 6 targeted structural tests：9/9；正文与图片回归：91/91；shared-title metric test：1/1；均 0 skipped。
+
+### Final full-suite verification
+
+```text
+tests 691
+pass 691
+fail 0
+cancelled 0
+skipped 0
+todo 0
+duration_ms 340616.6987
+```
+
+命令使用显式 Playwright、DSH ASAR、Chrome channel 环境；浏览器用例未跳过。
+
+### Structural performance evidence
+
+- `mountCodexBody` 的 body-level MutationObserver 实例数：**1**；四类正文订阅共享该 bus。
+- 侧栏标题相关 ResizeObserver 实例数：idle **1**，hover **1**；hover 不新增实例或目标。
+- 每个挂载标题仍观察 viewport/text 两个目标：**2 × 标题数**，外观测量语义不变。
+- Assistant token-only 根快照发布导致的 summary facts 新发布次数：**0**。
+- 图片批注写 key A 时 key B 的通知次数：**0**；同一 microtask 内 store bridge + 显式 target bump 对 key A 的通知次数：**1**。
+- 图片 UI 源中 global `imageAnnotationIntegrationUseRevision(runtime)` 调用数：**0**。
+
+### Bundle record
+
+- Before（BASE `5848b2f`）：**1,033,097 bytes**；gzip **260,291 bytes**；SHA-256 `ab111621bb4f9b557fc878922fe8286389e9a9288933f332c4cd7c5a16c7b019`
+- After：**1,064,985 bytes**；gzip **266,367 bytes**；SHA-256 `15b3b36c29efe388cea5e3f4a480bacd35fc70e750b004a73553599b11398016`
+- Size delta：+31,888 bytes（+3.09%）；gzip delta：+6,076 bytes（+2.33%）。这是本次增量投影、keyed 路由和测试/注册代码的成本；不得据此声明生产 FPS 提升。
+
+### Zero visual/style verification
+
+- `git diff --name-only "$BASE"..HEAD -- '*.css' 'assets/*.css'`：无输出。
+- `git diff --check`：通过。
+- `git diff --check "$BASE"..HEAD`：通过。
+- 产品源码未修改 CSS、可见 DOM 顺序/class/文案/ARIA、动画/transition、焦点/滚动或宿主动作调用；搜索窗口与 Forge live follow 仅做回归。
+
+### Approved deviations
+
+- Task 3 经用户明确批准，新增 `scripts/test-sidebar-recents.mjs` 的 test-only direct-render harness 扩展，用于展开 `SessionRowStatus` 的 `render` prop；产品 DOM 不变。
+- Task 3 全量集成时把 chrome 使用的 `EMPTY_UNREAD_SOURCE` 与 `notificationUnreadCount` 归属移入 `src/chrome.js`，修复 standalone chrome/pins fixture，不改变通知行为。
+- Task 4 按真实 host 与既有 full-scan 行为，用 `nodes.values()` insertion order 对齐 keyed 与 fallback，未改用 `chat.order`。
+
+### Deferred minor findings
+
+- Task 1：补一个抛错订阅者之后的正常订阅者、活跃订阅时 `dispose()` 清理、固定属性白名单说明。
+- Task 3：direct-render harness 以函数名识别 `SessionRowStatus`；hidden-remount 未重复断言 CSS 变量。
+- Task 5：`subscribeKey` 的 dispose 后注册与重复 unsubscribe 幂等性测试加固。
