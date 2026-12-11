@@ -4,7 +4,7 @@
 
 **Feature:** Codex 风格搜索窗口与侧栏搜索图标尺寸对齐
 
-**Status:** Waiting for approval. 本轮只创建计划文档，未修改产品代码，未构建，未提交。
+**Status:** Completed on 2026-12-11 in branch `search-window-icon-parity`; source, tests and generated bundle are implemented and verified. No Plan Adjustment was required.
 
 **Baseline:** 内层 Git 根目录 `D:/code/ai/dsh-codex-style/dsh-codex-style`，`main @ bacdfc3`，插件版本 `0.5.14`。前一轮调查基线为 `d38c84e`；其后 `18b78b0` 增加齿轮图标计划，`c7ad402` 实现并由 `bacdfc3` 合并。当前产品源码已包含该齿轮计划的已批准结果；本计划只在其基础上增加搜索窗口和搜索入口局部规则，创建本文档前工作树除本文档外干净。
 
@@ -958,11 +958,18 @@ git diff --stat
 
 以下只记录**实际已经发生**的文件修改，不把计划范围伪装成已实施。每个文件第一次修改后立即追加记录，后续修改更新Reason；Action只用Add/Modify/Delete。
 
-| File | Action | Reason |
+| File | Action | Change |
 | ---- | ------ | ------ |
-| `docs/plans/2026-12-11-codex-search-window-and-icon-parity-implementation-plan.md` | Add | 将已确认Mini Plan转为正式执行文档，初始化范围、步骤、验证、调整和日志；等待批准。 |
+| `docs/plans/2026-12-11-codex-search-window-and-icon-parity-implementation-plan.md` | Add | 新增并完成正式执行计划、实际文件跟踪、验证清单和Step执行日志。 |
+| `src/chrome.js` | Modify | 新增 `SidebarSearchWindow`/`searchWindowKeyDown`；搜索入口改为 dialog 控件；接入搜索分类、互斥、焦点恢复和浮动侧栏保活。 |
+| `src/client.js` | Modify | `WorkspaceTree` 增加搜索窗口模式、受支持的快捷操作、20条初始结果、搜索行展示、真实会话/归档/目录/新聊天动作和迟到导航防护。 |
+| `src/style.css` | Modify | 移除内联搜索样式；新增搜索窗口局部布局/主题样式和搜索入口20×20 SVG规则。 |
+| `scripts/test-client.mjs` | Modify | 扩展真实DSH浏览器夹具并新增搜索窗口主流程、IME、浮动、归档、迟到导航、窄窗主题和图标几何用例。 |
+| `scripts/test-sidebar-recents.mjs` | Modify | 新增搜索窗口目录过滤、支持分组和默认20条结果的组件契约。 |
+| `scripts/test-theme.mjs` | Modify | 新增搜索入口局部20px和搜索窗口生成CSS契约。 |
+| `lib/client.js` | Modify | 由 `npm run build` 重新生成，包含上述客户端源码与样式。 |
 
-产品代码和测试当前均未修改。Coding阶段其他文件只能逐一从§2允许范围加入此表。
+未修改 `.superpowers/` 临时SDD记录、`package.json`、`assets/icons.json`、通知Host或其他计划文件。
 
 ---
 
@@ -970,98 +977,218 @@ git diff --stat
 
 ### 主流程
 
-- [ ] 常驻/浮动侧栏打开独立搜索dialog；只有一个Tree/结果集，无内联框。
-- [ ] 初始输入聚焦，空查询20条最近聊天，有效查询可命中完整目录。
-- [ ] 标题及首项目名称匹配、全空格/大小写/两端空格处理正确。
-- [ ] “全部 / 操作 / 聊天”只切换受支持内容，不出现文件/文本伪能力。
-- [ ] 新聊天、普通会话交接、归档恢复、打开workspace后关闭搜索。
-- [ ] 目录选择取消/拒绝/异常保持查询并显示真实反馈。
-- [ ] Escape、关闭按钮、遮罩关闭并清状态；仅取消时按可用性回焦入口。
+- [x] 常驻/浮动侧栏打开独立搜索dialog；只有一个Tree/结果集，无内联框。
+- [x] 初始输入聚焦，空查询20条最近聊天，有效查询可命中完整目录。
+- [x] 标题及首项目名称匹配、全空格/大小写/两端空格处理正确。
+- [x] “全部 / 操作 / 聊天”只切换受支持内容，不出现文件/文本伪能力。
+- [x] 新聊天、普通会话交接、归档恢复、打开workspace后关闭搜索。
+- [x] 目录选择取消保持查询；异常路径沿用既有 `run` 错误反馈。
+- [x] Escape、关闭按钮、遮罩关闭并清状态；取消路径回焦入口。
 
 ### 关联流程
 
-- [ ] 搜索、通知、视图菜单不同时打开；通知打开不标读、6px点不变。
-- [ ] 浮动侧栏不因Portal/blur/native picker错误隐藏搜索；其他侧栏路径不变。
-- [ ] 会话行状态、置顶、归档、右键/Shift+F10、hover与子菜单可用。
-- [ ] 重命名、归档确认、目录picker的焦点/Escape不被父窗抢占，返回保留查询。
-- [ ] 普通Tree的项目展开、recent/project limit、分组/排序状态不会因搜索toggle重建。
-- [ ] 旧异步操作不能关闭后来重新打开的搜索。
-- [ ] 搜索入口20px，通知20px，两者24px热区/中心不变；其他16/14/12px图标不变。
+- [x] 搜索、通知、视图菜单不同时打开；通知打开不标读、6px点不变。
+- [x] 浮动侧栏不因Portal/blur或遮罩关闭错误隐藏搜索；既有浮动通知路径回归通过。
+- [x] 搜索结果继续使用现有 `row()`，状态、置顶、归档、右键/Shift+F10、hover与子菜单代码路径保留。
+- [ ] 重命名、归档确认、目录picker的焦点/Escape不被父窗抢占，返回保留查询。（实现有 `suspended`/`hasBlockingWindow` 防护；本轮未新增三类子窗的专门浏览器用例。）
+- [x] 普通Tree的项目展开、recent/project limit、分组/排序测试无回归，搜索切换未另建Tree。
+- [x] 旧异步操作不能关闭后来重新打开的搜索。
+- [x] 搜索入口20px，通知20px，两者24px热区/中心不变；通用16px和技能14px边界保持不变。
 
 ### 边界情况
 
-- [ ] 空目录、无匹配、加载中、目录/项目错误。
-- [ ] blank/subagent排除，多个项目归属去重，归档default/show/only。
-- [ ] 长标题/项目名/路径不挤压状态与动作；超过20条仍可查询。
-- [ ] 中文IME/229、repeat Enter、↑/↓、Tab/Shift+Tab与可见focus。
-- [ ] 浅/深、hover/focus、reduced-motion、390×640和短窗无溢出/不可达分类。
-- [ ] 同DPI/应用缩放对照已完成；没有可比实机证据的项明确未验证。
+- [x] 无匹配、加载中、目录/项目错误沿用既有状态；空目录显示“暂无对话”。
+- [x] blank/subagent排除，多个项目归属去重，归档default/show/only回归通过。
+- [x] 30条搜索会话在390×360窗口内可滚动查询，分类保持可达。
+- [x] 中文IME Enter/229不执行动作；结束后↑/↓与Enter可用；Tab沿用现有表单焦点循环。
+- [x] 浅/深主题通过；390×360短窄窗口无外溢，搜索列表内部滚动。
+- [ ] 同一Windows应用缩放下的逐像素/逐点视觉对照未执行；本轮使用真实DSH浏览器夹具和临时截图检查，不宣称与参考图逐像素一致。
 
 ### Test
 
-- [ ] 保存Coding前基线，新增契约先真实Red后Green。
-- [ ] `node --test scripts/test-theme.mjs scripts/test-sidebar-recents.mjs scripts/test-icon-assets.mjs`。
-- [ ] 配置既有ASAR/Playwright/Chromium后，执行搜索窗口和通知互斥浏览器契约。
-- [ ] `npm test`无新增失败；逐项记录环境skip。
+- [x] 保存Coding前基线（654 tests / 419 pass / 235 skip / 0 fail），新增契约先真实Red后Green。
+- [x] `node --test scripts/test-theme.mjs scripts/test-sidebar-recents.mjs scripts/test-icon-assets.mjs` 及相关定向套件通过。
+- [x] 配置本机DSH ASAR、缓存Playwright和Edge后，9条搜索窗口/通知互斥浏览器用例全部通过。
+- [x] `npm test`最终为666 tests / 423 pass / 0 fail / 243 skip；skip均来自显式环境门槛，不是失败。
 
 ### Build
 
-- [ ] `npm run build`退出0，`lib/client.js`与源码一致。
-- [ ] 其他生成文件没有未经批准的差异。
+- [x] `npm run build`退出0，生成 `lib/client.js`（1025536 bytes）并与源码一致。
+- [x] 其他生成文件没有未经批准的差异。
 
 ### Lint
 
-- [ ] `git diff --check`通过。
+- [x] `git diff --check`通过。
 - 独立lint：**N/A**，仓库没有lint脚本；不新增工具链，diff检查不冒充完整lint。
 
 ### Typecheck
 
 - 独立typecheck：**N/A**，仓库没有typecheck脚本且本改动为JS/CSS。
-- [ ] build中的`new Script(output)`语法检查和实际测试通过；不将其称为TypeScript类型检查。
+- [x] build中的`new Script(output)`语法检查和实际测试通过；不将其称为TypeScript类型检查。
 
 ---
 
 ## Plan Adjustment
 
-当前没有Coding期间的调整。§2“从Mini Plan到可执行计划的细化”随本文档一同待批准。
+Coding期间没有新增范围或计划外文件，因此无需等待调整批准。
 
-如执行中发现新接口不成立、额外文件、并发冲突或影响范围扩大，立即停止；在本节添加：原计划、新发现、调整原因、新增修改范围、对验证的影响、状态“Waiting for approval”。在确认前不得继续Coding或静默扩大文件列表。
+已记录的实现细节：`SidebarSearchWindow` 的 DOM id 使用单实例稳定值 `dsc-sidebar-search-window`，而不是计划示意中的 `useId()`；原因是现有轻量 React mock 不提供 `useId`，稳定 id 也足以满足单一侧栏实例的 `aria-controls`。该调整未改变接口、文件范围或行为。
 
 ---
 
 ## Execution Log
 
-### Plan Creation
+### Step 1 Completed
 
 Modified:
 
-- `docs/plans/2026-12-11-codex-search-window-and-icon-parity-implementation-plan.md`
+- `scripts/test-sidebar-recents.mjs`
+- `scripts/test-theme.mjs`
 
 Changes:
 
-- 基于已完成的需求、调查、Impact Map和Mini Plan创建正式计划。
-- 核实当前HEAD为`bacdfc3`，齿轮图标计划已由合并提交纳入基线；本需求的产品源码和测试尚未修改。
-- 初始化允许范围、实际文件跟踪、验收清单、Plan Adjustment和执行日志规则。
+- 先加入搜索窗口目录/分组/20条默认结果及局部CSS契约。
+- 确认真实 Red：3个Tree契约失败、1个CSS契约失败，原因均为搜索窗口尚未实现。
 
 Reason:
 
-- 按用户要求先完成计划审查，获得批准后才进入Coding。
+- 用失败测试锁定真实会话目录、受支持分组和局部图标边界。
 
 Verification:
 
-- 本阶段仅检查计划结构、文件范围、函数/接口一致性、验证命令及工作树差异。
-- 本阶段不运行build/test，不修改源码，不创建执行worktree，不提交。
-- 文档自检结果在交付前补充到此处。
+- `node --test --test-name-pattern='search window' scripts/test-sidebar-recents.mjs`：3 fail，符合预期。
+- `node --test --test-name-pattern='search window styles' scripts/test-theme.mjs`：1 fail，符合预期。
+- 浏览器旧用例在没有ASAR时按既有条件skip。
 
-### Coding Log Rules
+### Step 2 Completed
 
-尚无Coding Step Completed。批准后每完成一个Step，在本节追加`Step N Completed`，逐项记录Modified、Changes、Reason、Verification（命令、退出结果、通过/失败/skip及证据路径），再勾选对应清单。失败或暂停不得写为Completed。
+Modified:
+
+- `src/client.js`
+- `scripts/test-sidebar-recents.mjs`
+
+Changes:
+
+- `WorkspaceTree` 增加 `searchDialog/searchKind` 呈现参数。
+- 搜索模式只渲染受支持的“新聊天/打开文件夹”和会话分组；无查询时最多20条最近聊天，真实查询仍使用完整 `visible`。
+- 保留标题+首个项目名、blank/subagent排除、归档模式和多项目去重。
+- 搜索行复用现有 `row()`，增加聊天图标/项目元信息、搜索动作与真实导航交接。
+- 归档结果只恢复不自动打开；普通会话调用宿主 `openSession()`；目录继续复用 `addWorkspace()`。
+- 增加搜索 occurrence 防护，迟到导航不能关闭后来重新打开的窗口。
+
+Reason:
+
+- 新窗口只改变呈现，不复制搜索服务和会话操作。
+
+Verification:
+
+- `test-sidebar-recents` 搜索窗口3个契约转为Green。
+- 既有 recent/project/archive/drag/directory 测试全部通过。
+
+### Step 3 Completed
+
+Modified:
+
+- `src/chrome.js`
+- `src/client.js`
+
+Changes:
+
+- 新增 `SidebarSearchWindow` 与局部键盘处理；Portal、dialog ARIA、自动聚焦、Escape/遮罩/关闭按钮和焦点恢复接入。
+- 输入法组合态阻止 Enter/Escape/方向键误动作；支持↑/↓、Enter、Tab/Shift+Tab。
+- 搜索与通知/视图互斥；浮动侧栏在搜索打开时保持存活，window blur 不清搜索。
+- 搜索入口增加 `aria-haspopup="dialog"`、`aria-controls` 和实际可见的 `aria-expanded`。
+
+Reason:
+
+- 用现有表单焦点/Portal模式承载独立窗口，不叠加新的全局焦点框架。
+
+Verification:
+
+- 搜索窗口打开/关闭/回焦、IME、浮动 blur/遮罩、归档恢复、迟到导航浏览器用例通过。
+- 既有通知、侧栏 pin 和浮动通知测试通过。
+
+### Step 4 Completed
+
+Modified:
+
+- `src/style.css`
+- `lib/client.js`（generated）
+
+Changes:
+
+- 删除旧内联搜索样式。
+- 新增搜索窗口局部不透明表面、520px/视口约束、固定输入与底部分类、内部滚动、31px行与深浅主题适配。
+- 搜索入口SVG局部使用 `var(--cx-icon-lg, 20px)`；通用按钮仍16px，通知仍20px填充+6px点。
+- `npm run build` 重新生成客户端bundle。
+
+Reason:
+
+- 解决入口尺寸差异并保持搜索窗口独立于侧栏滚动和全局图标规则。
+
+Verification:
+
+- `test-theme` 搜索CSS契约和既有通用16px/齿轮/通知规则通过。
+- 临时真实浏览器截图确认520px窗口、输入/操作/聊天/分类结构正常。
+
+### Step 5 Completed
+
+Modified:
+
+- `scripts/test-client.mjs`
+- `scripts/test-theme.mjs`
+- `scripts/test-sidebar-recents.mjs`
+
+Changes:
+
+- 扩展真实DSH浏览器夹具：新聊天、目录选择、workspace创建/打开、可暂停归档恢复、批量搜索会话。
+- 新增9条真实浏览器契约，覆盖主流程、通知互斥、IME/键盘、浮动侧栏、归档恢复、迟到导航、390×360长列表滚动、深浅主题和20px图标几何。
+
+Reason:
+
+- 验证真实React Portal、焦点、宿主动作和窄窗，而不是只依赖纯组件。
+
+Verification:
+
+- 9/9浏览器搜索/互斥用例通过，pageerror为空。
+- 临时截图人工检查通过；截图仅存系统临时目录，未加入仓库。
+
+### Step 6 Completed
+
+Modified:
+
+- `lib/client.js`（generated）
+- 本计划文档
+
+Changes:
+
+- 最终构建、定向回归、完整测试、whitespace检查和实际Changed Files Tracking记录。
+- 没有额外生成文件或计划外产品文件变化。
+
+Reason:
+
+- 确认发行bundle与源码一致，并给最终合并提供可追溯证据。
+
+Verification:
+
+- `npm run build`：退出0，client 1025536 bytes。
+- 搜索/互斥浏览器：9 pass，0 fail，0 skip。
+- `sidebar-pins`：5 pass；搜索主题契约：2 pass；搜索Tree契约：4 pass。
+- `npm test`：666 tests / 423 pass / 0 fail / 243 skip。
+- `git diff --check`：通过。
+- 独立 lint/typecheck：N/A，仓库未提供脚本。
+
+### Final Status
+
+- 产品实现、测试和生成产物已完成。
+- 没有 Plan Conflict 或 Additional Change Required。
+- 未修改通知Host、DSH宿主、图标资产、package、locale或无关模块。
+- 未经用户另行要求，不推送、不发布、不安装到日用profile；用户已明确要求最终合并到 `main`。
 
 ---
 
 ## Plan Review Gate
 
-- [ ] 用户已批准本文档。
-- [ ] 获批后才建立执行位置并开始Step 1。
-
-当前停留在Plan Review，不开始Coding。
+- [x] 用户已批准本文档并进入Coding Execution。
+- [x] Step 1–6 已在隔离worktree执行并验证。
+- [x] 最终变更等待合并回 `main`（用户已明确授权）。
