@@ -4,15 +4,39 @@ import { mkdir, mkdtemp, readFile, readdir, rm, unlink, writeFile } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { applyNotificationsHost, completionNoticeOf, createNotificationInbox } from '../src/notifications-host.mjs';
+import {
+  applyNotificationsHost,
+  completionNoticeOf,
+  createNotificationInbox,
+} from '../src/notifications-host.mjs';
 
+const DAY = 86_400_000;
+const DEFAULT_NOTIFICATION_RETENTION_DAYS = 3;
+const NOTIFICATION_RETENTION_DAYS = [0, 1, 3, 7, 14, 30];
+const NOW = 400 * DAY;
 const session = { id: 'main', header: {} };
 const end = (seq = 7, kind = 'completed') => ({
   type: 'turn/end', seq, time: 1000 + seq, data: { turn: 1, reason: { kind } }
 });
-const record = (seq = 7, sessionId = 'main') => ({ sessionId, seq, time: 1000 + seq, read: false });
+const completion = (seq = 7, sessionId = 'main', time = 1000 + seq) => ({
+  id: `completion:${JSON.stringify([sessionId, seq])}`,
+  sessionId,
+  kind: 'completion',
+  seq,
+  time,
+  read: false,
+});
+const v1Record = (seq = 7, sessionId = 'main', time = 1000 + seq) => ({
+  sessionId, seq, time, read: false
+});
+const pending = (name = 'request-1', kind = 'approval', sessionId = 'main') => ({
+  id: `pending:${JSON.stringify([kind, sessionId, name])}`,
+  sessionId,
+  kind,
+});
 const inboxDir = dir => join(dir, 'codex-style-notifications');
 const inboxFile = dir => join(inboxDir(dir), 'v1.json');
+const rowShape = ({ id, sessionId, kind, seq, read }) => ({ id, sessionId, kind, seq, read });
 
 async function tempProfile(t) {
   const profileDir = await mkdtemp(join(tmpdir(), 'dsc-notifications-'));
@@ -20,8 +44,13 @@ async function tempProfile(t) {
   return profileDir;
 }
 
-function openInbox(t, profileDir, onWriteError = () => {}) {
-  const inbox = createNotificationInbox({ profileDir, onWriteError });
+function openInbox(t, profileDir, {
+  onWriteError = () => {},
+  now = () => NOW,
+  retentionDays = 0,
+  ...rest
+} = {}) {
+  const inbox = createNotificationInbox({ profileDir, onWriteError, now, retentionDays, ...rest });
   t.after(() => inbox.dispose());
   return inbox;
 }
@@ -32,11 +61,22 @@ async function snapshot(inbox) {
   finally { await watch.return(); }
 }
 
-test('only a valid committed success in a top-level session becomes a record', () => {
-  assert.deepEqual(completionNoticeOf(session, end()), record());
-  assert.deepEqual(completionNoticeOf({ ...session, header: { parentSession: 'source' } }, end()), record(), 'ordinary forks are not subagents');
+async function writeStored(dir, version, items) {
+  await mkdir(inboxDir(dir));
+  await writeFile(inboxFile(dir), JSON.stringify({ version, items }));
+}
+
+test('only a valid committed success in a top-level session becomes a v2 completion record', () => {
+  assert.deepEqual(completionNoticeOf(session, end()), completion());
+  assert.deepEqual(
+    completionNoticeOf({ ...session, header: { parentSession: 'source' } }, end()),
+    completion(),
+    'ordinary forks are not subagents',
+  );
   assert.equal(completionNoticeOf({ ...session, header: { origin: 'subagent' } }, end()), null);
-  for (const kind of ['aborted', 'failed', 'blocked']) assert.equal(completionNoticeOf(session, end(7, kind)), null);
+  for (const kind of ['aborted', 'failed', 'blocked']) {
+    assert.equal(completionNoticeOf(session, end(7, kind)), null);
+  }
   for (const event of [{ ...end(), type: 'turn/start' }, end(-1), end(NaN), { ...end(), time: -1 }]) {
     assert.equal(completionNoticeOf(session, event), null);
   }
@@ -44,59 +84,207 @@ test('only a valid committed success in a top-level session becomes a record', (
   assert.equal(completionNoticeOf({ ...session, id: 'x'.repeat(257) }, end()), null);
 });
 
-test('inbox queues events during load, deduplicates by pair, and reopens persisted data', async t => {
+test('v1 records migrate to v2, keep order/read state, and deduplicate by stable id', async t => {
   const dir = await tempProfile(t);
-  await mkdir(inboxDir(dir));
-  await writeFile(inboxFile(dir), JSON.stringify({ version: 1, items: [record(1)] }));
+  await writeStored(dir, 1, [v1Record(1), v1Record(7, 'fork')]);
   const inbox = openInbox(t, dir);
-  assert.deepEqual(await Promise.all([inbox.append(record(1)), inbox.append(record()), inbox.append(record()), inbox.append(record(7, 'fork'))]), [false, true, false, true]);
-  await Promise.all([inbox.markRead('main', 7), inbox.markRead('fork', 7)]);
-  await inbox.markRead('missing', 7);
-  const items = [{ ...record(7, 'fork'), read: true }, { ...record(), read: true }, record(1)];
+  assert.deepEqual(
+    await Promise.all([
+      inbox.append(completion(1)),
+      inbox.append(completion()),
+      inbox.append(completion()),
+      inbox.append(completion(7, 'fork')),
+    ]),
+    [false, true, false, false],
+  );
+  await Promise.all([inbox.markRead(completion().id), inbox.markRead(completion(7, 'fork').id)]);
+  await inbox.markRead('missing');
+  const items = [
+    { ...completion(), read: true },
+    completion(1),
+    { ...completion(7, 'fork'), read: true },
+  ];
   assert.deepEqual(await snapshot(inbox), items);
-  assert.deepEqual(JSON.parse(await readFile(inboxFile(dir), 'utf8')), { version: 1, items });
+  assert.deepEqual(JSON.parse(await readFile(inboxFile(dir), 'utf8')), { version: 2, items });
   assert.deepEqual(await readdir(inboxDir(dir)), ['v1.json']);
   await inbox.dispose();
 
   const reopened = openInbox(t, dir);
-  const isolated = openInbox(t, await tempProfile(t));
   assert.deepEqual(await snapshot(reopened), items);
-  assert.deepEqual(await snapshot(isolated), []);
+  assert.deepEqual(await snapshot(openInbox(t, await tempProfile(t))), []);
 });
 
-test('inbox retains the latest 100 records and ignores malformed stored rows', async t => {
+test('default retention is three days and removes expired v2 records on load', async t => {
+  assert.equal(DEFAULT_NOTIFICATION_RETENTION_DAYS, 3);
+  const dir = await tempProfile(t);
+  await writeStored(dir, 2, [
+    completion(3, 'main', NOW),
+    completion(2, 'main', NOW - 3 * DAY),
+    completion(1, 'main', NOW - 3 * DAY + 1),
+  ]);
+  const inbox = createNotificationInbox({ profileDir: dir, now: () => NOW });
+  t.after(() => inbox.dispose());
+  assert.deepEqual((await snapshot(inbox)).map(row => row.seq), [3, 1]);
+  assert.deepEqual(
+    JSON.parse(await readFile(inboxFile(dir), 'utf8')).items.map(row => row.seq),
+    [3, 1],
+  );
+});
+
+test('retention supports exactly 0/1/3/7/14/30 and treats 0 as no age cleanup', async t => {
+  assert.deepEqual(NOTIFICATION_RETENTION_DAYS, [0, 1, 3, 7, 14, 30]);
+  for (const days of NOTIFICATION_RETENTION_DAYS) {
+    const dir = await tempProfile(t);
+    const boundary = NOW - days * DAY;
+    await writeStored(dir, 2, [
+      completion(2, 'main', days === 0 ? NOW - 365 * DAY : boundary),
+      completion(1, 'main', days === 0 ? NOW - 366 * DAY : boundary + 1),
+    ]);
+    const inbox = openInbox(t, dir, { retentionDays: days });
+    const rows = await snapshot(inbox);
+    assert.deepEqual(rows.map(row => row.seq), days === 0 ? [2, 1] : [1], `${days} day retention`);
+  }
+});
+
+test('setRetentionDays prunes immediately and reports only removed records', async t => {
+  const dir = await tempProfile(t);
+  const inbox = openInbox(t, dir, { retentionDays: 0 });
+  await inbox.append(completion(1, 'main', NOW - 2 * DAY));
+  await inbox.append(completion(2, 'main', NOW));
+  assert.equal((await snapshot(inbox)).length, 2);
+  assert.equal(await inbox.setRetentionDays(1), 1);
+  assert.deepEqual((await snapshot(inbox)).map(row => row.seq), [2]);
+  assert.equal(await inbox.setRetentionDays(1), 0);
+});
+
+test('retention keeps one timer at the earliest expiry and re-arms after cleanup', async t => {
+  const dir = await tempProfile(t);
+  let now = NOW;
+  const delays = [];
+  let timer;
+  await writeStored(dir, 2, [
+    completion(1, 'main', NOW - 6 * 60 * 60 * 1000),
+    completion(2, 'main', NOW - 12 * 60 * 60 * 1000),
+  ]);
+  const inbox = createNotificationInbox({
+    profileDir: dir,
+    now: () => now,
+    retentionDays: 1,
+    setTimer(callback, delay) {
+      delays.push(delay);
+      timer = callback;
+      return { unref() {} };
+    },
+    clearTimer() {},
+  });
+  t.after(() => inbox.dispose());
+  assert.deepEqual(await snapshot(inbox), [
+    completion(1, 'main', NOW - 6 * 60 * 60 * 1000),
+    completion(2, 'main', NOW - 12 * 60 * 60 * 1000),
+  ]);
+  assert.equal(delays.length, 1);
+  assert.equal(delays[0], 12 * 60 * 60 * 1000);
+  now += 13 * 60 * 60 * 1000;
+  timer();
+  await waitUntil(() => delays.length === 2, 'cleanup should re-arm for the next expiry');
+  assert.deepEqual(await snapshot(inbox), [completion(1, 'main', NOW - 6 * 60 * 60 * 1000)]);
+  assert.equal(delays[1], 5 * 60 * 60 * 1000);
+  now += 6 * 60 * 60 * 1000;
+  timer();
+  await waitUntil(async () => (await snapshot(inbox)).length === 0, 'final expiry should clear the inbox');
+  assert.equal(delays.length, 2, 'an empty inbox schedules no further timer');
+});
+
+test('expiry timer uses the earliest timestamp when stored order is unsorted', async t => {
+  const dir = await tempProfile(t);
+  const delays = [];
+  await writeStored(dir, 2, [
+    completion(1, 'main', NOW - 23 * 60 * 60 * 1000),
+    completion(2, 'main', NOW - 60 * 60 * 1000),
+  ]);
+  const inbox = createNotificationInbox({
+    profileDir: dir,
+    now: () => NOW,
+    retentionDays: 1,
+    setTimer(callback, delay) {
+      delays.push(delay);
+      return { unref() {} };
+    },
+    clearTimer() {},
+  });
+  t.after(() => inbox.dispose());
+  assert.equal((await snapshot(inbox)).length, 2);
+  assert.equal(delays.length, 1);
+  assert.equal(delays[0], 60 * 60 * 1000);
+});
+
+test('expiry timer backs off when a prune cannot persist', async t => {
+  const dir = await tempProfile(t);
+  let now = NOW;
+  let timer;
+  const delays = [];
+  const warnings = [];
+  await writeStored(dir, 2, [completion(1, 'main', NOW - 23 * 60 * 60 * 1000)]);
+  const inbox = createNotificationInbox({
+    profileDir: dir,
+    now: () => now,
+    retentionDays: 1,
+    onWriteError: error => warnings.push(error),
+    setTimer(callback, delay) {
+      delays.push(delay);
+      timer = callback;
+      return { unref() {} };
+    },
+    clearTimer() {},
+  });
+  t.after(() => inbox.dispose());
+  assert.equal((await snapshot(inbox)).length, 1);
+  await rm(inboxDir(dir), { recursive: true, force: true });
+  await writeFile(inboxDir(dir), 'blocking the inbox directory');
+  now += 2 * 60 * 60 * 1000;
+  timer();
+  await waitUntil(() => delays.length === 2, 'failed prune should schedule a bounded retry');
+  assert.ok(delays[1] >= 60_000, `retry delay must be throttled, received ${delays[1]}`);
+  assert.ok(warnings.length >= 1);
+});
+
+test('inbox retains the latest 100 v2 records and ignores malformed stored rows', async t => {
   const dir = await tempProfile(t);
   const reports = [];
-  await mkdir(inboxDir(dir));
-  await writeFile(inboxFile(dir), JSON.stringify({
-    version: 1, items: [null, { ...record(300), read: 'bad' }, ...Array.from({ length: 103 }, (_, i) => record(102 - i))]
-  }));
-  const inbox = openInbox(t, dir, error => reports.push(error));
+  await writeStored(dir, 2, [
+    null,
+    { ...completion(300), read: 'bad' },
+    ...Array.from({ length: 103 }, (_, i) => completion(102 - i)),
+  ]);
+  const inbox = openInbox(t, dir, { onWriteError: error => reports.push(error) });
   assert.equal((await snapshot(inbox)).length, 100);
-  await inbox.append(record(103));
-  assert.deepEqual((await snapshot(inbox)).map(row => row.seq), Array.from({ length: 100 }, (_, i) => 103 - i));
+  await inbox.append(completion(103));
+  assert.deepEqual(
+    (await snapshot(inbox)).map(row => row.seq),
+    Array.from({ length: 100 }, (_, i) => 103 - i),
+  );
   assert.equal(reports.length, 1);
   const corrupt = await tempProfile(t);
-  await mkdir(inboxDir(corrupt));
+  await writeStored(corrupt, 2, []);
   await writeFile(inboxFile(corrupt), '{broken');
-  assert.deepEqual(await snapshot(openInbox(t, corrupt, error => reports.push(error))), []);
+  assert.deepEqual(await snapshot(openInbox(t, corrupt, { onWriteError: error => reports.push(error) })), []);
   assert.equal(reports.length, 2);
 });
 
-test('failed persistence leaves a completion in memory but a failed read mutation stays unread', async t => {
+test('failed persistence leaves a record in memory but a failed read mutation stays unread', async t => {
   const dir = await tempProfile(t);
   const errors = [];
-  const inbox = openInbox(t, dir, error => errors.push(error));
+  const inbox = openInbox(t, dir, { onWriteError: error => errors.push(error) });
   await snapshot(inbox);
   await writeFile(inboxDir(dir), 'blocking the inbox directory');
-  assert.equal(await inbox.append(record()), true);
-  assert.deepEqual(await snapshot(inbox), [record()]);
-  await assert.rejects(inbox.markRead('main', 7));
-  assert.deepEqual(await snapshot(inbox), [record()]);
+  assert.equal(await inbox.append(completion()), true);
+  assert.deepEqual(await snapshot(inbox), [completion()]);
+  await assert.rejects(inbox.markRead(completion().id));
+  assert.deepEqual(await snapshot(inbox), [completion()]);
   assert.ok(errors.length >= 1);
   await unlink(inboxDir(dir));
-  await inbox.markRead('main', 7);
-  assert.deepEqual(JSON.parse(await readFile(inboxFile(dir), 'utf8')).items, [{ ...record(), read: true }]);
+  await inbox.markRead(completion().id);
+  assert.deepEqual(JSON.parse(await readFile(inboxFile(dir), 'utf8')).items, [{ ...completion(), read: true }]);
 });
 
 test('watch observes the latest full frame and promptly finishes on cancel or unload', async t => {
@@ -104,12 +292,12 @@ test('watch observes the latest full frame and promptly finishes on cancel or un
   const controller = new AbortController();
   const first = inbox.watch(controller.signal);
   assert.deepEqual(await first.next(), { value: [], done: false });
-  await inbox.append(record());
-  await inbox.append(record(8));
-  assert.deepEqual(await first.next(), { value: [record(8), record()], done: false });
-  const pending = first.next();
+  await inbox.append(completion());
+  await inbox.append(completion(8));
+  assert.deepEqual(await first.next(), { value: [completion(8), completion()], done: false });
+  const pendingNext = first.next();
   controller.abort();
-  assert.deepEqual(await pending, { value: undefined, done: true });
+  assert.deepEqual(await pendingNext, { value: undefined, done: true });
   const second = inbox.watch(new AbortController().signal);
   await second.next();
   const untilUnload = second.next();
@@ -117,18 +305,37 @@ test('watch observes the latest full frame and promptly finishes on cancel or un
   assert.deepEqual(await untilUnload, { value: undefined, done: true });
 });
 
-async function hostFixture(t, options) {
+async function hostFixture(t, options = {}) {
   const profileDir = await mkdtemp(join(tmpdir(), 'dsc-notifications-'));
   const listeners = new Set();
   const cleanups = [];
+  const scopes = new Map();
   let Service;
   let volatileUpdate;
-  let notifications = options?.enabled ?? true;
-  const scopes = new Map();
+  let notifications = options.enabled ?? true;
+  let retentionDays = options.retentionDays ?? 0;
   const ctx = {
     fiber: {},
-    logger: { warn: (...args) => options?.warnings.push(args) },
-    inject([name], mount) { scopes.set(name, mount); },
+    logger: { warn: (...args) => options.warnings?.push(args) },
+    inject(names, mount) {
+      const list = Array.isArray(names) ? names : [names];
+      const values = {};
+      const scope = {
+        effect: ctx.effect,
+        on: ctx.on,
+      };
+      for (const name of list) {
+        Object.defineProperty(scope, name, { configurable: true, get: () => values[name] });
+      }
+      const entry = { list, values, mount, scope, called: false };
+      entry.maybe = () => {
+        if (entry.called || !entry.list.every(name => values[name] !== undefined)) return;
+        entry.called = true;
+        mount(scope);
+      };
+      for (const name of list) scopes.set(name, entry);
+      entry.maybe();
+    },
     profileContext: { dir: profileDir },
     on(name, handler, settings) {
       if (name === 'loader/volatile-update') {
@@ -142,65 +349,169 @@ async function hostFixture(t, options) {
       return () => listeners.delete(handler);
     },
     effect(effect) { cleanups.push(effect()); },
-    plugin(service) { Service = service; }
+    plugin(service) { Service = service; },
   };
-  const Remote = arg => typeof arg === 'object' ? () => {} : undefined;
   class TypertRemoteService {
     constructor(inner, namespace) {
       assert.equal(namespace, 'codexStyleNotifications');
       this.ctx = inner;
     }
   }
-  applyNotificationsHost(ctx, { Remote, TypertRemoteService }, options && {
-    ...options, config: { notifications: { get: () => notifications } }
+  const Remote = arg => typeof arg === 'object' ? () => {} : undefined;
+  applyNotificationsHost(ctx, { Remote, TypertRemoteService }, {
+    config: {
+      notifications: { get: () => notifications },
+      notificationRetentionDays: { get: () => retentionDays },
+    },
+    settingsSupported: options.settingsSupported === true,
+    runtime: options.runtime ?? process,
   });
   const dispose = async () => {
     for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
   };
   t.after(async () => { await dispose(); await rm(profileDir, { recursive: true, force: true }); });
   return {
-    profileDir, listeners, dispose,
-    bind(name, provider) { scopes.get(name)?.({ [name]: provider, effect: ctx.effect }); },
-    update(value, paths = [['notifications']]) { notifications = value; volatileUpdate?.(paths); },
+    profileDir,
+    listeners,
+    dispose,
+    bind(name, provider) {
+      const entry = scopes.get(name);
+      if (!entry) return;
+      entry.values[name] = provider;
+      entry.maybe();
+    },
+    updateNotifications(value) {
+      notifications = value;
+      volatileUpdate?.([['notifications']]);
+    },
+    updateRetention(value) {
+      retentionDays = value;
+      volatileUpdate?.([['notificationRetentionDays']]);
+    },
     fiber: ctx.fiber,
-    client: (kind) => new Service(kind ? { invocation: { peer: { principal: { kind } } } } : {}),
+    client: kind => new Service(kind ? { invocation: { peer: { principal: { kind } } } } : {}),
     async emit(source, event) {
       await Promise.all([...listeners].map(listener => listener(source, event)));
-    }
+    },
   };
 }
 
-test('one Host listener appends; owner alone can watch or mark an existing key', async t => {
+async function clientSnapshot(client) {
+  const watch = client.watch(new AbortController().signal);
+  try { return (await watch.next()).value; }
+  finally { await watch.return(); }
+}
+
+test('host exposes four owner-only methods and records every pending kind', async t => {
   const host = await hostFixture(t);
-  assert.equal(host.listeners.size, 1);
   const owner = host.client('owner');
-  const watch = owner.watch(new AbortController().signal);
-  assert.deepEqual((await watch.next()).value, []);
+  assert.equal(host.listeners.size, 1);
+  assert.deepEqual(await clientSnapshot(owner), []);
   await host.emit(session, end());
   await host.emit(session, end());
-  await host.emit({ id: 'child', header: { origin: 'subagent' } }, end(8));
-  assert.deepEqual((await watch.next()).value, [record()]);
+
+  const requests = [
+    pending('approval-1', 'approval'),
+    pending('question-1', 'question'),
+    pending('plan-1', 'plan-review'),
+    pending('other-1', 'other'),
+  ];
+  for (const request of requests) {
+    assert.deepEqual(await owner.recordInteraction(request), { added: true });
+  }
+  assert.deepEqual(await owner.recordInteraction(requests[0]), { added: false });
+
+  const rows = await clientSnapshot(owner);
+  assert.deepEqual(rows.map(row => row.kind), ['other', 'plan-review', 'question', 'approval', 'completion']);
+  for (const row of rows.slice(0, 4)) {
+    assert.equal(row.read, false);
+    assert.ok(Number.isSafeInteger(row.time) && row.time > 0);
+    assert.equal(typeof row.seq, 'undefined');
+  }
+
   for (const kind of ['visitor', undefined]) {
     const restricted = host.client(kind);
     await assert.rejects(restricted.watch(new AbortController().signal).next(), /profile/);
-    await assert.rejects(restricted.markRead({ sessionId: 'main', seq: 7 }), /profile/);
+    await assert.rejects(restricted.markRead({ id: completion().id }), /profile/);
+    await assert.rejects(restricted.markAllRead(), /profile/);
+    await assert.rejects(restricted.recordInteraction(requests[1]), /profile/);
   }
-  await assert.rejects(owner.markRead({ sessionId: 'main', seq: '7' }), /通知标识/);
-  assert.deepEqual(await owner.markRead({ sessionId: 'main', seq: 7 }), { read: true });
-  assert.deepEqual((await watch.next()).value, [{ ...record(), read: true }]);
-  const pending = watch.next();
-  await host.dispose();
-  assert.equal(host.listeners.size, 0);
-  assert.deepEqual(await pending, { value: undefined, done: true });
+  await assert.rejects(owner.markRead({}), /通知标识/);
+  await assert.rejects(owner.recordInteraction({ ...requests[0], id: completion().id }), /待处理通知/);
+  await assert.rejects(owner.recordInteraction({ ...requests[0], kind: 'completion' }), /待处理通知/);
+});
+
+test('markRead and markAllRead are atomic, idempotent, and keep later records unread', async t => {
+  const host = await hostFixture(t);
+  const owner = host.client('owner');
+  const first = pending('first', 'approval');
+  const second = pending('second', 'question');
+  await owner.recordInteraction(first);
+  await owner.recordInteraction(second);
+  await host.emit(session, end(1));
+
+  assert.deepEqual(await owner.markRead({ id: first.id }), { read: true });
+  assert.equal((await clientSnapshot(owner)).find(row => row.id === first.id).read, true);
+  assert.deepEqual(await owner.markAllRead(), { read: 2 });
+  assert.deepEqual(await owner.markAllRead(), { read: 0 });
+
+  const later = pending('later', 'plan-review');
+  await owner.recordInteraction(later);
+  const rows = await clientSnapshot(owner);
+  assert.equal(rows.find(row => row.id === later.id).read, false);
+  assert.equal(rows.filter(row => row.read).length, 3);
+});
+
+test('concurrent append after markAllRead remains unread', async t => {
+  const inbox = openInbox(t, await tempProfile(t));
+  await inbox.append(completion(1));
+  const marking = inbox.markAllRead();
+  const appending = inbox.append(completion(2));
+  assert.deepEqual(await Promise.all([marking, appending]), [1, true]);
+  assert.deepEqual(await snapshot(inbox), [{ ...completion(2), read: false }, { ...completion(1), read: true }]);
+});
+
+test('failed markAllRead leaves every record unread', async t => {
+  const dir = await tempProfile(t);
+  const inbox = openInbox(t, dir);
+  await inbox.append(completion(1));
+  await inbox.append(completion(2));
+  await snapshot(inbox);
+  await rm(inboxDir(dir), { recursive: true, force: true });
+  await writeFile(inboxDir(dir), 'blocking the inbox directory');
+  await assert.rejects(inbox.markAllRead());
+  assert.deepEqual((await snapshot(inbox)).map(row => row.read), [false, false]);
+  await unlink(inboxDir(dir));
+});
+
+test('retention preference updates prune Host records without rebuilding the service', async t => {
+  const host = await hostFixture(t, { retentionDays: 0, settingsSupported: true });
+  bindSettings(host);
+  const owner = host.client('owner');
+  const current = Date.now();
+  await host.emit({ id: 'old', header: {} }, { ...end(1), time: current - 2 * DAY });
+  await host.emit(session, { ...end(2), time: current });
+  assert.equal((await clientSnapshot(owner)).length, 2);
+  host.updateRetention(1);
+  await waitUntil(async () => (await clientSnapshot(owner)).length === 1, 'retention update did not prune');
+  const [row] = await clientSnapshot(owner);
+  assert.equal(row.seq, 2);
+  assert.equal(row.time, current);
 });
 
 const desktopRuntime = {
   platform: 'win32',
   env: { SystemRoot: 'C:\\Windows', DSH_DESKTOP_NODE_EXECUTABLE: 'D:\\DeepSeek Harness\\DeepSeek Harness.exe' },
   execPath: 'D:\\standalone\\node.exe',
-  versions: {}
+  versions: {},
 };
-const toastOptions = overrides => ({ settingsSupported: true, runtime: desktopRuntime, warnings: [], ...overrides });
+const toastOptions = overrides => ({
+  settingsSupported: true,
+  runtime: desktopRuntime,
+  warnings: [],
+  retentionDays: 0,
+  ...overrides,
+});
 const bindSettings = host => host.bind('settings', {
   configure(policy, owner) {
     assert.deepEqual(policy, { auto: false });
@@ -229,7 +540,7 @@ function captureToastPayloads(host, holdFirst) {
     const done = (async () => {
       const pair = await Promise.all([
         readFile(textFile('-TitleFile'), 'utf8'),
-        readFile(textFile('-BodyFile'), 'utf8')
+        readFile(textFile('-BodyFile'), 'utf8'),
       ]);
       sent.push(pair);
       if (holdFirst && sent.length === 1) await Promise.race([holdFirst, aborted(spec.signal)]);
@@ -240,20 +551,29 @@ function captureToastPayloads(host, holdFirst) {
   return sent;
 }
 
-test('Windows completion Toast uses each session title committed at completion', async t => {
+function bindSessionTitles(host, sessions, titles, reads = []) {
+  host.bind('sessions', {
+    get(id) { return sessions.find(item => item.id === id); },
+  });
+  host.bind('sessionProjections', {
+    snapshot(source, keys) {
+      reads.push([source.id, keys]);
+      return { values: { title: titles.get(source) } };
+    },
+  });
+}
+
+test('Windows Toast uses each session title committed for completion and pending records', async t => {
   const host = await hostFixture(t, toastOptions());
   bindSettings(host);
   const firstSession = { id: 'first', header: {} };
   const fork = { id: 'fork', header: { parentSession: 'first' } };
   const titles = new Map([
     [firstSession, '修复侧栏 & <搜索> 🔍'],
-    [fork, '\t第二条\r\n会话\u0000\uD800\uFFFE\uFFFF 🚀  ']
+    [fork, '\t第二条\r\n会话\u0000\uD800\uFFFE\uFFFF 🚀  '],
   ]);
   const reads = [];
-  host.bind('sessionProjections', { snapshot(source, keys) {
-    reads.push([source, keys]);
-    return { values: { title: titles.get(source) } };
-  } });
+  bindSessionTitles(host, [firstSession, fork], titles, reads);
   let release;
   const holdFirst = new Promise(resolve => { release = resolve; });
   t.after(release);
@@ -264,28 +584,58 @@ test('Windows completion Toast uses each session title committed at completion',
   await firstAppend;
   await waitUntil(() => sent.length === 1, 'first completion did not reach Toast');
   await host.emit(fork, end(2));
-  assert.equal(sent.length, 1, 'the next completion waits behind the active Toast');
+  assert.equal(sent.length, 1, 'the next Toast waits behind the active Toast');
   titles.set(fork, '等待投递时的新名称');
   release();
   await waitUntil(() => sent.length === 2, 'queued fork did not reach Toast');
 
   assert.deepEqual(sent, [
     ['会话已完成', '修复侧栏 & <搜索> 🔍'],
-    ['会话已完成', '第二条 会话 🚀']
+    ['会话已完成', '第二条 会话 🚀'],
   ]);
-  assert.deepEqual(reads, [[firstSession, ['title']], [fork, ['title']]]);
-  const items = [record(2, fork.id), record(1, firstSession.id)];
-  assert.deepEqual(await snapshot(host.client('owner')), items);
-  assert.deepEqual(JSON.parse(await readFile(inboxFile(host.profileDir), 'utf8')), { version: 1, items });
+  assert.deepEqual(reads, [['first', ['title']], ['fork', ['title']]]);
+  const rows = await clientSnapshot(host.client('owner'));
+  assert.deepEqual(rows.map(row => row.id), [completion(2, fork.id).id, completion(1, firstSession.id).id]);
 });
 
-test('Windows completion Toast keeps its legacy copy without a usable title', async t => {
+test('Windows Toast maps every notification kind and does not resend duplicate pending records', async t => {
+  const host = await hostFixture(t, toastOptions());
+  bindSettings(host);
+  const pendingSession = { id: 'waiting', header: {} };
+  const titles = new Map([[session, '完成会话'], [pendingSession, '等待会话']]);
+  bindSessionTitles(host, [session, pendingSession], titles);
+  const sent = captureToastPayloads(host);
+
+  await host.emit(session, end(1));
+  const requests = [
+    pending('approval-1', 'approval', 'waiting'),
+    pending('question-1', 'question', 'waiting'),
+    pending('plan-1', 'plan-review', 'waiting'),
+    pending('other-1', 'other', 'waiting'),
+  ];
+  const owner = host.client('owner');
+  for (const request of requests) await owner.recordInteraction(request);
+  await owner.recordInteraction(requests[0]);
+  await waitUntil(() => sent.length === 5, 'all notification kinds should reach Toast');
+
+  assert.deepEqual(sent, [
+    ['会话已完成', '完成会话'],
+    ['等待审批', '等待会话'],
+    ['等待回答', '等待会话'],
+    ['计划待审', '等待会话'],
+    ['等待处理', '等待会话'],
+  ]);
+  assert.equal((await clientSnapshot(owner)).length, 5);
+});
+
+test('Windows Toast keeps its legacy copy without a usable title', async t => {
   const host = await hostFixture(t, toastOptions());
   bindSettings(host);
   const sent = captureToastPayloads(host);
   const firstAppend = host.emit(session, end(1));
   let value = '投影挂载后的标题';
   let reads = 0;
+  host.bind('sessions', { get: id => id === session.id ? session : undefined });
   host.bind('sessionProjections', { snapshot() {
     reads++;
     if (value instanceof Error) throw value;
@@ -302,15 +652,27 @@ test('Windows completion Toast keeps its legacy copy without a usable title', as
   await waitUntil(() => sent.length === toastCount, 'each accepted success should use fallback text');
 
   value = '后来才提交的标题';
-  host.update(false);
+  host.updateNotifications(false);
   await host.emit(session, end(toastCount + 1));
-  host.update(true);
+  host.updateNotifications(true);
   assert.equal(reads, invalidTitles.length, 'do not read while disabled or retrospectively');
   assert.deepEqual(sent, Array.from({ length: toastCount }, () => ['DSH Codex Style', '会话已完成']));
   assert.deepEqual(
-    await snapshot(host.client('owner')),
-    Array.from({ length: toastCount + 1 }, (_, i) => record(toastCount + 1 - i))
+    (await clientSnapshot(host.client('owner'))).map(row => row.id),
+    Array.from({ length: toastCount + 1 }, (_, i) => completion(toastCount + 1 - i).id),
   );
+});
+
+test('session title lookup failure never blocks the inbox or Toast fallback', async t => {
+  const host = await hostFixture(t, toastOptions());
+  bindSettings(host);
+  const sent = captureToastPayloads(host);
+  host.bind('sessions', { get() { throw new Error('session lookup failed'); } });
+  host.bind('sessionProjections', { snapshot() { throw new Error('projection failed'); } });
+  await host.emit(session, end(1));
+  assert.deepEqual((await clientSnapshot(host.client('owner'))).map(row => row.id), [completion(1).id]);
+  await waitUntil(() => sent.length === 1, 'fallback Toast should still be sent');
+  assert.deepEqual(sent[0], ['DSH Codex Style', '会话已完成']);
 });
 
 test('Windows notifications honor the settings lifecycle, drop stale work, and never send history', async t => {
@@ -320,6 +682,8 @@ test('Windows notifications honor the settings lifecycle, drop stale work, and n
   bindSettings(host);
   let release;
   const held = new Promise(resolve => { release = resolve; });
+  host.bind('sessions', { get: id => id === session.id ? session : undefined });
+  host.bind('sessionProjections', { snapshot() { return { values: { title: '会话标题' } }; } });
   host.bind('subprocess', { spawn(spec) {
     const call = calls.push(spec);
     const deliver = async () => {
@@ -333,7 +697,7 @@ test('Windows notifications honor the settings lifecycle, drop stale work, and n
   } });
   t.after(release);
   const owner = host.client('owner');
-  assert.deepEqual(await snapshot(owner), []);
+  assert.deepEqual(await clientSnapshot(owner), []);
   assert.equal(calls.length, 0);
   await host.emit(session, end(1));
   await waitUntil(() => sent.length === 1, 'first success did not launch');
@@ -342,24 +706,27 @@ test('Windows notifications honor the settings lifecycle, drop stale work, and n
   assert.equal(spec.graceMs, 500);
   assert.deepEqual(spec.stdio, { stdin: 'ignore', stdout: { maxBytes: 8192 }, stderr: { maxBytes: 8192 } });
   assert.deepEqual(spec.argv.slice(0, 6), [
-    'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-File'
+    'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-File',
   ]);
   assert.match(spec.argv[6], /[\\/]notifications[\\/]toast\.ps1$/);
   assert.deepEqual(spec.argv.slice(7, 10), ['-DesktopExecutable', desktopRuntime.env.DSH_DESKTOP_NODE_EXECUTABLE, '-TitleFile']);
-  assert.deepEqual(sent[0], ['DSH Codex Style', '会话已完成']);
+  assert.deepEqual(sent[0], ['会话已完成', '会话标题']);
 
-  await host.emit(session, end(2)); // Waiting behind the first subprocess.
-  const beforeOff = host.emit(session, end(3)); // Still being written to disk.
-  host.update(false);
+  await host.emit(session, end(2));
+  const beforeOff = host.emit(session, end(3));
+  host.updateNotifications(false);
   const whileOff = host.emit(session, end(4));
-  host.update(true);
+  host.updateNotifications(true);
   await Promise.all([beforeOff, whileOff]);
   release();
   await host.emit(session, end(5));
   await host.emit(session, end(5));
   await waitUntil(() => sent.length === 2, 'only the new success should send after the toggle');
   await assert.rejects(readFile(spec.argv[10]), { code: 'ENOENT' }, 'settled Toast files are removed');
-  assert.deepEqual((await snapshot(owner)).map(row => row.seq), [5, 4, 3, 2, 1]);
+  assert.deepEqual(
+    (await clientSnapshot(owner)).map(row => row.seq),
+    [5, 4, 3, 2, 1],
+  );
   assert.equal(calls.length, 2);
 });
 
@@ -368,14 +735,18 @@ test('missing settings or desktop capability leaves only the inbox active', asyn
     toastOptions({ settingsSupported: false }),
     toastOptions({ enabled: false }),
     toastOptions({ runtime: { ...desktopRuntime, platform: 'linux' } }),
-    toastOptions({ runtime: { ...desktopRuntime, env: { SystemRoot: 'C:\\Windows' } } })
+    toastOptions({ runtime: { ...desktopRuntime, env: { SystemRoot: 'C:\\Windows' } } }),
   ]) {
     const host = await hostFixture(t, options);
     bindSettings(host);
     let spawned = false;
     host.bind('subprocess', { spawn() { spawned = true; return { done: Promise.resolve({ exitCode: 0 }) }; } });
     await host.emit(session, end());
-    assert.deepEqual(await snapshot(host.client('owner')), [record()]);
+    assert.deepEqual(await clientSnapshot(host.client('owner')), [completion()]);
+    await host.emit(session, end(2));
+    const response = await host.client('owner').recordInteraction(pending('still-works', 'question'));
+    assert.deepEqual(response, { added: true });
+    assert.equal((await clientSnapshot(host.client('owner'))).length, 2);
     await host.dispose();
     assert.equal(spawned, false);
   }
@@ -385,10 +756,12 @@ test('Windows delivery fails independently, times out, and unload aborts active 
   const options = toastOptions();
   const host = await hostFixture(t, options);
   bindSettings(host);
+  host.bind('sessions', { get: id => id === session.id ? session : undefined });
+  host.bind('sessionProjections', { snapshot() { return { values: { title: '会话' } }; } });
   const calls = [];
   host.bind('subprocess', { spawn(spec) {
     calls.push(spec);
-    if (calls.length === 1) return { done: Promise.resolve({ exitCode: 3 }) }; // No matching shortcut/AUMID.
+    if (calls.length === 1) return { done: Promise.resolve({ exitCode: 3 }) };
     if (calls.length === 2) throw Error('test spawn failure');
     return { done: new Promise(resolve => {
       spec.signal.addEventListener('abort', () => resolve({ exitCode: null }), { once: true });
@@ -400,7 +773,10 @@ test('Windows delivery fails independently, times out, and unload aborts active 
   assert.equal(calls[2].signal.reason.name, 'TimeoutError');
   assert.equal(calls[3].signal.aborted, false);
   assert.ok(options.warnings.length >= 3);
-  assert.deepEqual((await snapshot(host.client('owner'))).map(row => row.seq), [4, 3, 2, 1]);
+  assert.deepEqual(
+    (await clientSnapshot(host.client('owner'))).map(row => row.seq),
+    [4, 3, 2, 1],
+  );
   await host.dispose();
   assert.equal(calls[3].signal.aborted, true);
 });
@@ -408,6 +784,8 @@ test('Windows delivery fails independently, times out, and unload aborts active 
 test('notification queue bounds pending Windows launches independently of inbox capacity', { timeout: 15000 }, async t => {
   const host = await hostFixture(t, toastOptions());
   bindSettings(host);
+  host.bind('sessions', { get: id => id === session.id ? session : undefined });
+  host.bind('sessionProjections', { snapshot() { return { values: { title: '会话' } }; } });
   let launches = 0;
   let release;
   const held = new Promise(resolve => { release = resolve; });
@@ -424,7 +802,7 @@ test('notification queue bounds pending Windows launches independently of inbox 
   assert.equal(launches, 101);
   await host.emit(session, end(104));
   await waitUntil(() => launches >= 102, 'new success after draining should launch');
-  const rows = await snapshot(host.client('owner'));
+  const rows = await clientSnapshot(host.client('owner'));
   assert.equal(rows[0].seq, 104);
   assert.equal(rows.length, 100);
 });

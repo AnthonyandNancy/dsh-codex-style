@@ -92,15 +92,6 @@ test('archive confirmation uses a local cross glyph on the 21px grid', () => {
   assert.match(sources.client, /PrototypeIcon, \{ name: 'siteArchiveDialogClose'/);
 });
 
-test('notification bell is a local decorative outline on the 20px grid', () => {
-  const svg = icons.notificationBell;
-  assert.ok(svg, 'notificationBell asset missing');
-  assert.match(svg, /viewBox="0 0 20 20"/);
-  assert.match(svg, /width="20" height="20"/);
-  assert.match(svg, /aria-hidden="true"/);
-  assert.match(sources.chrome, /PrototypeIcon, \{ name: 'notificationBell'/);
-});
-
 test('site icons preserve fill rules where the source has holes', () => {
   for (const key of ['siteTasks', 'siteArchive', 'siteDesktop', 'siteNewChat']) {
     assert.match(icons[key], /fill-rule="evenodd"/, `${key} fill-rule`);
@@ -159,6 +150,19 @@ test('Todo status icons use local currentColor artwork on the 16px grid', () => 
     assert.match(icons[name], /stroke="currentColor"/);
     assert.match(icons[name], /aria-hidden="true"/);
   }
+});
+
+test('notification bell uses the canonical Codex 20px artwork', () => {
+  const svg = icons.notificationBell;
+  assert.ok(svg, 'notificationBell missing');
+  assert.match(svg, /viewBox="0 0 20 20"/);
+  assert.match(svg, /width="20" height="20"/);
+  assert.match(svg, /fill="currentColor"/);
+  assert.match(svg, /aria-hidden="true"/);
+  assert.match(svg, /M10\.0004 2\.04327/);
+  assert.doesNotMatch(svg, /\bstroke=|\bclass=|\bdata-src=/);
+  assert.equal((svg.match(/<path\b/g) || []).length, 1);
+  assert.match(sources.chrome, /PrototypeIcon, \{ name: 'notificationBell'/);
 });
 
 test('Codex queue icons match their local reference grid', () => {

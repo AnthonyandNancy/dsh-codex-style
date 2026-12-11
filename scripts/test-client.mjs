@@ -30,6 +30,7 @@ const modelPickerBrowserSkip = !asarPath || !fs.existsSync(asarPath)
   ? 'set DSH_ASAR to an installed DSH app.asar'
   : !chromium ? 'Playwright unavailable; set DSC_PLAYWRIGHT_PATH'
     : !browserPath ? 'Chromium unavailable; set DSH_BROWSER_EXECUTABLE' : false;
+const fixtureCompletionId = (sessionId, seq) => 'completion:' + JSON.stringify([sessionId, seq]);
 
 // 只向测试暴露指定顶层函数；模块装载仍需完整 bundle，避免复制产品实现。
 async function loadClientExports(source, globals = {}, modules = {}) {
@@ -61,38 +62,55 @@ test('deliverables: native skin stays in the turn tail', async () => {
   }
 });
 
-test('notification client mount supplies a strict codec for the rc.5 markRead input', async () => {
+test('notification client mount supplies strict codecs for all owner mutations', async () => {
   // The installed Client Gateway rejects src-json for generated Remote inputs,
   // even for a namespace whose Host implementation accepts raw JSON.
-  const requestSchema = {};
-  const field = { min() { return this; }, max() { return this; }, int() { return this; } };
+  const schemas = [];
+  const text = { min() { return this; }, max() { return this; } };
   const { mountNotificationsRemote } = await loadClientExports('mountNotificationsRemote', {}, { zod: {
-    z: { string: () => field, number: () => field, object: shape => {
-      assert.deepEqual(Object.keys(shape), ['sessionId', 'seq']);
-      return { strict: () => requestSchema };
-    } }
+    z: {
+      string: () => text,
+      enum: values => ({ enum: values }),
+      object: shape => ({ strict: () => {
+        const schema = { shape };
+        schemas.push(schema);
+        return schema;
+      } }),
+    },
   } });
   const dispose = () => {};
   const result = await mountNotificationsRemote({ remote: {
     $mount(contribution) {
-      assert.deepEqual(Array.from(contribution.descriptors, descriptor => descriptor.method), ['watch', 'markRead']);
-      const [watch, markRead] = contribution.descriptors;
+      assert.deepEqual(
+        Array.from(contribution.descriptors, descriptor => descriptor.method),
+        ['watch', 'markRead', 'markAllRead', 'recordInteraction'],
+      );
+      const [watch, markRead, markAllRead, recordInteraction] = contribution.descriptors;
       assert.equal(watch.namespace, 'codexStyleNotifications');
       assert.equal(watch.mode, 'stream');
       assert.equal(watch.parameters.length, 0);
       assert.equal(watch.cancellation.parameter, 'signal');
-      assert.equal(markRead.namespace, watch.namespace);
-      assert.equal(markRead.mode, undefined);
-      assert.equal(markRead.parameters.length, 1);
-      const [request] = markRead.parameters;
-      assert.equal(request.name, 'request');
-      assert.equal(request.wire, 'request');
-      assert.equal(request.source, 'json');
-      assert.equal(request.codec.mode, 'strict', 'rc.5 Client Gateway requires a strict input codec');
-      assert.match(request.codec.typeSymbol, /#.+/);
-      assert.equal(request.codec.create(), requestSchema);
+      assert.equal(markAllRead.namespace, watch.namespace);
+      assert.equal(markAllRead.mode, undefined);
+      assert.equal(markAllRead.parameters.length, 0);
+      for (const [descriptor, expected] of [
+        [markRead, ['id']],
+        [recordInteraction, ['id', 'sessionId', 'kind']],
+      ]) {
+        assert.equal(descriptor.namespace, watch.namespace);
+        assert.equal(descriptor.mode, undefined);
+        assert.equal(descriptor.parameters.length, 1);
+        const [request] = descriptor.parameters;
+        assert.equal(request.name, 'request');
+        assert.equal(request.wire, 'request');
+        assert.equal(request.source, 'json');
+        assert.equal(request.codec.mode, 'strict', 'rc.5 Client Gateway requires a strict input codec');
+        assert.match(request.codec.typeSymbol, /#.+/);
+        assert.deepEqual(Object.keys(request.codec.create().shape), expected);
+      }
+      assert.deepEqual(Array.from(schemas[1].shape.kind.enum), ['approval', 'question', 'plan-review', 'other']);
       return Promise.resolve(dispose);
-    }
+    },
   } });
   assert.equal(result, dispose);
 });
@@ -5850,22 +5868,52 @@ const mail={
     return new Promise(resolve=>{window.finishNotificationRead=accept=>resolve(accept
       ? {ok:true,value:{read:true}}
       : {ok:false,error:{message:'标读被宿主拒绝'}})});
+  },
+  markAllRead(){
+    window.notificationAllReadCalls.push(null);
+    return new Promise(resolve=>{window.finishNotificationAllRead=accept=>resolve(accept
+      ? {ok:true,value:{read:window.notificationBulkReadCount??0}}
+      : {ok:false,error:{message:'全部标读被宿主拒绝'}})});
+  },
+  recordInteraction(request){
+    window.notificationInteractionCalls.push(request);
+    if(!window.holdNotificationInteraction) return Promise.resolve({ok:true,value:{added:true}});
+    return new Promise(resolve=>{window.notificationInteractionResolvers.push(resolve)});
   }
 };
-let stopFeed;
+let stopFeed, stopPending;
 window.mountNotificationFeed=()=>{
-  stopFeed=notifications?.start({remote:{codexStyleNotifications:mail},on(name,fn){
+  const scope={remote:{codexStyleNotifications:mail},uiSession:ctx.uiSession,on(name,fn){
     if(name!=='connection/reset') throw Error('Unexpected event '+name);
     listeners.add(fn);
     return ()=>listeners.delete(fn);
-  }});
+  }};
+  stopFeed=notifications?.start(scope);
+  stopPending=notifications?.startPending?.(scope);
 };
-window.dropNotificationFeed=()=>{stopFeed?.();stopFeed=undefined};
+window.dropNotificationFeed=()=>{stopFeed?.();stopFeed=undefined;stopPending?.();stopPending=undefined};
 window.resetNotificationFeed=()=>listeners.forEach(fn=>fn());
 window.notificationReadCalls=[];
+window.notificationAllReadCalls=[];
+window.notificationInteractionCalls=[];
+window.notificationInteractionResolvers=[];
+window.finishNotificationInteractions=()=>{
+  const pending=window.notificationInteractionResolvers.splice(0);
+  for(const resolve of pending) resolve({ok:true,value:{added:true}});
+};
 window.notificationNavigation=[];
 window.notificationFeedCounts=()=>feeds.map(feed=>feed.disposed);
-window.pushNotifications=(rows,index=feeds.length-1)=>feeds[index]?.push(rows);
+const v2Notice=row=>row.kind?row:{
+  ...row,
+  id:row.id??('completion:'+JSON.stringify([row.sessionId,row.seq])),
+  kind:'completion'
+};
+window.pushNotifications=(rows,index=feeds.length-1)=>feeds[index]?.push(rows.map(v2Notice));
+window.setPendingInteractions=(entries=[])=>ctx.uiSession.sessionStatus.set(new Map(entries.map(entry=>{
+  const {sessionId,...pending}=entry;
+  return [sessionId,{pendingInteraction:pending}];
+})));
+window.clearPendingInteractions=()=>ctx.uiSession.sessionStatus.set(new Map());
 window.finishNotificationFeed=()=>feeds.at(-1)?.finish();
 window.setNotificationDirectory=(phase,title='普通对话')=>{
   const previous=ctx.sessions.list.getSnapshot();
@@ -6059,7 +6107,7 @@ test('notifications settings uses the accepted Host snapshot and ignores replace
   await configure('ready', true, true);
   await state(true, false);
   assert.equal(await control.evaluate(node => getComputedStyle(node).width), '28px');
-  await page.getByText('会话完成时显示系统通知。关闭后仍可在侧栏查看消息。').waitFor();
+  await page.getByText('会话完成或等待你处理时显示系统通知。关闭后仍可在侧栏查看消息。').waitFor();
   await control.click();
   await state(true, true);
   assert.deepEqual(await page.evaluate(() => notificationWrites), [['notifications', false]]);
@@ -6096,9 +6144,173 @@ test('notifications settings uses the accepted Host snapshot and ignores replace
   assert.deepEqual(errors, []);
 });
 
+test('notification retention selector writes allowed day values and reports failures', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await archiveSettingsBrowser(t);
+  const configure = (retention, writable = true) => page.evaluate(retention => setNotificationSnapshot({
+    status: 'ready',
+    value: { notifications: true, notificationRetentionDays: retention },
+    writable: true,
+    revision: 1
+  }), retention);
+  await configure(3);
+  const select = page.locator('.dsc-settings-select');
+  await select.waitFor();
+  assert.equal(await select.getAttribute('aria-label'), '通知保留期限：3 天');
+  assert.equal(await select.evaluate(node => getComputedStyle(node).height), '28px');
+  assert.equal(await select.getAttribute('aria-haspopup'), 'menu');
+  const settingsRows = page.locator('[data-plugin-config] .dsc-archive-settings__row');
+  assert.equal(await settingsRows.nth(1).evaluate(node => getComputedStyle(node).borderTopWidth), '1px');
+  assert.equal(await settingsRows.nth(2).evaluate(node => getComputedStyle(node).borderTopWidth), '1px');
+
+  await select.click();
+  const menu = page.getByRole('menu', { name: '通知保留期限', exact: true });
+  await menu.waitFor();
+  assert.deepEqual(
+    await menu.getByRole('menuitemradio').allTextContents(),
+    ['1 天', '3 天', '7 天', '14 天', '30 天', '不清理']
+  );
+  assert.equal(await menu.getByRole('menuitemradio', { name: '3 天' }).getAttribute('aria-checked'), 'true');
+  await menu.getByRole('menuitemradio', { name: '7 天' }).click();
+  await page.waitForFunction(() => window.notificationWrites.length === 1);
+  assert.deepEqual(await page.evaluate(() => notificationWrites), [['notificationRetentionDays', 7]]);
+  assert.equal(await select.isDisabled(), true);
+  await page.evaluate(() => finishNotificationWrite(true));
+  await configure(7);
+  await page.waitForFunction(() => document.querySelector('.dsc-settings-select')?.getAttribute('aria-label') === '通知保留期限：7 天');
+
+  await select.click();
+  await page.getByRole('menu', { name: '通知保留期限', exact: true })
+    .getByRole('menuitemradio', { name: '不清理' }).click();
+  await page.waitForFunction(() => window.notificationWrites.length === 2);
+  assert.deepEqual(await page.evaluate(() => notificationWrites.at(-1)), ['notificationRetentionDays', 0]);
+  await page.evaluate(() => finishNotificationWrite(false));
+  await page.getByRole('alert').filter({ hasText: '无法更改通知保留期限' }).waitFor();
+  await configure(2);
+  await page.waitForFunction(() => document.querySelector('.dsc-settings-select')?.getAttribute('aria-label') === '通知保留期限：不可用');
+  assert.equal(await select.isDisabled(), true);
+  await page.evaluate(() => setNotificationSnapshot({
+    status: 'ready', value: { notifications: true }, writable: true, revision: 2
+  }));
+  await page.waitForFunction(() => document.querySelector('.dsc-settings-select')?.getAttribute('aria-label') === '通知保留期限：3 天');
+  assert.equal(await select.isEnabled(), true, 'a missing field renders the documented default without writing it');
+  await page.evaluate(() => unmountArchiveFixture());
+  assert.deepEqual(errors, []);
+});
+
+test('pending notification rows render status copy without requesting history', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await archiveSettingsBrowser(t);
+  await page.evaluate(() => pushNotifications([
+    { id: 'pending:approval', sessionId: 'ordinary', kind: 'approval', time: 10, read: false },
+    { id: 'pending:question', sessionId: 'ordinary', kind: 'question', time: 20, read: false },
+    { id: 'pending:plan', sessionId: 'ordinary', kind: 'plan-review', time: 30, read: false },
+    { id: 'pending:other', sessionId: 'ordinary', kind: 'other', time: 40, read: false },
+  ]));
+  await page.getByRole('button', { name: /^通知(?:，|$)/ }).click();
+  const panel = page.getByRole('dialog', { name: '通知', exact: true });
+  await page.waitForFunction(() => document.querySelectorAll('.dsc-notification-open').length === 4);
+  assert.deepEqual(
+    await panel.locator('.dsc-notification-preview').allTextContents(),
+    ['等待审批', '等待回答', '计划待审', '等待处理']
+  );
+  assert.equal(await page.evaluate(() => notificationHistoryCalls.length), 0);
+  await page.evaluate(() => unmountArchiveFixture());
+  assert.deepEqual(errors, []);
+});
+
+test('pending notifications record each public interaction kind once', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await archiveSettingsBrowser(t);
+  const calls = () => page.evaluate(() => window.notificationInteractionCalls);
+  await page.evaluate(() => setPendingInteractions([
+    { sessionId: 'ordinary', key: 'approval-key', kind: 'approval', callId: 'call-approval' },
+    { sessionId: 'archived', key: 'question-key', kind: 'question', callId: 'call-question' },
+  ]));
+  await page.waitForFunction(() => window.notificationInteractionCalls.length === 2);
+  const first = await calls();
+  assert.deepEqual(first.map(call => call.kind).sort(), ['approval', 'question']);
+  assert.deepEqual(first.map(call => call.sessionId).sort(), ['archived', 'ordinary']);
+  for (const call of first) assert.match(call.id, /^pending:/);
+
+  await page.evaluate(() => setPendingInteractions([
+    { sessionId: 'ordinary', key: 'approval-key', kind: 'approval', callId: 'call-approval' },
+    { sessionId: 'archived', key: 'question-key', kind: 'question', callId: 'call-question' },
+  ]));
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal((await calls()).length, 2, 'an unchanged pendingInteraction does not record twice');
+
+  await page.evaluate(() => clearPendingInteractions());
+  await page.evaluate(() => setPendingInteractions([
+    { sessionId: 'ordinary', key: 'plan-key', kind: 'plan-review' },
+    { sessionId: 'archived', key: 'other-key', kind: 'third-party' },
+  ]));
+  await page.waitForFunction(() => window.notificationInteractionCalls.length === 4);
+  const next = (await calls()).slice(2);
+  assert.deepEqual(next.map(call => call.kind).sort(), ['other', 'plan-review']);
+  assert.equal((await calls()).filter(call => call.id.includes('call-approval')).length, 1);
+  await page.evaluate(() => unmountArchiveFixture());
+  assert.deepEqual(errors, []);
+});
+
+test('pending notifications resubmit after a connection reset while an RPC is in flight', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await archiveSettingsBrowser(t);
+  await page.evaluate(() => { window.holdNotificationInteraction = true; });
+  await page.evaluate(() => setPendingInteractions([
+    { sessionId: 'ordinary', key: 'reset-key', kind: 'approval', callId: 'reset-call' },
+  ]));
+  await page.waitForFunction(() => notificationInteractionCalls.length === 1);
+  await page.evaluate(() => resetNotificationFeed());
+  await page.waitForFunction(() => notificationInteractionCalls.length === 2);
+  const calls = await page.evaluate(() => notificationInteractionCalls);
+  assert.equal(calls[0].id, calls[1].id, 'the same stable id is retried after reconnect');
+  await page.evaluate(() => finishNotificationInteractions());
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+  await page.evaluate(() => unmountArchiveFixture());
+  assert.deepEqual(errors, []);
+});
+
+test('notification panel marks all currently unread records only after Host confirmation', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await archiveSettingsBrowser(t);
+  const bell = page.getByRole('button', { name: /^通知(?:，|$)/ });
+  await bell.click();
+  const panel = page.getByRole('dialog', { name: '通知', exact: true });
+  await panel.waitFor();
+  await page.evaluate(() => pushNotifications([
+    { sessionId: 'ordinary', seq: 20, time: 20, read: false },
+    { sessionId: 'ordinary', seq: 10, time: 10, read: false },
+  ]));
+  const button = panel.getByRole('button', { name: '全部标为已读' });
+  await button.waitFor();
+  assert.equal(await button.isEnabled(), true);
+  await page.evaluate(() => { window.notificationBulkReadCount = 1; });
+  await button.click();
+  await page.waitForFunction(() => window.notificationAllReadCalls.length === 1);
+  assert.equal(await button.isDisabled(), true);
+  assert.equal(await page.locator('.dsc-notification-indicator').count(), 1, 'unread state is not faked before confirmation');
+  await page.evaluate(() => finishNotificationAllRead(true));
+  await button.waitFor();
+  await page.evaluate(() => pushNotifications([
+    { sessionId: 'ordinary', seq: 20, time: 20, read: true },
+    { sessionId: 'ordinary', seq: 10, time: 10, read: true },
+  ]));
+  await page.waitForFunction(() => !document.querySelector('.dsc-notification-indicator'));
+  assert.equal(await button.isDisabled(), true, 'zero unread disables the action');
+
+  await page.evaluate(() => pushNotifications([
+    { sessionId: 'ordinary', seq: 30, time: 30, read: false },
+    { sessionId: 'ordinary', seq: 20, time: 20, read: true },
+  ]));
+  await button.waitFor();
+  await page.evaluate(() => { window.notificationBulkReadCount = 0; });
+  await button.click();
+  await page.evaluate(() => finishNotificationAllRead(false));
+  await panel.getByRole('alert').filter({ hasText: '无法更改全部已读' }).waitFor();
+  assert.equal(await page.locator('.dsc-notification-indicator').count(), 1);
+  await page.evaluate(() => unmountArchiveFixture());
+  assert.deepEqual(errors, []);
+});
+
 test('sidebar notifications opens without marking read and keeps sidebar overlays exclusive', { skip: modelPickerBrowserSkip }, async t => {
   const { page, errors } = await archiveSettingsBrowser(t);
-  const bell = page.getByRole('button', { name: /^通知/ });
+  const bell = page.getByRole('button', { name: /^通知(?:，|$)/ });
   const search = page.getByRole('button', { name: '搜索对话与项目' });
   const panel = page.getByRole('dialog', { name: '通知', exact: true });
   const readCalls = () => page.evaluate(() => window.notificationReadCalls);
@@ -6117,9 +6329,16 @@ test('sidebar notifications opens without marking read and keeps sidebar overlay
   const ordinary = panel.getByRole('button', { name: '打开会话：普通对话' });
   await ordinary.waitFor();
   await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '通知');
+  const readAll = panel.getByRole('button', { name: '全部标为已读' });
+  await page.keyboard.press('Tab');
+  assert.equal(await readAll.evaluate(el => el === document.activeElement), true);
   await page.keyboard.press('Tab');
   assert.equal(await ordinary.evaluate(el => el === document.activeElement), true);
   assert.deepEqual(await readCalls(), []);
+  assert.deepEqual(await readAll.evaluate(el => {
+    const css = getComputedStyle(el);
+    return [css.fontSize, css.minHeight, css.borderRadius];
+  }), ['12px', '24px', '6px']);
   await page.keyboard.press('Escape');
   await panel.waitFor({ state: 'hidden' });
   assert.equal(await bell.getAttribute('aria-expanded'), 'false');
@@ -6129,7 +6348,7 @@ test('sidebar notifications opens without marking read and keeps sidebar overlay
   assert.deepEqual(await dot.evaluate(el => {
     const css = getComputedStyle(el);
     return [css.width, css.height, css.backgroundColor, css.borderRadius, css.pointerEvents];
-  }), ['5px', '5px', 'rgb(0, 122, 204)', '50%', 'none']);
+  }), ['6px', '6px', 'rgb(43, 104, 203)', '50%', 'none']);
 
   await page.evaluate(() => mountArchiveView('first'));
   const view = page.getByRole('button', { name: '视图选项' });
@@ -6247,7 +6466,7 @@ test('sidebar notifications requests history at each visible completion cut', { 
 
 test('sidebar notifications loads only viewport rows and waits for the in-flight preview', { skip: modelPickerBrowserSkip }, async t => {
   const { page, errors } = await archiveSettingsBrowser(t);
-  const bell = page.getByRole('button', { name: /^通知/ });
+  const bell = page.getByRole('button', { name: /^通知(?:，|$)/ });
   const list = page.getByRole('dialog', { name: '通知', exact: true }).getByRole('list');
   const frame = Array.from({ length: 100 }, (_, i) => ({
     sessionId: 'ordinary', seq: 100 - i, time: 100 - i, read: false
@@ -6290,7 +6509,7 @@ test('sidebar notifications loads only viewport rows and waits for the in-flight
 
 test('sidebar notifications cancels old preview reads on reset and reuses previews on read snapshots', { skip: modelPickerBrowserSkip }, async t => {
   const { page, errors } = await archiveSettingsBrowser(t);
-  const bell = page.getByRole('button', { name: /^通知/ });
+  const bell = page.getByRole('button', { name: /^通知(?:，|$)/ });
   const panel = page.getByRole('dialog', { name: '通知', exact: true });
   const row = { sessionId: 'ordinary', seq: 20, time: 20, read: false };
   await page.evaluate(row => {
@@ -6343,7 +6562,7 @@ test('sidebar notifications displays only the same completed turn under the sess
     configureNotificationHistory(pages, true);
     pushNotifications(frame);
   }, { frame, pages: [[20, notificationCompletionPage(20, 1, '第一轮正文 ' + '长🧪'.repeat(700))], [40, second]] });
-  await page.getByRole('button', { name: /^通知/ }).click();
+  await page.getByRole('button', { name: /^通知(?:，|$)/ }).click();
   const rows = panel.getByRole('listitem');
   const firstOpen = rows.first().getByRole('button', { name: '打开会话：普通对话' });
   await firstOpen.focus();
@@ -6396,7 +6615,7 @@ test('sidebar notifications keeps targets navigable when the completion preview 
     configureNotificationHistory(pages);
     pushNotifications(frame);
   }, { frame, pages });
-  await page.getByRole('button', { name: /^通知/ }).click();
+  await page.getByRole('button', { name: /^通知(?:，|$)/ }).click();
   const opens = panel.getByRole('button', { name: '打开会话：普通对话' });
   await opens.last().waitFor();
   await page.waitForFunction(() => notificationHistoryCalls.filter(call => call.settled).length === 5);
@@ -6406,13 +6625,13 @@ test('sidebar notifications keeps targets navigable when the completion preview 
   await opens.last().click();
   await page.waitForFunction(() => notificationReadCalls.length === 1);
   assert.deepEqual(await page.evaluate(() => [notificationNavigation, notificationReadCalls]),
-    [['ordinary'], [{ sessionId: 'ordinary', seq: 100 }]]);
+    [['ordinary'], [{ id: fixtureCompletionId('ordinary', 100) }]]);
   assert.deepEqual(errors, []);
 });
 
 test('sidebar notifications pins from the action rail without changing inbox order or unread state', { skip: modelPickerBrowserSkip }, async t => {
   const { page, errors } = await archiveSettingsBrowser(t);
-  const bell = page.getByRole('button', { name: /^通知/ });
+  const bell = page.getByRole('button', { name: /^通知(?:，|$)/ });
   const panel = page.getByRole('dialog', { name: '通知', exact: true });
   const frame = [40, 20].map(seq => ({ sessionId: 'ordinary', seq, time: seq, read: false }));
   await page.evaluate(({ frame, pages }) => {
@@ -6435,6 +6654,8 @@ test('sidebar notifications pins from the action rail without changing inbox ord
   assert.equal(await opacity(), '1');
   assert.deepEqual(await title.boundingBox(), before, 'the rail does not shift the title when revealed');
   await page.mouse.move(830, 20);
+  await page.keyboard.press('Tab');
+  assert.equal(await panel.getByRole('button', { name: '全部标为已读' }).evaluate(node => node === document.activeElement), true);
   await page.keyboard.press('Tab');
   assert.equal(await first.getByRole('button', { name: /^打开会话/ }).evaluate(node => node === document.activeElement), true);
   assert.equal(await opacity(), '1');
@@ -6470,7 +6691,7 @@ test('sidebar notifications pins from the action rail without changing inbox ord
 
 test('sidebar notifications preserves an idle archive and Undo without marking read', { skip: modelPickerBrowserSkip }, async t => {
   const { page, errors } = await archiveSettingsBrowser(t);
-  const bell = page.getByRole('button', { name: /^通知/ });
+  const bell = page.getByRole('button', { name: /^通知(?:，|$)/ });
   const panel = page.getByRole('dialog', { name: '通知', exact: true });
   await page.evaluate(() => {
     configureNotificationWorkspaceActions();
@@ -6499,7 +6720,7 @@ test('sidebar notifications preserves an idle archive and Undo without marking r
 
 test('sidebar notifications discards a late active archive confirmation for an evicted row', { skip: modelPickerBrowserSkip }, async t => {
   const { page, errors } = await archiveSettingsBrowser(t);
-  const bell = page.getByRole('button', { name: /^通知/ });
+  const bell = page.getByRole('button', { name: /^通知(?:，|$)/ });
   const panel = page.getByRole('dialog', { name: '通知', exact: true });
   const confirmation = page.locator('.dsc-archive-confirm__panel');
   const row = { sessionId: 'ordinary', seq: 20, time: 20, read: false };
@@ -6535,7 +6756,7 @@ test('sidebar notifications discards a late active archive confirmation for an e
 for (const floating of [false, true]) {
   test(`sidebar notifications hands active archive to the existing confirmation (${floating ? 'floating' : 'docked'})`, { skip: modelPickerBrowserSkip }, async t => {
     const { page, errors } = await archiveSettingsBrowser(t);
-    const bell = page.getByRole('button', { name: /^通知/ });
+    const bell = page.getByRole('button', { name: /^通知(?:，|$)/ });
     const shell = page.locator('#dsc-sidebar-card');
     const panel = page.getByRole('dialog', { name: '通知', exact: true });
     const confirmation = page.getByRole('dialog', { name: '停止并归档此聊天？', exact: true });
@@ -6576,7 +6797,7 @@ for (const floating of [false, true]) {
       [[['archive', 'ordinary', false], ['archive', 'ordinary', false], ['archive', 'ordinary', true]], [], []]);
     await mark.click();
     await page.waitForFunction(() => notificationReadCalls.length === 1);
-    assert.deepEqual(await page.evaluate(() => notificationReadCalls), [{ sessionId: 'ordinary', seq: 20 }]);
+    assert.deepEqual(await page.evaluate(() => notificationReadCalls), [{ id: fixtureCompletionId('ordinary', 20) }]);
     assert.deepEqual(errors, []);
   });
 }
@@ -6584,7 +6805,7 @@ for (const floating of [false, true]) {
 test('sidebar notifications waits for the archive baseline before offering navigation', { skip: modelPickerBrowserSkip }, async t => {
   const { page } = await archiveSettingsBrowser(t);
   const panel = page.getByRole('dialog', { name: '通知', exact: true });
-  await page.getByRole('button', { name: /^通知/ }).click();
+  await page.getByRole('button', { name: /^通知(?:，|$)/ }).click();
   await page.evaluate(() => {
     setNotificationArchives('pending', []);
     pushNotifications([{ sessionId: 'archived', seq: 5, time: 200, read: false }]);
@@ -6600,7 +6821,7 @@ test('sidebar notifications waits for the archive baseline before offering navig
 
 test('sidebar notifications marks only successful navigation or a stale target and resets its stream', { skip: modelPickerBrowserSkip }, async t => {
   const { page, errors } = await archiveSettingsBrowser(t);
-  const bell = page.getByRole('button', { name: /^通知/ });
+  const bell = page.getByRole('button', { name: /^通知(?:，|$)/ });
   const panel = page.getByRole('dialog', { name: '通知', exact: true });
   const ordinary = panel.getByRole('button', { name: '打开会话：普通对话' });
   const counts = () => page.evaluate(() => ({
@@ -6615,7 +6836,8 @@ test('sidebar notifications marks only successful navigation or a stale target a
   await page.evaluate(rows => { setNotificationDirectory('loading'); pushNotifications(rows); }, frame);
   await panel.getByText('正在加载会话…').first().waitFor();
   assert.equal(await panel.getByText('会话不可用').count(), 0);
-  assert.equal(await panel.getByRole('button').count(), 0);
+  assert.equal(await panel.getByRole('button', { name: '全部标为已读' }).isEnabled(), true);
+  assert.equal(await panel.locator('.dsc-notification-open').count(), 0);
   await page.evaluate(() => { setNotificationDirectory('ready'); window.failNotificationNavigation=true; });
   await ordinary.click();
   await panel.getByRole('alert').filter({ hasText: '无法打开测试会话' }).waitFor();
@@ -6648,7 +6870,8 @@ test('sidebar notifications marks only successful navigation or a stale target a
   await page.evaluate(rows => pushNotifications(rows.map(item => ({ ...item, read: item.sessionId === 'archived' }))), frame);
   await page.getByRole('button', { name: '通知，2 条未读' }).waitFor();
   assert.deepEqual(await counts(), {
-    reads: [{ sessionId: 'ordinary', seq: 4 }, { sessionId: 'archived', seq: 5 }], opened: ['ordinary', 'ordinary', 'ordinary'], archive: []
+    reads: [{ id: fixtureCompletionId('ordinary', 4) }, { id: fixtureCompletionId('archived', 5) }],
+    opened: ['ordinary', 'ordinary', 'ordinary'], archive: []
   });
 
   await staleRows.last().getByRole('button', { name: '标为已读' }).click();
@@ -6673,7 +6896,7 @@ test('sidebar notifications marks only successful navigation or a stale target a
 test('sidebar notifications stays interactive in a floating sidebar and fits a narrow viewport', { skip: modelPickerBrowserSkip }, async t => {
   const { page, errors } = await archiveSettingsBrowser(t, 1.5);
   const shell = page.locator('#dsc-sidebar-card');
-  const bell = page.getByRole('button', { name: /^通知/ });
+  const bell = page.getByRole('button', { name: /^通知(?:，|$)/ });
   const panel = page.getByRole('dialog', { name: '通知', exact: true });
   await page.setViewportSize({ width: 292, height: 300 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -6829,7 +7052,7 @@ test('floating sidebar command menu survives leaving the home rail', { skip: mod
 test('floating sidebar Escape dismisses command menu after notification archive cancellation', { skip: modelPickerBrowserSkip }, async t => {
   const { page, errors } = await archiveSettingsBrowser(t, 1, true);
   const shell = page.locator('#dsc-sidebar-card');
-  const bell = shell.getByRole('button', { name: /^通知/ });
+  const bell = shell.getByRole('button', { name: /^通知(?:，|$)/ });
   const workspace = shell.getByRole('button', { name: '项目菜单', exact: true });
   const project = page.getByRole('menu', { name: '项目菜单', exact: true });
   const inbox = page.getByRole('dialog', { name: '通知', exact: true });
@@ -6865,7 +7088,7 @@ test('floating sidebar Escape dismisses command menu after notification archive 
 test('floating sidebar preserves the notification inbox when a command menu closes', { skip: modelPickerBrowserSkip }, async t => {
   const { page, errors } = await archiveSettingsBrowser(t, 1, true);
   const shell = page.locator('#dsc-sidebar-card');
-  const bell = shell.getByRole('button', { name: /^通知/ });
+  const bell = shell.getByRole('button', { name: /^通知(?:，|$)/ });
   const workspace = shell.getByRole('button', { name: '项目菜单', exact: true });
   const project = page.getByRole('menu', { name: '项目菜单', exact: true });
   const inbox = page.getByRole('dialog', { name: '通知', exact: true });
