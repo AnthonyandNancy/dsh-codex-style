@@ -14650,3 +14650,70 @@ test('mountCodexBody installs one body mutation observer', async () => {
   for (const dispose of disposers.reverse()) dispose();
   assert.ok(mutationObservers[0].disconnects >= 1, 'body observer must disconnect on cleanup');
 });
+
+test('runtime derived source publishes only selected changes and releases upstream', async () => {
+  const { createDerivedSource } = await loadClientExports(
+    'createDerivedSource: typeof createDerivedSource === "function" ? createDerivedSource : undefined'
+  );
+  assert.equal(typeof createDerivedSource, 'function', 'missing createDerivedSource');
+  let value = 1;
+  const upstream = new Set();
+  const source = {
+    getSnapshot: () => value,
+    subscribe(listener) { upstream.add(listener); return () => upstream.delete(listener); }
+  };
+  const selected = createDerivedSource(source, snapshot => snapshot % 2);
+  let notifications = 0;
+  const off = selected.subscribe(() => { notifications += 1; });
+  assert.equal(selected.getSnapshot(), 1);
+  assert.equal(upstream.size, 1);
+  value = 3;
+  for (const listener of [...upstream]) listener();
+  assert.equal(notifications, 0, 'same selected value must not notify');
+  value = 4;
+  for (const listener of [...upstream]) listener();
+  assert.equal(notifications, 1, 'changed selected value notifies once');
+  assert.equal(selected.getSnapshot(), 0);
+  assert.equal(upstream.size, 1, 'one upstream subscription serves all listeners');
+  const off2 = selected.subscribe(() => {});
+  assert.equal(upstream.size, 1);
+  off2();
+  assert.equal(upstream.size, 1);
+  off();
+  assert.equal(upstream.size, 0, 'last listener releases upstream');
+
+  value = NaN;
+  const identity = createDerivedSource(source, snapshot => snapshot);
+  let identityNotifications = 0;
+  const offIdentity = identity.subscribe(() => { identityNotifications += 1; });
+  assert.equal(Number.isNaN(identity.getSnapshot()), true);
+  for (const listener of [...upstream]) listener();
+  assert.equal(identityNotifications, 0, 'NaN must stay equal under Object.is');
+  value = 0;
+  for (const listener of [...upstream]) listener();
+  assert.equal(identityNotifications, 1, 'signed zero change must notify');
+  assert.equal(Object.is(identity.getSnapshot(), 0), true);
+  value = -0;
+  for (const listener of [...upstream]) listener();
+  assert.equal(identityNotifications, 2, 'zero to signed zero must notify');
+  assert.equal(Object.is(identity.getSnapshot(), -0), true);
+  offIdentity();
+  assert.equal(upstream.size, 0, 'identity listener releases upstream');
+
+  const first = { id: 1 };
+  value = first;
+  const custom = createDerivedSource(source, snapshot => snapshot, (left, right) => left.id === right.id);
+  let customNotifications = 0;
+  const offCustom = custom.subscribe(() => { customNotifications += 1; });
+  assert.equal(custom.getSnapshot(), first);
+  value = { id: 1 };
+  for (const listener of [...upstream]) listener();
+  assert.equal(customNotifications, 0, 'custom equality must suppress otherwise-changed values');
+  assert.equal(custom.getSnapshot(), first);
+  value = { id: 2 };
+  for (const listener of [...upstream]) listener();
+  assert.equal(customNotifications, 1, 'custom equality must publish unequal values');
+  assert.equal(custom.getSnapshot(), value);
+  offCustom();
+  assert.equal(upstream.size, 0, 'custom listener releases upstream');
+});

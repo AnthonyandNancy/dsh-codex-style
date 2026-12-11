@@ -652,6 +652,11 @@ function SidebarSearchWindow({ ctx, id, archivedFilter, archive, onClose, onNavi
     : overlay;
 }
 
+function NotificationPanelSeat({ source, store, ...props }) {
+  const snapshot = useSource(store);
+  return h(NotificationPanel, { ...props, source, snapshot });
+}
+
 function makeSidebarChrome(ctx, sidebar, archive, archiveFallback, notifications) {
   const completions = createSessionCompletionTracker(ctx);
   ctx.effect(() => completions.start(), 'codex-style: unread session completions');
@@ -670,9 +675,11 @@ function makeSidebarChrome(ctx, sidebar, archive, archiveFallback, notifications
     const [searchOpen, setSearchOpen] = useState(false);
     const searchWindowId = 'dsc-sidebar-search-window';
     const [notificationOpen, setNotificationOpen] = useState(false);
-    const inbox = useSource(notifications?.store ?? EMPTY_WORKSPACE_VIEW_SOURCE);
     const canReadNotificationHistory = useRemoteAccess?.('session/events') !== false;
-    const unreadCount = inbox?.items.filter(item => !item.read).length ?? 0;
+    const unreadCount = useSource(useMemo(
+      () => notifications ? createDerivedSource(notifications.store, notificationUnreadCount) : EMPTY_UNREAD_SOURCE,
+      [notifications]
+    ));
     const notificationAnchor = useRef(null);
     const notificationPanel = useRef(null);
     const notificationArchive = useRef(null);
@@ -946,8 +953,9 @@ function makeSidebarChrome(ctx, sidebar, archive, archiveFallback, notifications
         ctx, id: searchWindowId, archivedFilter, archive, onClose: clearSearch,
         onNavigate: () => { clearSearch(); sidebar.hide(); }
       }),
-      inboxOpen && h(NotificationPanel, {
-        ctx, source: notifications, snapshot: inbox, anchor: notificationAnchor, panelRef: notificationPanel,
+      inboxOpen && h(NotificationPanelSeat, {
+        ctx, source: notifications, store: notifications.store,
+        anchor: notificationAnchor, panelRef: notificationPanel,
         id: SIDEBAR_NOTIFICATION_PANEL_ID, onClose: closeNotifications, anchorRevision: geometry,
         canReadHistory: canReadNotificationHistory, archive, onArchiveConfirm: handoffNotificationArchive,
         workspaceRequests: notificationWorkspaceRequests.current

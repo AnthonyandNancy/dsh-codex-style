@@ -89,6 +89,82 @@ function useSource(source) {
   const snapshot = useCallback(() => source.getSnapshot(), [source]);
   return useSyncExternalStore(subscribe, snapshot, snapshot);
 }
+
+function createDerivedSource(source, select, equal = Object.is) {
+  let ready = false;
+  let value;
+  const listeners = new Set();
+  let off;
+
+  const sync = () => {
+    const next = select(source.getSnapshot());
+    if (!ready) {
+      ready = true;
+      value = next;
+      return false;
+    }
+    if (equal(value, next)) return false;
+    value = next;
+    return true;
+  };
+
+  const notify = () => {
+    for (const listener of [...listeners]) {
+      try { listener(); } catch (error) { console.error('codex-style: derived source listener failed', error); }
+    }
+  };
+
+  return {
+    getSnapshot() {
+      sync();
+      return value;
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      if (listeners.size === 1) {
+        sync();
+        off = source.subscribe(() => {
+          if (sync()) notify();
+        });
+      }
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0 && off) {
+          off();
+          off = undefined;
+        }
+      };
+    }
+  };
+}
+
+function useDerivedSource(source, select, equal = Object.is) {
+  const derived = useMemo(() => createDerivedSource(source, select, equal), [source, select, equal]);
+  return useSource(derived);
+}
+
+function useActiveSource(source, active) {
+  const subscribe = useCallback(
+    listener => active ? source.subscribe(listener) : () => {},
+    [source, active]
+  );
+  const snapshot = useCallback(() => source.getSnapshot(), [source]);
+  return useSyncExternalStore(subscribe, snapshot, snapshot);
+}
+
+function useActiveDerivedSource(source, select, active, equal = Object.is) {
+  const derived = useMemo(() => createDerivedSource(source, select, equal), [source, select, equal]);
+  const subscribe = useCallback(
+    listener => active ? derived.subscribe(listener) : () => {},
+    [derived, active]
+  );
+  const snapshot = useCallback(() => derived.getSnapshot(), [derived]);
+  return useSyncExternalStore(subscribe, snapshot, snapshot);
+}
+
+const EMPTY_UNREAD_SOURCE = { getSnapshot: () => 0, subscribe: () => () => {} };
+const notificationUnreadCount = snapshot =>
+  Array.isArray(snapshot?.items) ? snapshot.items.reduce((count, item) => count + (item.read ? 0 : 1), 0) : 0;
 // 社区版提醒：宿主公开 Toast 固定顶部居中；用户要求右下角，这里沿用 shell.overlay 自绘轻量提醒。
 const COMMUNITY_NOTICE_TEXT = '检测到当前为社区版 DSH Desktop，不是 DeepSeek 官方版。本插件针对官方 DeepSeek Harness，效果可能一般。';
 const COMMUNITY_NOTICE_HOLD_MS = 6000;
