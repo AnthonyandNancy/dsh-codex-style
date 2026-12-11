@@ -652,6 +652,10 @@ function SidebarSearchWindow({ ctx, id, archivedFilter, archive, onClose, onNavi
     : overlay;
 }
 
+const EMPTY_UNREAD_SOURCE = { getSnapshot: () => 0, subscribe: () => () => {} };
+const notificationUnreadCount = snapshot =>
+  Array.isArray(snapshot?.items) ? snapshot.items.reduce((count, item) => count + (item.read ? 0 : 1), 0) : 0;
+
 function NotificationPanelSeat({ source, store, ...props }) {
   const snapshot = useSource(store);
   return h(NotificationPanel, { ...props, source, snapshot });

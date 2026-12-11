@@ -161,6 +161,10 @@ async function fixture(input) {
 }
 function all(node, predicate) {
   if (!node || typeof node !== 'object') return [];
+  if (node.type?.name === 'SessionRowStatus') {
+    const { source, sessionId, render } = node.props;
+    node = render(source.getSnapshot().get(sessionId));
+  }
   let children = node.children;
   // Search the settled fold state and leave transition timing to the browser fixture.
   if (typeof children[0] === 'function' && typeof node.props.open === 'boolean') {

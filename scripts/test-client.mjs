@@ -9629,7 +9629,7 @@ function readHostThemeSheets(asar) {
     .map(name => asar.read(styles + name + '.css').toString('utf8')).join('\n');
 }
 
-async function workspaceOverlayFixture(t, { showArchiveSettings = false, withHostCorners = false, withHostTheme = false, withPermission = false, mountWindow = null, hostWindows = {}, nativeMenuTargets } = {}) {
+async function workspaceOverlayFixture(t, { showArchiveSettings = false, withHostCorners = false, withHostTheme = false, withPermission = false, mountWindow = null, hostWindows = {}, nativeMenuTargets, initialActive = true, auditTitleObservers = false } = {}) {
   const asar = openModelPickerAsar(asarPath);
   const routes = new Map();
   let releaseVersion;
@@ -9668,7 +9668,15 @@ async function workspaceOverlayFixture(t, { showArchiveSettings = false, withHos
   const bundle = (await readFile(new URL('../lib/client.js', import.meta.url), 'utf8'))
     .replace('    return module.exports;', 'module.exports.fixture = { makeWorkspaceTree, CSS_TEXT, createArchiveFlow, createArchiveNotice, ArchiveNotice, ArchiveConfirmation, ArchiveSettingsSection, useWorkspaceView, useArchiveVisibility, makePermissionPicker, SkillsDetail, ImageAnnotationViewer, SKILLS_CSS_TEXT, IMAGE_ANNOTATIONS_CSS_TEXT, mountCodexTheme }; return module.exports;');
   routes.set('/plugin.js', ['text/javascript', bundle]);
-  routes.set('/', ['text/html', `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/host.css"><link rel="stylesheet" href="/vendor.css">${withHostTheme ? '<link rel="stylesheet" href="/host-theme.css">' : withHostCorners ? '<link rel="stylesheet" href="/host-corners.css">' : ''}</head><body data-dsh-codex-style="fixture" data-dsc-color-scheme="light" style="margin:0"><div id="fixture" style="width:min(320px, 100vw); margin-top:40px"></div><script type="module">
+  const titleAuditScript = auditTitleObservers ? `<script>
+window.__titleAudit={observers:0,targets:0,disconnects:0};
+(()=>{const Native=window.ResizeObserver;window.ResizeObserver=class extends Native{
+  constructor(callback){super(callback);this.titleObserver=false;}
+  observe(target,options){if(target instanceof Element&&(target.matches('.dsc-thread-title')||target.matches('.dsc-thread-title-text'))){if(!this.titleObserver){this.titleObserver=true;window.__titleAudit.observers+=1;}window.__titleAudit.targets+=1;}return super.observe(target,options);}
+  disconnect(){if(this.titleObserver)window.__titleAudit.disconnects+=1;return super.disconnect();}
+};})();
+</script>` : '';
+  routes.set('/', ['text/html', `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/host.css"><link rel="stylesheet" href="/vendor.css">${withHostTheme ? '<link rel="stylesheet" href="/host-theme.css">' : withHostCorners ? '<link rel="stylesheet" href="/host-corners.css">' : ''}</head><body data-dsh-codex-style="fixture" data-dsc-color-scheme="light" style="margin:0"><div id="fixture" style="width:min(320px, 100vw); margin-top:40px"></div>${titleAuditScript}<script type="module">
 import '/host.js';
 const hostWindowModules=new Map();
 let plugin;
@@ -9789,6 +9797,10 @@ const root=fixtureModules['react-dom/client'].createRoot(document.getElementById
 window.overlayFixture={ctx, a, b, nativeMenus,
   setArchivedFilter:archivedFilter=>view.set({archivedFilter}),
   setCwd:(id,cwd)=>{const state=catalog.getSnapshot();catalog.set({...state,byId:{...state.byId,[id]:{...state.byId[id],cwd}}});},
+  setStatus:(sessionId,status)=>{
+    const current=ctx.uiSession.sessionStatus.getSnapshot();
+    ctx.uiSession.sessionStatus.set(new Map(current).set(sessionId,status));
+  },
   resetConnection:()=>{archive.reset();for(const listener of resetListeners) listener();},
   finishDelete:result=>pendingDeletes.shift()(result), rejectDelete:message=>pendingDeletes.shift()(null,message),
   updateWorkspaceItems:items=>workspaces.set({...workspaces.getSnapshot(),items}),
@@ -9814,7 +9826,7 @@ if (${Boolean(mountWindow)}) await (${mountWindow?.toString() ?? '() => {}'})(Re
   pick: name => hostWindowModules.get('@deepseek-ai/dsh-client-ui-'+name)?.fixture,
   archiveUI: h(ArchiveConfirmation,{archive,locale:ctx.locale,workspaces})
 });
-else overlayFixture.render(true);
+else overlayFixture.render(${initialActive});
 </script></body></html>`]);
 
   const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
@@ -9838,6 +9850,46 @@ else overlayFixture.render(true);
   t.after(() => assert.deepEqual(errors, []));
   return { page, project, trigger, menu, open, errors };
 }
+
+test('title measurement bus batches targets and pauses while hidden', async () => {
+  const observers = [];
+  class FakeResizeObserver {
+    constructor(callback) { this.callback = callback; this.targets = new Set(); this.disconnected = false; observers.push(this); }
+    observe(target) { this.targets.add(target); }
+    unobserve(target) { this.targets.delete(target); }
+    disconnect() { this.disconnected = true; this.targets.clear(); }
+  }
+  const { createTitleMeasurementBus } = await loadClientExports(
+    'createTitleMeasurementBus: typeof createTitleMeasurementBus === "function" ? createTitleMeasurementBus : undefined',
+    { ResizeObserver: FakeResizeObserver }
+  );
+  assert.equal(typeof createTitleMeasurementBus, 'function');
+  const bus = createTitleMeasurementBus();
+  const calls = [];
+  const v1 = {}, t1 = {}, v2 = {}, t2 = {}, v3 = {}, t3 = {};
+  const off1 = bus.add(() => calls.push('a'), v1, t1);
+  const off2 = bus.add(() => calls.push('b'), v2, t2);
+  assert.equal(observers.length, 1);
+  assert.equal(observers[0].targets.size, 4);
+  assert.deepEqual(calls, ['a', 'b']);
+  observers[0].callback([{ target: v1 }, { target: t1 }, { target: v2 }]);
+  assert.deepEqual(calls, ['a', 'b', 'a', 'b'], 'viewport/text entries for one title dedupe');
+
+  bus.setActive(false);
+  assert.equal(observers[0].disconnected, true);
+  const off3 = bus.add(() => calls.push('c'), v3, t3);
+  assert.equal(observers.length, 1, 'hidden adds must not create an observer');
+  assert.deepEqual(calls, ['a', 'b', 'a', 'b'], 'hidden adds must not measure');
+  bus.setActive(true);
+  assert.equal(observers.length, 2);
+  assert.equal(observers[1].targets.size, 6);
+  assert.deepEqual(calls, ['a', 'b', 'a', 'b', 'a', 'b', 'c']);
+
+  off1();
+  off2();
+  off3();
+  assert.equal(observers[1].disconnected, true);
+});
 
 test('Windows selected project session title uses weight 550 without stroke', { skip: modelPickerBrowserSkip }, async t => {
   const { page } = await workspaceOverlayFixture(t);
@@ -9898,6 +9950,167 @@ test('Windows selected project session title uses weight 550 without stroke', { 
   });
   await activeBeta.waitFor({ state: 'detached' });
   assert.equal((await readTitle(betaProject)).stroke, 0);
+});
+
+test('sidebar titles share one observer and keep idle overflow state', { skip: modelPickerBrowserSkip }, async t => {
+  const { page } = await workspaceOverlayFixture(t);
+  const longTitle = '这是一个用于验证标题按需测量的超长会话标题'.repeat(6);
+  await page.evaluate(title => {
+    const Native = window.ResizeObserver;
+    window.__titleAudit = { observers: 0, targets: 0, disconnects: 0 };
+    window.ResizeObserver = class extends Native {
+      constructor(callback) {
+        super(callback);
+        this.titleObserver = false;
+      }
+      observe(target, options) {
+        if (target instanceof Element &&
+            (target.matches('.dsc-thread-title') || target.matches('.dsc-thread-title-text'))) {
+          if (!this.titleObserver) {
+            this.titleObserver = true;
+            window.__titleAudit.observers += 1;
+          }
+          window.__titleAudit.targets += 1;
+        }
+        return super.observe(target, options);
+      }
+      disconnect() {
+        if (this.titleObserver) window.__titleAudit.disconnects += 1;
+        return super.disconnect();
+      }
+    };
+    window.overlayFixture.replaceCatalog({
+      phase: 'ready',
+      ids: ['s1', 's2'],
+      byId: {
+        s1: { id: 's1', title, updatedAt: 200, retainedBy: { mainView: 1 } },
+        s2: { id: 's2', title: '会话摘要 Beta', cwd: 'C:/test/session-beta', updatedAt: 100 }
+      }
+    });
+    window.overlayFixture.unmountTree();
+  }, longTitle);
+  await page.evaluate(() => window.overlayFixture.render(true));
+  await page.waitForSelector('[data-dsc-sidebar-section="recent"] .dsc-thread');
+  await page.waitForTimeout(80);
+
+  const row = page.locator('[data-dsc-sidebar-section="recent"] .dsc-thread')
+    .filter({ hasText: longTitle });
+  assert.equal(await row.locator('.dsc-thread-title').getAttribute('data-overflow'), 'true',
+    'idle long titles must keep the existing static overflow presentation');
+  const initialAudit = await page.evaluate(() => window.__titleAudit);
+  const titleCount = await page.locator('.dsc-thread-title').count();
+  assert.equal(initialAudit.observers, 1, 'all mounted titles share one observer instance');
+  assert.equal(initialAudit.targets, titleCount * 2, 'the shared observer watches every mounted title viewport and text');
+  const titleStyle = await row.locator('.dsc-thread-title').evaluate(node => ({
+    shift: node.style.getPropertyValue('--dsc-title-shift'),
+    duration: node.style.getPropertyValue('--dsc-title-duration')
+  }));
+  assert.match(titleStyle.shift, /^-\d+(?:\.\d+)?px$/);
+  assert.match(titleStyle.duration, /^\d+(?:\.\d+)?s$/);
+
+  await row.hover();
+  await page.waitForTimeout(80);
+  const hoverAudit = await page.evaluate(() => window.__titleAudit);
+  assert.equal(hoverAudit.observers, initialAudit.observers, 'hover must not create another observer instance');
+  assert.equal(hoverAudit.targets, initialAudit.targets, 'hover must not add observation targets');
+
+  await page.evaluate(() => { document.getElementById('fixture').style.width = '180px'; });
+  await page.waitForTimeout(80);
+  const narrowStyle = await row.locator('.dsc-thread-title').evaluate(node => node.style.getPropertyValue('--dsc-title-shift'));
+  assert.ok(Math.abs(Number.parseFloat(narrowStyle)) >= Math.abs(Number.parseFloat(titleStyle.shift)),
+    'container width changes must remeasure the mounted titles');
+
+  await page.evaluate(() => window.overlayFixture.replaceCatalog({
+    phase: 'ready',
+    ids: ['s1', 's2'],
+    byId: {
+      s1: { id: 's1', title: '短标题', updatedAt: 200, retainedBy: { mainView: 1 } },
+      s2: { id: 's2', title: '会话摘要 Beta', cwd: 'C:/test/session-beta', updatedAt: 100 }
+    }
+  }));
+  const shortRow = page.locator('[data-dsc-sidebar-section="recent"] .dsc-thread')
+    .filter({ hasText: '短标题' });
+  await shortRow.waitFor();
+  assert.equal(await shortRow.locator('.dsc-thread-title').getAttribute('data-overflow'), 'false',
+    'title changes must remeasure without another observer');
+  const shortAudit = await page.evaluate(() => window.__titleAudit);
+  assert.equal(shortAudit.observers, initialAudit.observers,
+    'title changes must remeasure without another observer');
+
+  await page.evaluate(() => window.overlayFixture.render(false));
+  await page.waitForTimeout(80);
+  assert.ok(await page.evaluate(() => window.__titleAudit.disconnects) >= 1,
+    'hiding the sidebar tree must pause the shared title observer');
+});
+
+test('hidden initial sidebar mount defers title measurement until resume', { skip: modelPickerBrowserSkip }, async t => {
+  const { page } = await workspaceOverlayFixture(t, { initialActive: false, auditTitleObservers: true });
+  await page.waitForSelector('[data-dsc-sidebar-section="recent"] .dsc-thread');
+  await page.waitForTimeout(80);
+
+  const hiddenAudit = await page.evaluate(() => window.__titleAudit);
+  assert.equal(hiddenAudit.observers, 0, 'an initially hidden tree must not create a title observer');
+  assert.equal(hiddenAudit.targets, 0, 'an initially hidden tree must not observe title targets');
+  const hiddenOverflow = await page.locator('.dsc-thread-title').evaluateAll(
+    nodes => nodes.map(node => node.getAttribute('data-overflow')));
+  assert.ok(hiddenOverflow.length > 0);
+  assert.ok(hiddenOverflow.every(value => value === null),
+    'an initially hidden tree must not measure mounted titles');
+
+  await page.evaluate(() => window.overlayFixture.render(true));
+  await page.waitForTimeout(80);
+  const visibleAudit = await page.evaluate(() => window.__titleAudit);
+  const titleCount = await page.locator('.dsc-thread-title').count();
+  assert.equal(visibleAudit.observers, 1, 'visible resume must create the shared title observer');
+  assert.equal(visibleAudit.targets, titleCount * 2, 'visible resume must observe every title viewport and text');
+  const visibleOverflow = await page.locator('.dsc-thread-title').evaluateAll(
+    nodes => nodes.map(node => node.getAttribute('data-overflow')));
+  assert.ok(visibleOverflow.every(value => value === 'true' || value === 'false'),
+    'visible resume must measure every mounted title before paint');
+});
+
+test('unmounting an active tree pauses title measurement for a hidden remount', { skip: modelPickerBrowserSkip }, async t => {
+  const { page } = await workspaceOverlayFixture(t, { auditTitleObservers: true });
+  await page.waitForSelector('[data-dsc-sidebar-section="recent"] .dsc-thread');
+  await page.waitForTimeout(80);
+  const activeAudit = await page.evaluate(() => window.__titleAudit);
+  assert.equal(activeAudit.observers, 1);
+
+  await page.evaluate(() => window.overlayFixture.unmountTree());
+  await page.waitForTimeout(80);
+  const unmountedAudit = await page.evaluate(() => window.__titleAudit);
+  await page.evaluate(() => window.overlayFixture.render(false));
+  await page.waitForSelector('[data-dsc-sidebar-section="recent"] .dsc-thread');
+  await page.waitForTimeout(80);
+  const hiddenRemountAudit = await page.evaluate(() => window.__titleAudit);
+  assert.equal(hiddenRemountAudit.observers, unmountedAudit.observers,
+    'a hidden remount after unmount must not create a title observer');
+  assert.equal(hiddenRemountAudit.targets, unmountedAudit.targets,
+    'a hidden remount after unmount must not observe title targets');
+});
+
+test('sidebar tree resumes with the latest catalog and status snapshots', { skip: modelPickerBrowserSkip }, async t => {
+  const { page } = await workspaceOverlayFixture(t);
+  const hiddenTitle = '隐藏期间更新的超长会话标题'.repeat(6);
+  await page.evaluate(() => window.overlayFixture.render(false));
+  await page.evaluate(title => window.overlayFixture.replaceCatalog({
+    phase: 'ready',
+    ids: ['s1', 's2'],
+    byId: {
+      s1: { id: 's1', title, updatedAt: 200, retainedBy: { mainView: 1 } },
+      s2: { id: 's2', title: '隐藏期间开始运行的会话', updatedAt: 100 }
+    }
+  }), hiddenTitle);
+  await page.evaluate(() => window.overlayFixture.setStatus('s2', { running: true }));
+  await page.evaluate(() => window.overlayFixture.render(true));
+  const restored = page.locator('[data-dsc-sidebar-section="recent"] .dsc-thread')
+    .filter({ hasText: hiddenTitle });
+  await restored.waitFor();
+  assert.equal(await restored.locator('.dsc-thread-title').getAttribute('data-overflow'), 'true',
+    'hidden title changes must be measured before the tree becomes visible');
+  const running = page.locator('[data-dsc-sidebar-section="recent"] .dsc-thread')
+    .filter({ hasText: '隐藏期间开始运行的会话' });
+  await running.locator('.dsc-thread-running').waitFor();
 });
 
 function archiveRow(page, title = '会话摘要 Alpha') {
