@@ -616,7 +616,7 @@ Final record, derived from the actual working-tree diff:
 | `scripts/test-client.mjs` | Modify | Added shortcut/project/selectPanel fixture support; replaced search browser tests with ten tests covering isolation, geometry, categories, project/session/folder actions, IME/focus/selection, archived restore, stale async, narrow themes, large-catalog heartbeat, and icon parity; updated notification/search exclusivity selectors. |
 | `scripts/test-sidebar-recents.mjs` | Modify | Exported the pure projection helper and replaced obsolete tree-integrated search tests with projection tests for matching, first-project semantics, archive modes, limits, blank/subagent exclusion, and project title/path search. |
 | `scripts/test-theme.mjs` | Modify | Updated generated-CSS contracts for width, max height, row height, hidden scrollbar, z-index, modal ownership surface, and removal of sidebar-row search styles. |
-| `lib/client.js` | Modify | Regenerated only through `npm run build`; final generated client bundle is `1,041,918` bytes. |
+| `lib/client.js` | Modify | Regenerated only through `npm run build`; final generated client bundle is `1,033,097` bytes after checkout line-ending normalization. |
 
 No other files were modified.
 
@@ -681,7 +681,7 @@ No other files were modified.
 ### Build
 
 - [x] `npm run build` succeeds.
-- [x] `lib/client.js` is regenerated through the build: `1,041,918` bytes.
+- [x] `lib/client.js` is regenerated through the build: `1,033,097` bytes on the main checkout.
 - [x] Generated size/contract is recorded in the Execution Log.
 - [x] `git diff --check` passes (only existing CRLF normalization warnings).
 
@@ -837,7 +837,7 @@ Reason:
 
 Verification:
 
-- `npm run build`: PASS; client `1,041,918` bytes.
+- `npm run build`: PASS; client `1,033,097` bytes on the main checkout.
 - `node --test scripts/test-sidebar-recents.mjs`: `69/69 PASS`.
 - `node --test scripts/test-theme.mjs`: `23/23 PASS`.
 - Targeted search + notification browser suite: `11/11 PASS`.
