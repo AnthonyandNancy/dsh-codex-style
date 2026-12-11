@@ -581,7 +581,7 @@ Documentation must match the silent diff-only UI and preserve the existing build
   export DSC_BROWSER_CHANNEL='chrome'
   npm test
   ```
-  Result: `643/643` pass, `0` failures, `0` skipped.
+  Result: `661/661` pass on the integrated main+feature tree, `0` failures, `0` skipped.
 - [x] Generated `lib/client.js` contains the new panel/follow logic and the renderer no longer renders the removed source/notice copy.
 
 ### Build
@@ -693,7 +693,7 @@ Verification:
 - `npm run build`
 - `node --check lib/client.js`
 - `git diff --check`
-- Full suite: `643/643` pass, `0` failures, `0` skipped.
+- Full suite: `661/661` pass on the integrated main+feature tree, `0` failures, `0` skipped.
 - Lint/typecheck: `NOT CONFIGURED`.
 - Manual DSH Forge smoke test remains unchecked because the active profile does not explicitly enable the Forge bundle.
 
@@ -714,5 +714,24 @@ Verification:
 - `node --check lib/client.js`
 - Live follow tests: `3/3` pass.
 - Summary test group: `49/49` pass.
-- Full suite: `643/643` pass, `0` failures, `0` skipped.
+- Full suite: `661/661` pass on the integrated main+feature tree, `0` failures, `0` skipped.
 - Reviewer residual risk remains: the active DSH profile does not explicitly enable Forge, so the real mounted-runtime smoke test is still pending.
+
+### Main Integration Completed
+
+Modified:
+- `lib/client.js`
+- this implementation plan
+
+Changes:
+- Integrated latest `main` (notification read-all/retention work) into the feature branch with a merge commit.
+- Rebuilt `lib/client.js` from the combined source instead of trusting the generated conflict auto-merge.
+- Recorded the integrated-tree verification result.
+
+Verification:
+- Merge completed without conflicts.
+- `npm run build`
+- `node --check src/session-summary.js`
+- `node --check lib/client.js`
+- `git diff --check`
+- Full integrated suite: `661/661` pass, `0` failures, `0` skipped.
