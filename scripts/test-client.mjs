@@ -5736,6 +5736,9 @@ window.removeFloatingCommandWorkspace=()=>{
 };
 const notificationSessions=new Map();
 let selectedNotification;
+window.searchNewChatCalls=0;
+window.searchDirectoryCalls=0;
+window.searchWorkspaceCalls=[];
 const ctx={slots,effect(){},locale:createSnapshotStore('zh'),get:commandMenus?.get,
   on:(event,listener)=>{if(event==='connection/reset') commandReset.add(listener);return ()=>commandReset.delete(listener);},
   layout:{panelInfo:createSnapshotStore({activePanelId:null}),selectPanel(id){this.panelInfo.set({activePanelId:id})}},
@@ -5755,7 +5758,8 @@ const ctx={slots,effect(){},locale:createSnapshotStore('zh'),get:commandMenus?.g
       return act({binding});
     }
   },
-  workspaces:{list:createSnapshotStore({phase:'ready',items:fixtureWorkspaces,archivedSessionIds:['archived'],pinnedSessionIds:[]})},
+  workspaces:{list:createSnapshotStore({phase:'ready',items:fixtureWorkspaces,archivedSessionIds:['archived'],pinnedSessionIds:[]}),
+    async create(input){window.searchWorkspaceCalls.push(['create',input]);return {workspaceId:'search-workspace'};}},
   uiSession:{sessionStatus:createSnapshotStore(new Map())},
   uiWorkspace:{openSession(id){
     window.notificationNavigation.push(id);
@@ -5771,7 +5775,14 @@ const ctx={slots,effect(){},locale:createSnapshotStore('zh'),get:commandMenus?.g
     selectedNotification=id;
     ctx.layout.selectPanel(null);
     // Native openSession returns void before history is opened.
-  },archiveSession:id=>window.archiveMutations.push(['archive',id]),unarchiveSession:id=>window.archiveMutations.push(['unarchive',id])}
+  },async startSession(){window.searchNewChatCalls++;ctx.layout.selectPanel(null);},
+  async pickDirectory(){window.searchDirectoryCalls++;if(window.searchDirectoryError)throw Error(window.searchDirectoryError);return window.searchDirectoryPath??null;},
+  async openWorkspace(id){window.searchWorkspaceCalls.push(['open',id]);},
+  archiveSession:id=>window.archiveMutations.push(['archive',id]),
+  async unarchiveSession(id){
+    window.archiveMutations.push(['unarchive',id]);
+    if(window.holdSearchUnarchive) await new Promise(resolve=>{window.finishSearchUnarchive=resolve;});
+  }}
 };
 const notificationPinCalls=window.notificationPinCalls=[];
 window.configureNotificationWorkspaceActions=()=>{
@@ -5939,6 +5950,16 @@ window.finishNotificationFeed=()=>feeds.at(-1)?.finish();
 window.setNotificationDirectory=(phase,title='普通对话')=>{
   const previous=ctx.sessions.list.getSnapshot();
   ctx.sessions.list.set({...previous,phase,byId:{...previous.byId,ordinary:{...previous.byId.ordinary,title}}});
+};
+window.addSearchSessions=count=>{
+  const previous=ctx.sessions.list.getSnapshot();
+  const ids=[...previous.ids],byId={...previous.byId};
+  for(let index=0;index<count;index++){
+    const id='search-bulk-'+index;
+    ids.push(id);
+    byId[id]={id,title:'搜索批量 '+index,updatedAt:Date.now()-index};
+  }
+  ctx.sessions.list.set({...previous,ids,byId});
 };
 window.setNotificationArchives=(phase,archivedSessionIds)=>ctx.workspaces.list.set({...ctx.workspaces.list.getSnapshot(),phase,archivedSessionIds});
 window.showNotificationPreview=()=>sidebar.show('home');
@@ -6374,19 +6395,25 @@ test('sidebar notifications opens without marking read and keeps sidebar overlay
   await page.evaluate(() => mountArchiveView('first'));
   const view = page.getByRole('button', { name: '视图选项' });
   await bell.click();
+  await panel.waitFor();
   await search.click();
   await panel.waitFor({ state: 'hidden' });
-  const field = page.getByRole('textbox', { name: '搜索标题或项目' });
+  const dialog = page.getByRole('dialog', { name: '搜索对话与项目', exact: true });
+  const field = dialog.getByRole('searchbox', { name: '搜索标题或项目' });
   await field.fill('普通');
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+  assert.equal(await search.getAttribute('aria-expanded'), 'false');
   await bell.click();
-  await field.waitFor({ state: 'hidden' });
-  // The anchored dialog can cover this lower toolbar. Switch using keyboard rather than clicking through it.
-  await bell.focus();
-  for (let i = 0; i < 8 && !await view.evaluate(el => el === document.activeElement); i++) await page.keyboard.press('Tab');
-  assert.equal(await view.evaluate(el => el === document.activeElement), true);
+  await panel.waitFor();
+  assert.equal(await search.getAttribute('aria-expanded'), 'false', 'search cannot remain open above notifications');
+  await page.keyboard.press('Escape');
+  await panel.waitFor({ state: 'hidden' });
+  assert.equal(await bell.evaluate(el => el === document.activeElement), true);
+  await view.focus();
   await page.keyboard.press('Enter');
   await page.getByRole('menu', { name: '视图选项' }).waitFor();
-  await panel.waitFor({ state: 'hidden' });
+  assert.equal(await search.getAttribute('aria-expanded'), 'false');
   await bell.click();
   await panel.waitFor();
   await page.getByRole('menu', { name: '视图选项' }).waitFor({ state: 'hidden' });
@@ -6405,6 +6432,196 @@ test('sidebar notifications opens without marking read and keeps sidebar overlay
   assert.deepEqual(await readCalls(), []);
   await page.evaluate(() => unmountArchiveFixture());
   assert.deepEqual(await page.evaluate(() => notificationFeedCounts()), [1]);
+  assert.deepEqual(errors, []);
+});
+
+test('search window opens as a dialog and cancels with restored focus', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await archiveSettingsBrowser(t);
+  const trigger = page.getByRole('button', { name: '搜索对话与项目', exact: true });
+  await trigger.click();
+  const dialog = page.getByRole('dialog', { name: '搜索对话与项目', exact: true });
+  await dialog.waitFor();
+  const input = dialog.getByRole('searchbox', { name: '搜索标题或项目' });
+  assert.equal(await input.evaluate(node => node === document.activeElement), true);
+  assert.equal(await trigger.getAttribute('aria-haspopup'), 'dialog');
+  assert.equal(await trigger.getAttribute('aria-controls'), await dialog.getAttribute('id'));
+  assert.equal(await page.locator('.dsc-sidebar-search').count(), 0);
+  assert.equal(await page.locator('[data-dsc-search-results]').count(), 1);
+  assert.equal(await page.locator('.dsc-workspaces').count(), 1);
+  assert.deepEqual(await dialog.getByRole('group', { name: '搜索分类' }).getByRole('button').allTextContents(), ['全部', '操作', '聊天']);
+  await input.fill('没有任何匹配的搜索词');
+  await dialog.getByText('没有匹配的对话', { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+  assert.equal(await trigger.evaluate(node => node === document.activeElement), true);
+  await trigger.click();
+  await dialog.waitFor();
+  assert.equal(await input.inputValue(), '');
+  await dialog.getByRole('button', { name: '关闭搜索' }).click();
+  await dialog.waitFor({ state: 'detached' });
+  assert.deepEqual(errors, []);
+});
+
+test('search window uses real chat and folder actions', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await archiveSettingsBrowser(t);
+  const trigger = page.getByRole('button', { name: '搜索对话与项目', exact: true });
+  await trigger.click();
+  const dialog = page.getByRole('dialog', { name: '搜索对话与项目', exact: true });
+  await dialog.waitFor();
+  await dialog.locator('[data-dsc-search-action="new-chat"]').click();
+  await dialog.waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => window.searchNewChatCalls), 1);
+  await trigger.click();
+  await dialog.waitFor();
+  await dialog.locator('[data-dsc-search-action="open-folder"]').click();
+  assert.equal(await page.evaluate(() => window.searchDirectoryCalls), 1);
+  assert.equal(await dialog.isVisible(), true, 'native cancellation keeps the search window');
+  await page.evaluate(() => { window.searchDirectoryPath = 'C:/search-example'; });
+  await dialog.locator('[data-dsc-search-action="open-folder"]').click();
+  await dialog.waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => window.searchWorkspaceCalls.at(-1)), ['open', 'search-workspace']);
+  await trigger.click();
+  await dialog.waitFor();
+  await dialog.getByRole('searchbox', { name: '搜索标题或项目' }).fill('普通');
+  await dialog.locator('[data-dsc-search-session="ordinary"] .dsc-thread-main').click();
+  await dialog.waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => window.notificationNavigation.at(-1)), 'ordinary');
+  assert.deepEqual(errors, []);
+});
+
+test('search window protects IME Enter and navigates results by keyboard', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await archiveSettingsBrowser(t);
+  const trigger = page.getByRole('button', { name: '搜索对话与项目', exact: true });
+  await trigger.click();
+  const dialog = page.getByRole('dialog', { name: '搜索对话与项目', exact: true });
+  await dialog.waitFor();
+  const input = dialog.getByRole('searchbox', { name: '搜索标题或项目' });
+  await input.evaluate(node => node.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })));
+  await page.keyboard.press('Enter');
+  assert.equal(await dialog.isVisible(), true, 'IME Enter must not run the first action');
+  assert.equal(await page.evaluate(() => window.searchNewChatCalls), 0);
+  await input.evaluate(node => node.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true })));
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await dialog.locator('[data-dsc-search-action="new-chat"]').evaluate(node => node === document.activeElement), true);
+  await page.keyboard.press('Enter');
+  await dialog.waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => window.searchNewChatCalls), 1);
+  assert.deepEqual(errors, []);
+});
+
+test('search window keeps a floating sidebar open across blur and mask dismissal', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await archiveSettingsBrowser(t);
+  await page.evaluate(() => {
+    document.getElementById('archive-frame').setAttribute('data-sidebar-collapsed', '');
+    window.dispatchEvent(new Event('resize'));
+    window.showNotificationPreview();
+  });
+  await page.waitForFunction(() => document.querySelector('#dsc-sidebar-card')?.dataset.mode === 'floating');
+  const shell = page.locator('#dsc-sidebar-card');
+  assert.equal(await shell.getAttribute('data-open'), 'true');
+  const trigger = page.getByRole('button', { name: '搜索对话与项目', exact: true });
+  await trigger.click();
+  const dialog = page.getByRole('dialog', { name: '搜索对话与项目', exact: true });
+  await dialog.waitFor();
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  assert.equal(await dialog.isVisible(), true, 'window blur must not close search or its floating chrome');
+  assert.equal(await shell.getAttribute('data-open'), 'true');
+  await page.locator('.dsc-modal__mask').click({ position: { x: 2, y: 2 } });
+  await dialog.waitFor({ state: 'detached' });
+  assert.equal(await shell.getAttribute('data-open'), 'true');
+  assert.equal(await trigger.evaluate(node => node === document.activeElement), true);
+  assert.deepEqual(errors, []);
+});
+
+test('search window restores an archived chat without opening it', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await archiveSettingsBrowser(t);
+  await page.evaluate(() => mountArchiveView('next'));
+  const trigger = page.getByRole('button', { name: '搜索对话与项目', exact: true });
+  await trigger.click();
+  const dialog = page.getByRole('dialog', { name: '搜索对话与项目', exact: true });
+  await dialog.waitFor();
+  await dialog.getByRole('searchbox', { name: '搜索标题或项目' }).fill('已归档样本');
+  await dialog.locator('[data-dsc-search-session="archived"] .dsc-thread-main').click();
+  await dialog.waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => window.archiveMutations.at(-1)), ['unarchive', 'archived']);
+  assert.deepEqual(errors, []);
+});
+
+test('search window ignores a late navigation from a replaced window', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await archiveSettingsBrowser(t);
+  await page.evaluate(() => { mountArchiveView('next'); window.holdSearchUnarchive = true; });
+  const trigger = page.getByRole('button', { name: '搜索对话与项目', exact: true });
+  await trigger.click();
+  const dialog = page.getByRole('dialog', { name: '搜索对话与项目', exact: true });
+  await dialog.waitFor();
+  const input = dialog.getByRole('searchbox', { name: '搜索标题或项目' });
+  await input.fill('已归档样本');
+  await dialog.locator('[data-dsc-search-session="archived"] .dsc-thread-main').click();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+  await trigger.click();
+  await dialog.waitFor();
+  await page.evaluate(() => window.finishSearchUnarchive());
+  await page.waitForTimeout(50);
+  assert.equal(await dialog.isVisible(), true, 'a stale restore must not close the replacement search window');
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+  assert.deepEqual(errors, []);
+});
+
+test('search window fits narrow short surfaces in both themes', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await archiveSettingsBrowser(t);
+  await page.evaluate(() => window.addSearchSessions(30));
+  await page.setViewportSize({ width: 390, height: 360 });
+  const trigger = page.getByRole('button', { name: '搜索对话与项目', exact: true });
+  await trigger.click();
+  const dialog = page.getByRole('dialog', { name: '搜索对话与项目', exact: true });
+  await dialog.waitFor();
+  const metrics = await dialog.evaluate(node => {
+    const panel = node.getBoundingClientRect();
+    const categories = node.querySelector('.dsc-search-categories').getBoundingClientRect();
+    const tree = node.querySelector('.dsc-search-results > .dsc-tree-scroll');
+    return {
+      left: panel.left,
+      right: panel.right,
+      top: panel.top,
+      bottom: panel.bottom,
+      width: panel.width,
+      height: panel.height,
+      viewport: [innerWidth, innerHeight],
+      categoryBottom: categories.bottom,
+      categoryHeight: categories.height,
+      scrollable: tree.scrollHeight > tree.clientHeight,
+      panelOverflow: node.scrollHeight > node.clientHeight + 1
+    };
+  });
+  assert.ok(metrics.left >= 0 && metrics.right <= metrics.viewport[0]);
+  assert.ok(metrics.top >= 0 && metrics.bottom <= metrics.viewport[1]);
+  assert.ok(metrics.width > 0 && metrics.width <= metrics.viewport[0]);
+  assert.ok(metrics.categoryHeight > 0 && metrics.categoryBottom <= metrics.viewport[1]);
+  assert.equal(metrics.scrollable, true, 'long results scroll inside the fixed panel');
+  assert.equal(metrics.panelOverflow, false, 'the window owns no outer scrolling');
+  const light = await dialog.evaluate(node => getComputedStyle(node).backgroundColor);
+  await page.evaluate(() => { document.body.dataset.dscColorScheme = 'dark'; });
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.dsc-search-dialog')).backgroundColor !== 'rgb(255, 255, 255)');
+  const dark = await dialog.evaluate(node => getComputedStyle(node).backgroundColor);
+  assert.notEqual(dark, light);
+  assert.deepEqual(errors, []);
+});
+
+test('search window entry matches the adjacent bell without resizing other icons', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await archiveSettingsBrowser(t);
+  const search = page.getByRole('button', { name: '搜索对话与项目', exact: true });
+  const bell = page.getByRole('button', { name: /^通知(?:，|$)/ });
+  await bell.waitFor();
+  const [s, b, si, bi] = await Promise.all([
+    search.boundingBox(), bell.boundingBox(), search.locator('svg').boundingBox(), bell.locator('svg').boundingBox()
+  ]);
+  assert.deepEqual([s.width, s.height, b.width, b.height], [24, 24, 24, 24]);
+  assert.deepEqual([si.width, si.height, bi.width, bi.height], [20, 20, 20, 20]);
+  assert.ok(Math.abs(si.y + si.height / 2 - bi.y - bi.height / 2) <= 1);
+  assert.ok(Math.abs(si.x + si.width / 2 - s.x - s.width / 2) <= 1);
+  assert.ok(Math.abs(bi.x + bi.width / 2 - b.x - b.width / 2) <= 1);
   assert.deepEqual(errors, []);
 });
 

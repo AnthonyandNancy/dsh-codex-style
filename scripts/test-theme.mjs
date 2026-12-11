@@ -215,6 +215,19 @@ test('composer width axis and active row styles ship in the generated bundle', a
   assert.match(css, /\.dsc-collapsed-new-chat \.dsc-icon-button > svg\s*\{[^}]*width:\s*16px[^}]*height:\s*16px/);
 });
 
+test('search window styles keep large entry icons local', async () => {
+  const bundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
+  const hit = bundle.match(/\bconst\s+CSS_TEXT\s*=\s*("(?:\\.|[^"\\])*");/);
+  assert.ok(hit, 'generated CSS_TEXT literal must exist');
+  const css = JSON.parse(hit[1]);
+  assert.match(css, /\.dsc-icon-button > svg\s*\{[^}]*width:\s*16px[^}]*height:\s*16px/);
+  assert.match(css, /\.dsc-sidebar__header-actions \.dsc-search-trigger > svg\s*\{[^}]*width:\s*var\(--cx-icon-lg,\s*20px\)[^}]*height:\s*var\(--cx-icon-lg,\s*20px\)/);
+  assert.match(css, /\.dsc-modal\.dsc-search-overlay\s*\{[^}]*z-index:\s*9999/);
+  assert.match(css, /\.dsc-modal__panel\.dsc-search-dialog\s*\{[^}]*width:\s*min\(520px,\s*92vw,\s*100%\)/);
+  assert.match(css, /\.dsc-search-dialog[^}]*backdrop-filter:\s*none/);
+  assert.match(css, /\.dsc-search-categories/);
+});
+
 test('hero workspace presentation ships exact marker-scoped geometry and material', async () => {
   const bundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
   const css = JSON.parse(bundle.match(/\bconst\s+CSS_TEXT\s*=\s*("(?:\\.|[^"\\])*")\s*;/)[1]);

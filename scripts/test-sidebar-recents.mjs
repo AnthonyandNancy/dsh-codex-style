@@ -1032,6 +1032,42 @@ test('recent mounts 20 conversations at a time and search can find the remainder
   assert.deepEqual(ids(initial.render({ query: 'standalone-60' })), ['standalone-60']);
 });
 
+test('search window reuses the complete catalog and keeps normal sidebar state', async () => {
+  const f = await fixture();
+  const before = ids(recent(f.render()));
+  const matches = f.render({ searchDialog: true, searchKind: 'chats', query: ' ALPHA ' });
+  assert.deepEqual(ids(matches), ['a']);
+  assert.equal(all(matches, n => n.props['data-dsc-search-results'] !== undefined).length, 1);
+  assert.equal(all(matches, n => n.props.className?.split(' ').includes('dsc-tree-tools')).length, 0);
+  assert.deepEqual(ids(recent(f.render())), before);
+});
+
+test('search window exposes only supported action and chat groups', async () => {
+  const f = await fixture();
+  const allResults = f.render({ searchDialog: true, searchKind: 'all', query: '' });
+  assert.deepEqual(
+    all(allResults, n => n.props['data-dsc-search-action']).map(n => n.props['data-dsc-search-action']),
+    ['new-chat', 'open-folder']
+  );
+  const actionResults = f.render({ searchDialog: true, searchKind: 'actions', query: '新聊天' });
+  assert.equal(rows(actionResults).length, 0);
+  assert.deepEqual(
+    all(actionResults, n => n.props['data-dsc-search-action']).map(n => n.props['data-dsc-search-action']),
+    ['new-chat']
+  );
+  const chats = f.render({ searchDialog: true, searchKind: 'chats', query: '' });
+  assert.equal(all(chats, n => n.props['data-dsc-search-action']).length, 0);
+});
+
+test('search window limits initial recent rows but not a real query', async () => {
+  const sessions = Array.from({ length: 25 }, (_, index) => ({
+    id: 'search-' + index, title: 'Search chat ' + index, updatedAt: index
+  }));
+  const f = await fixture({ sessions });
+  assert.equal(rows(f.render({ searchDialog: true, searchKind: 'chats', query: '   ' })).length, 20);
+  assert.deepEqual(ids(f.render({ searchDialog: true, searchKind: 'chats', query: 'Search chat 0' })), ['search-0']);
+});
+
 test('recent group folds independently and restores its loaded page on reopen', async () => {
   const data = paginationData(), f = await fixture(data);
   const toggle = tree => all(tree, byClass('dsc-recent-toggle'))[0];

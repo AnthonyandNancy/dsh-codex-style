@@ -376,6 +376,113 @@ function useArchiveVisibility({ ready, store, snapshot }, archiveFallback) {
   return { mode, write };
 }
 
+function searchWindowKeyDown(event, close, composing = false, suspended = false) {
+  const panel = event.currentTarget;
+  if (event.defaultPrevented || suspended || !panel.contains(event.target)) return;
+  const native = event.nativeEvent || event;
+  const ime = composing || native.isComposing || native.keyCode === 229;
+  if (ime && ['Enter', 'Escape', 'ArrowDown', 'ArrowUp'].includes(event.key)) {
+    event.preventDefault();
+    event.stopPropagation();
+    return;
+  }
+  if (hasBlockingWindow(panel.ownerDocument, panel)) return;
+  if (event.key === 'Escape' || event.key === 'Tab') {
+    windowFormKeyDown(event, close, composing);
+    return;
+  }
+  const input = event.target.matches('[data-dsc-search-input]');
+  const result = event.target.matches('[data-dsc-search-action], .dsc-thread-main');
+  if (!input && !result) return;
+  const items = Array.from(panel.querySelectorAll('[data-dsc-search-action], .dsc-thread-main'))
+    .filter(archiveFocusAvailable);
+  if (event.key === 'Enter' && input) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!native.repeat) items[0]?.click();
+    return;
+  }
+  if (!['ArrowDown', 'ArrowUp'].includes(event.key) || !items.length) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const index = items.indexOf(panel.ownerDocument.activeElement);
+  const next = index < 0 ? (event.key === 'ArrowDown' ? 0 : items.length - 1)
+    : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+  items[next].focus({ preventScroll: true });
+}
+
+function SidebarSearchWindow({
+  id, query, kind, inputRef, anchor, onQueryChange,
+  onKindChange, onClose, archive, suspended, children
+}) {
+  const panel = useRef(null);
+  const composing = useRef(false);
+  const restore = useRef(false);
+  const subscribe = useCallback(fn => archive.confirmation.subscribe(fn), [archive.confirmation]);
+  const snapshot = useCallback(() => archive.confirmation.getSnapshot(), [archive.confirmation]);
+  const confirmation = useSyncExternalStore(subscribe, snapshot, snapshot);
+  const blocked = suspended || Boolean(confirmation);
+  const close = () => {
+    const node = panel.current;
+    if (blocked || !node || hasBlockingWindow(node.ownerDocument, node)) return;
+    restore.current = true;
+    onClose?.();
+  };
+  useLayoutEffect(() => {
+    const node = panel.current;
+    if (!blocked && node && !hasBlockingWindow(node.ownerDocument, node)) {
+      const active = node.ownerDocument.activeElement;
+      if (active === node.ownerDocument.body || !node.contains(active)) inputRef?.current?.focus();
+    }
+  }, [blocked, inputRef]);
+  useLayoutEffect(() => {
+    const doc = panel.current?.ownerDocument;
+    return () => {
+      if (restore.current && doc) queueMicrotask(() =>
+        restoreWindowFormFocus(doc, { opener: anchor?.current }));
+    };
+  }, [anchor]);
+  const overlay = h('div', {
+    className: 'dsc-ui dsc-modal dsc-search-overlay', 'data-dsc-search-overlay': ''
+  },
+    h('div', {
+      className: 'dsc-modal__mask', 'aria-hidden': true,
+      onMouseDown: event => event.preventDefault(), onClick: close
+    }),
+    h('div', {
+      ref: panel, id, tabIndex: -1,
+      className: 'dsc-modal__panel dsc-search-dialog', role: 'dialog',
+      'aria-modal': blocked ? undefined : true,
+      'aria-labelledby': id + '-title', 'aria-describedby': id + '-description',
+      onKeyDown: event => searchWindowKeyDown(event, close, composing.current, blocked)
+    },
+      h('h2', { id: id + '-title', className: 'dsc-search-sr-only' }, '搜索对话与项目'),
+      h('p', { id: id + '-description', className: 'dsc-search-sr-only' },
+        '搜索会话标题或首个关联项目名称，可选择新聊天或打开文件夹。'),
+      h('div', { className: 'dsc-search-input-row' },
+        h('input', {
+          ref: inputRef, type: 'search', value: query,
+          'data-dsc-search-input': '', 'aria-label': '搜索标题或项目',
+          placeholder: '搜索对话与项目', autoComplete: 'off',
+          onChange: event => onQueryChange?.(event.target.value),
+          ...windowFormComposition(composing)
+        }),
+        h('button', {
+          type: 'button', className: 'dsc-search-close',
+          'aria-label': '关闭搜索', onClick: close
+        }, h(Icon, { name: 'close' }))),
+      children,
+      h('div', { className: 'dsc-search-categories', role: 'group', 'aria-label': '搜索分类' },
+        [['all', '全部'], ['actions', '操作'], ['chats', '聊天']].map(([value, title]) =>
+          h('button', {
+            key: value, type: 'button', 'aria-pressed': value === kind,
+            onClick: () => onKindChange?.(value)
+          }, title)))));
+  return typeof document !== 'undefined' && document?.body && typeof createPortal === 'function'
+    ? createPortal(overlay, document.body)
+    : overlay;
+}
+
 function makeSidebarChrome(ctx, sidebar, archive, archiveFallback, notifications) {
   const completions = createSessionCompletionTracker(ctx);
   ctx.effect(() => completions.start(), 'codex-style: unread session completions');
@@ -392,6 +499,9 @@ function makeSidebarChrome(ctx, sidebar, archive, archiveFallback, notifications
     const { mode: archivedFilter } = useArchiveVisibility(workspaceView, archiveFallback);
     const canUseViewMenu = typeof view?.actions?.setGroupBy === 'function' && typeof view.actions.setOrderBy === 'function';
     const [searchOpen, setSearchOpen] = useState(false);
+    const [searchKind, setSearchKind] = useState('all');
+    const searchWindowId = 'dsc-sidebar-search-window';
+    const searchOccurrence = useRef(0);
     const [notificationOpen, setNotificationOpen] = useState(false);
     const inbox = useSource(notifications?.store ?? EMPTY_WORKSPACE_VIEW_SOURCE);
     const canReadNotificationHistory = useRemoteAccess?.('session/events') !== false;
@@ -453,7 +563,8 @@ function makeSidebarChrome(ctx, sidebar, archive, archiveFallback, notifications
     const shown = geometry !== null && visibleCategory !== null;
     if (shown) presentation.current = { category: visibleCategory, mode: collapsed ? 'floating' : 'docked' };
     const { category, mode } = presentation.current;
-    useEffect(() => { if (shown && searchOpen && category === 'home') search.current?.focus(); }, [shown, searchOpen, category]);
+    const searchVisible = searchOpen && shown && category === 'home';
+    useLayoutEffect(() => { if (searchVisible) sidebar.hold(); }, [searchVisible, sidebar]);
     // 浮卡及其两个独立 portal 属于同一次菜单会话。
     const viewMenuOpen = !!viewMenu && canUseViewMenu && shown && category === 'home';
     useEffect(() => { if (!canUseViewMenu || !shown || category !== 'home') setViewMenu(null); }, [canUseViewMenu, shown, category]);
@@ -472,21 +583,21 @@ function makeSidebarChrome(ctx, sidebar, archive, archiveFallback, notifications
       () => notificationArchive.current && archive.isPending(notificationArchive.current), [archive]);
     const onCommandMenuOpenChange = useCallback(open => {
       if (!sidebar.setCommandMenuOpen(open) || open) return;
-      // 命令菜单释放后，仍挂载的视图或通知浮层继续保活。
-      if (viewRootPanel.current || notificationPanel.current || ownsNotificationArchive()) return;
+      // 命令菜单释放后，仍挂载的视图、通知或搜索浮层继续保活。
+      if (searchVisible || viewRootPanel.current || notificationPanel.current || ownsNotificationArchive()) return;
       const shell = shellElement.current;
       const { collapsed, preview } = sidebar.store.getSnapshot();
       const focus = document.activeElement;
       // React 的焦点捕获也涵盖菜单交接的编辑/移除对话框。
       if (collapsed && preview && shell && !shell.matches(':hover') &&
           !shell.contains(focus) && insideFocus.current !== focus) sidebar.leave();
-    }, [sidebar, ownsNotificationArchive]);
+    }, [sidebar, ownsNotificationArchive, searchVisible]);
     const leaveShell = () => {
-      if (!viewMenuOpen && !inboxOpen && !ownsNotificationArchive()) sidebar.leave();
+      if (!searchVisible && !viewMenuOpen && !inboxOpen && !ownsNotificationArchive()) sidebar.leave();
     };
     useEffect(() => {
       const floating = collapsed && Boolean(preview);
-      if (!floating && !inboxOpen) return;
+      if (searchVisible || (!floating && !inboxOpen)) return;
       const outside = e => {
         if (ownsNotificationArchive()) return;
         if (viewMenuOpen && isInsideMenuTarget(e.target, viewRootPanel, [viewChildPanel, viewAnchor])) return;
@@ -504,21 +615,39 @@ function makeSidebarChrome(ctx, sidebar, archive, archiveFallback, notifications
       }
       window.addEventListener('blur', blur);
       return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape); window.removeEventListener('blur', blur); };
-    }, [collapsed, preview, viewMenuOpen, inboxOpen, closeNotifications, ownsNotificationArchive]);
+    }, [collapsed, preview, viewMenuOpen, inboxOpen, closeNotifications, ownsNotificationArchive, searchVisible]);
     const run = async action => { setError(''); try { await action(); } catch (e) { setError(errorText(e)); } };
     const pick = id => run(() => { ctx.layout.selectPanel(id); sidebar.hide(); });
     const moreAction = action => run(() => {
       action();
       sidebar.hide();
     });
-    const clearSearch = () => { setSearchOpen(false); setQuery(''); };
-    const closeSearch = () => { clearSearch(); searchAnchor.current?.focus(); };
+    const clearSearch = () => {
+      searchOccurrence.current += 1;
+      setSearchOpen(false);
+      setQuery('');
+      setSearchKind('all');
+    };
     const closeView = () => setViewMenu(null);
     const openSearch = () => {
       closeNotifications(); closeView();
+      searchOccurrence.current += 1;
       if (collapsed) sidebar.show('home'); else pick(null);
       setSearchOpen(true);
     };
+    useEffect(() => {
+      if (!searchOpen || !shown || category === 'home') return;
+      searchOccurrence.current += 1;
+      setSearchOpen(false);
+      setQuery('');
+      setSearchKind('all');
+    }, [searchOpen, shown, category]);
+    const searchSequence = searchOccurrence.current;
+    const onTreeNavigate = searchVisible ? () => {
+      if (searchSequence !== searchOccurrence.current) return;
+      clearSearch();
+      sidebar.hide();
+    } : () => sidebar.hide();
     const toggleNotifications = () => {
       clearSearch(); closeView();
       if (!inboxOpen) sidebar.hold();
@@ -630,11 +759,23 @@ function makeSidebarChrome(ctx, sidebar, archive, archiveFallback, notifications
               onClick: toggleNotifications
             }, h(PrototypeIcon, { name: 'notificationBell' }),
               unreadCount > 0 && h('span', { className: 'dsc-notification-indicator', 'aria-hidden': true })),
-            h('button', { type: 'button', ref: searchAnchor, className: 'dsc-icon-button', title: '搜索对话与项目', 'aria-label': '搜索对话与项目', 'aria-expanded': searchOpen, onClick: openSearch }, h(Icon, { name: 'search' })))),
-        category === 'home' && h('button', { type: 'button', className: 'dsc-new-chat', title: '新聊天', onClick: () => { setSearchOpen(false); setQuery(''); run(() => { ctx.uiWorkspace.startSession(); sidebar.hide(); }); } }, h(PrototypeIcon, { name: 'siteNewChat', className: 'dsc-site-icon' }), h('span', null, '新聊天')),
-        category === 'home' && searchOpen && h('label', { className: 'dsc-search dsc-sidebar-search' }, h(Icon, { name: 'search' }), h('input', { ref: search, value: query, onChange: e => setQuery(e.target.value), onKeyDown: e => { if (e.key === 'Escape') { e.preventDefault(); closeSearch(); } }, placeholder: '搜索标题或项目', 'aria-label': '搜索标题或项目' }), h('button', { type: 'button', onClick: closeSearch, 'aria-label': '关闭搜索' }, '×')),
+            h('button', {
+              type: 'button', ref: searchAnchor, className: 'dsc-icon-button dsc-search-trigger',
+              title: '搜索对话与项目', 'aria-label': '搜索对话与项目',
+              'aria-haspopup': 'dialog', 'aria-expanded': searchVisible,
+              'aria-controls': searchVisible ? searchWindowId : undefined,
+              onClick: openSearch
+            }, h(Icon, { name: 'search' })))),
+        category === 'home' && h('button', { type: 'button', className: 'dsc-new-chat', title: '新聊天', onClick: () => { clearSearch(); run(() => { ctx.uiWorkspace.startSession(); sidebar.hide(); }); } }, h(PrototypeIcon, { name: 'siteNewChat', className: 'dsc-site-icon' }), h('span', null, '新聊天')),
         h(ErrorLine, { text: error }),
-        category === 'home' ? h(Tree, { query, tools: false, active: shown, onNavigate: sidebar.hide, renderFactorySlot, useRemoteAccess, view: viewState, archivedFilter, viewAnchor, viewMenuOpen, onToggleViewMenu: canUseViewMenu ? toggleView : undefined, onSessionOrder: typeof view?.actions?.setSessionOrder === 'function' ? (workspaceId, order, initialOrders) => view.actions.setSessionOrder(workspaceId, order, initialOrders) : undefined, onActiveOrders: receiveActiveOrders, onCommandMenuOpenChange }) : category === 'more' ? h('div', { className: 'dsc-secondary-nav' },
+        category === 'home' ? h(Tree, {
+          query, tools: false, active: shown, onNavigate: onTreeNavigate, renderFactorySlot, useRemoteAccess, view: viewState, archivedFilter,
+          viewAnchor, viewMenuOpen, onToggleViewMenu: canUseViewMenu ? toggleView : undefined,
+          onSessionOrder: typeof view?.actions?.setSessionOrder === 'function' ? (workspaceId, order, initialOrders) => view.actions.setSessionOrder(workspaceId, order, initialOrders) : undefined,
+          onActiveOrders: receiveActiveOrders, onCommandMenuOpenChange,
+          searchDialog: searchVisible, searchKind, searchWindowId, searchAnchor, searchInputRef: search,
+          onSearchQueryChange: setQuery, onSearchKindChange: setSearchKind, onSearchClose: clearSearch
+        }) : category === 'more' ? h('div', { className: 'dsc-secondary-nav' },
           h('p', { className: 'dsc-more-hint' }, '点击名称打开页面，点击图钉管理固定。', h('br'), '也可右键导航图标快捷取消固定。'),
           moreRows.length > 0 && [false, true].map(pinned => {
             const rows = moreRows.filter(row => row.pinned === pinned);
