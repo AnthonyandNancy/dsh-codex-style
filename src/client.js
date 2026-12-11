@@ -2727,8 +2727,10 @@ function apply(ctx) {
         console.warn('codex-style: 无法挂载通知服务', error);
       });
     }, 'codex-style: notification remote methods');
-    scope.inject(['remote', 'remote.codexStyleNotifications'], inner =>
-      inner.effect(() => notifications.start(inner), 'codex-style: notification inbox'));
+    scope.inject(['remote', 'remote.codexStyleNotifications', 'uiSession'], inner => {
+      inner.effect(() => notifications.start(inner), 'codex-style: notification inbox');
+      inner.effect(() => notifications.startPending(inner), 'codex-style: pending notifications');
+    });
     register(scope, 'sidebar.workspaces', makeSidebarChrome(scope, sidebar, archive, archiveFallback, notifications));
     scope.slots.inject('shell.overlay', () => scope.slots.register({ name: 'shell.overlay', id: 'codex-style:shell' }, makeShellChrome(scope, sidebar)));
     register(scope, 'conversation.header.leading', makeCollapsedNewChat(scope));

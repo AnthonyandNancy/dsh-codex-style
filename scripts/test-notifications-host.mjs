@@ -157,6 +157,44 @@ test('setRetentionDays prunes immediately and reports only removed records', asy
   assert.equal(await inbox.setRetentionDays(1), 0);
 });
 
+test('retention keeps one timer at the earliest expiry and re-arms after cleanup', async t => {
+  const dir = await tempProfile(t);
+  let now = NOW;
+  const delays = [];
+  let timer;
+  await writeStored(dir, 2, [
+    completion(1, 'main', NOW - 6 * 60 * 60 * 1000),
+    completion(2, 'main', NOW - 12 * 60 * 60 * 1000),
+  ]);
+  const inbox = createNotificationInbox({
+    profileDir: dir,
+    now: () => now,
+    retentionDays: 1,
+    setTimer(callback, delay) {
+      delays.push(delay);
+      timer = callback;
+      return { unref() {} };
+    },
+    clearTimer() {},
+  });
+  t.after(() => inbox.dispose());
+  assert.deepEqual(await snapshot(inbox), [
+    completion(1, 'main', NOW - 6 * 60 * 60 * 1000),
+    completion(2, 'main', NOW - 12 * 60 * 60 * 1000),
+  ]);
+  assert.equal(delays.length, 1);
+  assert.equal(delays[0], 12 * 60 * 60 * 1000);
+  now += 13 * 60 * 60 * 1000;
+  timer();
+  await waitUntil(() => delays.length === 2, 'cleanup should re-arm for the next expiry');
+  assert.deepEqual(await snapshot(inbox), [completion(1, 'main', NOW - 6 * 60 * 60 * 1000)]);
+  assert.equal(delays[1], 5 * 60 * 60 * 1000);
+  now += 6 * 60 * 60 * 1000;
+  timer();
+  await waitUntil(async () => (await snapshot(inbox)).length === 0, 'final expiry should clear the inbox');
+  assert.equal(delays.length, 2, 'an empty inbox schedules no further timer');
+});
+
 test('inbox retains the latest 100 v2 records and ignores malformed stored rows', async t => {
   const dir = await tempProfile(t);
   const reports = [];

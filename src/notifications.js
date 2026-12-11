@@ -1,4 +1,13 @@
 const NO_NOTIFICATION_FORM = createSnapshotStore({ status: 'unavailable', writable: false });
+const RETENTION_OPTIONS = [
+  [1, '1 天'],
+  [3, '3 天'],
+  [7, '7 天'],
+  [14, '14 天'],
+  [30, '30 天'],
+  [0, '不清理']
+];
+const RETENTION_VALUES = new Set(RETENTION_OPTIONS.map(([value]) => value));
 
 function createSystemNotificationsFormSource(ctx) {
   const source = createSnapshotStore(undefined);
@@ -27,67 +36,157 @@ function SystemNotificationsRow({ source, binding }) {
   const snapshot = useSource(binding?.form ?? NO_NOTIFICATION_FORM);
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState('');
+  const [open, setOpen] = useState(false);
   const busy = useRef(false);
   const mounted = useRef(false);
+  const selectButton = useRef(null);
   const description = useId();
+  const retentionDescription = useId();
   useLayoutEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
-  const value = snapshot.value?.notifications;
-  const writable = snapshot.status === 'ready' && snapshot.writable && typeof value === 'boolean';
-  const onChange = async next => {
-    if (!writable || busy.current || source.getSnapshot() !== binding) return;
+  const value = snapshot.value;
+  const notifications = value?.notifications;
+  const retention = RETENTION_VALUES.has(value?.notificationRetentionDays)
+    ? value.notificationRetentionDays
+    : undefined;
+  const retentionLabel = RETENTION_OPTIONS.find(([days]) => days === retention)?.[1] ?? '不可用';
+  const ready = snapshot.status === 'ready' && snapshot.writable;
+  const notificationWritable = ready && typeof notifications === 'boolean';
+  const retentionWritable = ready && retention !== undefined;
+  const change = async (field, next) => {
+    if (busy.current || !ready || source.getSnapshot() !== binding) return;
     busy.current = true;
     setPending(true);
     setMessage('');
     const current = () => mounted.current && source.getSnapshot() === binding;
     try {
-      if (!await binding.form.set('notifications', next)) throw new Error('宿主未接受更改');
+      if (!await binding.form.set(field, next)) throw new Error('宿主未接受更改');
     } catch (error) {
-      if (current()) setMessage('无法更改系统通知：' + errorText(error));
+      if (current()) {
+        setMessage((field === 'notifications' ? '无法更改系统通知：' : '无法更改通知保留期限：') + errorText(error));
+      }
     } finally {
       busy.current = false;
       if (current()) setPending(false);
     }
   };
   return h(React.Fragment, null,
-    h('div', { className: 'dsc-archive-settings__row' },
+    h('div', { className: 'dsc-archive-settings__row dsc-archive-settings__row--divided' },
       h('div', { className: 'dsc-archive-settings__label' },
         h('div', null, '系统通知'),
-        h('small', { id: description }, '会话完成时显示系统通知。关闭后仍可在侧栏查看消息。')),
+        h('small', { id: description }, '会话完成或等待你处理时显示系统通知。关闭后仍可在侧栏查看消息。')),
       h(Switch, {
-        label: '系统通知', checked: value === true, disabled: !writable || pending,
-        className: 'dsc-archive-settings__switch', 'aria-describedby': description, onChange
+        label: '系统通知', checked: notifications === true, disabled: !notificationWritable || pending,
+        className: 'dsc-archive-settings__switch', 'aria-describedby': description,
+        onChange: next => change('notifications', next)
       })),
+    h('div', { className: 'dsc-archive-settings__row dsc-archive-settings__row--divided' },
+      h('div', { className: 'dsc-archive-settings__label' },
+        h('div', null, '通知保留期限'),
+        h('small', { id: retentionDescription }, '超过所选期限的通知记录会被自动清理。默认 3 天。')),
+      h(React.Fragment, null,
+        h('button', {
+          ref: selectButton,
+          type: 'button',
+          className: 'dsc-settings-select',
+          'aria-label': '通知保留期限：' + retentionLabel,
+          'aria-haspopup': 'menu',
+          'aria-expanded': open,
+          'aria-describedby': retentionDescription,
+          disabled: !retentionWritable || pending,
+          onClick: () => setOpen(current => !current)
+        }, h('span', null, retentionLabel), h(Icon, { name: 'chevron', size: 12 })),
+        open && h(Popover, {
+          anchor: selectButton,
+          onClose: () => setOpen(false),
+          label: '通知保留期限',
+          width: 160,
+          placement: 'bottom-end',
+          localKeys: true
+        }, RETENTION_OPTIONS.map(([days, label]) => h(Option, {
+          key: days,
+          title: label,
+          selected: days === retention,
+          onClick: () => {
+            setOpen(false);
+            if (days !== retention) void change('notificationRetentionDays', days);
+          }
+        }))))),
     h(ErrorLine, { text: message }));
 }
 
 const EMPTY_NOTIFICATIONS = { status: 'unavailable', items: [] };
+const EMPTY_ALL_READ = { pending: false, error: '' };
 const NOTIFICATION_NAMESPACE = 'codexStyleNotifications';
+const NOTIFICATION_KINDS = ['approval', 'question', 'plan-review', 'other'];
+const NOTIFICATION_KIND_TEXT = {
+  completion: '会话已完成',
+  approval: '等待审批',
+  question: '等待回答',
+  'plan-review': '计划待审',
+  other: '等待处理'
+};
 // 同代快照可替换同一条记录；跨连接时，旧行及在途操作不能作用于新 profile。
 const notificationConnections = new WeakMap();
-const notificationKey = ({ sessionId, seq }) => JSON.stringify([sessionId, seq]);
+const notificationKey = item => item.id;
+
+function normalizeNotificationKind(kind) {
+  return ['approval', 'question', 'plan-review'].includes(kind) ? kind : 'other';
+}
+
+function pendingNoticeId(sessionId, pending) {
+  const kind = normalizeNotificationKind(pending?.kind);
+  const identity = typeof pending?.callId === 'string' && pending.callId.length > 0
+    ? pending.callId
+    : pending?.key;
+  return `pending:${JSON.stringify([kind, sessionId, identity])}`;
+}
+
+function pendingNoticeOf(sessionId, pending) {
+  if (!pending || typeof pending.key !== 'string' || pending.key.length === 0) return null;
+  return {
+    id: pendingNoticeId(sessionId, pending),
+    sessionId,
+    kind: normalizeNotificationKind(pending.kind)
+  };
+}
+
+function validNotificationRow(row) {
+  return typeof row?.id === 'string' && row.id.length > 0 && row.id.length <= 1024 &&
+    typeof row.sessionId === 'string' && row.sessionId.length > 0 && row.sessionId.length <= 256 &&
+    ['completion', ...NOTIFICATION_KINDS].includes(row.kind) &&
+    Number.isSafeInteger(row.time) && row.time >= 0 && typeof row.read === 'boolean' &&
+    (row.kind !== 'completion' || (Number.isSafeInteger(row.seq) && row.seq >= 0));
+}
 
 async function mountNotificationsRemote(ctx) {
   const { z } = require('zod');
-  const request = z.object({
+  const idRequest = z.object({ id: z.string().min(1).max(1024) }).strict();
+  const interactionRequest = z.object({
+    id: z.string().min(1).max(1024),
     sessionId: z.string().min(1).max(256),
-    seq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER)
+    kind: z.enum(NOTIFICATION_KINDS)
   }).strict();
   const descriptor = method => ({
     id: PLUGIN_PACKAGE + '#' + NOTIFICATION_NAMESPACE + '/' + method,
     service: NOTIFICATION_NAMESPACE, namespace: NOTIFICATION_NAMESPACE, method,
     invocation: { kind: 'direct' }, result: { mode: 'src-json' }
   });
+  const requestParameter = (name, schema) => ({
+    name: 'request', wire: 'request', source: 'json', codec: {
+      mode: 'strict', typeSymbol: PLUGIN_PACKAGE + '#notifications-' + name,
+      create: () => schema, jsonSchema: { type: 'object' }
+    }
+  });
   return ctx.remote.$mount({
     package: PLUGIN_PACKAGE + '/notifications',
     descriptors: [
       { ...descriptor('watch'), mode: 'stream', parameters: [], cancellation: { parameter: 'signal' } },
-      { ...descriptor('markRead'), parameters: [{ name: 'request', wire: 'request', source: 'json', codec: {
-        mode: 'strict', typeSymbol: PLUGIN_PACKAGE + '#notifications-mark-read',
-        create: () => request, jsonSchema: { type: 'object' }
-      } }] }
+      { ...descriptor('markRead'), parameters: [requestParameter('mark-read', idRequest)] },
+      { ...descriptor('markAllRead'), parameters: [] },
+      { ...descriptor('recordInteraction'), parameters: [requestParameter('record-interaction', interactionRequest)] }
     ]
   });
 }
@@ -95,6 +194,7 @@ async function mountNotificationsRemote(ctx) {
 function createNotificationSource() {
   const store = createSnapshotStore(EMPTY_NOTIFICATIONS);
   const actions = createSnapshotStore(new Map());
+  const allRead = createSnapshotStore(EMPTY_ALL_READ);
   const history = createSnapshotStore(undefined);
   let binding;
   let connection;
@@ -105,6 +205,7 @@ function createNotificationSource() {
     previous?.controller.abort();
     previous?.stream?.dispose();
     actions.set(new Map());
+    allRead.set(EMPTY_ALL_READ);
   }
   function start(scope) {
     const service = scope.remote.codexStyleNotifications;
@@ -122,11 +223,15 @@ function createNotificationSource() {
             if (connection !== current) return;
             if (!Array.isArray(frame) || frame.length > 100) throw new Error('通知列表格式无效');
             const items = frame.map(row => {
-              if (typeof row?.sessionId !== 'string' || !row.sessionId || !Number.isSafeInteger(row.seq) ||
-                  row.seq < 0 || !Number.isFinite(row.time) || typeof row.read !== 'boolean') {
-                throw new Error('通知记录格式无效');
-              }
-              const item = { sessionId: row.sessionId, seq: row.seq, time: row.time, read: row.read };
+              if (!validNotificationRow(row)) throw new Error('通知记录格式无效');
+              const item = {
+                id: row.id,
+                sessionId: row.sessionId,
+                kind: row.kind,
+                ...(row.kind === 'completion' ? { seq: row.seq } : {}),
+                time: row.time,
+                read: row.read
+              };
               notificationConnections.set(item, current.generation);
               return item;
             });
@@ -159,10 +264,10 @@ function createNotificationSource() {
     };
   }
 
-  async function markRead(sessionId, seq) {
+  async function markRead(id) {
     const current = connection;
     if (!current || store.getSnapshot().status !== 'ready') throw new Error('通知暂不可用');
-    const request = { sessionId, seq };
+    const request = { id };
     const key = notificationKey(request);
     const existing = current.writes.get(key);
     if (existing) return existing;
@@ -181,16 +286,80 @@ function createNotificationSource() {
     return write;
   }
 
+  async function markAllRead() {
+    const current = connection;
+    if (!current || store.getSnapshot().status !== 'ready') return;
+    if (allRead.getSnapshot().pending) return;
+    allRead.set({ pending: true, error: '' });
+    try {
+      const result = await current.service.markAllRead();
+      if (connection !== current) return;
+      if (!result.ok || !Number.isSafeInteger(result.value?.read) || result.value.read < 0) {
+        throw new Error(result.error?.message || '宿主未接受更改');
+      }
+      allRead.set(EMPTY_ALL_READ);
+    } catch (error) {
+      if (connection === current) {
+        allRead.set({ pending: false, error: '无法更改全部已读：' + errorText(error) });
+      }
+    }
+  }
+
+  async function recordInteraction(request) {
+    const current = connection;
+    if (!current) throw new Error('通知暂不可用');
+    try {
+      const result = await current.service.recordInteraction(request);
+      if (connection === current && (!result.ok || typeof result.value?.added !== 'boolean')) {
+        throw new Error(result.error?.message || '宿主未接受待处理通知');
+      }
+    } catch (error) {
+      if (connection === current) throw error;
+    }
+  }
+
+  function startPending(scope) {
+    const status = scope.uiSession?.sessionStatus;
+    if (typeof status?.subscribe !== 'function' || typeof status?.getSnapshot !== 'function') return;
+    const seen = new Map();
+    let active = true;
+    const sync = () => {
+      if (!active) return;
+      const current = new Set();
+      for (const [sessionId, state] of status.getSnapshot()) {
+        const record = pendingNoticeOf(sessionId, state?.pendingInteraction);
+        if (!record) continue;
+        current.add(sessionId);
+        if (seen.get(sessionId) === record.id) continue;
+        seen.set(sessionId, record.id);
+        void recordInteraction(record).catch(() => {
+          if (active && seen.get(sessionId) === record.id) seen.delete(sessionId);
+        });
+      }
+      for (const sessionId of seen.keys()) {
+        if (!current.has(sessionId)) seen.delete(sessionId);
+      }
+    };
+    const offStatus = status.subscribe(sync);
+    const offReset = scope.on?.('connection/reset', sync);
+    sync();
+    return () => {
+      active = false;
+      offStatus?.();
+      offReset?.();
+    };
+  }
+
   function currentItem(item) {
     if (!connection || notificationConnections.get(item) !== connection.generation) return;
-    return store.getSnapshot().items.find(row => row.sessionId === item.sessionId && row.seq === item.seq);
+    return store.getSnapshot().items.find(row => row.id === item.id);
   }
 
   async function activate(ctx, item, status) {
     const current = connection;
     const key = notificationKey(item);
     if (!currentItem(item) || actions.getSnapshot().get(key)?.pending) return;
-    const { sessionId, seq } = item;
+    const { sessionId } = item;
     const target = () => notificationTarget(ctx, sessionId, ctx.sessions.list.getSnapshot(), ctx.workspaces.list.getSnapshot());
     if (status === 'loading' || target().status !== status) return;
     const setAction = value => {
@@ -221,7 +390,7 @@ function createNotificationSource() {
         }
       }
       failure = '无法标为已读';
-      if (currentItem(item)?.read === false) await markRead(sessionId, seq);
+      if (currentItem(item)?.read === false) await markRead(item.id);
     } catch (reason) {
       error = failure + '：' + errorText(reason);
     } finally {
@@ -238,7 +407,10 @@ function createNotificationSource() {
     return () => { if (history.getSnapshot() === binding) history.set(undefined); };
   }
 
-  return { store, start, markRead, actions, activate, history, startHistory };
+  return {
+    store, start, startPending, markRead, markAllRead, recordInteraction,
+    allRead, actions, activate, history, startHistory
+  };
 }
 
 function notificationTarget(ctx, sessionId, catalog, workspaces) {
@@ -364,7 +536,8 @@ function useNotificationPreviews(ctx, source, list, rows, history) {
         const next = new Map();
         rows.forEach((row, index) => {
           const node = list.children[index];
-          if (node && row.target.status === 'visible') next.set(node, row);
+          if (node && row.target.status === 'visible' && row.item.kind === 'completion' &&
+              Number.isSafeInteger(row.item.seq)) next.set(node, row);
         });
         for (const [node, row] of entries) {
           if (next.get(node)?.key === row.key) continue;
@@ -411,6 +584,7 @@ function NotificationRow({
   const act = () => source.activate(ctx, item, target.status);
   const visible = target.status === 'visible';
   const status = target.status === 'loading' ? '正在加载会话…' : '会话不可用';
+  const kindText = NOTIFICATION_KIND_TEXT[item.kind] ?? NOTIFICATION_KIND_TEXT.other;
   const { sessionId } = item;
   const canPin = typeof ctx.uiWorkspace.pinSession === 'function' && typeof ctx.uiWorkspace.unpinSession === 'function';
   const canArchive = archive && typeof ctx.uiWorkspace.archiveSession === 'function';
@@ -463,7 +637,8 @@ function NotificationRow({
         'aria-label': '打开会话：' + target.title + (item.read ? '（已读）' : ''), onClick: act
       },
         h('span', { className: 'dsc-notification-title', title: target.title }, target.title),
-        h('span', { className: 'dsc-notification-preview', id: previewId }, preview ?? '暂无消息预览')),
+        h('span', { className: 'dsc-notification-preview', id: previewId },
+          preview ?? (item.kind === 'completion' ? '暂无消息预览' : kindText))),
       (canPin || canArchive) && h('div', { className: 'dsc-notification-row-actions' },
         canPin && h(ThreadAction, {
           label: pinned ? '取消置顶聊天' : '置顶聊天', pressed: pinned, active: true, onIntent() {},
@@ -473,7 +648,7 @@ function NotificationRow({
           label: '归档聊天', active: true, onIntent() {}, onClick: event => runWorkspaceAction('archive', event.currentTarget)
         }, h(PrototypeIcon, { name: 'siteArchive', className: 'dsc-site-icon' }))))
       : h('div', { className: 'dsc-notification-stale' },
-        h('div', { className: 'dsc-notification-line' }, h('span', null, '会话已完成'),
+        h('div', { className: 'dsc-notification-line' }, h('span', null, kindText),
           h('span', { className: 'dsc-notification-time' }, relativeTime(item.time))),
         h('div', { className: 'dsc-notification-line' },
           h('span', { className: 'dsc-notification-title' }, status),
@@ -490,8 +665,10 @@ function NotificationPanel({
   const catalog = useSource(ctx.sessions.list);
   const workspaces = useSource(ctx.workspaces.list);
   const actions = useSource(source.actions);
+  const allRead = useSource(source.allRead);
   const historyBinding = useSource(source.history);
   const [list, setList] = useState(null);
+  const unreadCount = snapshot.items.filter(item => !item.read).length;
   const rows = useMemo(() => snapshot.items.map(item => ({
     key: notificationRowKey(item), item, target: notificationTarget(ctx, item.sessionId, catalog, workspaces)
   })), [ctx, snapshot.items, catalog, workspaces]);
@@ -504,7 +681,15 @@ function NotificationPanel({
     anchor, panelRef, onClose, label: '通知', id, role: 'dialog', className: 'dsc-notification-panel',
     placement: 'bottom-end', width: 300, keyboardMode: 'dialog', localKeys: true, fitAnchorViewport: true, anchorRevision
   },
-    h('h2', null, '通知'),
+    h('div', { className: 'dsc-notification-panel__header' },
+      h('h2', null, '通知'),
+      h('button', {
+        type: 'button',
+        className: 'dsc-notification-read-all',
+        disabled: snapshot.status !== 'ready' || unreadCount === 0 || allRead.pending,
+        onClick: () => source.markAllRead()
+      }, '全部标为已读')),
+    h(ErrorLine, { text: allRead.error }),
     message ? h('p', { className: 'dsc-notification-state', role: 'status' }, message)
       : h('ul', { ref: setList, className: 'dsc-notification-list', role: 'list' },
         rows.map(({ key, item, target }) => h(NotificationRow, {

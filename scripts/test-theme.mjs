@@ -490,6 +490,20 @@ test('generated body CSS keeps host reasoning content visible', async () => {
   assert.match(css, /\[data-disclosure-row\]\[data-expandable\]/);
 });
 
+test('notification surfaces use scoped Codex geometry and typography', async () => {
+  const bundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
+  const css = JSON.parse(bundle.match(/\bconst\s+CSS_TEXT\s*=\s*("(?:\\.|[^"\\])*")\s*;/)[1]);
+  assert.match(css, /\.dsc-notification-trigger \.dsc-proto-icon svg\s*\{[^}]*fill:\s*currentColor[^}]*stroke:\s*none/);
+  assert.match(css, /\.dsc-notification-indicator\s*\{[^}]*width:\s*6px[^}]*height:\s*6px[^}]*background:\s*var\(--cx-accent-soft\)/);
+  assert.doesNotMatch(css, /body\[data-dsc-color-scheme="light"\]\s+\.dsc-notification-trigger/);
+  assert.match(css, /\.dsc-notification-panel__header\s*\{[^}]*display:\s*flex[^}]*justify-content:\s*space-between/);
+  assert.match(css, /\.dsc-notification-panel button\.dsc-notification-read-all\s*\{[^}]*min-height:\s*24px[^}]*font-size:\s*12px/);
+  assert.match(css, /\.dsc-archive-settings__row--divided\s*\{[^}]*border-block-start:\s*1px solid var\(--cx-border-l1\)/);
+  assert.match(css, /\.dsc-archive-settings__label small\s*\{[^}]*font-size:\s*12px[^}]*line-height:\s*16px/);
+  assert.match(css, /\.dsc-archive-settings button\.dsc-settings-select\s*\{[^}]*height:\s*28px[^}]*border-radius:\s*var\(--cx-radius-full\)[^}]*background:\s*var\(--cx-window-secondary-fill\)/);
+  assert.match(css, /\.dsc-archive-settings button\.dsc-settings-select:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--cx-focus\)/);
+});
+
 test('Todo surface and motion remain local to the task presentation', async () => {
   const css = await readFile(new URL('../src/style.css', import.meta.url), 'utf8');
   assert.match(css, /--dsc-todo-popover-fill:\s*#2d2d2d/i);
