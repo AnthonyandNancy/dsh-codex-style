@@ -839,6 +839,96 @@ const summaryForgeFile = (fields = {}) => ({
   additions: 4, deletions: 2, hunks: [], layer: 'implementation', digest: 'fixture-digest', ...fields
 });
 
+const summaryPanelFile = (fields = {}) => ({
+  path: 'src/a.js', additions: 4, deletions: 2, binary: false, ...fields
+});
+
+const summaryPanel = ({ linked = false, local, checkout = 'ready', branch = linked ? 'dsh-session-a' : 'main' } = {}) => ({
+  directory: linked ? 'D:/repo/.agents/worktrees/session-a' : 'D:/repo',
+  checkout: checkout === 'ready'
+    ? { state: 'ready', checkout: {
+      root: linked ? 'D:/repo/.agents/worktrees/session-a' : 'D:/repo',
+      branch, linked, commit: 'abc1234'
+    } }
+    : { state: checkout },
+  local: local === undefined ? { base: 'origin/main', files: [summaryPanelFile()] } : local
+});
+
+async function summaryPanelAdapter() {
+  const { decodeForgeSummaryPanel, summaryForgePanelSource } = await loadClientExports(
+    "decodeForgeSummaryPanel: typeof decodeForgeSummaryPanel === 'function' ? decodeForgeSummaryPanel : undefined, " +
+    "summaryForgePanelSource: typeof summaryForgePanelSource === 'function' ? summaryForgePanelSource : undefined"
+  );
+  assert.equal(typeof decodeForgeSummaryPanel, 'function', 'the shipped client decodes Forge panel snapshots');
+  assert.equal(typeof summaryForgePanelSource, 'function', 'the shipped client derives the internal checkout source');
+  return { decodeForgeSummaryPanel, summaryForgePanelSource };
+}
+
+test('summary panel decoder selects branch and worktree sources internally', async () => {
+  const { decodeForgeSummaryPanel, summaryForgePanelSource } = await summaryPanelAdapter();
+  for (const [linked, source] of [[false, 'branch'], [true, 'worktree']]) {
+    const value = summaryPanel({ linked }), result = decodeForgeSummaryPanel(value);
+    assert.equal(result.state, 'ready');
+    assert.equal(result.source, source);
+    assert.deepEqual(JSON.parse(JSON.stringify(result.data)), {
+      base: 'origin/main',
+      files: [{ index: 0, path: 'src/a.js', display: 'src/a.js', added: 4, deleted: 2, binary: false }],
+      total: 1,
+      added: 4,
+      deleted: 2
+    });
+    assert.equal(summaryForgePanelSource(value.checkout), source);
+    assert.equal(Object.hasOwn(result.data, 'omitted'), false);
+    assert.equal(Object.hasOwn(result.data.files[0], 'status'), false);
+  }
+  assert.equal(summaryForgePanelSource({ state: 'pending' }), null);
+  assert.equal(summaryForgePanelSource({ state: 'none' }), null);
+  assert.equal(summaryForgePanelSource({ state: 'failed', message: 'no git' }), null);
+});
+
+test('summary panel decodes only host-reported diff data', async () => {
+  const { decodeForgeSummaryPanel } = await summaryPanelAdapter();
+  const empty = decodeForgeSummaryPanel(summaryPanel({ local: { base: 'origin/main', files: [] } }));
+  assert.deepEqual(JSON.parse(JSON.stringify(empty)), {
+    state: 'ready', source: 'branch', data: { base: 'origin/main', files: [], total: 0, added: 0, deleted: 0 }
+  });
+  for (const [checkout, state] of [['pending', 'pending'], ['none', 'unavailable'], ['failed', 'unavailable']]) {
+    assert.deepEqual(JSON.parse(JSON.stringify(decodeForgeSummaryPanel(summaryPanel({ checkout })))), { state, source: null, data: null });
+  }
+  assert.deepEqual(JSON.parse(JSON.stringify(decodeForgeSummaryPanel(summaryPanel({ local: null })))), {
+    state: 'ready', source: 'branch', data: null
+  });
+  const ignored = summaryPanel({
+    local: { base: 'origin/main', files: [summaryPanelFile({ path: 'reserved.md' })] }
+  });
+  ignored.changeRequests = [{ url: 'https://example.test/pull/1', snapshot: { title: 'hidden' } }];
+  assert.equal(decodeForgeSummaryPanel(ignored).data.files[0].path, 'reserved.md');
+  assert.equal(Object.hasOwn(decodeForgeSummaryPanel(ignored), 'changeRequests'), false);
+});
+
+test('summary panel rejects malformed local summaries without fabricating empty diffs', async () => {
+  const { decodeForgeSummaryPanel } = await summaryPanelAdapter();
+  const local = { base: 'origin/main', files: [summaryPanelFile()] };
+  const malformed = [
+    null, {}, { checkout: null, local }, { checkout: { state: 'other' }, local },
+    (() => { const value = summaryPanel(); delete value.local; return value; })(),
+    summaryPanel({ local: { base: ' ', files: [] } }),
+    summaryPanel({ local: { base: 'main', files: {} } }),
+    ...[[], {}, summaryPanelFile({ path: ' ' }), summaryPanelFile({ path: 'src/\0a.js' }),
+      summaryPanelFile({ additions: -1 }), summaryPanelFile({ additions: 0.5 }),
+      summaryPanelFile({ additions: '4' }), summaryPanelFile({ deletions: Infinity }),
+      summaryPanelFile({ binary: 'false' })].map(file =>
+      summaryPanel({ local: { base: 'main', files: [file] } })),
+    summaryPanel({ local: { base: 'main', files: [
+      summaryPanelFile({ additions: Number.MAX_SAFE_INTEGER }), summaryPanelFile()
+    ] } }),
+    summaryPanel({ local: { base: 'main', files: [
+      summaryPanelFile({ deletions: Number.MAX_SAFE_INTEGER }), summaryPanelFile()
+    ] } })
+  ];
+  malformed.forEach((value, index) => assert.equal(decodeForgeSummaryPanel(value), null, 'malformed panel ' + index));
+});
+
 test('summary Forge refresh ignores transient chunks and observes only durable diff invalidation', async () => {
   const { summaryForgeRefreshSource } = await loadClientExports(
     'summaryForgeRefreshSource: typeof summaryForgeRefreshSource === "function" ? summaryForgeRefreshSource : undefined'
@@ -7198,7 +7288,7 @@ test('conversation header aligns folder ink with the current title', {
   assert.deepEqual(errors, []);
 });
 
-async function summaryBrowser(t, { deviceScaleFactor = 1, forgeResponse, defaultOpen = true } = {}) {
+async function summaryBrowser(t, { deviceScaleFactor = 1, forgeResponse, defaultOpen = true, liveForge = false, livePanelResponse } = {}) {
   const asar = openModelPickerAsar(asarPath);
   const routes = new Map();
   try {
@@ -7243,12 +7333,32 @@ const reviewRegistry={
   }
 };
 let forgeController;
-window.forgeCalls=[];window.forgeSignals=[];
+window.forgeCalls=[];window.forgeSignals=[];window.forgeFollowCalls=0;window.forgeFollowSignals=[];
+let summaryPanelNext=null,summaryPanelWake=null;
+window.pushSummaryPanel=state=>{
+  summaryPanelNext=state;
+  if(summaryPanelWake){const wake=summaryPanelWake;summaryPanelWake=null;wake();}
+};
+const followPanel=async function*(sessionId,signal){
+  window.forgeFollowCalls++;window.forgeFollowSignals.push(signal);
+  const initial=await window.fixtureForgePanel(sessionId);
+  if(initial)yield initial;
+  while(!signal.aborted){
+    if(summaryPanelNext!=null){const state=summaryPanelNext;summaryPanelNext=null;yield state;continue;}
+    await new Promise(resolve=>{
+      summaryPanelWake=resolve;
+      signal.addEventListener('abort',()=>{
+        if(summaryPanelWake===resolve)summaryPanelWake=null;
+        resolve();
+      },{once:true});
+    });
+  }
+};
 const forgePanel={localDiff:async(sessionId,scope,signal)=>{
   const call={sessionId,scope};
   window.forgeCalls.push(call);window.forgeSignals.push(signal);
   return window.fixtureForgeResponse(call);
-}};
+},${liveForge ? 'follow:followPanel' : ''}};
 const mounted=makeStore('a'), list=makeStore({
   projectionsBySession:{a:{state:'ready',values:{subagentCatalog:[{id:'child',mode:'continuable',label:'Poincare'},{id:'remote',mode:'external',name:'Ramanujan'}]}}},
   byId:{a:{cwd:'D:/repo'},child:{projectionValues:{subagentTiming:{lastTurnCompleted:true}}}}
@@ -7415,6 +7525,10 @@ fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture')
   await page.exposeFunction('fixtureForgeResponse', call => {
     forgeRequests.push(call);
     return forgeResponse ? forgeResponse(call, forgeRequests.length) : summaryForgeResult();
+  });
+  await page.exposeFunction('fixtureForgePanel', sessionId => {
+    assert.equal(typeof livePanelResponse, 'function', 'a live Forge test must provide its initial panel');
+    return livePanelResponse(sessionId);
   });
   await page.goto('http://summary.fixture/fixture/');
   const toggle = page.getByRole('button', { name: '会话摘要', exact: true });
@@ -7638,11 +7752,8 @@ test('summary renders only nonempty sections', { skip: modelPickerBrowserSkip },
     window.setSummaryForge(true);
     window.setSummaryReview(true);
   });
-  const total = panel.getByText('分支差异 · 7 个文件', { exact: true });
-  await total.waitFor();
-  await expectSections('变更');
-  assert.ok((await total.getAttribute('title')).includes('已返回 0 个文件，另有 7 个文件未显示'));
-  assert.equal(await panel.locator('.dsc-summary-row').count(), 1, 'host total survives an empty preview');
+  await panel.waitFor({ state: 'detached' });
+  assert.equal(await panel.getByRole('region', { name: '变更', exact: true }).count(), 0);
   assert.deepEqual(changeRequests, []);
   assert.equal(await page.evaluate(() => window.forgeCalls.length), 1);
   assert.deepEqual(requests, []);
@@ -7673,7 +7784,8 @@ test('summary keeps source navigation and action feedback scoped', { skip: model
     window.summaryDraftBlocked = true;
   });
   await review.click();
-  await status(changes).getByText('打开变更审阅失败，再次点击重试').waitFor();
+  assert.equal(await status(changes).count(), 0);
+  assert.doesNotMatch(await changes.innerText(), /打开|失败|不可用|重试/);
   assert.equal(await status(outputs).count(), 0);
   assert.equal(await status(sources).count(), 0);
   await sourceAction.click();
@@ -7752,7 +7864,8 @@ test('summary Forge UI branch statuses keep identical Changes and Outputs paths 
   assert.deepEqual(requests, [{ method: 'POST', params: { sessionId: 'a', seq: '7', index: '2' } }]);
   assert.equal(await outputs.locator('.dsc-summary-row').count(), 1);
   assert.deepEqual([changeRequests, changeDiffRequests, errors], [[], [], []]);
-  assert.match(await changes.innerText(), /分支差异 · 3 个文件/);
+  assert.doesNotMatch(await changes.innerText(), /工作树|当前分支|分支差异|变更请求|PR #/);
+  assert.deepEqual(await changes.locator('.dsc-summary-change-stats').first().locator('span').allTextContents(), ['+12', '−6']);
   assert.match(await renamed.innerText(), /已重命名/);
   assert.match(await renamed.getAttribute('aria-description') ?? '', /已重命名/);
   assert.match(await renamed.getAttribute('aria-description') ?? '', /原路径：old\/report\.md/);
@@ -7764,7 +7877,7 @@ test('summary Forge UI branch statuses keep identical Changes and Outputs paths 
   assert.match(await changes.getByRole('button', { name: '查看 new.md 的变更' }).innerText(), /未跟踪/);
 });
 
-test('summary Forge UI partial branch results show returned totals without fake missing or omitted-only stats', { skip: modelPickerBrowserSkip }, async t => {
+test('summary Forge UI partial branch results show only returned diff rows without omitted copy', { skip: modelPickerBrowserSkip }, async t => {
   const unknown = summaryForgeFile({ path: 'unknown.md' }); delete unknown.additions; delete unknown.deletions;
   let response = summaryForgeResult([summaryForgeFile({ path: 'binary.bin', binary: true, additions: 0, deletions: 0 }),
     summaryForgeFile({ path: 'huge.txt', oversized: true, additions: 0, deletions: 0 }), unknown], { omitted: 5 });
@@ -7773,11 +7886,7 @@ test('summary Forge UI partial branch results show returned totals without fake 
   await page.evaluate(() => { window.setSummaryForge(true); window.setSummaryReview(true); });
   const changes = panel.getByRole('region', { name: '变更', exact: true });
   await changes.getByRole('button', { name: '查看 unknown.md 的变更' }).waitFor();
-  const notice = changes.getByText('已返回 3 个文件，另有 5 个文件未显示', { exact: true });
-  assert.equal(await notice.isVisible(), true);
-  assert.equal(await notice.evaluate(node => node.classList.contains('dsc-summary-notice') && !node.classList.contains('dsc-sr-only')), true);
-  assert.match(await changes.innerText(), /已返回 3 个文件，另有 5 个文件未显示/);
-  assert.match(await changes.innerText(), /分支差异 · 8 个文件/);
+  assert.doesNotMatch(await changes.innerText(), /工作树|当前分支|分支差异|已返回|另有|变更请求|PR #/);
   for (const [name, marker] of [['binary.bin', '二进制'], ['huge.txt', '文件过大'], ['unknown.md', null]]) {
     const row = changes.getByRole('button', { name: '查看 ' + name + ' 的变更' });
     assert.equal(await row.locator('.dsc-summary-change-stats').count(), 0);
@@ -7790,17 +7899,12 @@ test('summary Forge UI partial branch results show returned totals without fake 
   response = summaryForgeResult([summaryForgeFile({ path: 'known.md', additions: 7, deletions: 2 })], { omitted: 4 });
   await page.evaluate(() => window.emitSummaryForge('a'));
   await changes.getByRole('button', { name: '查看 known.md 的变更' }).waitFor();
-  assert.match(await changes.innerText(), /已返回 1 个文件，另有 4 个文件未显示/);
-  assert.match(await changes.innerText(), /已返回文件合计/);
+  assert.doesNotMatch(await changes.innerText(), /已返回|另有|分支差异/);
   assert.deepEqual(await changes.locator('.dsc-summary-change-stats').first().locator('span').allTextContents(), ['+7', '−2']);
   response = summaryForgeResult([], { omitted: 9 });
   await page.evaluate(() => window.emitSummaryForge('a'));
-  await changes.getByRole('button', { name: '查看 known.md 的变更' }).waitFor({ state: 'detached' });
-  assert.match(await changes.innerText(), /分支差异 · 9 个文件/);
-  assert.match(await changes.innerText(), /已返回 0 个文件，另有 9 个文件未显示/);
-  assert.equal(await changes.getByRole('button').count(), 0);
-  assert.equal(await changes.locator('.dsc-summary-change-stats').count(), 0);
-  assert.doesNotMatch(await changes.innerText(), /undefined|\+0|−0/);
+  await changes.waitFor({ state: 'detached' });
+  assert.equal(await changes.count(), 0);
   assert.deepEqual([changeRequests, errors], [[], []]);
 });
 
@@ -7860,12 +7964,11 @@ test('summary Forge browser keeps Changes separate and opens native file paths',
   assert.equal(await changes.count(), 0, 'no Forge tab means no read or section');
   assert.deepEqual(forgeRequests, []);
   await page.evaluate(() => window.setSummaryReview(true));
-  const total = changes.getByText('分支差异 · 7 个文件', { exact: true });
-  await total.waitFor();
-  assert.ok((await total.getAttribute('title')).includes('已返回 4 个文件，另有 3 个文件未显示'));
-  assert.equal(await changes.locator('.dsc-summary-notice').textContent(), '已返回 4 个文件，另有 3 个文件未显示');
-  assert.equal(await panel.getByRole('region', { name: '输出内容' }).count(), 0);
   const review = changes.getByRole('button', { name: '查看 y/a.md 的变更', exact: true });
+  await review.waitFor();
+  assert.doesNotMatch(await changes.innerText(), /工作树|当前分支|分支差异|已返回|另有|变更请求|PR #/);
+  assert.equal(await changes.locator('.dsc-summary-notice').count(), 0);
+  assert.equal(await panel.getByRole('region', { name: '输出内容' }).count(), 0);
   assert.deepEqual(await review.locator('.dsc-summary-change-stats span').allTextContents(), ['+2', '−1']);
   assert.deepEqual(await changes.locator('.dsc-summary-change-stats').first().locator('span').allTextContents(), ['+8', '−4']);
   await review.click();
@@ -7874,6 +7977,94 @@ test('summary Forge browser keeps Changes separate and opens native file paths',
     ['dsh-resource://forge-changes/a/local', { params: { path } }]));
   assert.deepEqual(forgeRequests, [{ sessionId: 'a', scope: { kind: 'branch', base: null, commits: null } }]);
   assert.deepEqual([changeRequests, changeDiffRequests, requests, errors], [[], [], [], []]);
+});
+
+const summaryLivePanel = (sessionId, linked, files) => ({
+  directory: linked ? `D:/repo/.agents/worktrees/${sessionId}` : 'D:/repo',
+  checkout: { state: 'ready', checkout: {
+    root: linked ? `D:/repo/.agents/worktrees/${sessionId}` : 'D:/repo',
+    branch: linked ? `dsh-${sessionId}` : 'main',
+    linked,
+    commit: 'abc1234'
+  } },
+  local: { base: 'origin/main', files }
+});
+
+test('summary panel live Forge source starts one follow stream and skips localDiff', { skip: modelPickerBrowserSkip }, async t => {
+  const initial = summaryLivePanel('a', false, [{ path: 'src/a.js', additions: 7, deletions: 2, binary: false }]);
+  const next = summaryLivePanel('a', true, [{ path: 'src/b.js', additions: 1, deletions: 0, binary: false }]);
+  const zero = summaryLivePanel('a', true, [{ path: 'src/zero.js', additions: 0, deletions: 0, binary: false }]);
+  const { page, panel, waitForPanel, forgeRequests, errors } = await summaryBrowser(t, {
+    liveForge: true,
+    livePanelResponse: () => initial
+  });
+  await waitForPanel();
+  await page.evaluate(() => { window.setSummaryForge(true); window.setSummaryReview(true); });
+  const changes = panel.getByRole('region', { name: '变更', exact: true });
+  const first = changes.getByRole('button', { name: '查看 src/a.js 的变更', exact: true });
+  await first.waitFor();
+  assert.deepEqual(await changes.locator('.dsc-summary-change-stats').first().locator('span').allTextContents(), ['+7', '−2']);
+  assert.equal(await page.evaluate(() => window.forgeFollowCalls), 1);
+  assert.deepEqual(await page.evaluate(() => window.forgeCalls.length), 0);
+  assert.doesNotMatch(await changes.innerText(), /工作树|当前分支|分支差异|变更请求|PR #|无法打开|不可用|已返回|另有|加载/);
+  await page.evaluate(state => window.pushSummaryPanel(state), next);
+  const second = changes.getByRole('button', { name: '查看 src/b.js 的变更', exact: true });
+  await second.waitFor();
+  await first.waitFor({ state: 'detached' });
+  assert.deepEqual(await changes.locator('.dsc-summary-change-stats').first().locator('span').allTextContents(), ['+1', '−0']);
+  assert.doesNotMatch(await changes.innerText(), /工作树|当前分支|分支差异|变更请求|PR #|无法打开|不可用|已返回|另有|加载/);
+  await second.click();
+  assert.deepEqual(await page.evaluate(() => window.reviews),
+    [['dsh-resource://forge-changes/a/local', { params: { path: 'src/b.js' } }]]);
+  await page.evaluate(state => window.pushSummaryPanel(state), zero);
+  await changes.getByRole('button', { name: '查看 src/zero.js 的变更', exact: true }).waitFor();
+  assert.deepEqual(await changes.locator('.dsc-summary-change-stats').first().locator('span').allTextContents(), ['+0', '−0']);
+  assert.doesNotMatch(await changes.innerText(), /工作树|当前分支|分支差异|变更请求|PR #|无法打开|不可用|已返回|另有|加载/);
+  assert.equal(await page.evaluate(() => window.forgeFollowCalls), 1);
+  assert.deepEqual(forgeRequests, []);
+  assert.deepEqual(errors, []);
+});
+
+test('summary panel live source aborts on close, removal and session switch', { skip: modelPickerBrowserSkip, timeout: 30000 }, async t => {
+  const livePanelResponse = sessionId => summaryLivePanel(sessionId, false, [
+    { path: sessionId + '.md', additions: 1, deletions: 1, binary: false }
+  ]);
+  const { page, panel, toggle, waitForPanel, errors } = await summaryBrowser(t, {
+    liveForge: true,
+    livePanelResponse
+  });
+  const changes = panel.getByRole('region', { name: '变更', exact: true });
+  const opened = () => page.evaluate(() => window.forgeFollowSignals.length > 0 &&
+    window.forgeFollowSignals.every(signal => !signal.aborted));
+  const abortedCount = expected => page.waitForFunction(expected => {
+    const signals = window.forgeFollowSignals;
+    return signals.length >= expected && signals.slice(0, expected).every(signal => signal.aborted);
+  }, expected);
+  await waitForPanel();
+  await page.evaluate(() => { window.setSummaryForge(true); window.setSummaryReview(true); });
+  await changes.getByText('a.md', { exact: true }).waitFor();
+  assert.equal(await opened(), true);
+  await toggle.click();
+  await panel.waitFor({ state: 'detached' });
+  await abortedCount(1);
+  await toggle.click();
+  await changes.getByText('a.md', { exact: true }).waitFor();
+  await page.waitForFunction(() => window.forgeFollowSignals.length >= 2 && !window.forgeFollowSignals[1].aborted);
+  await page.evaluate(() => window.setSummaryForge(false));
+  await changes.waitFor({ state: 'detached' });
+  await abortedCount(2);
+  await page.evaluate(() => { window.setSummaryForge(true); window.setSummaryReview(true); });
+  await changes.getByText('a.md', { exact: true }).waitFor();
+  await page.waitForFunction(() => window.forgeFollowSignals.length >= 3 && !window.forgeFollowSignals[2].aborted);
+  await page.evaluate(() => window.resetSummary());
+  await changes.getByText('a.md', { exact: true }).waitFor();
+  await page.waitForFunction(() => window.forgeFollowSignals.length >= 4 && window.forgeFollowSignals[2].aborted &&
+    !window.forgeFollowSignals[3].aborted);
+  await page.evaluate(() => window.selectSession('b'));
+  await changes.getByText('b.md', { exact: true }).waitFor();
+  await page.waitForFunction(() => window.forgeFollowSignals.length >= 5 && window.forgeFollowSignals[3].aborted);
+  assert.equal(await page.evaluate(() => window.forgeCalls.length), 0);
+  assert.deepEqual(errors, []);
 });
 
 test('summary Forge browser hides unavailable and empty diffs and requires a live tab', { skip: modelPickerBrowserSkip }, async t => {
@@ -7894,10 +8085,11 @@ test('summary Forge browser hides unavailable and empty diffs and requires a liv
     window.setSummaryHistory('a', { openState: 'opening' });
     window.setSummaryReview(true);
   });
-  await changes.getByText('分支差异 · 2 个文件', { exact: true }).waitFor();
+  const binary = changes.getByRole('button', { name: '查看 空 格/binary.bin 的变更' });
+  await binary.waitFor();
   assert.equal(await changes.getByText('二进制').count(), 1);
   assert.equal(await changes.getByText('文件过大').count(), 1);
-  const binary = changes.getByRole('button', { name: '查看 空 格/binary.bin 的变更' });
+  assert.doesNotMatch(await changes.innerText(), /工作树|当前分支|分支差异|变更请求|PR #/);
   await binary.focus();
   await page.evaluate(() => window.setSummaryReview(false));
   await changes.waitFor({ state: 'detached' });
@@ -7913,7 +8105,7 @@ test('summary Forge browser hides unavailable and empty diffs and requires a liv
   for (const [next, count] of [
     [{ ok: false, error: { code: 'forgePanel/not-git' } }, 0],
     [{ ok: true, value: { base: null, files: [], omitted: -1 } }, 0],
-    [summaryForgeResult(), 0], [summaryForgeResult([], { omitted: 3 }), 1]
+    [summaryForgeResult(), 0], [summaryForgeResult([], { omitted: 3 }), 0]
   ]) {
     response = next;
     const before = forgeRequests.length;
