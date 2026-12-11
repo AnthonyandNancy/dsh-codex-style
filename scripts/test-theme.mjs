@@ -222,10 +222,14 @@ test('search window styles keep large entry icons local', async () => {
   const css = JSON.parse(hit[1]);
   assert.match(css, /\.dsc-icon-button > svg\s*\{[^}]*width:\s*16px[^}]*height:\s*16px/);
   assert.match(css, /\.dsc-sidebar__header-actions \.dsc-search-trigger > svg\s*\{[^}]*width:\s*var\(--cx-icon-lg,\s*20px\)[^}]*height:\s*var\(--cx-icon-lg,\s*20px\)/);
-  assert.match(css, /\.dsc-modal\.dsc-search-overlay\s*\{[^}]*z-index:\s*9999/);
-  assert.match(css, /\.dsc-modal__panel\.dsc-search-dialog\s*\{[^}]*width:\s*min\(520px,\s*92vw,\s*100%\)/);
+  assert.match(css, /\.dsc-modal\.dsc-search-overlay\s*\{[^}]*z-index:\s*10001/);
+  assert.match(css, /\.dsc-modal__panel\.dsc-search-dialog\s*\{[^}]*width:\s*min\(768px,\s*calc\(100vw - 32px\)\)/);
+  assert.match(css, /\.dsc-modal__panel\.dsc-search-dialog\s*\{[^}]*max-height:\s*min\(504px,\s*calc\(100dvh - 32px\)\)/);
   assert.match(css, /\.dsc-search-dialog[^}]*backdrop-filter:\s*none/);
+  assert.match(css, /\.dsc-search-list\s*\{[^}]*scrollbar-width:\s*none/);
+  assert.match(css, /\.dsc-search-row\s*\{[^}]*height:\s*35px/);
   assert.match(css, /\.dsc-search-categories/);
+  assert.doesNotMatch(css, /\.dsc-search-results \.dsc-thread/);
 });
 
 test('hero workspace presentation ships exact marker-scoped geometry and material', async () => {

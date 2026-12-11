@@ -1181,9 +1181,72 @@ function createSessionCompletionTracker(ctx) {
 const PROJECT_LIMIT = 5;
 const PROJECT_SESSION_LIMIT = 5;
 const SESSION_PAGE_SIZE = 20;
+const SEARCH_RECENT_SESSION_LIMIT = 5;
+const SEARCH_RECENT_PROJECT_LIMIT = 2;
+const SEARCH_QUERY_SESSION_LIMIT = 20;
+const SEARCH_QUERY_PROJECT_LIMIT = 8;
 
 function sessionUpdatedAt(session) {
   return Number(session.updatedAt) || Date.parse(session.updatedAt) || 0;
+}
+
+function searchTimestamp(value) {
+  const numeric = Number(value);
+  if (Number.isFinite(numeric)) return numeric;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+// 搜索窗口只读宿主目录，生成独立、可渲染、可测试的最小投影。
+function searchWindowProjection(catalog, workspaces, archivedFilter = 'default', query = '', limits = {}) {
+  const items = Array.isArray(workspaces?.items) ? workspaces.items : [];
+  const archivedIds = new Set(workspaces?.archivedSessionIds ?? []);
+  const searchText = String(query ?? '').trim().toLowerCase();
+  const sessionLimit = searchText
+    ? (limits.sessionLimit ?? SEARCH_QUERY_SESSION_LIMIT)
+    : (limits.recentSessionLimit ?? SEARCH_RECENT_SESSION_LIMIT);
+  const projectLimit = searchText
+    ? (limits.projectLimit ?? SEARCH_QUERY_PROJECT_LIMIT)
+    : (limits.recentProjectLimit ?? SEARCH_RECENT_PROJECT_LIMIT);
+  const owners = new Map();
+  for (const workspace of items) {
+    for (const sessionId of new Set(workspace.sessionIds ?? [])) {
+      if (!owners.has(sessionId)) owners.set(sessionId, workspace);
+    }
+  }
+  const sessions = [];
+  for (const sessionId of catalog?.ids ?? []) {
+    const session = catalog?.byId?.[sessionId];
+    if (!session || session.origin === 'subagent' || session.blank) continue;
+    const archived = archivedIds.has(session.id);
+    if (archivedFilter === 'only' ? !archived : archivedFilter !== 'show' && archived) continue;
+    const workspace = owners.get(session.id);
+    const title = session.title || session.displayTitle || '未命名对话';
+    const workspaceTitle = workspace?.title || '';
+    if (searchText && !`${title} ${workspaceTitle}`.toLowerCase().includes(searchText)) continue;
+    sessions.push({
+      sessionId: session.id,
+      title,
+      workspaceId: workspace?.workspaceId,
+      workspaceTitle,
+      archived,
+      updatedAt: searchTimestamp(session.updatedAt)
+    });
+  }
+  sessions.sort((a, b) => b.updatedAt - a.updatedAt);
+  const projects = items.map((workspace, order) => ({
+    workspaceId: workspace.workspaceId,
+    title: workspace.title || workspace.path || '未命名项目',
+    path: workspace.path,
+    sessionCount: new Set(workspace.sessionIds ?? []).size,
+    updatedAt: searchTimestamp(workspace.updatedAt ?? workspace.createdAt),
+    order
+  })).filter(workspace =>
+    !searchText || `${workspace.title} ${workspace.path ?? ''}`.toLowerCase().includes(searchText)
+  ).sort((a, b) => b.updatedAt - a.updatedAt || a.order - b.order)
+    .slice(0, projectLimit)
+    .map(({ order: _order, ...workspace }) => workspace);
+  return { sessions: sessions.slice(0, sessionLimit), projects };
 }
 
 // 项目拖拽落点：anchor 省略表示追加；move=false 表示不应调用宿主。
@@ -1407,9 +1470,7 @@ function makeWorkspaceTree(ctx, completionStore, archive) {
   });
   return function WorkspaceTree({
     query = '', tools = true, active = true, onNavigate, renderFactorySlot, useRemoteAccess, view, archivedFilter = 'default',
-    viewAnchor, viewMenuOpen = false, onToggleViewMenu, onSessionOrder, onActiveOrders, onCommandMenuOpenChange,
-    searchDialog = false, searchKind = 'all', searchWindowId, searchAnchor, searchInputRef,
-    onSearchQueryChange, onSearchKindChange, onSearchClose
+    viewAnchor, viewMenuOpen = false, onToggleViewMenu, onSessionOrder, onActiveOrders, onCommandMenuOpenChange
   }) {
     const catalog = useSource(ctx.sessions.list);
     const workspaces = useSource(ctx.workspaces.list);
@@ -1773,16 +1834,6 @@ function makeWorkspaceTree(ctx, completionStore, archive) {
       if (!threadIsCurrent() || sidebarMenuAccess(ctx, 'session', menuId, endpoint)?.getSnapshot() === false) return;
       action();
     };
-    const selectSearchSession = session => run(async () => {
-      const latest = ctx.sessions.list.getSnapshot();
-      if (!latest.byId[session.sessionId]) throw new Error('目标会话已不存在');
-      if (ctx.workspaces.list.getSnapshot().archivedSessionIds.includes(session.sessionId)) {
-        await ctx.uiWorkspace.unarchiveSession(session.sessionId);
-      } else {
-        ctx.uiWorkspace.openSession(session.sessionId);
-      }
-      onNavigate?.();
-    });
     const row = (s, rowActive = active, reorderWorkspaceId = null) => {
       const state = status.get(s.sessionId);
       const actionsActive = rowActive && !menu && !projectMenu && !editing && !removing && !renaming;
@@ -1854,19 +1905,15 @@ function makeWorkspaceTree(ctx, completionStore, archive) {
           sessionDropCommitted.current = false;
         },
       } : {};
-      return h('div', { key: s.sessionId, className: 'dsc-thread' + (searchDialog ? ' dsc-search-thread' : '') + (s.sessionId === currentId && panel.activePanelId === null ? ' is-active' : '') + (archived.has(s.sessionId) ? ' is-archived' : '') + (pinned.has(s.sessionId) ? ' is-pinned' : ''),
+      return h('div', { key: s.sessionId, className: 'dsc-thread' + (s.sessionId === currentId && panel.activePanelId === null ? ' is-active' : '') + (archived.has(s.sessionId) ? ' is-archived' : '') + (pinned.has(s.sessionId) ? ' is-pinned' : ''),
         'data-session-drop-before': sessionDrag?.over?.id === s.sessionId && sessionDrag.over.half === 'before' ? '' : undefined,
         'data-session-drop-after': sessionDrag?.over?.id === s.sessionId && sessionDrag.over.half === 'after' ? '' : undefined,
-        'data-dsc-search-session': searchDialog ? s.sessionId : undefined,
         ...sessionDragProps,
         onContextMenu: e => openThreadMenu(e, s), onKeyDown: e => { if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) openThreadMenu(e, s); },
         onPointerEnter: e => enterHover(e.currentTarget, { kind: 'thread', id: s.sessionId, title: s.title || '未命名对话', status: activity, workspaceTitle: workspaceOf(s.sessionId)?.title, path: workspaceOf(s.sessionId)?.path }), onPointerLeave: closeHover },
-        h('button', { type: 'button', className: 'dsc-thread-main', 'aria-haspopup': 'menu', onClick: () => searchDialog ? selectSearchSession(s) : (archived.has(s.sessionId) ? run(() => ctx.uiWorkspace.unarchiveSession(s.sessionId)) : (() => { ctx.uiWorkspace.openSession(s.sessionId); onNavigate?.(); })()) },
-          searchDialog
-            ? h('span', { className: 'dsc-search-thread-icon' + (pending ? ' is-pending' : ''), 'aria-hidden': true }, h(Icon, { name: 'chat', size: 14 }))
-            : h('span', { className: 'dsc-state', 'data-state': pending ? 'pending' : 'idle' }, pending && h(Icon, { name: 'chat', size: 14 })),
+        h('button', { type: 'button', className: 'dsc-thread-main', 'aria-haspopup': 'menu', onClick: () => { if (archived.has(s.sessionId)) run(() => ctx.uiWorkspace.unarchiveSession(s.sessionId)); else { ctx.uiWorkspace.openSession(s.sessionId); onNavigate?.(); } } },
+          h('span', { className: 'dsc-state', 'data-state': pending ? 'pending' : 'idle' }, pending && h(Icon, { name: 'chat', size: 14 })),
           h(ThreadTitle, { title: s.title || '未命名对话' }),
-          searchDialog && workspaceOf(s.sessionId)?.title && h('span', { className: 'dsc-search-workspace', title: workspaceOf(s.sessionId).title }, workspaceOf(s.sessionId).title),
           running ? h('span', { className: 'dsc-thread-running', role: 'img', 'aria-label': '对话进行中', title: '对话进行中' },
             h('svg', { className: 'dsc-running-spinner', ref: syncSessionSpinner, onAnimationStart: event => syncSessionSpinner(event.currentTarget), viewBox: '0 0 16 16', width: 12, height: 12, fill: 'none', 'aria-hidden': true },
               h('circle', { cx: 8, cy: 8, r: 6.5, stroke: 'currentColor', strokeWidth: 1.6, opacity: .22 }),
@@ -1907,32 +1954,6 @@ function makeWorkspaceTree(ctx, completionStore, archive) {
       addPending.current = false;
       if (alive.current) setAdding(false);
     };
-    const searchChats = !searchDialog || searchKind !== 'actions';
-    const searchRows = searchText ? visible : visible.slice(0, SESSION_PAGE_SIZE);
-    const searchActions = [
-      { id: 'new-chat', title: '新聊天', icon: 'pencil', run: () => run(() => {
-        ctx.uiWorkspace.startSession();
-        onNavigate?.();
-      }) },
-      { id: 'open-folder', title: '打开文件夹', icon: 'folder', run: addWorkspace }
-    ].filter(item => !searchText || item.title.toLowerCase().includes(searchText));
-    const searchBody = searchDialog && h(React.Fragment, null,
-      searchKind !== 'chats' && h('section', { 'aria-label': '快捷操作', 'data-dsc-search-section': 'actions' },
-        h('div', { className: 'dsc-search-group-title' }, '快捷操作'),
-        searchActions.map(item => h('button', {
-          key: item.id, type: 'button', className: 'dsc-search-command',
-          'data-dsc-search-action': item.id,
-          disabled: item.id === 'open-folder' && adding,
-          onClick: item.run
-        }, h(Icon, { name: item.icon }), h('span', null, item.title))),
-        !searchActions.length && h('div', { className: 'dsc-empty' }, '没有匹配的操作')),
-      searchChats && h('section', { 'aria-label': '聊天', 'data-dsc-search-section': 'chats' },
-        h('div', { className: 'dsc-search-group-title' }, '聊天'),
-        searchRows.map(session => row(session)),
-        !visible.length && catalog.phase === 'ready' && h('div', { className: 'dsc-empty' },
-          searchText ? '没有匹配的对话' : '暂无对话'),
-        catalog.phase !== 'ready' && h('div', { className: 'dsc-empty', role: 'status' }, '正在加载会话…'))
-    );
     const projectHeading = h('div', { className: 'dsc-tree-tools', 'data-compact': !tools },
       flatGrouping
         ? h('span', { className: 'dsc-tree-tools-label' }, '会话')
@@ -2120,9 +2141,8 @@ function makeWorkspaceTree(ctx, completionStore, archive) {
     }, [commandMenuOpen, onCommandMenuOpenChange]);
     useLayoutEffect(() => () => onCommandMenuOpenChange?.(false), [onCommandMenuOpenChange]);
     const content = h('div', {
-      className: 'dsc-ui dsc-workspaces' + (searchDialog ? ' dsc-search-results' : ''),
-      'data-group-by': view?.groupBy ?? 'workspace',
-      'data-dsc-search-results': searchDialog ? '' : undefined
+      className: 'dsc-ui dsc-workspaces',
+      'data-group-by': view?.groupBy ?? 'workspace'
     },
       browseDirectories && renderFactorySlot?.('workspace.picker', {
         open: workspacePickerOpen,
@@ -2131,9 +2151,9 @@ function makeWorkspaceTree(ctx, completionStore, archive) {
         onClose: closeWorkspacePicker
       }, { fallback: workspacePickerOpen && h(ErrorLine, { text: '当前宿主未提供目录选择器' }) }),
       h(ErrorLine, { text: message || (catalog.error && errorText(catalog.error)) || (workspaces.error && errorText(workspaces.error)) }),
-      !searchDialog && (query || flatGrouping) ? projectHeading : null,
+      (query || flatGrouping) ? projectHeading : null,
       h('div', { className: 'dsc-tree-scroll' },
-        searchDialog ? searchBody : query ? h(React.Fragment, null, h('div', { className: 'dsc-section-title' }, '搜索结果'), visible.map(s => row(s))) : flatGrouping
+        query ? h(React.Fragment, null, h('div', { className: 'dsc-section-title' }, '搜索结果'), visible.map(s => row(s))) : flatGrouping
           ? h(React.Fragment, null,
             h('div', { className: 'dsc-section-title' }, '全部对话'),
             visible.map(s => row(s, active)))
@@ -2158,8 +2178,8 @@ function makeWorkspaceTree(ctx, completionStore, archive) {
                 visible.slice(0, recentLimit).map(s => row(s, active && recentOpen)),
                 visible.length > SESSION_PAGE_SIZE && moreButton('recent', recentLimit >= visible.length,
                   () => setRecentLimit(limit => limit >= visible.length ? SESSION_PAGE_SIZE : limit + SESSION_PAGE_SIZE)))))),
-        !searchDialog && !visible.length && catalog.phase === 'ready' && h('div', { className: 'dsc-empty' }, query ? '没有匹配的对话' : '选择项目，开始新对话'),
-        !searchDialog && catalog.phase !== 'ready' && h('div', { className: 'dsc-empty', role: 'status' }, '正在加载会话…')),
+        !visible.length && catalog.phase === 'ready' && h('div', { className: 'dsc-empty' }, query ? '没有匹配的对话' : '选择项目，开始新对话'),
+        catalog.phase !== 'ready' && h('div', { className: 'dsc-empty', role: 'status' }, '正在加载会话…')),
       threadOpen && h(Popover, { key: menu.key, anchor: menu.anchor, point: menu.point, onClose: closeThreadMenu,
         onEscape: () => copyOpen ? closeCopy(true) : closeThreadMenu(true), restoreAnchorOnEscape: false,
         localKeys: true, anchorEscapeWithin: sidebarCommandEscapeWithin, initialFocus: firstSidebarMenuItem,
@@ -2252,18 +2272,7 @@ function makeWorkspaceTree(ctx, completionStore, archive) {
       renaming && h(RenameThreadDialog, { key: renaming.key, thread: renaming,
         onClose: () => { if (renameOwner.current === renaming) closeForm(renaming, setRenaming); },
         onRename: title => rename(renaming, title) }));
-    return searchDialog ? h(SidebarSearchWindow, {
-      id: searchWindowId,
-      query,
-      kind: searchKind,
-      inputRef: searchInputRef,
-      anchor: searchAnchor,
-      onQueryChange: onSearchQueryChange,
-      onKindChange: onSearchKindChange,
-      onClose: onSearchClose,
-      archive,
-      suspended: Boolean(workspacePickerOpen || adding || editing || removing || renaming)
-    }, content) : content;
+    return content;
   };
 }
 

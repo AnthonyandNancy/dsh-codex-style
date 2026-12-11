@@ -30,7 +30,8 @@ async function fixture(input) {
       module.exports.fixture = { makeWorkspaceTree, ErrorLine, createArchiveNotice, createArchiveFlow,
         ArchiveSettingsSection: typeof ArchiveSettingsSection === 'function' ? ArchiveSettingsSection : undefined,
         useWorkspaceView,
-        useArchiveVisibility: typeof useArchiveVisibility === 'function' ? useArchiveVisibility : undefined
+        useArchiveVisibility: typeof useArchiveVisibility === 'function' ? useArchiveVisibility : undefined,
+        searchWindowProjection: typeof searchWindowProjection === 'function' ? searchWindowProjection : undefined
       }; return module.exports;
     `);
   new Script(bundle).runInNewContext({ window: { __ModuleLoader__: { load: definition => {
@@ -130,7 +131,7 @@ async function fixture(input) {
     ));
   };
   const { ArchiveSettingsSection, useWorkspaceView, useArchiveVisibility, ErrorLine,
-    makeWorkspaceTree, createArchiveNotice, createArchiveFlow } = plugin.fixture;
+    makeWorkspaceTree, createArchiveNotice, createArchiveFlow, searchWindowProjection } = plugin.fixture;
   const notice = createArchiveNotice(id => ctx.uiWorkspace.unarchiveSession(id));
   const archive = createArchiveFlow(ctx, notice);
   const Tree = makeWorkspaceTree(ctx, completions, archive);
@@ -144,7 +145,7 @@ async function fixture(input) {
     return ArchiveSettingsSection({ ctx, archiveFallback });
   };
   return {
-    archive, notice,
+    archive, notice, searchWindowProjection,
     catalog, workspaces, opened, status, completions, inserted, sessionInserted,
     sessionOrders, activeOrders, view, viewActions, archiveWrites, archiveCalls, render,
     setArchiveError: error => { archiveError = error; },
@@ -1032,40 +1033,88 @@ test('recent mounts 20 conversations at a time and search can find the remainder
   assert.deepEqual(ids(initial.render({ query: 'standalone-60' })), ['standalone-60']);
 });
 
-test('search window reuses the complete catalog and keeps normal sidebar state', async () => {
+test('search window projection preserves session matching and archive semantics', async () => {
   const f = await fixture();
-  const before = ids(recent(f.render()));
-  const matches = f.render({ searchDialog: true, searchKind: 'chats', query: ' ALPHA ' });
-  assert.deepEqual(ids(matches), ['a']);
-  assert.equal(all(matches, n => n.props['data-dsc-search-results'] !== undefined).length, 1);
-  assert.equal(all(matches, n => n.props.className?.split(' ').includes('dsc-tree-tools')).length, 0);
-  assert.deepEqual(ids(recent(f.render())), before);
+  const project = f.searchWindowProjection(
+    f.catalog.getSnapshot(), f.workspaces.getSnapshot(), 'default', ' PROJECT ONE '
+  );
+  assert.deepEqual(Array.from(project.sessions, row => row.sessionId), ['p', 'a']);
+  assert.deepEqual({ ...project.sessions[0] }, {
+    sessionId: 'p',
+    title: 'Pinned',
+    workspaceId: 'one',
+    workspaceTitle: 'Project one',
+    archived: false,
+    updatedAt: 200
+  });
+  assert.equal(project.sessions.some(row => row.sessionId === 'archived'), false);
+  assert.deepEqual(
+    Array.from(f.searchWindowProjection(f.catalog.getSnapshot(), f.workspaces.getSnapshot(), 'show', 'project one')
+      .sessions, row => row.sessionId),
+    ['archived', 'p', 'a']
+  );
+  assert.deepEqual(
+    Array.from(f.searchWindowProjection(f.catalog.getSnapshot(), f.workspaces.getSnapshot(), 'only', '')
+      .sessions, row => row.sessionId),
+    ['archived']
+  );
+  assert.deepEqual(
+    Array.from(f.searchWindowProjection(f.catalog.getSnapshot(), f.workspaces.getSnapshot(), 'default', 'Alpha')
+      .sessions, row => row.sessionId),
+    ['a']
+  );
+  assert.deepEqual(
+    Array.from(f.searchWindowProjection(f.catalog.getSnapshot(), f.workspaces.getSnapshot(), 'default', 'not-found')
+      .sessions),
+    []
+  );
 });
 
-test('search window exposes only supported action and chat groups', async () => {
-  const f = await fixture();
-  const allResults = f.render({ searchDialog: true, searchKind: 'all', query: '' });
-  assert.deepEqual(
-    all(allResults, n => n.props['data-dsc-search-action']).map(n => n.props['data-dsc-search-action']),
-    ['new-chat', 'open-folder']
-  );
-  const actionResults = f.render({ searchDialog: true, searchKind: 'actions', query: '新聊天' });
-  assert.equal(rows(actionResults).length, 0);
-  assert.deepEqual(
-    all(actionResults, n => n.props['data-dsc-search-action']).map(n => n.props['data-dsc-search-action']),
-    ['new-chat']
-  );
-  const chats = f.render({ searchDialog: true, searchKind: 'chats', query: '' });
-  assert.equal(all(chats, n => n.props['data-dsc-search-action']).length, 0);
-});
-
-test('search window limits initial recent rows but not a real query', async () => {
+test('search window projection excludes blank and subagent sessions and caps results', async () => {
   const sessions = Array.from({ length: 25 }, (_, index) => ({
-    id: 'search-' + index, title: 'Search chat ' + index, updatedAt: index
+    id: 'search-' + index,
+    title: 'Search chat ' + index,
+    updatedAt: index
   }));
   const f = await fixture({ sessions });
-  assert.equal(rows(f.render({ searchDialog: true, searchKind: 'chats', query: '   ' })).length, 20);
-  assert.deepEqual(ids(f.render({ searchDialog: true, searchKind: 'chats', query: 'Search chat 0' })), ['search-0']);
+  const catalog = f.catalog.getSnapshot();
+  const recent = f.searchWindowProjection(catalog, f.workspaces.getSnapshot(), 'default', '   ');
+  assert.deepEqual(Array.from(recent.sessions, row => row.sessionId), [
+    'search-24', 'search-23', 'search-22', 'search-21', 'search-20'
+  ]);
+  const queried = f.searchWindowProjection(catalog, f.workspaces.getSnapshot(), 'default', 'Search chat');
+  assert.equal(queried.sessions.length, 20);
+  assert.deepEqual(Array.from(queried.sessions.slice(0, 2), row => row.sessionId), ['search-24', 'search-23']);
+  assert.equal(queried.sessions.some(row => row.sessionId === 'blank' || row.sessionId === 'child'), false);
+});
+
+test('search window projection exposes supported project rows', async () => {
+  const f = await fixture();
+  const projection = f.searchWindowProjection(
+    f.catalog.getSnapshot(), f.workspaces.getSnapshot(), 'default', ''
+  );
+  assert.deepEqual(Array.from(projection.projects, row => row.workspaceId), ['one', 'two']);
+  assert.deepEqual({ ...projection.projects[0] }, {
+    workspaceId: 'one',
+    title: 'Project one',
+    path: undefined,
+    sessionCount: 5,
+    updatedAt: 0
+  });
+  assert.deepEqual(
+    Array.from(f.searchWindowProjection(f.catalog.getSnapshot(), f.workspaces.getSnapshot(), 'default', 'Project two')
+      .projects, row => row.workspaceId),
+    ['two']
+  );
+  const pathWorkspaces = {
+    ...f.workspaces.getSnapshot(),
+    items: [{ workspaceId: 'path-project', title: 'Path project', path: 'D:/code/needle-folder', sessionIds: [] }]
+  };
+  assert.deepEqual(
+    Array.from(f.searchWindowProjection(f.catalog.getSnapshot(), pathWorkspaces, 'default', 'needle-folder')
+      .projects, row => row.workspaceId),
+    ['path-project']
+  );
 });
 
 test('recent group folds independently and restores its loaded page on reopen', async () => {

@@ -5739,9 +5739,14 @@ let selectedNotification;
 window.searchNewChatCalls=0;
 window.searchDirectoryCalls=0;
 window.searchWorkspaceCalls=[];
+window.searchSelectPanelCalls=[];
 const ctx={slots,effect(){},locale:createSnapshotStore('zh'),get:commandMenus?.get,
   on:(event,listener)=>{if(event==='connection/reset') commandReset.add(listener);return ()=>commandReset.delete(listener);},
-  layout:{panelInfo:createSnapshotStore({activePanelId:null}),selectPanel(id){this.panelInfo.set({activePanelId:id})}},
+  layout:{panelInfo:createSnapshotStore({activePanelId:null}),selectPanel(id){window.searchSelectPanelCalls.push(id);this.panelInfo.set({activePanelId:id})}},
+  shortcuts:{catalog:createSnapshotStore([
+    {id:'session.new',label:'新聊天',keys:['Ctrl','+','N'],aria:'Control+N'},
+    {id:'workspace.add',label:'添加工作区',keys:['Ctrl','+','O'],aria:'Control+O'}
+  ])},
   sessions:{
     list:createSnapshotStore({phase:'ready',ids:allSessions.map(s=>s.id),byId:Object.fromEntries(allSessions.map(s=>[s.id,s]))}),
     retainInfo(id){return {getSnapshot:()=>({retainedBy:selectedNotification===id ? {mainView:1} : {}})}},
@@ -5960,6 +5965,20 @@ window.addSearchSessions=count=>{
     byId[id]={id,title:'搜索批量 '+index,updatedAt:Date.now()-index};
   }
   ctx.sessions.list.set({...previous,ids,byId});
+};
+window.addSearchProjects=count=>{
+  const previous=ctx.workspaces.list.getSnapshot();
+  const items=[...previous.items];
+  for(let index=0;index<count;index++){
+    items.push({
+      workspaceId:'search-project-'+index,
+      title:'搜索项目 '+index,
+      path:'C:/search-project-'+index,
+      sessionIds:[],
+      updatedAt:Date.now()-index
+    });
+  }
+  ctx.workspaces.list.set({...previous,items});
 };
 window.setNotificationArchives=(phase,archivedSessionIds)=>ctx.workspaces.list.set({...ctx.workspaces.list.getSnapshot(),phase,archivedSessionIds});
 window.showNotificationPreview=()=>sidebar.show('home');
@@ -6399,7 +6418,7 @@ test('sidebar notifications opens without marking read and keeps sidebar overlay
   await search.click();
   await panel.waitFor({ state: 'hidden' });
   const dialog = page.getByRole('dialog', { name: '搜索对话与项目', exact: true });
-  const field = dialog.getByRole('searchbox', { name: '搜索标题或项目' });
+  const field = dialog.getByRole('combobox', { name: '搜索标题或项目' });
   await field.fill('普通');
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'detached' });
@@ -6441,37 +6460,48 @@ test('search window opens as a dialog and cancels with restored focus', { skip: 
   await trigger.click();
   const dialog = page.getByRole('dialog', { name: '搜索对话与项目', exact: true });
   await dialog.waitFor();
-  const input = dialog.getByRole('searchbox', { name: '搜索标题或项目' });
+  const input = dialog.getByRole('combobox', { name: '搜索标题或项目' });
   assert.equal(await input.evaluate(node => node === document.activeElement), true);
   assert.equal(await trigger.getAttribute('aria-haspopup'), 'dialog');
   assert.equal(await trigger.getAttribute('aria-controls'), await dialog.getAttribute('id'));
   assert.equal(await page.locator('.dsc-sidebar-search').count(), 0);
-  assert.equal(await page.locator('[data-dsc-search-results]').count(), 1);
+  assert.equal(await dialog.locator('[data-dsc-search-results]').count(), 1);
   assert.equal(await page.locator('.dsc-workspaces').count(), 1);
-  assert.deepEqual(await dialog.getByRole('group', { name: '搜索分类' }).getByRole('button').allTextContents(), ['全部', '操作', '聊天']);
+  assert.equal(await dialog.locator('.dsc-workspaces').count(), 0);
+  assert.deepEqual(await dialog.getByRole('group', { name: '搜索分类' }).getByRole('button').allTextContents(),
+    ['全部', '操作', '聊天', '项目']);
+  assert.equal(await dialog.locator('[data-dsc-search-action="new-chat"]').getAttribute('aria-selected'), 'true');
+  assert.equal(await input.getAttribute('aria-activedescendant'),
+    await dialog.locator('[data-dsc-search-action="new-chat"]').getAttribute('id'));
+  assert.deepEqual(await dialog.locator('.dsc-search-shortcut').allTextContents(), ['Ctrl+N', 'Ctrl+O']);
+  assert.deepEqual(await page.evaluate(() => window.searchSelectPanelCalls), [],
+    'opening search on Home must not navigate the main panel');
   await input.fill('没有任何匹配的搜索词');
-  await dialog.getByText('没有匹配的对话', { exact: true }).waitFor();
+  await dialog.getByText('没有匹配的对话或项目', { exact: true }).waitFor();
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'detached' });
   assert.equal(await trigger.evaluate(node => node === document.activeElement), true);
   await trigger.click();
   await dialog.waitFor();
   assert.equal(await input.inputValue(), '');
-  await dialog.getByRole('button', { name: '关闭搜索' }).click();
+  await page.locator('.dsc-modal__mask').click({ position: { x: 2, y: 2 } });
   await dialog.waitFor({ state: 'detached' });
+  assert.equal(await trigger.evaluate(node => node === document.activeElement), true);
   assert.deepEqual(errors, []);
 });
 
-test('search window uses real chat and folder actions', { skip: modelPickerBrowserSkip }, async t => {
+test('search window uses real chat, folder, project, and session actions', { skip: modelPickerBrowserSkip }, async t => {
   const { page, errors } = await archiveSettingsBrowser(t);
   const trigger = page.getByRole('button', { name: '搜索对话与项目', exact: true });
   await trigger.click();
-  const dialog = page.getByRole('dialog', { name: '搜索对话与项目', exact: true });
+  let dialog = page.getByRole('dialog', { name: '搜索对话与项目', exact: true });
   await dialog.waitFor();
   await dialog.locator('[data-dsc-search-action="new-chat"]').click();
   await dialog.waitFor({ state: 'detached' });
   assert.equal(await page.evaluate(() => window.searchNewChatCalls), 1);
+
   await trigger.click();
+  dialog = page.getByRole('dialog', { name: '搜索对话与项目', exact: true });
   await dialog.waitFor();
   await dialog.locator('[data-dsc-search-action="open-folder"]').click();
   assert.equal(await page.evaluate(() => window.searchDirectoryCalls), 1);
@@ -6480,29 +6510,78 @@ test('search window uses real chat and folder actions', { skip: modelPickerBrows
   await dialog.locator('[data-dsc-search-action="open-folder"]').click();
   await dialog.waitFor({ state: 'detached' });
   assert.deepEqual(await page.evaluate(() => window.searchWorkspaceCalls.at(-1)), ['open', 'search-workspace']);
+
+  await page.evaluate(() => window.addSearchProjects(3));
   await trigger.click();
+  dialog = page.getByRole('dialog', { name: '搜索对话与项目', exact: true });
   await dialog.waitFor();
-  await dialog.getByRole('searchbox', { name: '搜索标题或项目' }).fill('普通');
-  await dialog.locator('[data-dsc-search-session="ordinary"] .dsc-thread-main').click();
+  const input = dialog.getByRole('combobox', { name: '搜索标题或项目' });
+  await input.fill('搜索项目 1');
+  await dialog.locator('[data-dsc-search-project="search-project-1"]').click();
+  await dialog.waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => window.searchWorkspaceCalls.at(-1)), ['open', 'search-project-1']);
+
+  await trigger.click();
+  dialog = page.getByRole('dialog', { name: '搜索对话与项目', exact: true });
+  await dialog.waitFor();
+  await dialog.getByRole('combobox', { name: '搜索标题或项目' }).fill('普通');
+  await dialog.locator('[data-dsc-search-session="ordinary"]').click();
   await dialog.waitFor({ state: 'detached' });
   assert.equal(await page.evaluate(() => window.notificationNavigation.at(-1)), 'ordinary');
   assert.deepEqual(errors, []);
 });
 
-test('search window protects IME Enter and navigates results by keyboard', { skip: modelPickerBrowserSkip }, async t => {
+test('search window categories filter only supported groups', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await archiveSettingsBrowser(t);
+  await page.evaluate(() => window.addSearchProjects(2));
+  const trigger = page.getByRole('button', { name: '搜索对话与项目', exact: true });
+  await trigger.click();
+  const dialog = page.getByRole('dialog', { name: '搜索对话与项目', exact: true });
+  await dialog.waitFor();
+  const input = dialog.getByRole('combobox', { name: '搜索标题或项目' });
+  const categories = dialog.getByRole('group', { name: '搜索分类' });
+  await categories.getByRole('button', { name: '聊天', exact: true }).click();
+  assert.equal(await dialog.locator('[data-dsc-search-action]').count(), 0);
+  assert.equal(await dialog.locator('[data-dsc-search-session="ordinary"]').count(), 1);
+  assert.equal(await input.evaluate(node => node === document.activeElement), true);
+  await categories.getByRole('button', { name: '项目', exact: true }).click();
+  assert.equal(await dialog.locator('[data-dsc-search-session]').count(), 0);
+  assert.equal(await dialog.locator('[data-dsc-search-project]').count(), 2);
+  await categories.getByRole('button', { name: '操作', exact: true }).click();
+  assert.equal(await dialog.locator('[data-dsc-search-project]').count(), 0);
+  assert.deepEqual(
+    await dialog.locator('[data-dsc-search-action]').evaluateAll(nodes =>
+      nodes.map(node => node.getAttribute('data-dsc-search-action'))),
+    ['new-chat', 'open-folder']
+  );
+  assert.deepEqual(errors, []);
+});
+
+test('search window protects IME Enter and keeps input focus during keyboard navigation', { skip: modelPickerBrowserSkip }, async t => {
   const { page, errors } = await archiveSettingsBrowser(t);
   const trigger = page.getByRole('button', { name: '搜索对话与项目', exact: true });
   await trigger.click();
   const dialog = page.getByRole('dialog', { name: '搜索对话与项目', exact: true });
   await dialog.waitFor();
-  const input = dialog.getByRole('searchbox', { name: '搜索标题或项目' });
+  const input = dialog.getByRole('combobox', { name: '搜索标题或项目' });
+  const newChat = dialog.locator('[data-dsc-search-action="new-chat"]');
+  const openFolder = dialog.locator('[data-dsc-search-action="open-folder"]');
+  await input.evaluate(node => node.dispatchEvent(new KeyboardEvent('keydown', {
+    key: 'Enter', code: 'Enter', bubbles: true, repeat: true
+  })));
+  assert.equal(await page.evaluate(() => window.searchNewChatCalls), 0, 'key repeat must not activate');
   await input.evaluate(node => node.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })));
   await page.keyboard.press('Enter');
-  assert.equal(await dialog.isVisible(), true, 'IME Enter must not run the first action');
+  assert.equal(await dialog.isVisible(), true, 'IME Enter must not run the selected action');
   assert.equal(await page.evaluate(() => window.searchNewChatCalls), 0);
   await input.evaluate(node => node.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true })));
   await page.keyboard.press('ArrowDown');
-  assert.equal(await dialog.locator('[data-dsc-search-action="new-chat"]').evaluate(node => node === document.activeElement), true);
+  assert.equal(await openFolder.getAttribute('aria-selected'), 'true');
+  assert.equal(await input.evaluate(node => node === document.activeElement), true);
+  assert.equal(await input.getAttribute('aria-activedescendant'), await openFolder.getAttribute('id'));
+  await page.keyboard.press('ArrowUp');
+  assert.equal(await newChat.getAttribute('aria-selected'), 'true');
+  assert.equal(await input.evaluate(node => node === document.activeElement), true);
   await page.keyboard.press('Enter');
   await dialog.waitFor({ state: 'detached' });
   assert.equal(await page.evaluate(() => window.searchNewChatCalls), 1);
@@ -6540,10 +6619,11 @@ test('search window restores an archived chat without opening it', { skip: model
   await trigger.click();
   const dialog = page.getByRole('dialog', { name: '搜索对话与项目', exact: true });
   await dialog.waitFor();
-  await dialog.getByRole('searchbox', { name: '搜索标题或项目' }).fill('已归档样本');
-  await dialog.locator('[data-dsc-search-session="archived"] .dsc-thread-main').click();
+  await dialog.getByRole('combobox', { name: '搜索标题或项目' }).fill('已归档样本');
+  await dialog.locator('[data-dsc-search-session="archived"]').click();
   await dialog.waitFor({ state: 'detached' });
   assert.deepEqual(await page.evaluate(() => window.archiveMutations.at(-1)), ['unarchive', 'archived']);
+  assert.deepEqual(await page.evaluate(() => window.notificationNavigation), []);
   assert.deepEqual(errors, []);
 });
 
@@ -6554,9 +6634,9 @@ test('search window ignores a late navigation from a replaced window', { skip: m
   await trigger.click();
   const dialog = page.getByRole('dialog', { name: '搜索对话与项目', exact: true });
   await dialog.waitFor();
-  const input = dialog.getByRole('searchbox', { name: '搜索标题或项目' });
+  const input = dialog.getByRole('combobox', { name: '搜索标题或项目' });
   await input.fill('已归档样本');
-  await dialog.locator('[data-dsc-search-session="archived"] .dsc-thread-main').click();
+  await dialog.locator('[data-dsc-search-session="archived"]').click();
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'detached' });
   await trigger.click();
@@ -6580,7 +6660,7 @@ test('search window fits narrow short surfaces in both themes', { skip: modelPic
   const metrics = await dialog.evaluate(node => {
     const panel = node.getBoundingClientRect();
     const categories = node.querySelector('.dsc-search-categories').getBoundingClientRect();
-    const tree = node.querySelector('.dsc-search-results > .dsc-tree-scroll');
+    const list = node.querySelector('.dsc-search-list');
     return {
       left: panel.left,
       right: panel.right,
@@ -6591,8 +6671,10 @@ test('search window fits narrow short surfaces in both themes', { skip: modelPic
       viewport: [innerWidth, innerHeight],
       categoryBottom: categories.bottom,
       categoryHeight: categories.height,
-      scrollable: tree.scrollHeight > tree.clientHeight,
-      panelOverflow: node.scrollHeight > node.clientHeight + 1
+      scrollable: list.scrollHeight > list.clientHeight,
+      panelOverflow: node.scrollHeight > node.clientHeight + 1,
+      scrollbarWidth: getComputedStyle(list).scrollbarWidth,
+      backdropFilter: getComputedStyle(node).backdropFilter
     };
   });
   assert.ok(metrics.left >= 0 && metrics.right <= metrics.viewport[0]);
@@ -6601,11 +6683,59 @@ test('search window fits narrow short surfaces in both themes', { skip: modelPic
   assert.ok(metrics.categoryHeight > 0 && metrics.categoryBottom <= metrics.viewport[1]);
   assert.equal(metrics.scrollable, true, 'long results scroll inside the fixed panel');
   assert.equal(metrics.panelOverflow, false, 'the window owns no outer scrolling');
+  assert.equal(metrics.scrollbarWidth, 'none');
+  assert.equal(metrics.backdropFilter, 'none');
   const light = await dialog.evaluate(node => getComputedStyle(node).backgroundColor);
   await page.evaluate(() => { document.body.dataset.dscColorScheme = 'dark'; });
-  await page.waitForFunction(() => getComputedStyle(document.querySelector('.dsc-search-dialog')).backgroundColor !== 'rgb(255, 255, 255)');
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.dsc-search-dialog')).backgroundColor !== 'rgb(243, 243, 243)');
   const dark = await dialog.evaluate(node => getComputedStyle(node).backgroundColor);
   assert.notEqual(dark, light);
+  assert.deepEqual(errors, []);
+});
+
+test('search window isolates the sidebar tree and stays responsive with a large catalog', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await archiveSettingsBrowser(t);
+  await page.evaluate(() => window.addSearchSessions(6000));
+  const beforeTooltips = await page.locator('body > .dsc-row-tooltip').count();
+  await page.evaluate(() => {
+    window.__searchHeartbeat = 0;
+    window.__searchHeartbeatTimer = setInterval(() => { window.__searchHeartbeat += 1; }, 16);
+  });
+  const trigger = page.getByRole('button', { name: '搜索对话与项目', exact: true });
+  const started = Date.now();
+  await trigger.click();
+  const dialog = page.getByRole('dialog', { name: '搜索对话与项目', exact: true });
+  await dialog.waitFor({ timeout: 5000 });
+  const openMs = Date.now() - started;
+  await page.waitForTimeout(350);
+  const metrics = await dialog.evaluate(node => {
+    const panel = node.getBoundingClientRect();
+    const input = node.querySelector('[data-dsc-search-input]');
+    return {
+      width: panel.width,
+      trees: node.querySelectorAll('.dsc-workspaces').length,
+      threads: node.querySelectorAll('.dsc-thread').length,
+      searchTooltips: node.querySelectorAll('.dsc-row-tooltip').length,
+      activeDescendant: input.getAttribute('aria-activedescendant'),
+      inputFocused: input === document.activeElement,
+      role: input.getAttribute('role')
+    };
+  });
+  const afterTooltips = await page.locator('body > .dsc-row-tooltip').count();
+  const heartbeat = await page.evaluate(() => {
+    clearInterval(window.__searchHeartbeatTimer);
+    return window.__searchHeartbeat;
+  });
+  assert.ok(openMs < 2000, 'opening must not block the renderer for seconds');
+  assert.ok(heartbeat >= 5, 'the renderer event loop must keep advancing');
+  assert.equal(metrics.width, 768);
+  assert.equal(metrics.trees, 0);
+  assert.equal(metrics.threads, 0);
+  assert.equal(metrics.searchTooltips, 0);
+  assert.ok(afterTooltips - beforeTooltips <= 2, 'search must not mount hidden row tooltips');
+  assert.equal(metrics.inputFocused, true);
+  assert.equal(metrics.role, 'combobox');
+  assert.ok(metrics.activeDescendant);
   assert.deepEqual(errors, []);
 });
 
