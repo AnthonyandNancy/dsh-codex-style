@@ -861,7 +861,8 @@ const summaryPanelFile = (fields = {}) => ({
   path: 'src/a.js', additions: 4, deletions: 2, binary: false, ...fields
 });
 
-const summaryPanel = ({ linked = false, local, checkout = 'ready', branch = linked ? 'dsh-session-a' : 'main' } = {}) => ({
+const summaryPanel = ({ linked = false, local, checkout = 'ready', branch = linked ? 'dsh-session-a' : 'main',
+  repository = { forge: 'github', host: 'github.com', owner: 'owner', name: 'factoryHR' } } = {}) => ({
   directory: linked ? 'D:/repo/.agents/worktrees/session-a' : 'D:/repo',
   checkout: checkout === 'ready'
     ? { state: 'ready', checkout: {
@@ -869,6 +870,7 @@ const summaryPanel = ({ linked = false, local, checkout = 'ready', branch = link
       branch, linked, commit: 'abc1234'
     } }
     : { state: checkout },
+  repository,
   local: local === undefined ? { base: 'origin/main', files: [summaryPanelFile()] } : local
 });
 
@@ -888,6 +890,10 @@ test('summary panel decoder selects branch and worktree sources internally', asy
     const value = summaryPanel({ linked }), result = decodeForgeSummaryPanel(value);
     assert.equal(result.state, 'ready');
     assert.equal(result.source, source);
+    assert.deepEqual(JSON.parse(JSON.stringify(result.context)), {
+      kind: source,
+      title: 'factoryHR · ' + (linked ? 'dsh-session-a' : 'main')
+    });
     assert.deepEqual(JSON.parse(JSON.stringify(result.data)), {
       base: 'origin/main',
       files: [{ index: 0, path: 'src/a.js', display: 'src/a.js', added: 4, deleted: 2, binary: false }],
@@ -899,6 +905,8 @@ test('summary panel decoder selects branch and worktree sources internally', asy
     assert.equal(Object.hasOwn(result.data, 'omitted'), false);
     assert.equal(Object.hasOwn(result.data.files[0], 'status'), false);
   }
+  const fallback = decodeForgeSummaryPanel({ ...summaryPanel(), repository: null });
+  assert.equal(fallback.context.title, 'repo · main');
   assert.equal(summaryForgePanelSource({ state: 'pending' }), null);
   assert.equal(summaryForgePanelSource({ state: 'none' }), null);
   assert.equal(summaryForgePanelSource({ state: 'failed', message: 'no git' }), null);
@@ -908,13 +916,14 @@ test('summary panel decodes only host-reported diff data', async () => {
   const { decodeForgeSummaryPanel } = await summaryPanelAdapter();
   const empty = decodeForgeSummaryPanel(summaryPanel({ local: { base: 'origin/main', files: [] } }));
   assert.deepEqual(JSON.parse(JSON.stringify(empty)), {
-    state: 'ready', source: 'branch', data: { base: 'origin/main', files: [], total: 0, added: 0, deleted: 0 }
+    state: 'ready', source: 'branch', context: { kind: 'branch', title: 'factoryHR · main' },
+    data: { base: 'origin/main', files: [], total: 0, added: 0, deleted: 0 }
   });
   for (const [checkout, state] of [['pending', 'pending'], ['none', 'unavailable'], ['failed', 'unavailable']]) {
     assert.deepEqual(JSON.parse(JSON.stringify(decodeForgeSummaryPanel(summaryPanel({ checkout })))), { state, source: null, data: null });
   }
   assert.deepEqual(JSON.parse(JSON.stringify(decodeForgeSummaryPanel(summaryPanel({ local: null })))), {
-    state: 'ready', source: 'branch', data: null
+    state: 'ready', source: 'branch', context: { kind: 'branch', title: 'factoryHR · main' }, data: null
   });
   const ignored = summaryPanel({
     local: { base: 'origin/main', files: [summaryPanelFile({ path: 'reserved.md' })] }
@@ -8207,6 +8216,7 @@ test('summary Forge browser keeps Changes separate and opens native file paths',
 
 const summaryLivePanel = (sessionId, linked, files) => ({
   directory: linked ? `D:/repo/.agents/worktrees/${sessionId}` : 'D:/repo',
+  repository: { forge: 'github', host: 'github.com', owner: 'owner', name: 'factoryHR' },
   checkout: { state: 'ready', checkout: {
     root: linked ? `D:/repo/.agents/worktrees/${sessionId}` : 'D:/repo',
     branch: linked ? `dsh-${sessionId}` : 'main',
@@ -8229,6 +8239,9 @@ test('summary panel live Forge source starts one follow stream and skips localDi
   const changes = panel.getByRole('region', { name: '变更', exact: true });
   const first = changes.getByRole('button', { name: '查看 src/a.js 的变更', exact: true });
   await first.waitFor();
+  const sourceRow = changes.locator('.dsc-summary-row').first();
+  await sourceRow.getByText('factoryHR · main', { exact: true }).waitFor();
+  assert.equal(await sourceRow.locator('svg').count(), 1);
   assert.deepEqual(await changes.locator('.dsc-summary-change-stats').first().locator('span').allTextContents(), ['+7', '−2']);
   assert.equal(await page.evaluate(() => window.forgeFollowCalls), 1);
   assert.deepEqual(await page.evaluate(() => window.forgeCalls.length), 0);
@@ -8237,6 +8250,7 @@ test('summary panel live Forge source starts one follow stream and skips localDi
   const second = changes.getByRole('button', { name: '查看 src/b.js 的变更', exact: true });
   await second.waitFor();
   await first.waitFor({ state: 'detached' });
+  await changes.locator('.dsc-summary-row').first().getByText('factoryHR · dsh-a', { exact: true }).waitFor();
   assert.deepEqual(await changes.locator('.dsc-summary-change-stats').first().locator('span').allTextContents(), ['+1', '−0']);
   assert.doesNotMatch(await changes.innerText(), /工作树|当前分支|分支差异|变更请求|PR #|无法打开|不可用|已返回|另有|加载/);
   await second.click();
@@ -8244,6 +8258,7 @@ test('summary panel live Forge source starts one follow stream and skips localDi
     [['dsh-resource://forge-changes/a/local', { params: { path: 'src/b.js' } }]]);
   await page.evaluate(state => window.pushSummaryPanel(state), zero);
   await changes.getByRole('button', { name: '查看 src/zero.js 的变更', exact: true }).waitFor();
+  await changes.locator('.dsc-summary-row').first().getByText('factoryHR · dsh-a', { exact: true }).waitFor();
   assert.deepEqual(await changes.locator('.dsc-summary-change-stats').first().locator('span').allTextContents(), ['+0', '−0']);
   assert.doesNotMatch(await changes.innerText(), /工作树|当前分支|分支差异|变更请求|PR #|无法打开|不可用|已返回|另有|加载/);
   assert.equal(await page.evaluate(() => window.forgeFollowCalls), 1);
