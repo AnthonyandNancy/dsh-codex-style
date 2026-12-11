@@ -5,44 +5,151 @@ import { isAbsolute, join, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const INBOX_LIMIT = 100;
+const INBOX_VERSION = 2;
+const DAY_MS = 86_400_000;
+const MAX_TIMER_DELAY = 2_147_483_647;
+export const DEFAULT_NOTIFICATION_RETENTION_DAYS = 3;
+export const NOTIFICATION_RETENTION_DAYS = Object.freeze([0, 1, 3, 7, 14, 30]);
+const NOTIFICATION_KINDS = new Set(['completion', 'approval', 'question', 'plan-review', 'other']);
 const validSessionId = value => typeof value === 'string' && value.length > 0 && value.length <= 256;
 const validOrdinal = value => Number.isSafeInteger(value) && value >= 0;
-const sameNotice = (row, sessionId, seq) => row.sessionId === sessionId && row.seq === seq;
+const validNoticeId = value => typeof value === 'string' && value.length > 0 && value.length <= 1024;
+const validNoticeKind = value => NOTIFICATION_KINDS.has(value);
+const sameNotice = (row, id) => row.id === id;
+const completionNoticeId = (sessionId, seq) => `completion:${JSON.stringify([sessionId, seq])}`;
+const retentionDaysOf = value => NOTIFICATION_RETENTION_DAYS.includes(value)
+  ? value
+  : DEFAULT_NOTIFICATION_RETENTION_DAYS;
 
 export function completionNoticeOf(session, event) {
   if (event?.type !== 'turn/end' || event.data?.reason?.kind !== 'completed' || session?.header?.origin === 'subagent') return null;
   const sessionId = session?.id;
   const { seq, time } = event;
   if (!validSessionId(sessionId) || !validOrdinal(seq) || !validOrdinal(time)) return null;
-  return { sessionId, seq, time, read: false };
+  return {
+    id: completionNoticeId(sessionId, seq),
+    sessionId,
+    kind: 'completion',
+    seq,
+    time,
+    read: false,
+  };
 }
 
-export function createNotificationInbox({ profileDir, onWriteError }) {
+function storedNotice(row, version) {
+  const sessionId = row?.sessionId;
+  const time = row?.time;
+  const read = row?.read;
+  if (!validSessionId(sessionId) || !validOrdinal(time) || typeof read !== 'boolean') return null;
+  if (version === 1) {
+    if (!validOrdinal(row.seq)) return null;
+    return {
+      id: completionNoticeId(sessionId, row.seq),
+      sessionId,
+      kind: 'completion',
+      seq: row.seq,
+      time,
+      read,
+    };
+  }
+  if (!validNoticeId(row?.id) || !validNoticeKind(row?.kind)) return null;
+  if (row.kind === 'completion') {
+    if (!validOrdinal(row.seq)) return null;
+    return { id: row.id, sessionId, kind: row.kind, seq: row.seq, time, read };
+  }
+  return { id: row.id, sessionId, kind: row.kind, time, read };
+}
+
+const expired = (row, days, at) => days > 0 && at - row.time >= days * DAY_MS;
+
+export function createNotificationInbox({
+  profileDir,
+  onWriteError = () => {},
+  retentionDays = DEFAULT_NOTIFICATION_RETENTION_DAYS,
+  now = Date.now,
+  setTimer = setTimeout,
+  clearTimer = clearTimeout,
+}) {
   const dir = join(profileDir, 'codex-style-notifications');
   const file = join(dir, 'v1.json');
+  const clock = typeof now === 'function' ? now : Date.now;
   let items = [];
   let version = 0;
+  let retention = retentionDaysOf(retentionDays);
   let closed = false;
+  let expiryTimer;
+  let expiryGeneration = 0;
   const waiters = new Set();
   const wakeAll = () => { for (const wake of waiters) wake(); };
   const publish = next => { items = next; version += 1; wakeAll(); };
+
+  function pruneItems() {
+    if (retention === 0) return { next: items, removed: 0 };
+    const at = clock();
+    const next = items.filter(row => !expired(row, retention, at));
+    return { next, removed: items.length - next.length };
+  }
+
+  function scheduleExpiry() {
+    expiryGeneration += 1;
+    if (expiryTimer !== undefined) {
+      clearTimer(expiryTimer);
+      expiryTimer = undefined;
+    }
+    if (closed || retention === 0 || items.length === 0) return;
+    const oldest = items[items.length - 1];
+    const due = oldest.time + retention * DAY_MS;
+    const delay = Math.min(MAX_TIMER_DELAY, Math.max(0, due - clock()));
+    const generation = expiryGeneration;
+    expiryTimer = setTimer(() => {
+      expiryTimer = undefined;
+      if (closed || generation !== expiryGeneration) return;
+      void prune().catch(onWriteError);
+    }, delay);
+    expiryTimer?.unref?.();
+  }
+
+  async function save(next) {
+    await mkdir(dir, { recursive: true });
+    const temporary = join(dir, `v1-${randomUUID()}.tmp`);
+    try {
+      await writeFile(temporary, JSON.stringify({ version: INBOX_VERSION, items: next }), {
+        encoding: 'utf8', mode: 0o600, flag: 'wx',
+      });
+      await rename(temporary, file);
+    } finally {
+      await unlink(temporary).catch(error => { if (error.code !== 'ENOENT') onWriteError(error); });
+    }
+  }
+
   const load = (async () => {
     try {
       const stored = JSON.parse(await readFile(file, 'utf8'));
-      if (stored?.version !== 1 || !Array.isArray(stored.items)) throw new Error('通知收件箱格式无效');
+      if (![1, INBOX_VERSION].includes(stored?.version) || !Array.isArray(stored.items)) {
+        throw new Error('通知收件箱格式无效');
+      }
       let discarded = false;
       for (const row of stored.items) {
-        if (items.length === INBOX_LIMIT) break;
-        if (!validSessionId(row?.sessionId) || !validOrdinal(row.seq) || !validOrdinal(row.time) ||
-            typeof row.read !== 'boolean' || items.some(item => sameNotice(item, row.sessionId, row.seq))) {
+        if (items.length === INBOX_LIMIT) { discarded = true; break; }
+        const notice = storedNotice(row, stored.version);
+        if (!notice || items.some(item => sameNotice(item, notice.id))) {
           discarded = true;
           continue;
         }
-        items.push({ sessionId: row.sessionId, seq: row.seq, time: row.time, read: row.read });
+        if (expired(notice, retention, clock())) {
+          discarded = true;
+          continue;
+        }
+        items.push(notice);
       }
-      if (discarded) onWriteError(new Error('已忽略无效的通知记录'));
+      if (discarded) onWriteError(new Error('已忽略无效或过期的通知记录'));
+      if (stored.version !== INBOX_VERSION || discarded) {
+        try { await save(items); } catch (error) { onWriteError(error); }
+      }
     } catch (error) {
       if (error?.code !== 'ENOENT') onWriteError(error);
+    } finally {
+      scheduleExpiry();
     }
   })();
 
@@ -53,15 +160,11 @@ export function createNotificationInbox({ profileDir, onWriteError }) {
     return result;
   }
 
-  async function save(next) {
-    await mkdir(dir, { recursive: true });
-    const temporary = join(dir, `v1-${randomUUID()}.tmp`);
-    try {
-      await writeFile(temporary, JSON.stringify({ version: 1, items: next }), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
-      await rename(temporary, file);
-    } finally {
-      await unlink(temporary).catch(error => { if (error.code !== 'ENOENT') onWriteError(error); });
-    }
+  function enqueueWithExpiry(action) {
+    return enqueue(async () => {
+      try { return await action(); }
+      finally { scheduleExpiry(); }
+    });
   }
 
   function waitForChange(signal) {
@@ -76,29 +179,83 @@ export function createNotificationInbox({ profileDir, onWriteError }) {
     });
   }
 
+  async function prune() {
+    if (closed) return 0;
+    return enqueueWithExpiry(async () => {
+      const { next, removed } = pruneItems();
+      if (removed === 0) return 0;
+      await save(next);
+      publish(next);
+      return removed;
+    });
+  }
+
   return {
     append(record) {
       if (closed) return Promise.resolve(false);
-      return enqueue(async () => {
-        if (items.some(row => sameNotice(row, record.sessionId, record.seq))) return false;
-        const next = [record, ...items].slice(0, INBOX_LIMIT);
+      return enqueueWithExpiry(async () => {
+        const { next: retained, removed } = pruneItems();
+        if (retained.some(row => sameNotice(row, record.id))) {
+          if (removed > 0) {
+            try { await save(retained); } catch (error) { onWriteError(error); }
+            publish(retained);
+          }
+          return false;
+        }
+        const next = [record, ...retained].slice(0, INBOX_LIMIT);
         try { await save(next); }
         catch (error) { onWriteError(error); }
         publish(next);
         return true;
       });
     },
-    markRead(sessionId, seq) {
+    markRead(id) {
       if (closed) return Promise.reject(new Error('通知收件箱已关闭'));
-      return enqueue(async () => {
-        const index = items.findIndex(row => sameNotice(row, sessionId, seq));
-        if (index === -1 || items[index].read) return;
-        const next = items.slice();
-        next[index] = { ...next[index], read: true };
-        await save(next);
-        publish(next);
+      return enqueueWithExpiry(async () => {
+        const { next, removed } = pruneItems();
+        const index = next.findIndex(row => row.id === id);
+        if (index === -1) {
+          if (removed > 0) {
+            await save(next);
+            publish(next);
+          }
+          return;
+        }
+        if (next[index].read) {
+          if (removed > 0) {
+            await save(next);
+            publish(next);
+          }
+          return;
+        }
+        const changed = next.slice();
+        changed[index] = { ...changed[index], read: true };
+        await save(changed);
+        publish(changed);
       });
     },
+    markAllRead() {
+      if (closed) return Promise.reject(new Error('通知收件箱已关闭'));
+      return enqueueWithExpiry(async () => {
+        const { next, removed } = pruneItems();
+        let count = 0;
+        const changed = next.map(row => {
+          if (row.read) return row;
+          count += 1;
+          return { ...row, read: true };
+        });
+        if (count === 0 && removed === 0) return 0;
+        await save(changed);
+        publish(changed);
+        return count;
+      });
+    },
+    setRetentionDays(days) {
+      if (closed) return Promise.reject(new Error('通知收件箱已关闭'));
+      retention = retentionDaysOf(days);
+      return prune();
+    },
+    prune,
     async *watch(signal) {
       await load;
       let seen = -1;
@@ -114,9 +271,14 @@ export function createNotificationInbox({ profileDir, onWriteError }) {
     },
     dispose() {
       closed = true;
+      expiryGeneration += 1;
+      if (expiryTimer !== undefined) {
+        clearTimer(expiryTimer);
+        expiryTimer = undefined;
+      }
       wakeAll();
       return tail;
-    }
+    },
   };
 }
 
@@ -132,11 +294,17 @@ function windowsToastIdentity(runtime) {
   if (!absolute(desktopExe) || win32.extname(desktopExe).toLowerCase() !== '.exe' || !absolute(env.SystemRoot)) return null;
   return {
     desktopExe,
-    powershell: win32.join(env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+    powershell: win32.join(env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
   };
 }
 
-const WINDOWS_COMPLETION_TEXT = '会话已完成';
+const WINDOWS_NOTIFICATION_TEXT = Object.freeze({
+  completion: '会话已完成',
+  approval: '等待审批',
+  question: '等待回答',
+  'plan-review': '计划待审',
+  other: '等待处理',
+});
 
 function readWindowsSessionTitle(readTitle, session) {
   let value;
@@ -169,7 +337,7 @@ function createWindowsToastQueue(profileDir, identity, report) {
 
   async function drain() {
     while (canSend() && pending.length) {
-      const { ticket, sessionTitle } = pending.shift();
+      const { ticket, sessionTitle, kind } = pending.shift();
       if (!current(ticket)) continue;
       const controller = new AbortController();
       active = controller;
@@ -180,20 +348,21 @@ function createWindowsToastQueue(profileDir, identity, report) {
         temporary = await mkdtemp(join(tmpdir(), 'dsc-toast-'));
         const titlePath = join(temporary, 'title.txt');
         const bodyPath = join(temporary, 'body.txt');
-        await writeFile(titlePath, sessionTitle ? WINDOWS_COMPLETION_TEXT : 'DSH Codex Style', { encoding: 'utf8', flag: 'wx' });
-        await writeFile(bodyPath, sessionTitle || WINDOWS_COMPLETION_TEXT, { encoding: 'utf8', flag: 'wx' });
+        const label = WINDOWS_NOTIFICATION_TEXT[kind] ?? WINDOWS_NOTIFICATION_TEXT.other;
+        await writeFile(titlePath, sessionTitle ? label : 'DSH Codex Style', { encoding: 'utf8', flag: 'wx' });
+        await writeFile(bodyPath, sessionTitle || label, { encoding: 'utf8', flag: 'wx' });
         if (!current(ticket)) continue;
         controller.signal.throwIfAborted();
         const handle = subprocess.spawn({
           argv: [
             identity.powershell, '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden',
             '-File', fileURLToPath(new URL('./notifications/toast.ps1', import.meta.url)),
-            '-DesktopExecutable', identity.desktopExe, '-TitleFile', titlePath, '-BodyFile', bodyPath
+            '-DesktopExecutable', identity.desktopExe, '-TitleFile', titlePath, '-BodyFile', bodyPath,
           ],
           cwd: profileDir,
           stdio: { stdin: 'ignore', stdout: { maxBytes: 8192 }, stderr: { maxBytes: 8192 } },
           graceMs: 500,
-          signal: controller.signal
+          signal: controller.signal,
         });
         const outcome = await handle.done;
         controller.signal.throwIfAborted();
@@ -232,9 +401,9 @@ function createWindowsToastQueue(profileDir, identity, report) {
       };
     },
     capture() { return canSend() ? generation : undefined; },
-    enqueue(ticket, sessionTitle) {
+    enqueue(ticket, sessionTitle, kind) {
       if (!current(ticket) || pending.length >= INBOX_LIMIT) return;
-      pending.push({ ticket, sessionTitle });
+      pending.push({ ticket, sessionTitle, kind });
       schedule();
     },
     dispose() {
@@ -242,17 +411,25 @@ function createWindowsToastQueue(profileDir, identity, report) {
       invalidate();
       active?.abort();
       return draining;
-    }
+    },
   };
 }
 
 export function applyNotificationsHost(ctx, { Remote, TypertRemoteService }, {
-  config, settingsSupported = false, runtime = process
+  config, settingsSupported = false, runtime = process,
 } = {}) {
   const profileDir = ctx.profileContext.dir;
   if (typeof profileDir !== 'string' || !isAbsolute(profileDir)) return;
   const report = error => ctx.logger?.warn('codex-style: 无法读写通知收件箱', error?.code ?? error?.name ?? 'unknown');
-  const inbox = createNotificationInbox({ profileDir, onWriteError: report });
+  const retentionDays = () => {
+    const value = config?.notificationRetentionDays?.get?.();
+    return retentionDaysOf(value);
+  };
+  const inbox = createNotificationInbox({
+    profileDir,
+    onWriteError: report,
+    retentionDays: retentionDays(),
+  });
   const seen = new WeakMap();
   const identity = windowsToastIdentity(runtime);
   const toast = identity && createWindowsToastQueue(profileDir, identity, error => {
@@ -264,12 +441,17 @@ export function applyNotificationsHost(ctx, { Remote, TypertRemoteService }, {
       if (typeof scope.settings.configure !== 'function') return;
       scope.effect(() => {
         const releasePresentation = scope.settings.configure({ auto: false }, ctx.fiber);
-        const sync = () => toast?.setEnabled(config.notifications.get() === true);
+        const syncToast = () => toast?.setEnabled(config.notifications.get() === true);
+        const syncRetention = () => {
+          void inbox.setRetentionDays(retentionDays()).catch(report);
+        };
         // Loader 已在原稳定引用上写入，不要拦截常规插件更新。
         const off = ctx.on('loader/volatile-update', paths => {
-          if (paths.some(path => path.length === 1 && path[0] === 'notifications')) sync();
+          if (paths.some(path => path.length === 1 && path[0] === 'notifications')) syncToast();
+          if (paths.some(path => path.length === 1 && path[0] === 'notificationRetentionDays')) syncRetention();
         });
-        sync();
+        syncToast();
+        syncRetention();
         return () => {
           off();
           toast?.setEnabled(false);
@@ -283,11 +465,14 @@ export function applyNotificationsHost(ctx, { Remote, TypertRemoteService }, {
           scope.effect(() => toast.bind(scope.subprocess), 'codex-style: Windows notification delivery');
         }
       });
-      ctx.inject(['sessionProjections'], scope => {
+      ctx.inject(['sessions', 'sessionProjections'], scope => {
         const provider = scope.sessionProjections;
-        if (typeof provider?.snapshot !== 'function') return;
+        if (typeof provider?.snapshot !== 'function' || typeof scope.sessions.get !== 'function') return;
         scope.effect(() => {
-          const read = session => provider.snapshot(session, ['title'])?.values?.title;
+          const read = sessionId => readWindowsSessionTitle(
+            session => provider.snapshot(session, ['title'])?.values?.title,
+            scope.sessions.get(sessionId),
+          );
           readTitle = read;
           return () => {
             if (readTitle === read) readTitle = undefined;
@@ -296,16 +481,19 @@ export function applyNotificationsHost(ctx, { Remote, TypertRemoteService }, {
       });
     }
   }
+  const appendRecord = async record => {
+    const ticket = toast?.capture();
+    const sessionTitle = ticket === undefined ? '' : readTitle?.(record.sessionId) ?? '';
+    const added = await inbox.append(record);
+    if (added && ticket !== undefined) toast.enqueue(ticket, sessionTitle, record.kind);
+    return added;
+  };
   ctx.effect(() => {
     const off = ctx.on('session/event', (session, event) => {
       const record = completionNoticeOf(session, event);
       if (!record || (seen.get(session) ?? -1) >= record.seq) return;
       seen.set(session, record.seq);
-      const ticket = toast?.capture();
-      const sessionTitle = ticket === undefined ? '' : readWindowsSessionTitle(readTitle, session);
-      return inbox.append(record).then(added => {
-        if (added && ticket !== undefined) toast.enqueue(ticket, sessionTitle);
-      }).catch(report);
+      return appendRecord(record).catch(report);
     }, { global: true });
     return () => {
       off();
@@ -327,18 +515,37 @@ export function applyNotificationsHost(ctx, { Remote, TypertRemoteService }, {
 
     async markRead(request) {
       if (this.ctx.invocation?.peer?.principal?.kind !== 'owner') throw new Error('通知仅对当前 profile 所有者开放');
-      const sessionId = request?.sessionId;
-      const seq = request?.seq;
-      if (!validSessionId(sessionId) || !validOrdinal(seq)) throw new Error('无效的通知标识');
-      await inbox.markRead(sessionId, seq);
+      const id = request?.id;
+      if (!validNoticeId(id)) throw new Error('无效的通知标识');
+      await inbox.markRead(id);
       return { read: true };
+    }
+
+    async markAllRead() {
+      if (this.ctx.invocation?.peer?.principal?.kind !== 'owner') throw new Error('通知仅对当前 profile 所有者开放');
+      return { read: await inbox.markAllRead() };
+    }
+
+    async recordInteraction(request) {
+      if (this.ctx.invocation?.peer?.principal?.kind !== 'owner') throw new Error('通知仅对当前 profile 所有者开放');
+      const id = request?.id;
+      const sessionId = request?.sessionId;
+      const kind = request?.kind;
+      if (!validNoticeId(id) || !id.startsWith('pending:')
+          || !validSessionId(sessionId) || !validNoticeKind(kind) || kind === 'completion') {
+        throw new Error('无效的待处理通知');
+      }
+      const added = await appendRecord({ id, sessionId, kind, time: Date.now(), read: false });
+      return { added };
     }
   }
   const mark = method => ({
     kind: 'method', name: method, static: false, private: false,
-    addInitializer: initialize => initializers.push(initialize)
+    addInitializer: initialize => initializers.push(initialize),
   });
   Remote({ mode: 'stream' })(CodexStyleNotifications.prototype.watch, mark('watch'));
   Remote(CodexStyleNotifications.prototype.markRead, mark('markRead'));
+  Remote(CodexStyleNotifications.prototype.markAllRead, mark('markAllRead'));
+  Remote(CodexStyleNotifications.prototype.recordInteraction, mark('recordInteraction'));
   ctx.plugin(CodexStyleNotifications);
 }

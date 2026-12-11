@@ -43,7 +43,7 @@ test('environment host Remote registers a gateway-valid zero-argument status met
   assert.deepEqual(new registered[0]({}).status(), { community: false });
 });
 
-test('notifications host registers exactly one cancelable stream and one mutation', async t => {
+test('notifications host registers one cancelable stream and three mutations', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'dsc-notification-signatures-'));
   const marked = [];
   let dispose;
@@ -57,7 +57,12 @@ test('notifications host registers exactly one cancelable stream and one mutatio
     on: () => () => {},
     plugin() {}
   }, { Remote, TypertRemoteService });
-  assert.deepEqual(marked, [['watch', 'stream', ['signal']], ['markRead', undefined, ['request']]]);
+  assert.deepEqual(marked, [
+    ['watch', 'stream', ['signal']],
+    ['markRead', undefined, ['request']],
+    ['markAllRead', undefined, []],
+    ['recordInteraction', undefined, ['request']],
+  ]);
 });
 
 test('host window signatures: generated CSS includes the complete scoped override', async () => {
