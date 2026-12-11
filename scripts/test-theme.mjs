@@ -210,7 +210,7 @@ test('composer width axis and active row styles ship in the generated bundle', a
   assert.match(css, /:is\(\[data-goal-bar\],\s*\[data-queue-dock\]\)[^{]*\{[^}]*--dsw-specific-menu:\s*var\(--cx-dock-surface\)/);
   assert.match(css, /\.dsc-composer-context svg\s*\{[^}]*width:\s*16px[^}]*height:\s*16px/);
   assert.match(css, /\.dsc-icon-button > svg\s*\{[^}]*width:\s*16px[^}]*height:\s*16px/);
-  assert.match(css, /\.dsc-gear-button svg\s*\{[^}]*width:\s*16px[^}]*height:\s*16px/);
+  assert.match(css, /\.dsc-gear-button svg\s*\{[^}]*width:\s*var\(--cx-icon-lg,\s*20px\)[^}]*height:\s*var\(--cx-icon-lg,\s*20px\)/);
   assert.match(css, /\.dsc-sidebar \.dsc-new-chat \.dsc-proto-icon svg\s*\{[^}]*width:\s*16px[^}]*height:\s*16px/);
   assert.match(css, /\.dsc-collapsed-new-chat \.dsc-icon-button > svg\s*\{[^}]*width:\s*16px[^}]*height:\s*16px/);
 });
