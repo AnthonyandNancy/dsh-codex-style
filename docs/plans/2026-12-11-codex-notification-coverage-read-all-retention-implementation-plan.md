@@ -980,26 +980,26 @@ Host/Client 协议和收件箱版本必须同时进入实际 bundle；只改源�
 
 ## 4. Changed Files Tracking
 
-> 执行时每修改一个文件立即更新本表；以下为计划初始范围。
+> 以下为最终实际修改记录，依据 `git diff --stat main...HEAD` 与执行结果填写。
 
-| File | Action | Reason |
+| File | Action | Change |
 | ---- | ------ | ------ |
-| `docs/plans/2026-12-11-codex-notification-coverage-read-all-retention-implementation-plan.md` | Add | 保存本次正式执行计划与后续执行记录。 |
-| `src/host.mjs` | Modify | 增加通知保留期限配置和 Host 运行时读取、热更新。 |
-| `src/notifications-host.mjs` | Modify | v2 收件箱、迁移、保留期、待处理 RPC、批量已读和全类型 Toast。 |
-| `src/notifications.js` | Modify | Client Remote 协议、待处理状态订阅、全部已读状态、通知类型 UI 和设置选择器。 |
+| `docs/plans/2026-12-11-codex-notification-coverage-read-all-retention-implementation-plan.md` | Add | 保存正式执行计划、实际文件清单和执行记录。 |
+| `src/host.mjs` | Modify | 增加 `notificationRetentionDays` volatile 配置和保留期常量。 |
+| `src/notifications-host.mjs` | Modify | 升级 v2 收件箱、v1 迁移、保留期剪枝/定时器、四种 Remote、批量已读和全类型 Toast。 |
+| `src/notifications.js` | Modify | 接入 v2 Remote 协议、待处理状态订阅、全部已读、类型文案、保留期选择器和设置行。 |
 | `src/client.js` | Modify | 在通知 Remote 就绪作用域内启动待处理通知跟踪。 |
-| `src/style.css` | Modify | 通知面板头部、6px 未读点、设置行与胶囊选择器的局部样式。 |
-| `assets/icons.json` | Modify | 替换为原版 20×20 铃铛 SVG。 |
-| `THIRD_PARTY_NOTICES.md` | Modify | 记录原版铃铛 UI 字形来源。 |
-| `scripts/test-notifications-host.mjs` | Modify | 覆盖 v2 迁移、保留期、批量已读、全部类型和 Toast。 |
-| `scripts/test-host-signatures.mjs` | Modify | 覆盖四个 Remote 方法签名。 |
-| `scripts/test-client.mjs` | Modify | 覆盖待处理订阅、批量已读、选择器和 v2 行。 |
-| `scripts/test-icon-assets.mjs` | Modify | 验证原版铃铛图标。 |
-| `scripts/test-theme.mjs` | Modify | 验证通知/设置局部 CSS。 |
-| `lib/client.js` | Modify | 由构建生成。 |
-| `lib/host.js` | Modify | 由构建生成。 |
-| `lib/notifications-host.js` | Modify | 由构建生成。 |
+| `src/style.css` | Modify | 增加通知头、全部已读按钮、6px 未读点、分栏设置行和 28px 选择器样式。 |
+| `assets/icons.json` | Modify | 将 `notificationBell` 替换为设计站原版 20×20 Codex 铃铛路径。 |
+| `THIRD_PARTY_NOTICES.md` | Modify | 记录通知铃铛字形的来源与权属边界。 |
+| `scripts/test-notifications-host.mjs` | Modify | 覆盖 v2 迁移、全部保留期、定时器、批量已读、四类待处理与 Toast。 |
+| `scripts/test-host-signatures.mjs` | Modify | 覆盖四个 gateway-valid Remote 方法签名。 |
+| `scripts/test-client.mjs` | Modify | 覆盖 Remote codec、待处理订阅、全部已读、类型文案、选择器、v2 行和导航回归。 |
+| `scripts/test-icon-assets.mjs` | Modify | 校验原版铃铛网格、填充与来源约束。 |
+| `scripts/test-theme.mjs` | Modify | 校验通知/设置局部 CSS 的几何与排版。 |
+| `lib/client.js` | Modify | 由最终源码构建生成。 |
+| `lib/host.js` | Modify | 由最终源码构建生成。 |
+| `lib/notifications-host.js` | Modify | 由最终源码构建生成。 |
 
 **计划明确不修改：**
 
@@ -1119,8 +1119,98 @@ Host/Client 协议和收件箱版本必须同时进入实际 bundle；只改源�
 
 ## Plan Adjustment
 
-当前无调整。执行中发现影响范围扩大、接口不成立或需要新增文件时，先在此记录原计划、新发现、原因和新增范围，并暂停等待确认。
+无。执行期间未新增计划外文件，也未扩大需求范围。
 
 ## Execution Log
 
-尚未开始执行。收到明确批准后按 Step 1–5 顺序填写。
+### Step 1 Completed
+
+**Changed:**
+
+- `src/host.mjs`
+- `src/notifications-host.mjs`
+- `scripts/test-notifications-host.mjs`
+
+**Summary:** 将收件箱升级为内部 version 2，增加 v1 迁移、稳定 `id/kind`、0/1/3/7/14/30 保留期、100 条硬上限、装载/写入时剪枝和最早到期单次定时器。记录仍写入原有 `codex-style-notifications/v1.json` 路径。
+
+**Reason:** 通用待处理通知需要跨完成/审批/提问的稳定标识，且清理必须发生在 Host 持久层。
+
+**Verification:** v1→v2 迁移、duplicate id、100 条上限、损坏行、全部保留值、精确边界、配置热更新和定时器重排测试通过；Host 定向阶段为 23 pass、0 fail、1 skip（跳过项仅因该阶段未设置 `DSH_ASAR`）。
+
+### Step 2 Completed
+
+**Changed:**
+
+- `src/notifications-host.mjs`
+- `scripts/test-notifications-host.mjs`
+- `scripts/test-host-signatures.mjs`
+
+**Summary:** 注册 owner-only `watch`、`markRead({id})`、`markAllRead()`、`recordInteraction({id,sessionId,kind})`；完成与待处理记录共用串行 append/去重路径。Toast 文案扩展为完成、等待审批、等待回答、计划待审、等待处理；先有新记录才投递。
+
+**Reason:** 只有 Host 能原子处理批量已读、跨窗口去重和系统通知投递；Client 只能提供公开待处理元数据。
+
+**Verification:** 四种 Remote 签名、owner 拒绝、五类 Toast、重复 pending、批量已读与后续 append、通知开关、写盘失败、超时与卸载取消均通过；Host 定向最终为 23 pass、0 fail、1 skip。
+
+### Step 3 Completed
+
+**Changed:**
+
+- `src/notifications.js`
+- `src/client.js`
+- `scripts/test-client.mjs`
+
+**Summary:** 更新 Remote codec 和 watch v2 校验；按 `id` 标读；增加 `allRead`、`markAllRead`、`recordInteraction`。订阅公开 `uiSession.sessionStatus.pendingInteraction`，对 approval/question/plan-review/未知 kind 生成稳定 pending id，仅提交 `{id,sessionId,kind}` 且同一状态只提交一次。待处理行跳过正文历史请求。
+
+**Reason:** DSH 待处理状态是 Client 进程内状态；复用公开状态面是覆盖审批、提问和计划审阅的最小可靠路径。
+
+**Verification:** 四个严格 codec、pending 三类及 unknown→other、去重、清空后重新出现、全部已读确认前不伪造未读、逐条标读新请求和 pending 不读历史测试通过。
+
+### Step 4 Completed
+
+**Changed:**
+
+- `src/notifications.js`
+- `src/style.css`
+- `assets/icons.json`
+- `THIRD_PARTY_NOTICES.md`
+- `scripts/test-client.mjs`
+- `scripts/test-icon-assets.mjs`
+- `scripts/test-theme.mjs`
+
+**Summary:** 通知面板新增 Host 确认后的“全部标为已读”；按 kind 显示等待文案；设置卡新增 28px 胶囊保留期选择器、分栏与 12px 说明；未读点改为 6px 强调色；铃铛替换为设计站原版 20×20 单路径。
+
+**Reason:** 完成用户要求的批量已读、保留期设置和 Codex 视觉对齐；复用现有 Popover/Option/Switch/设置卡，不新增页面。
+
+**Verification:** 通知相关浏览器测试 20 pass、0 fail、0 skip；图标与主题测试 36 pass、0 fail；覆盖 0/1/3/7/14/30 展示、写失败、不可用值、键盘焦点、浅色未读点、选择器几何与 canonical bell。
+
+### Step 5 Completed
+
+**Changed:**
+
+- `lib/client.js`
+- `lib/host.js`
+- `lib/notifications-host.js`
+- 本计划文档的实际文件清单与执行记录
+
+**Summary:** 重新构建最终 bundle；未修改版本号、依赖、lockfile、安装器、Toast 脚本或日常 profile。使用真实宿主 ASAR 和 Playwright 完成全量回归与包清单检查。
+
+**Reason:** 确保源码、Host 与生成产物一致，并确认发布包包含实际消费的通知文件。
+
+**Verification:**
+
+- `npm run build`：exit 0；client `1000297` bytes，navigation `260` bytes。
+- Host 定向：`scripts/test-notifications-host.mjs scripts/test-host-signatures.mjs`，最终 23 pass、0 fail、1 skip（该命令阶段未设置 ASAR）。
+- 通知浏览器定向：20 pass、0 fail、0 skip。
+- 图标/主题：36 pass、0 fail、0 skip。
+- 全量 `npm test`（`DSH_ASAR` + `DSC_PLAYWRIGHT_PATH` + Chrome）：**649 pass、0 fail、0 cancelled、0 skipped、0 todo**，exit 0，duration `463816.6357 ms`。
+- 使用已安装 `@deepseek-ai/schemastery` 验证：默认值 `3`；`0/1/3/7/14/30` 接受；`2` 拒绝；两个字段均 volatile。
+- `npm pack --dry-run --ignore-scripts --json`：exit 0；40 files，包大小 `329633` bytes，包含 `lib/client.js`、`lib/host.js`、`lib/notifications-host.js` 与 `lib/notifications/toast.ps1`。
+- `node --check` 覆盖修改的源码、测试与三个生成产物，全部通过。
+- `git diff --check` 无输出。
+- 项目没有独立 lint/typecheck 脚本；未新增工具链，也未声称运行了不存在的检查。
+
+### 未完成的实机项
+
+- 未在独立 Windows DSH 测试 profile 中人工触发真实审批/提问/计划审阅并观察 Windows 通知中心横幅；自动化已覆盖 Host 入队、文案、失败隔离与卸载，但不能替代系统勿扰/横幅行为。
+- 未进行人工浅/深主题与设计站截图的逐像素对照；已用浏览器几何、颜色、焦点和窄窗断言覆盖可自动验证部分。
+- 未安装到用户日常 profile，未发布、推送或修改版本号。
