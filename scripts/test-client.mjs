@@ -36,17 +36,18 @@ const fixtureCompletionId = (sessionId, seq) => 'completion:' + JSON.stringify([
 async function loadClientExports(source, globals = {}, modules = {}) {
   let plugin;
   const store = value => ({ getSnapshot: () => value, set: next => { value = next; } });
-  const window = { __ModuleLoader__: { load: definition => {
+  const { window: injectedWindow, ...injectedGlobals } = globals;
+  const window = { ...injectedWindow, __ModuleLoader__: { load: definition => {
     plugin = definition.factory(name => {
       if (Object.hasOwn(modules, name)) return modules[name];
       if (name === 'react') return { Component: class {}, createElement };
       if (name === '@deepseek-ai/dsh-client-store') return { createSnapshotStore: store };
       return {};
     });
-  } }, localStorage: { getItem: () => null } };
+  } }, localStorage: injectedWindow?.localStorage || { getItem: () => null } };
   const bundle = (await readFile(new URL('../lib/client.js', import.meta.url), 'utf8'))
     .replace('    return module.exports;', `module.exports.fixture = { ${source} }; return module.exports;`);
-  new Script(bundle).runInNewContext({ window, URL, URLSearchParams, AbortController, console: { warn() {}, error() {} }, ...globals });
+  new Script(bundle).runInNewContext({ window, URL, URLSearchParams, AbortController, console: { warn() {}, error() {} }, ...injectedGlobals });
   return plugin.fixture;
 }
 
@@ -14525,4 +14526,127 @@ test('native conversation cards: composer', { skip: modelPickerBrowserSkip }, as
   assert.equal(await editor.textContent(), editedDraft);
   assert.equal((await calls()).filter(call => call.kind === 'prompt' || call.kind === 'queue').length, 0);
   assert.deepEqual(errors, []);
+});
+
+test('runtime mutation bus merges body observers and isolates subscribers', async () => {
+  const { createMutationBus } = await loadClientExports(
+    'createMutationBus: typeof createMutationBus === "function" ? createMutationBus : undefined'
+  );
+  assert.equal(typeof createMutationBus, 'function', 'missing createMutationBus');
+  const observers = [];
+  const visibility = new Set();
+  class FakeObserver {
+    constructor(callback) { this.callback = callback; this.options = null; this.disconnects = 0; observers.push(this); }
+    observe(root, options) { this.root = root; this.options = options; }
+    disconnect() { this.disconnects += 1; }
+  }
+  const doc = {
+    visibilityState: 'visible',
+    addEventListener(name, listener) { if (name === 'visibilitychange') visibility.add(listener); },
+    removeEventListener(name, listener) { if (name === 'visibilitychange') visibility.delete(listener); }
+  };
+  const root = {};
+  const bus = createMutationBus(root, { MutationObserver: FakeObserver, document: doc });
+  assert.ok(bus);
+  const calls = [];
+  const offA = bus.subscribe({
+    types: ['childList'],
+    onRecords(records) { calls.push(['a', records.length]); },
+    onSuspend() { calls.push(['a-suspend']); },
+    onResume() { calls.push(['a-resume']); }
+  });
+  const offB = bus.subscribe({
+    types: ['attributes'],
+    attributes: ['data-streaming'],
+    onRecords(records) { calls.push(['b', records.length]); }
+  });
+  const offBoom = bus.subscribe({
+    types: ['childList'],
+    onRecords() { throw new Error('fixture subscriber failed'); }
+  });
+  assert.equal(observers.length, 1, 'all subscribers must share one observer');
+  assert.deepEqual(observers[0].options.attributeFilter.includes('data-streaming'), true);
+  assert.deepEqual(observers[0].options.attributeFilter.includes('data-process-activity'), true);
+  assert.deepEqual(observers[0].options.attributeFilter.includes('data-chat-flow-kind'), true);
+  observers[0].callback([
+    { type: 'attributes', attributeName: 'data-streaming' },
+    { type: 'childList', attributeName: null },
+    { type: 'attributes', attributeName: 'hidden' }
+  ]);
+  assert.deepEqual(calls, [['a', 1], ['b', 1]],
+    'callbacks run in subscriber registration order regardless of record order');
+  doc.visibilityState = 'hidden';
+  for (const listener of [...visibility]) listener();
+  assert.ok(observers[0].disconnects >= 1, 'hidden page must disconnect the shared observer');
+  doc.visibilityState = 'visible';
+  for (const listener of [...visibility]) listener();
+  assert.equal(calls.at(-1)[0], 'a-resume', 'resume fires in subscriber order');
+  offA();
+  offB();
+  offBoom();
+  assert.equal(visibility.size, 0, 'last unsubscribe must remove the visibility listener');
+  const offC = bus.subscribe({ types: ['childList'], onRecords() {} });
+  assert.equal(visibility.size, 1, 'a new subscriber must restore visibility listening');
+  offC();
+  assert.equal(visibility.size, 0);
+  bus.dispose();
+});
+
+test('mountCodexBody installs one body mutation observer', async () => {
+  const mutationObservers = [];
+  class FakeMutationObserver {
+    constructor(callback) { this.callback = callback; this.disconnects = 0; mutationObservers.push(this); }
+    observe(root, options) { this.root = root; this.options = options; }
+    disconnect() { this.disconnects += 1; }
+  }
+  class FakeResizeObserver {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+  const body = {
+    setAttribute() {}, removeAttribute() {},
+    addEventListener() {}, removeEventListener() {},
+    hasAttribute() { return false; }
+  };
+  const document = {
+    visibilityState: 'visible',
+    body,
+    head: { appendChild() {} },
+    createElement() { return { dataset: {}, textContent: '', remove() {} }; },
+    querySelectorAll() { return []; },
+    addEventListener() {}, removeEventListener() {}
+  };
+  const media = { matches: false, addEventListener() {}, removeEventListener() {} };
+  const window = { matchMedia: () => media, addEventListener() {}, removeEventListener() {} };
+  const disposers = [];
+  const slots = {
+    inject(name, callback) { callback(); },
+    entries() { return [{ options: { key: 'turn-process', priority: 0 } }]; },
+    register() { return () => {}; }
+  };
+  const ctx = {
+    slots,
+    effect(callback) {
+      const disposer = callback();
+      if (typeof disposer === 'function') disposers.push(disposer);
+    }
+  };
+  const { mountCodexBody } = await loadClientExports(
+    'mountCodexBody: typeof mountCodexBody === "function" ? mountCodexBody : undefined',
+    {
+      MutationObserver: FakeMutationObserver,
+      ResizeObserver: FakeResizeObserver,
+      document,
+      window,
+      performance: { now: () => 0 },
+      requestAnimationFrame: () => 1,
+      cancelAnimationFrame: () => {}
+    }
+  );
+  assert.equal(typeof mountCodexBody, 'function');
+  mountCodexBody(ctx);
+  assert.equal(mutationObservers.length, 1, 'one body observer must serve all body effects');
+  for (const dispose of disposers.reverse()) dispose();
+  assert.ok(mutationObservers[0].disconnects >= 1, 'body observer must disconnect on cleanup');
 });
