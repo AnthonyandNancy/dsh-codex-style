@@ -7520,7 +7520,7 @@ test('conversation header aligns folder ink with the current title', {
   assert.deepEqual(errors, []);
 });
 
-async function summaryBrowser(t, { deviceScaleFactor = 1, forgeResponse, defaultOpen = true, liveForge = false, livePanelResponse } = {}) {
+async function summaryBrowser(t, { deviceScaleFactor = 1, forgeResponse, defaultOpen = true, liveForge = false, livePanelResponse, changesResponse } = {}) {
   const asar = openModelPickerAsar(asarPath);
   const routes = new Map();
   try {
@@ -7556,7 +7556,7 @@ const forgeCapability=makeStore(undefined), changeTabs=makeStore(undefined), rev
 const fileClaim=makeStore(false), fileDefinition={kind:'text-preview'};
 const candidateSnapshots=[[],[fileDefinition]];
 const reviewRegistry={
-  get:kind=>kind==='forge-changes' ? reviewClaim.getSnapshot() : undefined,
+  get:kind=>kind==='forge-changes'||kind==='changes-review' ? reviewClaim.getSnapshot() : undefined,
   entries:()=>candidateSnapshots[Number(fileClaim.getSnapshot())],
   candidates:address=>address.startsWith('dsh-resource://file/session/') ? reviewRegistry.entries() : [],
   subscribe:listener=>{
@@ -7747,7 +7747,10 @@ fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture')
     if (url.pathname === '/fixture/api/changes.summary') {
       const params = Object.fromEntries(url.searchParams);
       changeRequests.push({ method: route.request().method(), params });
-      return route.fulfill({ status: 404 }); // Any legacy HTTP diff call is a regression.
+      const value = changesResponse?.(params);
+      return route.fulfill(value === undefined
+        ? { status: 404 }
+        : { status: 200, contentType: 'application/json', body: JSON.stringify(value) });
     }
     if (url.pathname === '/fixture/api/changes.diff') changeDiffRequests.push(url.href);
     if (url.pathname === '/fixture/api/present.open') {
@@ -8196,8 +8199,10 @@ test('summary Forge browser keeps Changes separate and opens native file paths',
     window.setSummaryForge(true);
   });
   const changes = panel.getByRole('region', { name: '变更', exact: true });
-  assert.equal(await changes.count(), 0, 'no Forge tab means no read or section');
-  assert.deepEqual(forgeRequests, []);
+  await changes.getByText('y/a.md', { exact: true }).waitFor();
+  assert.equal(await changes.getByRole('button', { name: '查看 y/a.md 的变更', exact: true }).count(), 0,
+    'data renders even before the native review tab is registered');
+  assert.deepEqual(forgeRequests, [{ sessionId: 'a', scope: { kind: 'branch', base: null, commits: null } }]);
   await page.evaluate(() => window.setSummaryReview(true));
   const review = changes.getByRole('button', { name: '查看 y/a.md 的变更', exact: true });
   await review.waitFor();
@@ -8212,6 +8217,43 @@ test('summary Forge browser keeps Changes separate and opens native file paths',
     ['dsh-resource://forge-changes/a/local', { params: { path } }]));
   assert.deepEqual(forgeRequests, [{ sessionId: 'a', scope: { kind: 'branch', base: null, commits: null } }]);
   assert.deepEqual([changeRequests, changeDiffRequests, requests, errors], [[], [], [], []]);
+});
+
+test('summary workspace changes fallback shows host files when Forge has no diff', { skip: modelPickerBrowserSkip }, async t => {
+  const summary = {
+    turn: 1,
+    total: 2,
+    added: 5,
+    deleted: 3,
+    files: [
+      { path: 'src/App.vue', display: 'src/App.vue', added: 4, deleted: 1, binary: false, oversized: false },
+      { path: 'src/main.js', display: 'src/main.js', added: 1, deleted: 2, binary: false, oversized: false }
+    ]
+  };
+  const { page, panel, waitForPanel, errors, forgeRequests, changeRequests } = await summaryBrowser(t, {
+    forgeResponse: () => ({ ok: false, error: { code: 'forgePanel/not-git' } }),
+    changesResponse: params => {
+      assert.equal(params.sessionId, 'a');
+      assert.equal(params.seq, '21');
+      return summary;
+    }
+  });
+  await waitForPanel();
+  await page.evaluate(() => {
+    window.setSummaryDeliverables('a', 1, { changes: { seq: 21 }, presented: [] });
+    window.setSummaryForge(true);
+    window.setSummaryReview(true);
+  });
+  const changes = panel.getByRole('region', { name: '变更', exact: true });
+  await changes.getByText('src/App.vue', { exact: true }).waitFor();
+  assert.deepEqual(await changes.locator('.dsc-summary-change-stats').first().locator('span').allTextContents(), ['+5', '−3']);
+  assert.equal(await changes.getByRole('button', { name: '查看 src/App.vue 的变更', exact: true }).count(), 1);
+  await changes.getByRole('button', { name: '查看 src/App.vue 的变更', exact: true }).click();
+  assert.deepEqual(await page.evaluate(() => window.reviews),
+    [['dsh-resource://changes-review/session/a/21/1', { params: { index: 0 } }]]);
+  assert.equal(forgeRequests.length, 1);
+  assert.deepEqual(changeRequests, [{ method: 'GET', params: { sessionId: 'a', seq: '21' } }]);
+  assert.deepEqual(errors, []);
 });
 
 const summaryLivePanel = (sessionId, linked, files) => ({
@@ -8241,7 +8283,11 @@ test('summary panel live Forge source starts one follow stream and skips localDi
   await first.waitFor();
   const sourceRow = changes.locator('.dsc-summary-row').first();
   await sourceRow.getByText('factoryHR · main', { exact: true }).waitFor();
-  assert.equal(await sourceRow.locator('svg').count(), 1);
+  const sourceIcon = sourceRow.locator('svg');
+  assert.equal(await sourceIcon.count(), 1);
+  assert.equal(await sourceIcon.getAttribute('viewBox'), '0 0 20 20');
+  assert.equal(await sourceIcon.locator('path').count(), 4);
+  assert.match(await sourceIcon.locator('path').first().getAttribute('d') ?? '', /^M2\.54004 0C3\.94284/);
   assert.deepEqual(await changes.locator('.dsc-summary-change-stats').first().locator('span').allTextContents(), ['+7', '−2']);
   assert.equal(await page.evaluate(() => window.forgeFollowCalls), 1);
   assert.deepEqual(await page.evaluate(() => window.forgeCalls.length), 0);
@@ -8333,7 +8379,7 @@ test('summary panel live source aborts on close, removal and session switch', { 
   assert.deepEqual(errors, []);
 });
 
-test('summary Forge browser hides unavailable and empty diffs and requires a live tab', { skip: modelPickerBrowserSkip }, async t => {
+test('summary Forge browser hides unavailable and empty diffs and renders without a live review tab', { skip: modelPickerBrowserSkip }, async t => {
   let response = summaryForgeResult([
     summaryForgeFile({ path: '空 格/binary.bin', binary: true }),
     summaryForgeFile({ path: 'long.txt', oversized: true })
@@ -8345,12 +8391,11 @@ test('summary Forge browser hides unavailable and empty diffs and requires a liv
   const settled = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await waitForPanel();
   await page.evaluate(() => { window.setSummaryForge(true); window.emitSummaryForge('a'); });
-  await settled();
-  assert.equal(await changes.count(), 0); assert.equal(forgeRequests.length, 0);
-  await page.evaluate(() => {
-    window.setSummaryHistory('a', { openState: 'opening' });
-    window.setSummaryReview(true);
-  });
+  await changes.getByText('空 格/binary.bin', { exact: true }).waitFor();
+  assert.equal(await changes.getByRole('button', { name: '查看 空 格/binary.bin 的变更' }).count(), 0,
+    'diff data is visible before a native review tab exists');
+  assert.equal(forgeRequests.length, 1);
+  await page.evaluate(() => window.setSummaryReview(true));
   const binary = changes.getByRole('button', { name: '查看 空 格/binary.bin 的变更' });
   await binary.waitFor();
   assert.equal(await changes.getByText('二进制').count(), 1);
@@ -8358,14 +8403,18 @@ test('summary Forge browser hides unavailable and empty diffs and requires a liv
   assert.doesNotMatch(await changes.innerText(), /工作树|当前分支|分支差异|变更请求|PR #/);
   await binary.focus();
   await page.evaluate(() => window.setSummaryReview(false));
-  await changes.waitFor({ state: 'detached' });
+  await binary.waitFor({ state: 'detached' });
+  assert.equal(await changes.count(), 1);
   assert.equal(await panel.evaluate(node => node === document.activeElement), true);
   await page.evaluate(() => window.setSummaryReview(true, false));
-  await settled(); assert.equal(await changes.count(), 0);
+  await settled();
+  assert.equal(await changes.count(), 1);
+  assert.equal(await changes.getByRole('button', { name: '查看 空 格/binary.bin 的变更' }).count(), 0);
   await page.evaluate(() => window.setSummaryReview(true));
   await binary.waitFor();
   await page.evaluate(() => window.setSummaryTabs(false));
-  await changes.waitFor({ state: 'detached' });
+  await binary.waitFor({ state: 'detached' });
+  assert.equal(await changes.count(), 1);
   await page.evaluate(() => window.setSummaryTabs(true));
   await binary.waitFor();
   for (const [next, count] of [
@@ -8428,7 +8477,7 @@ test('summary Forge browser aborts stale reads on durable refresh, switch, reset
     window.emitSummaryForge('a', { kind: 'prepend', entries: [{ type: 'event', event: { type: 'tool/result' } }] });
   });
   await settled(); assert.equal(forgeRequests.length, before);
-  for (const kind of ['refresh', 'forge', 'tab']) {
+  for (const kind of ['refresh', 'forge']) {
     pending = hold(); const index = forgeRequests.length;
     await page.evaluate(() => window.emitSummaryForge('a')); release = await pending;
     await page.evaluate(kind => {
