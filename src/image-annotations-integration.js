@@ -355,12 +355,58 @@ function createImageAnnotationIntegrationRuntime() {
       }
     }
   };
-  const offStore = runtime.store.subscribe(() => runtime.bump());
+  const keyListeners = new Map();
+
+  const notifyKey = key => {
+    if (runtime.disposed) return;
+    for (const listener of [...(keyListeners.get(key) || [])]) {
+      try { listener(); } catch (error) { console.error('[codex-style] 图片批注 key 订阅回调失败', error); }
+    }
+  };
+
+  runtime.subscribeKey = (key, listener) => {
+    if (typeof listener !== 'function' || typeof key !== 'string' || key === '') return () => {};
+    let list = keyListeners.get(key);
+    if (!list) keyListeners.set(key, list = new Set());
+    list.add(listener);
+    return () => {
+      list.delete(listener);
+      if (!list.size) keyListeners.delete(key);
+    };
+  };
+
+  const recentlyBumped = new Set();
+  let clearQueued = false;
+  const markBumped = key => {
+    if (typeof key !== 'string' || key === '') return;
+    recentlyBumped.add(key);
+    if (clearQueued) return;
+    clearQueued = true;
+    queueMicrotask(() => {
+      recentlyBumped.clear();
+      clearQueued = false;
+    });
+  };
+
+  runtime.bumpKey = key => {
+    if (runtime.disposed) return;
+    if (typeof key === 'string' && key !== '' && recentlyBumped.has(key)) return;
+    markBumped(key);
+    revision += 1;
+    for (const listener of [...revisionListeners]) {
+      try { listener(); } catch (error) { console.error('[codex-style] 图片批注订阅回调失败', error); }
+    }
+    if (typeof key === 'string' && key !== '') notifyKey(key);
+  };
+
+  const offStore = runtime.store.subscribe(key => runtime.bumpKey(key));
   runtime.dispose = function disposeImageAnnotationIntegrationRuntime() {
     if (runtime.disposed) return;
     runtime.disposed = true;
     offStore();
     revisionListeners.clear();
+    keyListeners.clear();
+    recentlyBumped.clear();
     viewerListeners.clear();
     viewer = null;
     runtime.targets.clear();
@@ -472,7 +518,7 @@ function imageAnnotationIntegrationScheduleRecall(runtime, sessionId, target) {
     return;
   }
   runtime.recallStates.set(key, { phase: 'loading' });
-  runtime.bump();
+  runtime.bumpKey(key);
   const promise = (async () => {
     const result = await imageAnnotationIntegrationRecall(runtime, sessionId, target.token);
     if (runtime.disposed) return;
@@ -504,11 +550,11 @@ function imageAnnotationIntegrationScheduleRecall(runtime, sessionId, target) {
         error: imageAnnotationErrorText(result.error) || '恢复已发送图片的批注失败'
       });
     }
-    runtime.bump();
+    runtime.bumpKey(key);
   })().catch(error => {
     if (runtime.disposed) return;
     runtime.recallStates.set(key, { phase: 'error', error: imageAnnotationErrorText(error) });
-    runtime.bump();
+    runtime.bumpKey(key);
   }).finally(() => {
     runtime.recallPromises.delete(key);
   });
@@ -530,6 +576,13 @@ function imageAnnotationIntegrationRecallError(runtime, key) {
 }
 
 /* --------------------------- 目标与草稿状态 --------------------------- */
+
+function imageAnnotationIntegrationBumpTarget(runtime, sessionId, target) {
+  if (!runtime || !target) return;
+  const keys = new Set([target.key]);
+  if (target.token) keys.add(imageAnnotationIntegrationSentKey(sessionId, target.token));
+  for (const key of keys) runtime.bumpKey(key);
+}
 
 function imageAnnotationIntegrationEnsureDraftTarget(runtime, sessionId, attachment) {
   const draftId = attachment && attachment.id;
@@ -960,7 +1013,7 @@ async function imageAnnotationIntegrationSyncTarget(runtime, sessionId, target, 
     imageAnnotationIntegrationRememberSentState(runtime, sessionId, built.token, runtime.store.get(target.key));
     // token 载体已经代表当前批注内容：历史/回显出现该 token 时无需再当作未同步。
   }
-  runtime.bump();
+  imageAnnotationIntegrationBumpTarget(runtime, sessionId, target);
   return built;
 }
 
@@ -1022,7 +1075,7 @@ async function imageAnnotationIntegrationClearComments(runtime, sessionId, targe
   }
   if (marks.length > 0) runtime.store.clearComments(target.key);
   else runtime.store.clear(target.key);
-  runtime.bump();
+  imageAnnotationIntegrationBumpTarget(runtime, sessionId, target);
   return true;
 }
 
@@ -1070,18 +1123,20 @@ function imageAnnotationIntegrationNoopHook() {
   return undefined;
 }
 
-// 订阅运行时 revision：store、映射、recall 状态变化都会刷新胶囊/marker。
-function imageAnnotationIntegrationUseRevision(runtime) {
-  const [revision, setRevision] = useState(() => runtime.getRevision());
-  useEffect(() => {
-    if (!runtime || runtime.disposed) return undefined;
-    const off = runtime.subscribe(() => {
-      if (!runtime.disposed) setRevision(runtime.getRevision());
-    });
-    setRevision(runtime.getRevision());
-    return off;
-  }, [runtime]);
-  return revision;
+function imageAnnotationIntegrationUseKeyRevisions(runtime, keys) {
+  const [, setRevision] = useState(0);
+  const normalized = [...new Set(keys.filter(key => typeof key === 'string' && key !== ''))];
+  const signature = JSON.stringify(normalized);
+  useLayoutEffect(() => {
+    if (!runtime || runtime.disposed || normalized.length === 0) return undefined;
+    const offs = normalized.map(key => runtime.subscribeKey(key, () => {
+      if (!runtime.disposed) setRevision(value => value + 1);
+    }));
+    // A keyed bump may have happened after render and before this effect.
+    // Subscribe first, then force one read/render so that update cannot be lost.
+    setRevision(value => value + 1);
+    return () => { for (const off of offs) off(); };
+  }, [runtime, signature]);
 }
 
 function imageAnnotationIntegrationUseViewer(runtime) {
@@ -1162,6 +1217,51 @@ function imageAnnotationIntegrationRenderFileCard(attachment, uploads, props) {
 
 /* --------------------------- 组件：待发附件 rail --------------------------- */
 
+function ImageAnnotationRailItem(props) {
+  const { runtime, sessionId, item, attachment } = props;
+  imageAnnotationIntegrationUseKeyRevisions(runtime, [
+    item.key,
+    item.target.token ? imageAnnotationIntegrationSentKey(sessionId, item.target.token) : null
+  ]);
+  const count = runtime.store.get(item.key).comments.length;
+  const recallError = imageAnnotationIntegrationRecallError(runtime, imageAnnotationIntegrationSentKey(sessionId, item.target.token || ''));
+  return h('div', { key: attachment.id, className: 'dsc-iai-rail-item', 'data-image-id': attachment.id },
+    h('div', { className: 'dsc-iai-rail-image' },
+      h('button', {
+        type: 'button',
+        className: 'dsc-iai-thumb',
+        title: '预览并批注 ' + item.target.displayName,
+        'aria-label': '预览并批注 ' + item.target.displayName,
+        onClick: () => props.onOpen()
+      }, h('img', { src: attachment.previewUrl, alt: item.target.displayName })),
+      h('button', {
+        type: 'button',
+        className: 'dsc-iai-remove',
+        title: '移除附件',
+        'aria-label': '移除附件 ' + item.target.displayName,
+        onClick: event => {
+          event.stopPropagation();
+          if (typeof props.onRemoveAttachment === 'function') props.onRemoveAttachment(attachment.id);
+        }
+      }, imageAnnotationIcon('close', 12))),
+    count > 0
+      ? h('div', { className: 'dsc-iai-pill-row' },
+        h(ImageAnnotationPill, {
+          count,
+          onOpen: () => props.onOpen(),
+          onClear: props.onClear
+        }))
+      : null,
+    recallError
+      ? h('button', {
+        type: 'button',
+        className: 'dsc-iai-recall-error',
+        title: recallError,
+        onClick: () => imageAnnotationIntegrationRetryRecall(runtime, sessionId, item.target)
+      }, '批注恢复失败 · 重试')
+      : null);
+}
+
 function makeImageAnnotationIntegrationComposer(runtime) {
   return function CodexImageAnnotationComposer(props) {
     const sessionId = props.sessionId;
@@ -1171,7 +1271,6 @@ function makeImageAnnotationIntegrationComposer(runtime) {
     const dropLimits = props.dropLimits;
     const useInputHook = typeof props.useInput === 'function' ? props.useInput : imageAnnotationIntegrationNoopHook;
     const input = useInputHook(state => state);
-    imageAnnotationIntegrationUseRevision(runtime);
     const [dragActive, setDragActive] = useState(false);
     const [error, setError] = useState('');
     const dragDepth = useRef(0);
@@ -1292,43 +1391,16 @@ function makeImageAnnotationIntegrationComposer(runtime) {
       }
       const item = imageItemByDraftId.get(attachment.id);
       if (!item) continue;
-      const count = runtime.store.get(item.key).comments.length;
-      const recallError = imageAnnotationIntegrationRecallError(runtime, imageAnnotationIntegrationSentKey(sessionId, item.target.token || ''));
-      children.push(h('div', { key: attachment.id, className: 'dsc-iai-rail-item', 'data-image-id': attachment.id },
-        h('div', { className: 'dsc-iai-rail-image' },
-          h('button', {
-            type: 'button',
-            className: 'dsc-iai-thumb',
-            title: '预览并批注 ' + item.target.displayName,
-            'aria-label': '预览并批注 ' + item.target.displayName,
-            onClick: () => openViewerAt(imageItems.indexOf(item))
-          }, h('img', { src: attachment.previewUrl, alt: item.target.displayName })),
-          h('button', {
-            type: 'button',
-            className: 'dsc-iai-remove',
-            title: '移除附件',
-            'aria-label': '移除附件 ' + item.target.displayName,
-            onClick: event => {
-              event.stopPropagation();
-              if (typeof props.onRemoveAttachment === 'function') props.onRemoveAttachment(attachment.id);
-            }
-          }, imageAnnotationIcon('close', 12))),
-        count > 0
-          ? h('div', { className: 'dsc-iai-pill-row' },
-            h(ImageAnnotationPill, {
-              count,
-              onOpen: () => openViewerAt(imageItems.indexOf(item)),
-              onClear: () => { void clearItem(item); }
-            }))
-          : null,
-        recallError
-          ? h('button', {
-            type: 'button',
-            className: 'dsc-iai-recall-error',
-            title: recallError,
-            onClick: () => imageAnnotationIntegrationRetryRecall(runtime, sessionId, item.target)
-          }, '批注恢复失败 · 重试')
-          : null));
+      children.push(h(ImageAnnotationRailItem, {
+        key: attachment.id,
+        runtime,
+        sessionId,
+        item,
+        attachment,
+        onOpen: () => openViewerAt(imageItems.indexOf(item)),
+        onClear: () => { void clearItem(item); },
+        onRemoveAttachment: props.onRemoveAttachment
+      }));
     }
 
     // 输入卡片是带 gap 的纵向 flex：无附件也无错误时不能留下空容器，否则会多出一个间隙，
@@ -1364,7 +1436,6 @@ function imageAnnotationIntegrationHistoryCell(props) {
   const source = props.source;
   const index = props.index;
   const loadImage = props.loadImage;
-  imageAnnotationIntegrationUseRevision(runtime);
   const useContextMenu = typeof props.useContextMenu === 'function' ? props.useContextMenu : null;
   const menuBindings = useContextMenu === null ? null : useContextMenu();
   const [loaded, setLoaded] = useState(() => (source && source.preview && source.preview.url ? source.preview.url : null));
@@ -1373,6 +1444,7 @@ function imageAnnotationIntegrationHistoryCell(props) {
   const [actionError, setActionError] = useState('');
 
   const targetInfo = sessionId && source ? imageAnnotationIntegrationEnsureHistoryTarget(runtime, sessionId, source) : null;
+  imageAnnotationIntegrationUseKeyRevisions(runtime, [targetInfo?.key]);
   const attachment = source && source.attachment ? source.attachment : null;
   const preview = source && source.preview ? source.preview : null;
 
@@ -1486,7 +1558,6 @@ function makeImageAnnotationIntegrationMessageImage(runtime) {
   return function CodexImageAnnotationMessageImages(props) {
     const sessionId = props.sessionId;
     const sources = Array.isArray(props.images) ? props.images : [];
-    imageAnnotationIntegrationUseRevision(runtime);
     const loadedRef = useRef(new Map());
     const registerLoaded = useCallback((index, url) => {
       if (url) loadedRef.current.set(index, url);

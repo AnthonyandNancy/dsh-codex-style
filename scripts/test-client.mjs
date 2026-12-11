@@ -47,7 +47,7 @@ async function loadClientExports(source, globals = {}, modules = {}) {
   } }, localStorage: injectedWindow?.localStorage || { getItem: () => null } };
   const bundle = (await readFile(new URL('../lib/client.js', import.meta.url), 'utf8'))
     .replace('    return module.exports;', `module.exports.fixture = { ${source} }; return module.exports;`);
-  new Script(bundle).runInNewContext({ window, URL, URLSearchParams, AbortController, console: { warn() {}, error() {} }, ...injectedGlobals });
+  new Script(bundle).runInNewContext({ window, URL, URLSearchParams, AbortController, console: { warn() {}, error() {} }, queueMicrotask, ...injectedGlobals });
   return plugin.fixture;
 }
 
@@ -15275,4 +15275,46 @@ test('summary facts projector validates workspace turns like the full selector',
   assert.deepEqual(plain(projector.getSnapshot().workspaceChange), expected);
   off();
   projector.dispose();
+});
+
+test('image annotation runtime notifies only the changed attachment key', async () => {
+  const { createImageAnnotationIntegrationRuntime } = await loadClientExports(
+    'createImageAnnotationIntegrationRuntime: typeof createImageAnnotationIntegrationRuntime === "function" ? createImageAnnotationIntegrationRuntime : undefined'
+  );
+  assert.equal(typeof createImageAnnotationIntegrationRuntime, 'function');
+  const runtime = createImageAnnotationIntegrationRuntime();
+  const seen = [];
+  const offA = runtime.subscribeKey('image-a', () => seen.push('a'));
+  const offB = runtime.subscribeKey('image-b', () => seen.push('b'));
+  runtime.store.set('image-a', {
+    comments: [{ text: 'one', x: 0.1, y: 0.2 }],
+    marks: [],
+    markupUndo: [],
+    markupRedo: []
+  });
+  assert.deepEqual(seen, ['a']);
+
+  runtime.store.set('image-a', {
+    comments: [{ text: 'one', x: 0.1, y: 0.2 }],
+    marks: [],
+    markupUndo: [],
+    markupRedo: []
+  });
+  runtime.bumpKey('image-a');
+  assert.deepEqual(seen, ['a'], 'store bridge and explicit target bump coalesce per key');
+
+  runtime.store.clear('image-b');
+  assert.deepEqual(seen, ['a']);
+  runtime.bumpKey('image-b');
+  assert.deepEqual(seen, ['a', 'b']);
+  offA();
+  offB();
+  runtime.dispose();
+});
+
+test('image annotation UI has no global revision subscriptions', async () => {
+  const source = await readFile(new URL('../src/image-annotations-integration.js', import.meta.url), 'utf8');
+  const calls = source.match(/imageAnnotationIntegrationUseRevision\(runtime\)/g) || [];
+  assert.equal(calls.length, 0,
+    'composer and message wrappers must use keyed revisions only');
 });

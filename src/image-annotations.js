@@ -49,14 +49,10 @@ function imageAnnotationCreateEmptyState() {
 // 每张图片按宿主提供的 key 独立保存；未写过的 key 返回同一份只读空状态。
 function createImageAnnotationStore() {
   const entries = new Map();
-  const listeners = [];
-  const notify = () => {
-    for (const listener of listeners.slice()) {
-      try {
-        listener();
-      } catch (error) {
-        console.error('[codex-style] 图片批注订阅回调失败', error);
-      }
+  const listeners = new Set();
+  const notify = key => {
+    for (const listener of [...listeners]) {
+      try { listener(key); } catch (error) { console.error('[codex-style] 图片批注订阅回调失败', error); }
     }
   };
   return {
@@ -65,25 +61,22 @@ function createImageAnnotationStore() {
     },
     set(key, value) {
       entries.set(key, imageAnnotationNormalizeState(value));
-      notify();
+      notify(key);
     },
     clear(key) {
-      if (entries.delete(key)) notify();
+      if (entries.delete(key)) notify(key);
     },
     // 胶囊叉号只清空这张图的评论，手绘 marks 由宿主决定是否随 clear 一并处理。
     clearComments(key) {
       const current = entries.get(key);
       if (!current || !current.comments.length) return;
       entries.set(key, { ...current, comments: [] });
-      notify();
+      notify(key);
     },
     subscribe(listener) {
       if (typeof listener !== 'function') return () => {};
-      listeners.push(listener);
-      return () => {
-        const index = listeners.indexOf(listener);
-        if (index >= 0) listeners.splice(index, 1);
-      };
+      listeners.add(listener);
+      return () => listeners.delete(listener);
     }
   };
 }
