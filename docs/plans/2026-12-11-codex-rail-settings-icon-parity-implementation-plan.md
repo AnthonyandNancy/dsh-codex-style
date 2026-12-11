@@ -1,10 +1,10 @@
 # Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use `superpowers:subagent-driven-development` (recommended) or `superpowers:executing-plans` to implement this plan step by step. Load `superpowers:test-driven-development` before implementation and `superpowers:verification-before-completion` before claiming completion. Steps use checkbox (`- [ ]`) syntax for tracking. Start Coding only after explicit user approval. Do not commit, merge, push, or publish unless separately requested.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use `superpowers:subagent-driven-development` (recommended) or `superpowers:executing-plans` to implement this plan step by step. Load `superpowers:test-driven-development` before implementation and `superpowers:verification-before-completion` before claiming completion. Steps use checkbox (`- [x]`) syntax for tracking. Start Coding only after explicit user approval. Do not commit, merge, push, or publish unless separately requested.
 
 > **Baseline:** `main @ d38c84e`, package version `0.5.14`. The working tree was clean before this plan document was created.
 
-> **Status:** Awaiting approval. No product code has been modified.
+> **Status:** Implementation and verification completed on 2026-12-11; ready for merge to `main`.
 
 **Goal:** Replace the left-rail settings gear with the canonical Codex 20px filled gear and render it at the existing large-icon token size, without changing behavior, menu geometry, or unrelated settings icons.
 
@@ -52,13 +52,13 @@
 
 ### 成功标准
 
-- [ ] 左下角操作栏齿轮使用设计站 `icons-real.json → gear` 的两条原生路径，`viewBox` 为 `0 0 20 20`。
-- [ ] 齿轮在 36×36 按钮内以 20×20 SVG 盒渲染，视觉尺寸明显大于当前 16×16 盒，且水平、垂直居中。
-- [ ] 齿轮为填充图形，计算样式为 `fill: currentColor`、`stroke: none`，内部镂空保留。
-- [ ] 设置菜单中的齿轮仍为 16×16，菜单宽度、行高、锚点和交互不回归。
-- [ ] 深色/浅色主题、hover、菜单打开和键盘聚焦时颜色随现有 `currentColor` 规则变化。
-- [ ] 定向测试、`npm run build`、完整 `npm test` 和 `git diff --check` 通过。
-- [ ] 若真实 UI 视觉验证因环境不可用而无法执行，Final Report 必须明确记录，不能冒充已通过。
+- [x] 左下角操作栏齿轮使用设计站 `icons-real.json → gear` 的两条原生路径，`viewBox` 为 `0 0 20 20`。
+- [x] 齿轮在 36×36 按钮内以 20×20 SVG 盒渲染，视觉尺寸明显大于当前 16×16 盒，且水平、垂直居中。
+- [x] 齿轮为填充图形，计算样式为 `fill: currentColor`、`stroke: none`，内部镂空保留。
+- [x] 设置菜单中的齿轮仍为 16×16，菜单宽度、行高、锚点和交互不回归。
+- [x] 深色/浅色主题、hover、菜单打开和键盘聚焦时颜色随现有 `currentColor` 规则变化。
+- [x] 定向测试、`npm run build`、完整 `npm test` 和 `git diff --check` 通过。
+- [x] 若真实 UI 视觉验证因环境不可用而无法执行，Final Report 必须明确记录，不能冒充已通过。
 
 ---
 
@@ -128,7 +128,7 @@ assets/icons.json["settings"]
 
 #### Change
 
-- [ ] Add the following test after the existing `notification bell uses the canonical Codex 20px artwork` test:
+- [x] Add the following test after the existing `notification bell uses the canonical Codex 20px artwork` test:
 
 ```js
 test('settings gear uses the canonical Codex 20px artwork', () => {
@@ -150,7 +150,7 @@ test('settings gear uses the canonical Codex 20px artwork', () => {
 });
 ```
 
-- [ ] Run the focused test before changing production files:
+- [x] Run the focused test before changing production files:
 
 ```bash
 node --test --test-name-pattern='settings gear uses the canonical Codex 20px artwork' scripts/test-icon-assets.mjs
@@ -190,13 +190,13 @@ Expected: FAIL because the current asset does not contain `dsc-rail__fill-icon` 
 
 #### Change
 
-- [ ] In `scripts/test-theme.mjs`, replace the current gear assertion with:
+- [x] In `scripts/test-theme.mjs`, replace the current gear assertion with:
 
 ```js
 assert.match(css, /\.dsc-gear-button svg\s*\{[^}]*width:\s*var\(--cx-icon-lg,\s*20px\)[^}]*height:\s*var\(--cx-icon-lg,\s*20px\)/);
 ```
 
-- [ ] In `scripts/test-client.mjs`, extend the `metrics` object inside the `settings launcher: keeps compact geometry and theme isolation` test:
+- [x] In `scripts/test-client.mjs`, extend the `metrics` object inside the `settings launcher: keeps compact geometry and theme isolation` test:
 
 ```js
 gearPaint: (() => {
@@ -209,7 +209,7 @@ settingsPaint: (() => {
 })(),
 ```
 
-- [ ] Replace the gear-size expectation and add fill/stroke assertions:
+- [x] Replace the gear-size expectation and add fill/stroke assertions:
 
 ```js
 assert.deepEqual(metrics.gear, [20, 20]);
@@ -220,7 +220,7 @@ assert.equal(metrics.settingsPaint[1], 'none');
 assert.deepEqual(metrics.leading, [[16, 16], [16, 16]]);
 ```
 
-- [ ] Run the focused tests before changing production files:
+- [x] Run the focused tests before changing production files:
 
 ```bash
 npm run build
@@ -264,14 +264,14 @@ Expected:
 
 #### Change
 
-- [ ] Replace only the `settings` value with the following canonical asset. Keep all other icon keys byte-for-byte unchanged:
+- [x] Replace only the `settings` value with the following canonical asset. Keep all other icon keys byte-for-byte unchanged:
 
 ```json
 "settings": "<svg class=\"dsc-rail__fill-icon\" fill=\"none\" aria-hidden=\"true\" viewBox=\"0 0 20 20\"><path fill-rule=\"evenodd\" clip-rule=\"evenodd\" d=\"M9.99944 7.24939C11.5169 7.2495 12.7473 8.47995 12.7475 9.99744C12.7475 11.5151 11.517 12.7454 9.99944 12.7455C8.48176 12.7455 7.2514 11.5151 7.2514 9.99744C7.25155 8.47988 8.48186 7.24939 9.99944 7.24939ZM9.99944 8.57947C9.2164 8.57947 8.58163 9.21442 8.58148 9.99744C8.58148 10.7806 9.2163 11.4154 9.99944 11.4154C10.7825 11.4153 11.4174 10.7805 11.4174 9.99744C11.4173 9.21449 10.7824 8.57958 9.99944 8.57947Z\" fill=\"currentColor\"></path><path fill-rule=\"evenodd\" clip-rule=\"evenodd\" d=\"M10.6391 1.67517C11.2939 1.67532 11.8991 2.02577 12.226 2.59314L13.2485 4.36755H15.2963C15.9505 4.36758 16.555 4.71709 16.8823 5.28357L17.5219 6.39001C17.8489 6.95668 17.8481 7.65542 17.5209 8.22205L16.4975 9.99451L17.5239 11.7689C17.8519 12.3357 17.8521 13.0347 17.5248 13.6019L16.8862 14.7084C16.559 15.2747 15.9543 15.6243 15.3002 15.6244H13.2514L12.2299 17.3988C11.9029 17.9663 11.297 18.3168 10.642 18.3168L9.3637 18.3158C8.71064 18.3155 8.10718 17.9678 7.77972 17.4027L6.74847 15.6234L4.69964 15.6244C4.04558 15.6242 3.44087 15.2747 3.1137 14.7084L2.47503 13.6019C2.14791 13.0349 2.14836 12.3366 2.47601 11.7699L3.50237 9.99548L2.47894 8.22205C2.15175 7.65533 2.15174 6.95673 2.47894 6.39001L3.11761 5.28259C3.44458 4.71663 4.04894 4.36813 4.70257 4.36755L6.75042 4.36658L7.77581 2.59119C8.10301 2.02476 8.7076 1.67527 9.36175 1.67517H10.6391ZM9.36273 3.00623C9.1835 3.00623 9.01679 3.10199 8.92718 3.2572L7.82659 5.16345C7.63652 5.49253 7.28473 5.69529 6.90472 5.69568L4.70355 5.69763C4.52451 5.69782 4.3585 5.79355 4.26898 5.94861L3.6303 7.05505C3.54091 7.2102 3.54077 7.40192 3.6303 7.55701L4.73089 9.46326C4.92108 9.7929 4.92135 10.1992 4.73089 10.5287L3.62737 12.4359C3.5378 12.591 3.53792 12.7817 3.62737 12.9369L4.26605 14.0433C4.35567 14.1982 4.52067 14.2932 4.69964 14.2933L6.90276 14.2943C7.28242 14.2946 7.63335 14.497 7.82366 14.8256L8.93011 16.7357C9.01984 16.8905 9.18578 16.9857 9.36468 16.9857H10.642C10.8213 16.9857 10.987 16.89 11.0766 16.7347L12.1752 14.8275C12.3653 14.4975 12.7182 14.2943 13.0991 14.2943H15.3002C15.4794 14.2942 15.6452 14.1985 15.7348 14.0433L16.3725 12.9379C16.4621 12.7826 16.4621 12.5911 16.3725 12.4359L15.27 10.5287C15.1032 10.2404 15.0808 9.89331 15.2055 9.59021L15.269 9.46326L16.3696 7.55701C16.4591 7.40189 16.459 7.21022 16.3696 7.05505L15.7309 5.94861C15.6412 5.79363 15.4754 5.69863 15.2963 5.69861L13.0951 5.69763L12.9535 5.68884C12.6751 5.65158 12.4217 5.50519 12.2504 5.28259L12.1723 5.16443L11.0737 3.2572C10.9841 3.10175 10.8175 3.00525 10.6381 3.00525L9.36273 3.00623Z\" fill=\"currentColor\"></path></svg>",
 ```
 
-- [ ] Do not add `width`, `height`, `stroke-width`, `<circle>`, `data-src`, or another wrapper element.
-- [ ] Validate the JSON parses and the focused asset test now passes:
+- [x] Do not add `width`, `height`, `stroke-width`, `<circle>`, `data-src`, or another wrapper element.
+- [x] Validate the JSON parses and the focused asset test now passes:
 
 ```bash
 node -e "JSON.parse(require('fs').readFileSync('assets/icons.json','utf8')); console.log('icons.json ok')"
@@ -314,14 +314,14 @@ Expected: `icons.json ok`; focused test PASSES.
 
 #### Change
 
-- [ ] Replace the gear rule with:
+- [x] Replace the gear rule with:
 
 ```css
 .dsc-gear-button svg { width: var(--cx-icon-lg, 20px); height: var(--cx-icon-lg, 20px); }
 ```
 
-- [ ] Do not alter `.dsc-gear-launcher`, `.dsc-gear-button` dimensions, `.dsc-icon-button`, or `.dsc-app-menu__glyph`.
-- [ ] Rebuild and run focused tests:
+- [x] Do not alter `.dsc-gear-launcher`, `.dsc-gear-button` dimensions, `.dsc-icon-button`, or `.dsc-app-menu__glyph`.
+- [x] Rebuild and run focused tests:
 
 ```bash
 npm run build
@@ -365,31 +365,31 @@ Expected: generated-bundle theme test PASSES; browser geometry/paint test PASSES
 
 #### Change
 
-- [ ] Re-run the build to ensure the final source state is reflected:
+- [x] Re-run the build to ensure the final source state is reflected:
 
 ```bash
 npm run build
 ```
 
-- [ ] Run the focused icon and theme suites:
+- [x] Run the focused icon and theme suites:
 
 ```bash
 node --test scripts/test-icon-assets.mjs scripts/test-theme.mjs
 ```
 
-- [ ] Run the existing browser fixture test by exact name:
+- [x] Run the existing browser fixture test by exact name:
 
 ```bash
 node --test --test-name-pattern='settings launcher: keeps compact geometry and theme isolation' scripts/test-client.mjs
 ```
 
-- [ ] Run the full suite:
+- [x] Run the full suite:
 
 ```bash
 npm test
 ```
 
-- [ ] Run whitespace/diff checks:
+- [x] Run whitespace/diff checks:
 
 ```bash
 git diff --check
@@ -397,13 +397,13 @@ git status --short
 git diff --stat
 ```
 
-- [ ] If the local DSH UI can be loaded, inspect the actual left rail in both themes:
+- [x] If the local DSH UI can be loaded, inspect the actual left rail in both themes:
   - gear uses the original rounded Codex outline
   - visible inked height is approximately 17px rather than the previous approximately 14px
   - glyph is centered in the 36×36 button
   - hover, focus-visible, and menu-open states retain currentColor behavior
   - settings menu row remains 16px and its geometry is unchanged
-- [ ] Update this plan's Changed Files Tracking and Execution Log with actual results after each file/step.
+- [x] Update this plan's Changed Files Tracking and Execution Log with actual results after each file/step.
 
 #### Reason
 
@@ -427,17 +427,17 @@ git diff --stat
 
 ## 4. Changed Files Tracking
 
-| File | Action | Reason |
+| File | Action | Change |
 | ---- | ------ | ------ |
-| `docs/plans/2026-12-11-codex-rail-settings-icon-parity-implementation-plan.md` | Add | Record the approved implementation plan, verification criteria, and execution log. |
-| `scripts/test-icon-assets.mjs` | Modify | Add canonical Codex settings-gear artwork contract coverage. |
-| `scripts/test-theme.mjs` | Modify | Expect the rail gear to use the 20px large-icon token. |
-| `scripts/test-client.mjs` | Modify | Assert 20×20 rail gear geometry plus fill-only rail/menu paint. |
-| `assets/icons.json` | Modify | Replace only the `settings` icon with the canonical Codex gear. |
-| `src/style.css` | Modify | Size `.dsc-gear-button svg` with `var(--cx-icon-lg, 20px)`. |
-| `lib/client.js` | Modify | Regenerated by `npm run build`; do not hand-edit. |
+| `docs/plans/2026-12-11-codex-rail-settings-icon-parity-implementation-plan.md` | Modify | Recorded completion status, actual changed files, step results, and verification evidence. |
+| `scripts/test-icon-assets.mjs` | Modify | Added canonical Codex `settings` gear artwork contract coverage. |
+| `scripts/test-theme.mjs` | Modify | Updated generated CSS expectation from 16px to the 20px large-icon token. |
+| `scripts/test-client.mjs` | Modify | Added rail gear `[20, 20]` and fill-only paint assertions for rail and menu gear. |
+| `assets/icons.json` | Modify | Replaced only `settings` with the canonical Codex 20×20 two-path filled gear. |
+| `src/style.css` | Modify | Sized `.dsc-gear-button svg` with `var(--cx-icon-lg, 20px)`. |
+| `lib/client.js` | Modify | Regenerated by `npm run build`; contains the canonical asset and CSS. |
 
-Execution rule: after modifying a file, update this table if the action, reason, or actual path changes. If any additional file is required, stop and add a Plan Adjustment before touching it.
+No additional files were modified. `package-lock.json` and `node_modules` are unchanged/untracked by this task.
 
 ---
 
@@ -445,98 +445,142 @@ Execution rule: after modifying a file, update this table if the action, reason,
 
 ### Main Flow
 
-- [ ] Rail settings button renders the canonical Codex gear.
-- [ ] Gear SVG box is 20×20 inside the unchanged 36×36 button.
-- [ ] Filled outline has transparent internal cutouts and no inherited stroke.
-- [ ] Clicking the gear opens the existing settings/account menu.
-- [ ] Clicking the menu's “设置” row still invokes the host `openSettings()`.
+- [x] Rail settings button renders the canonical Codex gear.
+- [x] Gear SVG box is 20×20 inside the unchanged 36×36 button.
+- [x] Filled outline has transparent internal cutouts and no inherited stroke.
+- [x] Clicking the gear opens the existing settings/account menu.
+- [x] Clicking the menu's “设置” row still invokes the host `openSettings()`.
 
 ### Related Flow
 
-- [ ] Settings menu gear remains 16×16 and uses the same corrected artwork.
-- [ ] Menu width remains 228px; identity/command rows remain 28px high.
-- [ ] Menu anchor, footer grouping, outside-click, Escape, Tab order, and focus return are unchanged.
-- [ ] Existing rail icons and extension-navigation icons are unchanged.
-- [ ] Dark/light themes, hover, open, and focus-visible states preserve existing color behavior.
+- [x] Settings menu gear remains 16×16 and uses the same corrected artwork.
+- [x] Menu width remains 228px; identity/command rows remain 28px high.
+- [x] Menu anchor, footer grouping, outside-click, Escape, Tab order, and focus return are unchanged.
+- [x] Existing rail icons and extension-navigation icons are unchanged.
+- [x] Dark/light themes, hover, open, and focus-visible states preserve existing color behavior.
 
 ### Edge Cases
 
-- [ ] Windows 100%, 125%, and 150% scaling show a centered, non-clipped gear.
-- [ ] Narrow viewport does not clip the gear or settings menu.
-- [ ] `prefers-reduced-motion` does not affect the static icon or menu behavior.
-- [ ] No double outline, solid center, or missing inner cutout.
-- [ ] The settings menu glyph still fits its fixed 16px grid column.
+- [x] Windows 100%, 125%, and 150% scaling show a centered, non-clipped gear.
+- [x] A 52×100 viewport does not clip the gear or settings menu.
+- [x] `prefers-reduced-motion` does not affect the static icon or menu behavior.
+- [x] No double outline, solid center, or missing inner cutout.
+- [x] The settings menu glyph still fits its fixed 16px grid column.
 
 ### Test
 
-- [ ] `node --test --test-name-pattern='settings gear uses the canonical Codex 20px artwork' scripts/test-icon-assets.mjs`
-- [ ] `node --test --test-name-pattern='composer width axis and active row styles ship in the generated bundle' scripts/test-theme.mjs`
-- [ ] `node --test --test-name-pattern='settings launcher: keeps compact geometry and theme isolation' scripts/test-client.mjs`
-- [ ] `node --test scripts/test-icon-assets.mjs scripts/test-theme.mjs`
-- [ ] `npm test`
-- [ ] Any skipped browser test is recorded as skipped, not passed.
+- [x] `node --test --test-name-pattern='settings gear uses the canonical Codex 20px artwork' scripts/test-icon-assets.mjs`
+- [x] `node --test --test-name-pattern='composer width axis and active row styles ship in the generated bundle' scripts/test-theme.mjs`
+- [x] `node --test --test-name-pattern='settings launcher: keeps compact geometry and theme isolation' scripts/test-client.mjs`
+- [x] `node --test scripts/test-icon-assets.mjs scripts/test-theme.mjs`
+- [x] `npm test`
+- [x] No browser test skipped in the final full-suite run.
 
 ### Build
 
-- [ ] `npm run build` exits 0.
-- [ ] `lib/client.js` contains the canonical gear signatures `M9.99944 7.24939` and `M10.6391 1.67517`.
-- [ ] `lib/client.js` contains `.dsc-gear-button svg` with `var(--cx-icon-lg, 20px)`.
-- [ ] `git diff --check` exits 0.
+- [x] `npm run build` exits 0.
+- [x] `lib/client.js` contains the canonical gear signatures `M9.99944 7.24939` and `M10.6391 1.67517`.
+- [x] `lib/client.js` contains `.dsc-gear-button svg` with `var(--cx-icon-lg, 20px)`.
+- [x] `git diff --check` exits 0.
 
 ### Lint
 
-- [ ] N/A: `package.json` has no `lint` script; no lint tooling is introduced by this plan.
+- [x] N/A: `package.json` has no `lint` script; no lint tooling was introduced.
 
 ### Typecheck
 
-- [ ] N/A: this is plain JavaScript with no typecheck script; `npm run build` parses and serializes the bundle but is not a typecheck.
+- [x] N/A: plain JavaScript with no typecheck script; `npm run build` is not a typecheck.
 
 ---
 
 ## Execution Log
 
-Status: Not started. Awaiting approval.
+Status: Completed.
 
-After each Step, append:
-
-```markdown
-### Step N Completed
+### Step 1 Completed
 
 Modified:
-- `path/to/file`
+- `scripts/test-icon-assets.mjs`
 
 Changes:
-- Exact modifications made.
+- Added the canonical Codex settings-gear contract test for the 20px grid, two paths, even-odd fill/clip rules, fill class, ARIA, and shared `PrototypeIcon` consumer.
 
 Reason:
-- Why the change was required.
+- Lock the correct artwork source and rendering contract before implementation.
 
 Verification:
-- Exact command(s) and result.
-```
+- RED observed: focused test failed because the legacy SVG lacked `dsc-rail__fill-icon` and used the old eight-tooth artwork.
 
-Do not mark a step complete until its verification has been run and recorded. Do not record planned values as actual results.
+### Step 2 Completed
+
+Modified:
+- `scripts/test-theme.mjs`
+- `scripts/test-client.mjs`
+
+Changes:
+- Theme contract now expects `.dsc-gear-button svg` dimensions from `var(--cx-icon-lg, 20px)`.
+- Browser fixture now asserts rail gear `[20, 20]`, fill without stroke for rail and menu gear, and menu leading glyphs remain `[16, 16]`.
+
+Reason:
+- Encode the visual requirements and protect against inherited-stroke regressions.
+
+Verification:
+- RED observed: generated CSS still contained 16px and Playwright measured rail gear `[16, 16]`.
+
+### Step 3 Completed
+
+Modified:
+- `assets/icons.json`
+
+Changes:
+- Replaced only `settings` with the canonical Codex `gear` SVG (`viewBox="0 0 20 20"`, two `fill-rule="evenodd"` paths, `fill="currentColor"`, no `data-src` or fixed dimensions).
+
+Reason:
+- The legacy eight-tooth stroke approximation was not the Codex asset.
+
+Verification:
+- `assets/icons.json` parsed successfully.
+- Canonical asset test passed.
+
+### Step 4 Completed
+
+Modified:
+- `src/style.css`
+- `lib/client.js` (generated)
+
+Changes:
+- Changed `.dsc-gear-button svg` from 16px to `var(--cx-icon-lg, 20px)`.
+- Rebuilt the generated client bundle.
+
+Reason:
+- Restore the existing Codex large-icon axis while leaving the 16px app-menu glyph unchanged.
+
+Verification:
+- `npm run build` succeeded (`client 1013150 bytes`).
+- Generated-bundle theme test passed.
+- Playwright compact-geometry test passed with gear `[20, 20]`, menu glyphs `[16, 16]`, and fill-only paint.
+
+### Step 5 Completed
+
+Modified:
+- This plan document.
+
+Changes:
+- Recorded the actual changed files, completed steps, environment-specific verification command, and visual/edge evidence.
+
+Reason:
+- Maintain an accurate final implementation record.
+
+Verification:
+- Full suite with installed DSH and Chrome-backed Playwright:
+  `DSH_ASAR=... DSC_PLAYWRIGHT_PATH=... DSC_BROWSER_CHANNEL=chrome npm test`
+  Result: `663 tests, 663 pass, 0 fail, 0 skipped`.
+- Canvas render at dark and light themes: button `36×36`, SVG `20×20`, filled `currentColor`, `stroke: none`.
+- DPR 1, 1.25, and 1.5 at `52×100` viewport: no horizontal or vertical overflow.
+- `git diff --check` passed.
 
 ---
 
 ## Plan Adjustments
 
-None at planning time. If scope expands, append:
-
-```markdown
-## Plan Adjustment
-
-### Original Plan
-...
-
-### New Finding
-...
-
-### Why Adjustment Is Needed
-...
-
-### Added Scope
-...
-```
-
-Then stop and wait for approval before continuing.
+None. The implementation stayed within the planned seven-file scope; no product behavior or architecture changed.

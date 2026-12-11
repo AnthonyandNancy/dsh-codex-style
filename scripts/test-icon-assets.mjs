@@ -165,6 +165,24 @@ test('notification bell uses the canonical Codex 20px artwork', () => {
   assert.match(sources.chrome, /PrototypeIcon, \{ name: 'notificationBell'/);
 });
 
+test('settings gear uses the canonical Codex 20px artwork', () => {
+  const svg = icons.settings;
+  assert.ok(svg, 'settings gear missing');
+  assert.match(svg, /viewBox="0 0 20 20"/);
+  assert.match(svg, /class="dsc-rail__fill-icon"/);
+  assert.match(svg, /fill="none"/);
+  assert.match(svg, /fill="currentColor"/);
+  assert.match(svg, /aria-hidden="true"/);
+  assert.match(svg, /M9\.99944 7\.24939/);
+  assert.match(svg, /M10\.6391 1\.67517/);
+  assert.equal((svg.match(/<path\b/g) || []).length, 2);
+  assert.equal((svg.match(/fill-rule="evenodd"/g) || []).length, 2);
+  assert.equal((svg.match(/clip-rule="evenodd"/g) || []).length, 2);
+  assert.doesNotMatch(svg, /\bdata-src=|\bwidth="|\bheight="|\bstroke=/);
+  assert.doesNotMatch(svg, /M8\.80 3\.20/);
+  assert.match(sources.chrome, /PrototypeIcon, \{ name: 'settings'/);
+});
+
 test('Codex queue icons match their local reference grid', () => {
   for (const name of ['queueLead', 'queueSteer']) {
     const svg = icons[name];

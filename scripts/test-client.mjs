@@ -5541,6 +5541,14 @@ test('settings launcher: keeps compact geometry and theme isolation', { skip: mo
       lineHeights: [...node.querySelectorAll('[role="separator"]')].map(line => line.getBoundingClientRect().height),
       button: glyph(button.parentElement, 'button'),
       gear: glyph(button, 'svg'),
+      gearPaint: (() => {
+        const style = getComputedStyle(button.querySelector('svg path'));
+        return [style.fill, style.stroke];
+      })(),
+      settingsPaint: (() => {
+        const style = getComputedStyle(node.querySelector('.dsc-app-menu__glyph svg path'));
+        return [style.fill, style.stroke];
+      })(),
       leading: [...node.querySelectorAll('[role="menuitem"]')].map(row => glyph(row, '.dsc-app-menu__glyph:is(svg), .dsc-app-menu__glyph svg')),
       chevron: glyph(node, '.dsc-app-menu__chevron svg')
     };
@@ -5550,7 +5558,11 @@ test('settings launcher: keeps compact geometry and theme isolation', { skip: mo
   assert.deepEqual(metrics.lineHeights, [1, 1]);
   assert.equal(metrics.width, 228);
   assert.deepEqual(metrics.button, [36, 36]);
-  assert.deepEqual(metrics.gear, [16, 16]);
+  assert.deepEqual(metrics.gear, [20, 20]);
+  assert.notEqual(metrics.gearPaint[0], 'none');
+  assert.equal(metrics.gearPaint[1], 'none');
+  assert.notEqual(metrics.settingsPaint[0], 'none');
+  assert.equal(metrics.settingsPaint[1], 'none');
   assert.deepEqual(metrics.leading, [[16, 16], [16, 16]]);
   assert.deepEqual(metrics.chevron, [12, 12]);
 
