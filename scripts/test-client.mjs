@@ -5787,7 +5787,8 @@ const mail={
   },
   recordInteraction(request){
     window.notificationInteractionCalls.push(request);
-    return Promise.resolve({ok:true,value:{added:true}});
+    if(!window.holdNotificationInteraction) return Promise.resolve({ok:true,value:{added:true}});
+    return new Promise(resolve=>{window.notificationInteractionResolvers.push(resolve)});
   }
 };
 let stopFeed, stopPending;
@@ -5805,6 +5806,11 @@ window.resetNotificationFeed=()=>listeners.forEach(fn=>fn());
 window.notificationReadCalls=[];
 window.notificationAllReadCalls=[];
 window.notificationInteractionCalls=[];
+window.notificationInteractionResolvers=[];
+window.finishNotificationInteractions=()=>{
+  const pending=window.notificationInteractionResolvers.splice(0);
+  for(const resolve of pending) resolve({ok:true,value:{added:true}});
+};
 window.notificationNavigation=[];
 window.notificationFeedCounts=()=>feeds.map(feed=>feed.disposed);
 const v2Notice=row=>row.kind?row:{
@@ -6092,6 +6098,11 @@ test('notification retention selector writes allowed day values and reports fail
   await configure(2);
   await page.waitForFunction(() => document.querySelector('.dsc-settings-select')?.getAttribute('aria-label') === '通知保留期限：不可用');
   assert.equal(await select.isDisabled(), true);
+  await page.evaluate(() => setNotificationSnapshot({
+    status: 'ready', value: { notifications: true }, writable: true, revision: 2
+  }));
+  await page.waitForFunction(() => document.querySelector('.dsc-settings-select')?.getAttribute('aria-label') === '通知保留期限：3 天');
+  assert.equal(await select.isEnabled(), true, 'a missing field renders the documented default without writing it');
   await page.evaluate(() => unmountArchiveFixture());
   assert.deepEqual(errors, []);
 });
@@ -6145,6 +6156,23 @@ test('pending notifications record each public interaction kind once', { skip: m
   const next = (await calls()).slice(2);
   assert.deepEqual(next.map(call => call.kind).sort(), ['other', 'plan-review']);
   assert.equal((await calls()).filter(call => call.id.includes('call-approval')).length, 1);
+  await page.evaluate(() => unmountArchiveFixture());
+  assert.deepEqual(errors, []);
+});
+
+test('pending notifications resubmit after a connection reset while an RPC is in flight', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await archiveSettingsBrowser(t);
+  await page.evaluate(() => { window.holdNotificationInteraction = true; });
+  await page.evaluate(() => setPendingInteractions([
+    { sessionId: 'ordinary', key: 'reset-key', kind: 'approval', callId: 'reset-call' },
+  ]));
+  await page.waitForFunction(() => notificationInteractionCalls.length === 1);
+  await page.evaluate(() => resetNotificationFeed());
+  await page.waitForFunction(() => notificationInteractionCalls.length === 2);
+  const calls = await page.evaluate(() => notificationInteractionCalls);
+  assert.equal(calls[0].id, calls[1].id, 'the same stable id is retried after reconnect');
+  await page.evaluate(() => finishNotificationInteractions());
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
   await page.evaluate(() => unmountArchiveFixture());
   assert.deepEqual(errors, []);
 });

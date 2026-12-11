@@ -1135,7 +1135,7 @@ Host/Client 协议和收件箱版本必须同时进入实际 bundle；只改源�
 
 **Reason:** 通用待处理通知需要跨完成/审批/提问的稳定标识，且清理必须发生在 Host 持久层。
 
-**Verification:** v1→v2 迁移、duplicate id、100 条上限、损坏行、全部保留值、精确边界、配置热更新和定时器重排测试通过；Host 定向阶段为 23 pass、0 fail、1 skip（跳过项仅因该阶段未设置 `DSH_ASAR`）。
+**Verification:** v1→v2 迁移、duplicate id、100 条上限、损坏行、全部保留值、精确边界、配置热更新和定时器重排测试通过；Host 定向最终为 29 pass、0 fail、0 skip（使用已安装 `DSH_ASAR`）。
 
 ### Step 2 Completed
 
@@ -1149,7 +1149,7 @@ Host/Client 协议和收件箱版本必须同时进入实际 bundle；只改源�
 
 **Reason:** 只有 Host 能原子处理批量已读、跨窗口去重和系统通知投递；Client 只能提供公开待处理元数据。
 
-**Verification:** 四种 Remote 签名、owner 拒绝、五类 Toast、重复 pending、批量已读与后续 append、通知开关、写盘失败、超时与卸载取消均通过；Host 定向最终为 23 pass、0 fail、1 skip。
+**Verification:** 四种 Remote 签名、owner 拒绝、五类 Toast、重复 pending、批量已读与后续 append、通知开关、写盘失败、超时与卸载取消均通过；Host 定向最终为 29 pass、0 fail、0 skip。
 
 ### Step 3 Completed
 
@@ -1181,7 +1181,7 @@ Host/Client 协议和收件箱版本必须同时进入实际 bundle；只改源�
 
 **Reason:** 完成用户要求的批量已读、保留期设置和 Codex 视觉对齐；复用现有 Popover/Option/Switch/设置卡，不新增页面。
 
-**Verification:** 通知相关浏览器测试 20 pass、0 fail、0 skip；图标与主题测试 36 pass、0 fail；覆盖 0/1/3/7/14/30 展示、写失败、不可用值、键盘焦点、浅色未读点、选择器几何与 canonical bell。
+**Verification:** 通知相关浏览器测试 21 pass、0 fail、0 skip；图标与主题测试 36 pass、0 fail；覆盖 0/1/3/7/14/30 展示、写失败、不可用值、键盘焦点、浅色未读点、选择器几何与 canonical bell。
 
 ### Step 5 Completed
 
@@ -1198,16 +1198,29 @@ Host/Client 协议和收件箱版本必须同时进入实际 bundle；只改源�
 
 **Verification:**
 
-- `npm run build`：exit 0；client `1000297` bytes，navigation `260` bytes。
-- Host 定向：`scripts/test-notifications-host.mjs scripts/test-host-signatures.mjs`，最终 23 pass、0 fail、1 skip（该命令阶段未设置 ASAR）。
-- 通知浏览器定向：20 pass、0 fail、0 skip。
+- `npm run build`：exit 0；client `1004503` bytes，navigation `260` bytes。
+- Host 定向：`scripts/test-notifications-host.mjs scripts/test-host-signatures.mjs`，最终 29 pass、0 fail、0 skip。
+- 通知浏览器定向：21 pass、0 fail、0 skip。
 - 图标/主题：36 pass、0 fail、0 skip。
-- 全量 `npm test`（`DSH_ASAR` + `DSC_PLAYWRIGHT_PATH` + Chrome）：**649 pass、0 fail、0 cancelled、0 skipped、0 todo**，exit 0，duration `463816.6357 ms`。
+- 全量 `npm test`（`DSH_ASAR` + `DSC_PLAYWRIGHT_PATH` + Chrome）：**655 pass、0 fail、0 cancelled、0 skipped、0 todo**，exit 0，duration `444899.8643 ms`。
 - 使用已安装 `@deepseek-ai/schemastery` 验证：默认值 `3`；`0/1/3/7/14/30` 接受；`2` 拒绝；两个字段均 volatile。
-- `npm pack --dry-run --ignore-scripts --json`：exit 0；40 files，包大小 `329633` bytes，包含 `lib/client.js`、`lib/host.js`、`lib/notifications-host.js` 与 `lib/notifications/toast.ps1`。
+- `npm pack --dry-run --ignore-scripts --json`：exit 0；40 files，包大小 `330463` bytes，包含 `lib/client.js`、`lib/host.js`、`lib/notifications-host.js` 与 `lib/notifications/toast.ps1`。
 - `node --check` 覆盖修改的源码、测试与三个生成产物，全部通过。
 - `git diff --check` 无输出。
 - 项目没有独立 lint/typecheck 脚本；未新增工具链，也未声称运行了不存在的检查。
+
+### Review Follow-up
+
+独立代码审查提出并已修复以下 Important 问题：
+
+- 保留期定时器在写盘失败时从 `0ms` 自旋改为至少 `60s` 的节流重试；新增失败退避测试。
+- 定时器从“数组最后一项”改为全量最小 `time`；新增未排序收件箱测试。
+- 连接 reset 时清除 pending 本地去重并重提当前可见交互；旧连接 RPC 失败不再被吞掉；新增 in-flight reset 重提测试。
+- 补充 `markAllRead` 与并发 append 的顺序测试，以及 `markAllRead` 写失败保持全部未读的测试。
+- 缺失但可写的 retention 字段显示默认 `3 天`；disabled 控件不再响应 hover；补充相关浏览器/CSS 断言。
+- 标题查找异常被隔离，不再阻止收件箱写入或 Toast 回退；新增对应 Host 测试。
+
+修复后重新构建并重跑全量：655 pass、0 fail、0 skip。
 
 ### 未完成的实机项
 

@@ -97,9 +97,12 @@ export function createNotificationInbox({
       expiryTimer = undefined;
     }
     if (closed || retention === 0 || items.length === 0) return;
-    const oldest = items[items.length - 1];
-    const due = oldest.time + retention * DAY_MS;
-    const delay = Math.min(MAX_TIMER_DELAY, Math.max(0, due - clock()));
+    let earliest = items[0].time;
+    for (const row of items) earliest = Math.min(earliest, row.time);
+    const due = earliest + retention * DAY_MS;
+    // Retention is measured in days; a one-minute floor prevents a failed save
+    // from turning an already-due prune into a zero-delay retry loop.
+    const delay = Math.min(MAX_TIMER_DELAY, Math.max(60_000, due - clock()));
     const generation = expiryGeneration;
     expiryTimer = setTimer(() => {
       expiryTimer = undefined;
@@ -483,7 +486,11 @@ export function applyNotificationsHost(ctx, { Remote, TypertRemoteService }, {
   }
   const appendRecord = async record => {
     const ticket = toast?.capture();
-    const sessionTitle = ticket === undefined ? '' : readTitle?.(record.sessionId) ?? '';
+    let sessionTitle = '';
+    if (ticket !== undefined) {
+      try { sessionTitle = readTitle?.(record.sessionId) ?? ''; }
+      catch { sessionTitle = ''; }
+    }
     const added = await inbox.append(record);
     if (added && ticket !== undefined) toast.enqueue(ticket, sessionTitle, record.kind);
     return added;

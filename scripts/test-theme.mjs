@@ -498,6 +498,8 @@ test('notification surfaces use scoped Codex geometry and typography', async () 
   assert.doesNotMatch(css, /body\[data-dsc-color-scheme="light"\]\s+\.dsc-notification-trigger/);
   assert.match(css, /\.dsc-notification-panel__header\s*\{[^}]*display:\s*flex[^}]*justify-content:\s*space-between/);
   assert.match(css, /\.dsc-notification-panel button\.dsc-notification-read-all\s*\{[^}]*min-height:\s*24px[^}]*font-size:\s*12px/);
+  assert.match(css, /\.dsc-notification-panel button:is\(:hover, :focus-visible\):not\(\[aria-disabled="true"\]\):not\(:disabled\)/);
+  assert.match(css, /\.dsc-archive-settings button\.dsc-settings-select:not\(:disabled\):is\(:hover, :focus-visible\)/);
   assert.match(css, /\.dsc-archive-settings__row--divided\s*\{[^}]*border-block-start:\s*1px solid var\(--cx-border-l1\)/);
   assert.match(css, /\.dsc-archive-settings__label small\s*\{[^}]*font-size:\s*12px[^}]*line-height:\s*16px/);
   assert.match(css, /\.dsc-archive-settings button\.dsc-settings-select\s*\{[^}]*height:\s*28px[^}]*border-radius:\s*var\(--cx-radius-full\)[^}]*background:\s*var\(--cx-window-secondary-fill\)/);

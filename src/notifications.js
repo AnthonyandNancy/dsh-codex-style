@@ -48,11 +48,12 @@ function SystemNotificationsRow({ source, binding }) {
   }, []);
   const value = snapshot.value;
   const notifications = value?.notifications;
-  const retention = RETENTION_VALUES.has(value?.notificationRetentionDays)
-    ? value.notificationRetentionDays
-    : undefined;
-  const retentionLabel = RETENTION_OPTIONS.find(([days]) => days === retention)?.[1] ?? '不可用';
   const ready = snapshot.status === 'ready' && snapshot.writable;
+  const configuredRetention = value?.notificationRetentionDays;
+  const retention = configuredRetention === undefined
+    ? (ready ? 3 : undefined)
+    : RETENTION_VALUES.has(configuredRetention) ? configuredRetention : undefined;
+  const retentionLabel = RETENTION_OPTIONS.find(([days]) => days === retention)?.[1] ?? '不可用';
   const notificationWritable = ready && typeof notifications === 'boolean';
   const retentionWritable = ready && retention !== undefined;
   const change = async (field, next) => {
@@ -308,13 +309,9 @@ function createNotificationSource() {
   async function recordInteraction(request) {
     const current = connection;
     if (!current) throw new Error('通知暂不可用');
-    try {
-      const result = await current.service.recordInteraction(request);
-      if (connection === current && (!result.ok || typeof result.value?.added !== 'boolean')) {
-        throw new Error(result.error?.message || '宿主未接受待处理通知');
-      }
-    } catch (error) {
-      if (connection === current) throw error;
+    const result = await current.service.recordInteraction(request);
+    if (!result.ok || typeof result.value?.added !== 'boolean') {
+      throw new Error(result.error?.message || '宿主未接受待处理通知');
     }
   }
 
@@ -341,7 +338,12 @@ function createNotificationSource() {
       }
     };
     const offStatus = status.subscribe(sync);
-    const offReset = scope.on?.('connection/reset', sync);
+    const offReset = scope.on?.('connection/reset', () => {
+      // The previous RPC may have been dropped with its connection. Host ids
+      // deduplicate resubmission, so retrying every visible pending item is safe.
+      seen.clear();
+      sync();
+    });
     sync();
     return () => {
       active = false;

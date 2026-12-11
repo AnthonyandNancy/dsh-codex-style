@@ -1007,7 +1007,7 @@ body[data-dsh-codex-style] [data-dsc-hero-workspace-footer] {
 .dsc-notification-panel button.dsc-notification-read {
   flex: none; padding: 2px 5px; border-radius: var(--cx-radius-sm); color: var(--cx-accent-soft); font-size: 12px;
 }
-.dsc-notification-panel button:is(:hover, :focus-visible):not([aria-disabled="true"]) { background: var(--cx-hover); }
+.dsc-notification-panel button:is(:hover, :focus-visible):not([aria-disabled="true"]):not(:disabled) { background: var(--cx-hover); }
 .dsc-notification-panel button:focus-visible { outline-offset: -2px; }
 .dsc-notification-panel .dsc-error { overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: reduce) { .dsc-menu.dsc-notification-panel { animation: none; } }
@@ -1457,7 +1457,7 @@ body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-archive-settings 
   font: 13px/20px var(--cx-font-sans);
   cursor: pointer;
 }
-.dsc-archive-settings button.dsc-settings-select:is(:hover, :focus-visible) {
+.dsc-archive-settings button.dsc-settings-select:not(:disabled):is(:hover, :focus-visible) {
   background: var(--cx-window-secondary-hover);
 }
 .dsc-archive-settings button.dsc-settings-select:focus-visible {

@@ -195,6 +195,59 @@ test('retention keeps one timer at the earliest expiry and re-arms after cleanup
   assert.equal(delays.length, 2, 'an empty inbox schedules no further timer');
 });
 
+test('expiry timer uses the earliest timestamp when stored order is unsorted', async t => {
+  const dir = await tempProfile(t);
+  const delays = [];
+  await writeStored(dir, 2, [
+    completion(1, 'main', NOW - 23 * 60 * 60 * 1000),
+    completion(2, 'main', NOW - 60 * 60 * 1000),
+  ]);
+  const inbox = createNotificationInbox({
+    profileDir: dir,
+    now: () => NOW,
+    retentionDays: 1,
+    setTimer(callback, delay) {
+      delays.push(delay);
+      return { unref() {} };
+    },
+    clearTimer() {},
+  });
+  t.after(() => inbox.dispose());
+  assert.equal((await snapshot(inbox)).length, 2);
+  assert.equal(delays.length, 1);
+  assert.equal(delays[0], 60 * 60 * 1000);
+});
+
+test('expiry timer backs off when a prune cannot persist', async t => {
+  const dir = await tempProfile(t);
+  let now = NOW;
+  let timer;
+  const delays = [];
+  const warnings = [];
+  await writeStored(dir, 2, [completion(1, 'main', NOW - 23 * 60 * 60 * 1000)]);
+  const inbox = createNotificationInbox({
+    profileDir: dir,
+    now: () => now,
+    retentionDays: 1,
+    onWriteError: error => warnings.push(error),
+    setTimer(callback, delay) {
+      delays.push(delay);
+      timer = callback;
+      return { unref() {} };
+    },
+    clearTimer() {},
+  });
+  t.after(() => inbox.dispose());
+  assert.equal((await snapshot(inbox)).length, 1);
+  await rm(inboxDir(dir), { recursive: true, force: true });
+  await writeFile(inboxDir(dir), 'blocking the inbox directory');
+  now += 2 * 60 * 60 * 1000;
+  timer();
+  await waitUntil(() => delays.length === 2, 'failed prune should schedule a bounded retry');
+  assert.ok(delays[1] >= 60_000, `retry delay must be throttled, received ${delays[1]}`);
+  assert.ok(warnings.length >= 1);
+});
+
 test('inbox retains the latest 100 v2 records and ignores malformed stored rows', async t => {
   const dir = await tempProfile(t);
   const reports = [];
@@ -409,6 +462,28 @@ test('markRead and markAllRead are atomic, idempotent, and keep later records un
   assert.equal(rows.filter(row => row.read).length, 3);
 });
 
+test('concurrent append after markAllRead remains unread', async t => {
+  const inbox = openInbox(t, await tempProfile(t));
+  await inbox.append(completion(1));
+  const marking = inbox.markAllRead();
+  const appending = inbox.append(completion(2));
+  assert.deepEqual(await Promise.all([marking, appending]), [1, true]);
+  assert.deepEqual(await snapshot(inbox), [{ ...completion(2), read: false }, { ...completion(1), read: true }]);
+});
+
+test('failed markAllRead leaves every record unread', async t => {
+  const dir = await tempProfile(t);
+  const inbox = openInbox(t, dir);
+  await inbox.append(completion(1));
+  await inbox.append(completion(2));
+  await snapshot(inbox);
+  await rm(inboxDir(dir), { recursive: true, force: true });
+  await writeFile(inboxDir(dir), 'blocking the inbox directory');
+  await assert.rejects(inbox.markAllRead());
+  assert.deepEqual((await snapshot(inbox)).map(row => row.read), [false, false]);
+  await unlink(inboxDir(dir));
+});
+
 test('retention preference updates prune Host records without rebuilding the service', async t => {
   const host = await hostFixture(t, { retentionDays: 0, settingsSupported: true });
   bindSettings(host);
@@ -586,6 +661,18 @@ test('Windows Toast keeps its legacy copy without a usable title', async t => {
     (await clientSnapshot(host.client('owner'))).map(row => row.id),
     Array.from({ length: toastCount + 1 }, (_, i) => completion(toastCount + 1 - i).id),
   );
+});
+
+test('session title lookup failure never blocks the inbox or Toast fallback', async t => {
+  const host = await hostFixture(t, toastOptions());
+  bindSettings(host);
+  const sent = captureToastPayloads(host);
+  host.bind('sessions', { get() { throw new Error('session lookup failed'); } });
+  host.bind('sessionProjections', { snapshot() { throw new Error('projection failed'); } });
+  await host.emit(session, end(1));
+  assert.deepEqual((await clientSnapshot(host.client('owner'))).map(row => row.id), [completion(1).id]);
+  await waitUntil(() => sent.length === 1, 'fallback Toast should still be sent');
+  assert.deepEqual(sent[0], ['DSH Codex Style', '会话已完成']);
 });
 
 test('Windows notifications honor the settings lifecycle, drop stale work, and never send history', async t => {
