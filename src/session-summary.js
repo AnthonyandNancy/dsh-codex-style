@@ -333,6 +333,13 @@ function useSummaryChanges(scope, capabilities) {
         }
       } catch {
         // Scope and capability lifetimes own visibility; the summary never shows follow errors.
+      } finally {
+        if (!controller.signal.aborted && isCurrentSummaryChange(capabilities, panelRequest)) {
+          setPanelLoaded({
+            request: panelRequest,
+            result: { state: 'unavailable', source: null, data: null }
+          });
+        }
       }
     })();
     return () => {

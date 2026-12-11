@@ -527,8 +527,8 @@ Documentation must match the silent diff-only UI and preserve the existing build
 | File | Action | Change |
 | ---- | ------ | ------ |
 | `docs/plans/2026-12-11-codex-session-summary-diff-source-implementation-plan.md` | Add | Formal execution plan plus final actual tracking and execution log. |
-| `src/session-summary.js` | Modify | Added Forge panel decoder/internal source marker, one live `follow` subscription with legacy fallback, diff-only Changes rendering, zero-count diff stats, and files-only section visibility. |
-| `scripts/test-client.mjs` | Modify | Added panel decoder/live stream/abort/no-text tests, a live `follow` fixture, zero-count and reset coverage, and updated legacy Forge UI expectations. |
+| `src/session-summary.js` | Modify | Added Forge panel decoder/internal source marker, one live `follow` subscription with legacy fallback and stale-result clearing on stream exit, diff-only Changes rendering, zero-count diff stats, and files-only section visibility. |
+| `scripts/test-client.mjs` | Modify | Added panel decoder/live stream/abort/no-text/stale-exit tests, a live `follow` fixture, zero-count and reset coverage, and updated legacy Forge UI expectations. |
 | `README.md` | Modify | Documented the Forge event-driven diff source and diff-only/no-hint summary behavior. |
 | `lib/client.js` | Modify | Regenerated client bundle from the modified source and locale inputs. |
 
@@ -547,6 +547,7 @@ Documentation must match the silent diff-only UI and preserve the existing build
 - [x] Changes and Outputs with the same path remain independent.
 - [x] Outputs, Subagents, and Sources continue to render and navigate.
 - [x] Summary close, Session switch, connection reset, Forge removal, and component unmount abort the active stream.
+- [x] Normal stream completion or rejection hides the last ready diff instead of leaving stale stats visible.
 - [x] Late frames are rejected by the Session/scope/capability checks and aborted streams.
 - [x] Hosts without `follow` continue to use the legacy `localDiff` fallback.
 - [x] Native tab unavailability produces no visible error copy and no dead interaction.
@@ -580,7 +581,7 @@ Documentation must match the silent diff-only UI and preserve the existing build
   export DSC_BROWSER_CHANNEL='chrome'
   npm test
   ```
-  Result: `642/642` pass, `0` failures, `0` skipped.
+  Result: `643/643` pass, `0` failures, `0` skipped.
 - [x] Generated `lib/client.js` contains the new panel/follow logic and the renderer no longer renders the removed source/notice copy.
 
 ### Build
@@ -671,7 +672,7 @@ Changes:
 - Updated all existing Forge/summary UI expectations.
 
 Verification:
-- Full summary test group: `48/48` pass.
+- Full summary test group: `49/49` pass.
 - Narrow/dark long-counter layout test passes after moving stats out of the heading action.
 - No visible source/hint text assertions pass.
 
@@ -692,6 +693,26 @@ Verification:
 - `npm run build`
 - `node --check lib/client.js`
 - `git diff --check`
-- Full suite: `642/642` pass, `0` failures, `0` skipped.
+- Full suite: `643/643` pass, `0` failures, `0` skipped.
 - Lint/typecheck: `NOT CONFIGURED`.
 - Manual DSH Forge smoke test remains unchecked because the active profile does not explicitly enable the Forge bundle.
+
+### Review Follow-up Completed
+
+Modified:
+- `src/session-summary.js`
+- `scripts/test-client.mjs`
+- `lib/client.js`
+- this implementation plan
+
+Changes:
+- Addressed the reviewer's important lifecycle finding: after a live follow stream exits normally or rejects while the request is still current, clear `panelLoaded` to an unavailable result so a previously ready diff cannot remain visible.
+- Added a live regression test that observes a ready diff, ends the stream, resets the Summary to start a second stream, rejects that stream, and asserts Changes detaches in both cases.
+
+Verification:
+- `node --check src/session-summary.js`
+- `node --check lib/client.js`
+- Live follow tests: `3/3` pass.
+- Summary test group: `49/49` pass.
+- Full suite: `643/643` pass, `0` failures, `0` skipped.
+- Reviewer residual risk remains: the active DSH profile does not explicitly enable Forge, so the real mounted-runtime smoke test is still pending.

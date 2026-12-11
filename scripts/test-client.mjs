@@ -7334,16 +7334,19 @@ const reviewRegistry={
 };
 let forgeController;
 window.forgeCalls=[];window.forgeSignals=[];window.forgeFollowCalls=0;window.forgeFollowSignals=[];
-let summaryPanelNext=null,summaryPanelWake=null;
-window.pushSummaryPanel=state=>{
-  summaryPanelNext=state;
-  if(summaryPanelWake){const wake=summaryPanelWake;summaryPanelWake=null;wake();}
-};
+let summaryPanelNext=null,summaryPanelWake=null,summaryPanelEnded=false,summaryPanelError=null;
+const wakeSummaryPanel=()=>{if(summaryPanelWake){const wake=summaryPanelWake;summaryPanelWake=null;wake();}};
+window.pushSummaryPanel=state=>{summaryPanelNext=state;wakeSummaryPanel();};
+window.endSummaryFollow=()=>{summaryPanelEnded=true;wakeSummaryPanel();};
+window.failSummaryFollow=()=>{summaryPanelError=Error('fixture follow failure');wakeSummaryPanel();};
 const followPanel=async function*(sessionId,signal){
   window.forgeFollowCalls++;window.forgeFollowSignals.push(signal);
+  summaryPanelEnded=false;summaryPanelError=null;
   const initial=await window.fixtureForgePanel(sessionId);
   if(initial)yield initial;
   while(!signal.aborted){
+    if(summaryPanelEnded)return;
+    if(summaryPanelError){const error=summaryPanelError;summaryPanelError=null;throw error;}
     if(summaryPanelNext!=null){const state=summaryPanelNext;summaryPanelNext=null;yield state;continue;}
     await new Promise(resolve=>{
       summaryPanelWake=resolve;
@@ -8022,6 +8025,31 @@ test('summary panel live Forge source starts one follow stream and skips localDi
   assert.doesNotMatch(await changes.innerText(), /工作树|当前分支|分支差异|变更请求|PR #|无法打开|不可用|已返回|另有|加载/);
   assert.equal(await page.evaluate(() => window.forgeFollowCalls), 1);
   assert.deepEqual(forgeRequests, []);
+  assert.deepEqual(errors, []);
+});
+
+test('summary panel live source clears stale diff when follow ends or fails', { skip: modelPickerBrowserSkip }, async t => {
+  const livePanelResponse = sessionId => summaryLivePanel(sessionId, false, [
+    { path: sessionId + '.md', additions: 3, deletions: 2, binary: false }
+  ]);
+  const { page, panel, waitForPanel, errors } = await summaryBrowser(t, {
+    liveForge: true,
+    livePanelResponse
+  });
+  const changes = panel.getByRole('region', { name: '变更', exact: true });
+  const row = changes.getByRole('button', { name: '查看 a.md 的变更', exact: true });
+  await waitForPanel();
+  await page.evaluate(() => { window.setSummaryForge(true); window.setSummaryReview(true); });
+  await row.waitFor();
+  await page.evaluate(() => window.endSummaryFollow());
+  await changes.waitFor({ state: 'detached' });
+  await page.evaluate(() => window.resetSummary());
+  await page.waitForFunction(() => window.forgeFollowSignals.length >= 2 && !window.forgeFollowSignals[1].aborted);
+  await row.waitFor();
+  await page.evaluate(() => window.failSummaryFollow());
+  await changes.waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => window.forgeFollowCalls), 2);
+  assert.equal(await page.evaluate(() => window.forgeCalls.length), 0);
   assert.deepEqual(errors, []);
 });
 
