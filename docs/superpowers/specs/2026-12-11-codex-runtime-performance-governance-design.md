@@ -2,7 +2,7 @@
 
 - **状态：** 推荐方向已由用户确认；本稿是实施前规格，尚未修改产品代码。
 - **创建日期：** 2026-12-11
-- **审计基线：** `main` @ `2fe531a`，版本 `0.5.11`。
+- **审计基线：** 审计起始于 `main` @ `2fe531a`；文档定稿时代码为 `main` @ `47c3d99`，版本 `0.5.11`。执行时的实现基线由 `BASE=$(git rev-parse HEAD)` 固定。
 - **验证基线：** Windows DSH Desktop `0.2.2-rc.5`；正文平滑浏览器回归 19/19 通过。
 
 ## 1. 目标
@@ -287,6 +287,7 @@ function SessionRowStatus({ source, sessionId, active, render }) {
 - runtime 只保留一个 store 全局订阅，用回调参数中的 key 调用 `bumpKey(key)`；`subscribeKey` 只登记 key listener，不能再次订阅 store。
 - `bumpKey(key)` 的首次通知保持同步；同一个宏任务内对同一 key 的后续 bump 直接跳过，并在 microtask 末清空去重集合。store bridge 与显式 target bump 同时发生时每个 key 只通知一次，不改变现有同步测试和可见时序。
 - recall 状态变化显式调用对应 key 的 `bumpKey`。
+- keyed UI hook 在 layout effect 中完成订阅后立即强制一次读取/渲染，覆盖 render 与 effect 之间发生的 bump，并在浏览器绘制前收敛。
 - 输入框中的每张图片胶囊拆成独立子组件，订阅该图片 target key；如果 target 已带 token，同时订阅 sent key，因为 recall 错误状态使用 sent key。
 - 历史图片 cell 只订阅自己的 target key。
 - 图片查看器继续使用现有独立 viewer source。

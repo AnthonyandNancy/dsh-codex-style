@@ -22,10 +22,12 @@
 - 浏览器用例必须在安装版 DSH ASAR 环境运行，不得跳过。
 - `lib/client.js` 只能由 `npm run build` 重新生成，禁止手改。
 - 执行阶段每个任务提交一次；不合并、不推送、不发布，除非用户另行确认。
+- 执行开始时记录 `BASE=$(git rev-parse HEAD)`；所有“相对实现前”的 diff 检查使用该 `BASE`。若工作区已有发布/版本变更，先按用户要求提交或隔离，不得把无关改动混入性能提交。
 
 ## 审计基线
 
-- `main` @ `2fe531a`，版本 `0.5.11`。
+- 审计基线：`main` @ `2fe531a`；编写计划时当前文档基线：`47c3d99`。
+- 执行前必须先确认工作区干净，并记录 `BASE=$(git rev-parse HEAD)`；发布版本号以执行时 `package.json` 为准。
 - `lib/client.js`：990,782 字节，gzip 约 245 KiB。
 - 当前桌面 Chromium 合成夹具：解析/注册中位数约 11.2 ms，工厂物化约 1.5 ms。
 - 源码 22 个 MutationObserver 创建点、12 个 ResizeObserver 创建点。
@@ -346,7 +348,7 @@ npm run build
 node --test --test-name-pattern='runtime mutation bus|mountCodexBody installs one body mutation observer' scripts/test-client.mjs
 ```
 
-Expected: PASS with one test.
+Expected: PASS with 2 tests.
 
 - [ ] **Step 5: Refactor `mountBodySmoothing` to accept an optional bus**
 
@@ -487,6 +489,8 @@ function mountCodexBody(ctx) {
 ```bash
 npm run build
 DSC_PLAYWRIGHT_PATH='D:/Develop/playwright-mcp/node_modules/playwright' \
+CODEX_PLAYWRIGHT_MODULE='D:/Develop/playwright-mcp/node_modules/playwright' \
+PLAYWRIGHT_MODULE='D:/Develop/playwright-mcp/node_modules/playwright' \
 DSC_BROWSER_CHANNEL=chrome \
 DSH_ASAR='D:/Program Files/DeepSeekHarness/resources/app.asar' \
 node --test scripts/test-body-smoothing.mjs scripts/test-body-reasoning.mjs scripts/test-body-message-fold.mjs scripts/test-body-work-steps.mjs
@@ -646,7 +650,7 @@ npm run build
 node --test --test-name-pattern='runtime derived source' scripts/test-client.mjs
 ```
 
-Expected: PASS with one test.
+Expected: PASS with 1 test.
 
 - [ ] **Step 5: Add notification unread selector and panel seat**
 
@@ -712,6 +716,8 @@ to:
 ```bash
 npm run build
 DSC_PLAYWRIGHT_PATH='D:/Develop/playwright-mcp/node_modules/playwright' \
+CODEX_PLAYWRIGHT_MODULE='D:/Develop/playwright-mcp/node_modules/playwright' \
+PLAYWRIGHT_MODULE='D:/Develop/playwright-mcp/node_modules/playwright' \
 DSC_BROWSER_CHANNEL=chrome \
 DSH_ASAR='D:/Program Files/DeepSeekHarness/resources/app.asar' \
 node --test --test-name-pattern='sidebar notifications|notification' scripts/test-client.mjs
@@ -926,12 +932,14 @@ test('sidebar tree resumes with the latest catalog and status snapshots', { skip
 ```bash
 npm run build
 DSC_PLAYWRIGHT_PATH='D:/Develop/playwright-mcp/node_modules/playwright' \
+CODEX_PLAYWRIGHT_MODULE='D:/Develop/playwright-mcp/node_modules/playwright' \
+PLAYWRIGHT_MODULE='D:/Develop/playwright-mcp/node_modules/playwright' \
 DSC_BROWSER_CHANNEL=chrome \
 DSH_ASAR='D:/Program Files/DeepSeekHarness/resources/app.asar' \
 node --test --test-name-pattern='title measurement bus batches targets|sidebar titles share one observer|sidebar tree resumes' scripts/test-client.mjs
 ```
 
-Expected: the title test FAILS because the current implementation creates per-row title observers instead of one shared tree observation target. The resume test may pass before the change because the tree is always subscribed; keep it as a regression guard for the pause path.
+Expected: the pure bus test FAILS because `createTitleMeasurementBus` is absent; the browser title test FAILS because the current implementation creates per-row title observers instead of one shared observer instance. The resume test may pass before the change because the tree is always subscribed; keep it as a regression guard for the pause path.
 
 - [ ] **Step 3: Implement `SessionRowStatus`**
 
@@ -1095,6 +1103,8 @@ Do not change class names, DOM nesting, CSS variables, or measurement formulas.
 ```bash
 npm run build
 DSC_PLAYWRIGHT_PATH='D:/Develop/playwright-mcp/node_modules/playwright' \
+CODEX_PLAYWRIGHT_MODULE='D:/Develop/playwright-mcp/node_modules/playwright' \
+PLAYWRIGHT_MODULE='D:/Develop/playwright-mcp/node_modules/playwright' \
 DSC_BROWSER_CHANNEL=chrome \
 DSH_ASAR='D:/Program Files/DeepSeekHarness/resources/app.asar' \
 node --test --test-name-pattern='title measurement bus batches targets|sidebar titles share one observer|sidebar tree resumes|selected project session title|sidebar thread menu|sidebar copy submenu' scripts/test-client.mjs
@@ -1106,6 +1116,8 @@ Expected: all matching tests pass; the long-title assertion confirms `data-overf
 
 ```bash
 DSC_PLAYWRIGHT_PATH='D:/Develop/playwright-mcp/node_modules/playwright' \
+CODEX_PLAYWRIGHT_MODULE='D:/Develop/playwright-mcp/node_modules/playwright' \
+PLAYWRIGHT_MODULE='D:/Develop/playwright-mcp/node_modules/playwright' \
 DSC_BROWSER_CHANNEL=chrome \
 DSH_ASAR='D:/Program Files/DeepSeekHarness/resources/app.asar' \
 node --test --test-name-pattern='workspace|session title|sidebar' scripts/test-client.mjs
@@ -1758,6 +1770,8 @@ Replace all uses of `facts` derived from `collectSummaryChatFacts(chat)` with th
 ```bash
 npm run build
 DSC_PLAYWRIGHT_PATH='D:/Develop/playwright-mcp/node_modules/playwright' \
+CODEX_PLAYWRIGHT_MODULE='D:/Develop/playwright-mcp/node_modules/playwright' \
+PLAYWRIGHT_MODULE='D:/Develop/playwright-mcp/node_modules/playwright' \
 DSC_BROWSER_CHANNEL=chrome \
 DSH_ASAR='D:/Program Files/DeepSeekHarness/resources/app.asar' \
 node --test --test-name-pattern='summary facts projector|summary Forge|summary accepts|summary outputs|summary detaches|summary renders|summary toggle|summary follows|summary avoids' scripts/test-client.mjs
@@ -1939,7 +1953,7 @@ In `createImageAnnotationIntegrationRuntime`:
   };
 ```
 
-Place this block immediately after the existing `const runtime = { ... }` object literal and before the existing `const offStore = ...` line. The object's dispose method may close over `keyListeners` and `pendingKeys` because those bindings are initialized before any disposal can run.
+Place this block immediately after the existing `const runtime = { ... }` object literal and before the existing `const offStore = ...` line. The object's dispose method may close over `keyListeners` and `recentlyBumped` because those bindings are initialized before any disposal can run.
 
 Add this helper near the target helpers:
 
@@ -1989,11 +2003,14 @@ function imageAnnotationIntegrationUseKeyRevisions(runtime, keys) {
   const [, setRevision] = useState(0);
   const normalized = [...new Set(keys.filter(key => typeof key === 'string' && key !== ''))];
   const signature = JSON.stringify(normalized);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!runtime || runtime.disposed || normalized.length === 0) return undefined;
     const offs = normalized.map(key => runtime.subscribeKey(key, () => {
       if (!runtime.disposed) setRevision(value => value + 1);
     }));
+    // A keyed bump may have happened after render and before this effect.
+    // Subscribe first, then force one read/render so that update cannot be lost.
+    setRevision(value => value + 1);
     return () => { for (const off of offs) off(); };
   }, [runtime, signature]);
 }
@@ -2015,6 +2032,8 @@ Do not add wrapper DOM elements. The composer rail child must return the existin
 npm run build
 node --test --test-name-pattern='image annotation runtime notifies only|image annotation UI has no global' scripts/test-client.mjs
 DSC_PLAYWRIGHT_PATH='D:/Develop/playwright-mcp/node_modules/playwright' \
+CODEX_PLAYWRIGHT_MODULE='D:/Develop/playwright-mcp/node_modules/playwright' \
+PLAYWRIGHT_MODULE='D:/Develop/playwright-mcp/node_modules/playwright' \
 DSC_BROWSER_CHANNEL=chrome \
 DSH_ASAR='D:/Program Files/DeepSeekHarness/resources/app.asar' \
 node --test scripts/test-image-annotations.mjs scripts/test-image-annotations-integration.mjs
@@ -2026,6 +2045,8 @@ Expected: all tests pass, 0 failed, 0 skipped.
 
 ```bash
 DSC_PLAYWRIGHT_PATH='D:/Develop/playwright-mcp/node_modules/playwright' \
+CODEX_PLAYWRIGHT_MODULE='D:/Develop/playwright-mcp/node_modules/playwright' \
+PLAYWRIGHT_MODULE='D:/Develop/playwright-mcp/node_modules/playwright' \
 DSC_BROWSER_CHANNEL=chrome \
 DSH_ASAR='D:/Program Files/DeepSeekHarness/resources/app.asar' \
 node --test --test-name-pattern='image annotation|summary source names hide only recognizable|user message' scripts/test-client.mjs
@@ -2060,7 +2081,7 @@ npm run build
 node --check lib/client.js
 ```
 
-Expected: build prints `Built @anthony/dsh-codex-style@0.5.11: client <bytes> bytes`; syntax check exits 0.
+Expected: build prints `Built @anthony/dsh-codex-style@<package version>: client <bytes> bytes`; syntax check exits 0.
 
 - [ ] **Step 2: Run targeted structural tests**
 
@@ -2068,12 +2089,14 @@ Expected: build prints `Built @anthony/dsh-codex-style@0.5.11: client <bytes> by
 node --test --test-name-pattern='runtime mutation bus|mountCodexBody installs one body mutation observer|runtime derived source|summary facts projector|image annotation runtime notifies only|image annotation UI has no global' scripts/test-client.mjs
 ```
 
-Expected: 4 tests pass.
+Expected: 7 tests pass.
 
 - [ ] **Step 3: Run body and image regression suites**
 
 ```bash
 DSC_PLAYWRIGHT_PATH='D:/Develop/playwright-mcp/node_modules/playwright' \
+CODEX_PLAYWRIGHT_MODULE='D:/Develop/playwright-mcp/node_modules/playwright' \
+PLAYWRIGHT_MODULE='D:/Develop/playwright-mcp/node_modules/playwright' \
 DSC_BROWSER_CHANNEL=chrome \
 DSH_ASAR='D:/Program Files/DeepSeekHarness/resources/app.asar' \
 node --test scripts/test-body-smoothing.mjs scripts/test-body-reasoning.mjs scripts/test-body-message-fold.mjs scripts/test-body-work-steps.mjs scripts/test-image-annotations.mjs scripts/test-image-annotations-integration.mjs
@@ -2085,6 +2108,8 @@ Expected: all pass, 0 failed, 0 skipped.
 
 ```bash
 DSC_PLAYWRIGHT_PATH='D:/Develop/playwright-mcp/node_modules/playwright' \
+CODEX_PLAYWRIGHT_MODULE='D:/Develop/playwright-mcp/node_modules/playwright' \
+PLAYWRIGHT_MODULE='D:/Develop/playwright-mcp/node_modules/playwright' \
 DSC_BROWSER_CHANNEL=chrome \
 DSH_ASAR='D:/Program Files/DeepSeekHarness/resources/app.asar' \
 npm test
@@ -2095,9 +2120,9 @@ Expected: all tests pass, 0 failed, 0 skipped. Record the exact pass/fail/skip c
 - [ ] **Step 5: Verify zero visual/style diff**
 
 ```bash
-git diff --name-only 2fe531a..HEAD -- '*.css' 'assets/*.css'
+git diff --name-only "$BASE"..HEAD -- '*.css' 'assets/*.css'
 git diff --check
-git diff --check 2fe531a..HEAD
+git diff --check "$BASE"..HEAD
 git status --short
 ```
 
@@ -2133,7 +2158,7 @@ git commit -m "test: verify runtime performance governance"
 - **Summary:** token-only updates do not publish facts or re-render content; close stops scope and requests; Forge fallback preserved.
 - **Image annotations:** keyed updates isolate one attachment; viewer, marks, recall, clear, drag/drop and history behavior unchanged.
 - **Zero visual diff:** no CSS changes, no DOM/class/ARIA changes, no animation timing changes.
-- **Commands:** `npm run build`, `node --check lib/client.js`, targeted suites, full `npm test`, `git diff --check`, `git diff --check 2fe531a..HEAD`, and the baseline CSS path diff.
+- **Commands:** `npm run build`, `node --check lib/client.js`, targeted suites, full `npm test`, `git diff --check`, `git diff --check "$BASE"..HEAD`, and the baseline CSS path diff.
 - **No skips:** browser tests must run with explicit Playwright path and browser channel.
 - **Cleanup:** every observer, source subscription, projector, keyed listener, event listener and visibility hook is disposed on unmount and source replacement.
 
