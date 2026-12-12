@@ -9692,6 +9692,83 @@ ${bootScript}
   return { page, errors, consoleErrors, failedRequests };
 }
 
+async function navMeasureBrowser(t) {
+  return clientComponentFixture(t, 'useNativeExtensionNavigation', String.raw`
+const stage = document.createElement('section');
+stage.style.cssText = 'width:200px;position:relative';
+stage.innerHTML = '<div id="nm-host" data-slot="sidebar"><div id="nm-geometry" style="font:14px/20px monospace;overflow-wrap:anywhere">x</div><div id="nm-noise" style="position:fixed;left:-10000px;width:20px;height:20px;overflow:hidden">x</div><nav><div><button aria-label="Extension"><span data-slot="sidebar.panellist"><svg width="20" height="20"></svg></span><span>Extension</span></button><button aria-label="Unpin">Pin</button></div><button aria-haspopup="menu">More</button></nav></div><div id="nm-anchor" style="width:64px;height:180px"></div><input id="nm-focus"><div id="nm-seat"></div>';
+document.body.append(stage);
+const host = stage.querySelector('#nm-host'), nav = host.querySelector('nav');
+const anchor = stage.querySelector('#nm-anchor');
+const noise = stage.querySelector('#nm-noise').firstChild;
+const geometry = stage.querySelector('#nm-geometry').firstChild;
+const raf = window.requestAnimationFrame.bind(window);
+const paint = async () => { for (let i = 0; i < 3; i++) await new Promise(r => raf(r)); };
+const counts = { syncs: 0, geometryReads: 0, styleWrites: 0 };
+const reset = () => { for (const key of Object.keys(counts)) counts[key] = 0; };
+const query = host.querySelectorAll.bind(host);
+host.querySelectorAll = selector => {
+  if (selector === '[data-slot="sidebar.panellist"]') counts.syncs++;
+  return query(selector);
+};
+const read = anchor.getBoundingClientRect.bind(anchor);
+anchor.getBoundingClientRect = () => { counts.geometryReads++; return read(); };
+const rect = () => { const b = read(); return { left: b.left, top: b.top, width: b.width, height: b.height }; };
+const write = nav.style.setProperty.bind(nav.style);
+nav.style.setProperty = (...args) => { counts.styleWrites++; return write(...args); };
+write('--dsc-extension-left', '11px', 'important');
+const attrs = ['data-dsc-extension-nav','data-dsc-extension-entry','data-dsc-extension-hidden','data-dsc-extension-row','data-dsc-extension-pin','data-dsc-extension-glyph','data-dsc-extension-label','title'];
+const props = ['--dsc-extension-left','--dsc-extension-top','--dsc-extension-width','--dsc-extension-height'];
+const nodes = [nav, ...nav.querySelectorAll('*')];
+const snapshot = () => nodes.map(node => ({
+  attrs: attrs.map(key => [key, node.getAttribute(key)]),
+  props: props.map(key => [key, node.style.getPropertyValue(key), node.style.getPropertyPriority(key)])
+}));
+const before = snapshot();
+const sidebar = { hide() {}, pins: { canPin: () => true }, pinMenu: { open() {} } };
+const target = { current: anchor };
+const panels = [{ id: 'ext', label: 'Extension', available: true }];
+const pins = { available: true, unpinned: [] };
+function Seat() { P.useNativeExtensionNavigation(sidebar, target, panels, pins, true, true); return null; }
+const root = fixtureModules['react-dom/client'].createRoot(stage.querySelector('#nm-seat'));
+root.render(h(Seat));
+await paint();
+window.navMeasure = {
+  paint, rect, counts, reset, geometry, nav, before, snapshot,
+  focus: () => stage.querySelector('#nm-focus').focus({ preventScroll: true }),
+  unmount: () => root.unmount(),
+  async workload(name, n) {
+    await paint(); reset(); const start = performance.now();
+    if (name === 'outside-burst') {
+      for (let i = 0; i < n; i++) noise.data = 'burst ' + i;
+    } else if (name === 'outside-per-frame') {
+      for (let i = 0; i < n; i++) { noise.data = 'frame ' + i; await new Promise(r => raf(r)); }
+    } else { throw Error(name); }
+    await paint();
+    return { name, updates: n, elapsedMs: performance.now() - start, counts: { ...counts } };
+  }
+};
+window.ready = true;
+`);
+}
+
+test('native nav workload records external mutations', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors, consoleErrors, failedRequests } = await navMeasureBrowser(t);
+  const samples = [];
+  for (const [name, n] of [['outside-burst', 1000], ['outside-per-frame', 30]]) {
+    const result = await page.evaluate(([name, n]) => navMeasure.workload(name, n), [name, n]);
+    samples.push(result);
+    assert.ok(result.counts.syncs > 0, 'HOLD baseline still syncs on external mutations');
+    assert.equal(result.counts.geometryReads, result.counts.syncs);
+    assert.equal(result.counts.styleWrites, result.counts.syncs * 4);
+  }
+  t.diagnostic('[dsc-perf] ' + JSON.stringify({ case: 'nav',
+    elapsedMs: samples.reduce((sum, sample) => sum + sample.elapsedMs, 0), counts: { samples } }));
+  assert.deepEqual(errors, []);
+  assert.deepEqual(consoleErrors, []);
+  assert.deepEqual(failedRequests, []);
+});
+
 test('closed notification panel does not subscribe to the full items store', { skip: modelPickerBrowserSkip }, async t => {
   const { page, errors, consoleErrors, failedRequests } = await clientComponentFixture(t,
     'createDerivedSource, notificationUnreadCount, NotificationPanelSeat', `
