@@ -181,6 +181,31 @@ ${sourceText}
 `;
   const script = new vm.Script(wrapper, { filename: 'image-annotations.test-bundle.js' });
   script.runInContext(sandbox);
+  if (options.strokeWork) vm.runInContext(`
+    globalThis.__strokeWork = { copied: 0, mapped: 0, coordinateReads: 0 };
+    {
+      const oldSlice = Array.prototype.slice, oldMap = Array.prototype.map;
+      const isPoints = a => a.length > 0 && a[0] &&
+        Object.hasOwn(a[0], 'x') && Object.hasOwn(a[0], 'y');
+      Array.prototype.slice = function (...args) {
+        if (isPoints(this)) __strokeWork.copied += this.length;
+        return oldSlice.apply(this, args);
+      };
+      Array.prototype.map = function (...args) {
+        if (isPoints(this)) __strokeWork.mapped += this.length;
+        return oldMap.apply(this, args);
+      };
+      const fromClient = imageAnnotationPointFromClient;
+      imageAnnotationPointFromClient = function (...args) {
+        const point = fromClient(...args), x = point.x, y = point.y;
+        Object.defineProperties(point, {
+          x: { enumerable: true, get() { __strokeWork.coordinateReads++; return x; } },
+          y: { enumerable: true, get() { __strokeWork.coordinateReads++; return y; } }
+        });
+        return point;
+      };
+    }
+  `, sandbox);
   return { api: sandbox.__IA_EXPORTS__, runtime, sandbox, documentStub, windowStub };
 }
 
@@ -894,6 +919,32 @@ test('手绘画笔真实产生 marks，撤销/重做按钮改变状态', () => {
   app.rerender();
   const redoAfter = nodeByAria(app.tree, '重做');
   assert.equal(redoAfter.props.disabled, true, '重做栈清空后按钮禁用');
+});
+
+test('stroke workload records point processing cost', t => {
+  const results = [];
+  const start = performance.now();
+  for (const moves of [1000, 2000]) {
+    const module = loadModule({ strokeWork: true });
+    const mounted = mountViewer(module);
+    const { app, store } = mounted;
+    enterMarkup(app);
+    svgPoint(app, 'onPointerDown', 180, 90);
+    for (let i = 1; i <= moves; i++) {
+      svgPoint(app, 'onPointerMove', 180 + i % 500, 90 + i % 250);
+    }
+    const work = module.sandbox.__strokeWork;
+    const during = { copied: work.copied, mapped: work.mapped, coordinateReads: work.coordinateReads };
+    svgPoint(app, 'onPointerUp', 850, 430);
+    const mark = store.get('a').marks[0];
+    assert.equal(mark.points.length, moves + 1, 'up must not append a point');
+    results.push({ moves, during, after: {
+      copied: work.copied, mapped: work.mapped, coordinateReads: work.coordinateReads
+    } });
+    app.unmount();
+  }
+  t.diagnostic('[dsc-perf] ' + JSON.stringify({ case: 'strokes',
+    elapsedMs: performance.now() - start, counts: { results } }));
 });
 
 test('形状、颜色、文字、橡皮与选择删除都真实生效', () => {
