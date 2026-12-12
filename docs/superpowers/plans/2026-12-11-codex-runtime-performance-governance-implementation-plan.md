@@ -2230,7 +2230,7 @@ git commit -m "test: verify runtime performance governance"
 - **Task 4:** `71a4039` `perf: project session summary facts incrementally`
 - **Task 5:** `b92d179` `perf: invalidate image annotations by key`
 - **Task 6:** `a8232d1` `test: verify runtime performance governance`
-- **Final review fix wave:** `e754562` `fix: harden runtime performance contracts`
+- **Final review fix wave:** `5e48061` `fix: harden runtime performance contracts`（最终代码/证据提交；`e754562` 是同代码的 amend 前 benchmark tree）
 
 ### Baseline and task verification
 
@@ -2289,7 +2289,7 @@ duration_ms 391392.0888
 
 - Task 1：补一个抛错订阅者之后的正常订阅者、活跃订阅时 `dispose()` 清理、固定属性白名单说明。
 - Task 3：direct-render harness 以函数名识别 `SessionRowStatus`；hidden-remount 未重复断言 CSS 变量。
-- Task 5 的 `subscribeKey` dispose 后注册、重复 unsubscribe 与 stale cleanup 已在 `e754562` 修复并覆盖；不再遗留。
+- Task 5 的 `subscribeKey` dispose 后注册、重复 unsubscribe 与 stale cleanup 已在 `5e48061` 修复并覆盖；不再遗留。
 
 ### Post-review fix wave
 
@@ -2305,5 +2305,5 @@ duration_ms 391392.0888
 - 夹具：既有 `workspaceOverlayFixture`，120 个 catalog 会话，实际挂载 20 个 `.dsc-thread`；初始化后对 20 个可见行执行 120 次状态更新（每 8 ms 一次），加载与测量总计约 6.5 秒。
 - 浏览器：同一 headless Chrome，同一 DSH ASAR fixture，`Emulation.setCPUThrottlingRate = 4`，baseline 与 final 各运行 3 次，取中位数。
 - Baseline bundle（`5848b2f`）：long tasks 中位数 **2**，总时长 **306 ms**，max **193 ms**；frame intervals 中位数 **16.7 ms**，p95 **16.8 ms**，max **166.7 ms**，>50 ms **1**。
-- Final bundle（`e754562`）：long tasks 中位数 **2**，总时长 **296 ms**，max **184 ms**；frame intervals 中位数 **16.7 ms**，p95 **16.8 ms**，max **166.7 ms**，>50 ms **1**。
+- Final bundle（最终代码/证据提交 `5e48061`；benchmark tree `e754562` 与其 bundle 字节一致）：long tasks 中位数 **2**，总时长 **296 ms**，max **184 ms**；frame intervals 中位数 **16.7 ms**，p95 **16.8 ms**，max **166.7 ms**，>50 ms **1**。
 - 结论：在该合成工作负载下，长任务数量、帧间隔中位数/p95 与超 50 ms 帧数均未回归；总长任务耗时与单次最大长任务略低。该结果不构成生产 FPS 或固定毫秒收益承诺。临时 benchmark 测试已在测量后移除，不进入提交。
