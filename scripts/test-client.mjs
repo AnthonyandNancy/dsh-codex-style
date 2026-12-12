@@ -15285,6 +15285,124 @@ test('runtime derived source publishes only selected changes and releases upstre
   assert.equal(upstream.size, 0, 'custom listener releases upstream');
 });
 
+const summaryAuditPlain = value => JSON.parse(JSON.stringify(value));
+
+function summaryProjectorAuditFixture(nodeCount = 6, turnCount = 2) {
+  const observable = initial => {
+    let value = initial;
+    const listeners = new Set();
+    return {
+      getSnapshot: () => value,
+      subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+      set(next) { value = next; for (const listener of [...listeners]) listener(); },
+      count: () => listeners.size
+    };
+  };
+  const calls = { nodeGet: 0, nodeSource: 0, nodeValues: 0,
+    turnGet: 0, turnValues: 0, turnSource: 0 };
+  const nodeRows = new Map(), nodeSources = new Map(), nodeOverrides = new Map();
+  const turnRows = new Map(), turnSources = new Map();
+  const addNode = node => {
+    nodeRows.set(node.key, node);
+    const source = observable(node);
+    nodeSources.set(node.key, source);
+    return source;
+  };
+  const addTurn = (turn, value) => {
+    const source = observable(value);
+    turnSources.set(turn, source);
+    turnRows.set(turn, { data: {
+      get: key => key === 'deliverables' ? source.getSnapshot() : undefined,
+      source: key => { calls.turnSource++; return key === 'deliverables' ? source : undefined; }
+    } });
+    return source;
+  };
+  for (let i = 0; i < nodeCount; i++) addNode(i % 3 === 0 ? {
+    key: 'n' + i, kind: 'assistant-step', anchorSeq: i, data: { blocks: [] }
+  } : {
+    key: 'n' + i, kind: 'user', anchorSeq: i, data: { content: [{
+      type: 'file', attachment: { attachmentId: 'n' + i, name: 'n' + i + '.txt' }
+    }] }
+  });
+  for (let turn = 1; turn <= turnCount; turn++) addTurn(turn, {
+    presented: [{ path: 'out/' + turn + '.md', seq: turn, index: 0 }],
+    changes: { seq: turn }
+  });
+  const nodes = {
+    get(key) { calls.nodeGet++; return nodeRows.get(key); },
+    source(key) { calls.nodeSource++; return nodeOverrides.has(key) ? nodeOverrides.get(key) : nodeSources.get(key); },
+    values() { calls.nodeValues++; return [...nodeRows.values()]; }
+  };
+  const turns = {
+    get(turn) { calls.turnGet++; return turnRows.get(turn); },
+    values() { calls.turnValues++; return [...turnRows.values()]; }
+  };
+  const root = observable({ order: [...nodeRows.keys()], nodes,
+    timeline: { turnOrder: [...turnRows.keys()], turns } });
+  return { root, nodes, turns, nodeRows, nodeSources, nodeOverrides, turnRows,
+    turnSources, calls, addNode, addTurn,
+    publish(patch = {}) { root.set({ ...root.getSnapshot(), ...patch }); },
+    resetCalls() { for (const key of Object.keys(calls)) calls[key] = 0; } };
+}
+
+test('summary capability workload records root scan cost', async t => {
+  const { createSummaryFactsProjector } = await loadClientExports('createSummaryFactsProjector');
+  const f = summaryProjectorAuditFixture(5000, 300);
+  const projector = createSummaryFactsProjector(f.root);
+  let notifications = 0;
+  const off = projector.subscribe(() => notifications++);
+  try {
+    const before = projector.getSnapshot();
+    f.resetCalls();
+    const start = performance.now();
+    for (let i = 0; i < 200; i++) f.publish();
+    const elapsedMs = performance.now() - start;
+    assert.deepEqual(f.calls, { nodeGet: 1000000, nodeSource: 666600, nodeValues: 0,
+      turnGet: 0, turnValues: 200, turnSource: 60000 });
+    assert.equal(projector.getSnapshot(), before);
+    assert.equal(notifications, 0);
+    t.diagnostic('[dsc-perf] ' + JSON.stringify({ case: 'summary', elapsedMs,
+      counts: { nodes: 5000, turns: 300, publications: 200, notifications, ...f.calls } }));
+  } finally { off(); projector.dispose(); }
+  assert.equal(f.root.count(), 0);
+});
+
+test('summary capability separates root from node-only updates', async () => {
+  const { createSummaryFactsProjector } = await loadClientExports('createSummaryFactsProjector');
+  for (const mode of ['assistant-node-only', 'assistant-with-root', 'relevant-node-only']) {
+    const f = summaryProjectorAuditFixture(5000, 300);
+    const projector = createSummaryFactsProjector(f.root);
+    let notifications = 0;
+    const off = projector.subscribe(() => notifications++);
+    try {
+      const before = projector.getSnapshot();
+      f.resetCalls();
+      for (let i = 0; i < 200; i++) {
+        const key = mode === 'relevant-node-only' ? 'n1' : 'n0';
+        const value = f.nodeRows.get(key);
+        const next = key === 'n0'
+          ? { ...value, data: { blocks: [{ kind: 'text', text: 'token ' + i }] } }
+          : { ...value, token: i };
+        f.nodeRows.set(key, next);
+        f.nodeSources.get(key).set(next);
+        if (mode === 'assistant-with-root') f.publish();
+      }
+      const expected = mode === 'assistant-with-root'
+        ? { nodeGet: 1000000, nodeSource: 666600, nodeValues: 0,
+            turnGet: 0, turnValues: 200, turnSource: 60000 }
+        : { nodeGet: mode === 'relevant-node-only' ? 200 : 0,
+            nodeSource: 0, nodeValues: 0, turnGet: 0, turnValues: 0, turnSource: 0 };
+      assert.deepEqual(f.calls, expected, mode);
+      assert.equal(projector.getSnapshot(), before, mode);
+      assert.equal(notifications, 0, mode);
+    } finally { off(); projector.dispose(); }
+    assert.equal(f.root.count(), 0, mode);
+    for (const source of [...f.nodeSources.values(), ...f.turnSources.values()]) {
+      assert.equal(source.count(), 0, mode + ': release keyed listeners');
+    }
+  }
+});
+
 test('summary facts projector ignores assistant token publications', async () => {
   const { createSummaryFactsProjector } = await loadClientExports(
     'createSummaryFactsProjector: typeof createSummaryFactsProjector === "function" ? createSummaryFactsProjector : undefined'
