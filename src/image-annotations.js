@@ -873,6 +873,10 @@ function ImageAnnotationViewer(props) {
   panRef.current = pan;
   const stagePointerRef = useRef(null);
   const markupPointerRef = useRef(null);
+  const strokePointsCacheRef = useRef(null);
+  if (!strokePointsCacheRef.current) {
+    strokePointsCacheRef.current = imageAnnotationCreateStrokePointsCache();
+  }
   const markDragRef = useRef(null);
   const sliderRef = useRef(null);
   const sliderDragRef = useRef(false);
@@ -1277,8 +1281,10 @@ function ImageAnnotationViewer(props) {
     }
     if (markupTool === 'eraser') return;
     if (markupTool === 'pen') {
-      markupPointerRef.current = { pointerId: event.pointerId, points: [point] };
-      setDrawing({ kind: 'stroke', points: [point], color: markupColor, width: markupWidth });
+      const points = [point];
+      markupPointerRef.current = { pointerId: event.pointerId, points };
+      setDrawing(imageAnnotationStrokeDrawingSnapshot(
+        points, 1, markupColor, markupWidth, strokePointsCacheRef.current));
     } else {
       markupPointerRef.current = { pointerId: event.pointerId, start: point, shape: markupShape };
       setDrawing({ kind: 'shape', shape: markupShape, x1: point.x, y1: point.y, x2: point.x, y2: point.y, color: markupColor, width: markupWidth });
@@ -1296,7 +1302,8 @@ function ImageAnnotationViewer(props) {
     if (!current) return;
     if (current.kind === 'stroke') {
       pointer.points.push(point);
-      setDrawing({ ...current, points: pointer.points.slice() });
+      setDrawing(imageAnnotationStrokeDrawingSnapshot(pointer.points,
+        pointer.points.length, current.color, current.width, strokePointsCacheRef.current));
     } else {
       setDrawing({ ...current, x2: point.x, y2: point.y });
     }
@@ -1310,12 +1317,12 @@ function ImageAnnotationViewer(props) {
     if (!pointer || !current || !baseWidth || !baseHeight) return;
     const key = activeKeyRef.current;
     if (current.kind === 'stroke') {
-      if (current.points.length < 2) return;
+      if (current.pointCount < 2) return;
       store.set(key, imageAnnotationAddMark(store.get(key), {
         type: 'stroke',
         color: current.color,
         width: current.width / Math.max(1, baseWidth),
-        points: current.points.map(point => ({ x: point.x, y: point.y }))
+        points: current.copyPoints()
       }));
       return;
     }
@@ -1599,7 +1606,7 @@ function ImageAnnotationViewer(props) {
   const renderDrawing = () => {
     if (!drawing || !baseWidth || !baseHeight) return null;
     if (drawing.kind === 'stroke') {
-      const points = drawing.points.map(point => (point.x * baseWidth) + ',' + (point.y * baseHeight)).join(' ');
+      const points = drawing.getPoints(baseWidth, baseHeight);
       return h('polyline', { points, fill: 'none', stroke: drawing.color, strokeWidth: drawing.width, strokeLinecap: 'round', strokeLinejoin: 'round', pointerEvents: 'none' });
     }
     const x1 = drawing.x1 * baseWidth, y1 = drawing.y1 * baseHeight, x2 = drawing.x2 * baseWidth, y2 = drawing.y2 * baseHeight;

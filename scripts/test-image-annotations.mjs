@@ -383,6 +383,50 @@ test('CSS 回归：浅色按钮显式浅色文字，缩放菜单向下展开', (
 
 /* ------------------------------- 坐标边界 ------------------------------- */
 
+test('stroke gesture avoids history copies and keeps up and cancel semantics', () => {
+  const module = loadModule({ strokeWork: true });
+  const mounted = mountViewer(module);
+  const { app, store } = mounted;
+  enterMarkup(app);
+  svgPoint(app, 'onPointerDown', 180, 90);
+  const moves = 1000, expected = [{ x: 0.1, y: 0.1 }];
+  for (let i = 1; i <= moves; i++) {
+    const x = 180 + i % 500, y = 90 + i % 250;
+    expected.push({ x: (x - 100) / 800, y: (y - 50) / 400 });
+    svgPoint(app, 'onPointerMove', x, y);
+  }
+  const work = module.sandbox.__strokeWork;
+  assert.equal(work.copied, 0, 'move must not slice complete point history');
+  assert.equal(work.mapped, 0, 'move render must not map complete point history');
+  assert.equal(work.coordinateReads, 2 * (moves + 1), 'each input point is formatted once in forward Mini renders');
+  const drawing = query(app.tree, node => node.type === 'polyline' && node.props.pointerEvents === 'none')[0];
+  const svg = nodeByClass(app.tree, 'dsc-ia-marks');
+  const [, , width, height] = svg.props.viewBox.split(' ').map(Number);
+  assert.equal(drawing.props.points, expected.map(p => (p.x * width) + ',' + (p.y * height)).join(' '));
+  svgPoint(app, 'onPointerUp', 890, 440);
+  const mark = store.get('a').marks[0];
+  assert.deepEqual(JSON.parse(JSON.stringify(mark.points)), expected);
+  assert.equal(work.copied, 0);
+  assert.equal(work.mapped, 0, 'final prefix copy uses one loop, not a second map');
+  assert.equal(work.coordinateReads, 4 * (moves + 1));
+  app.rerender();
+  assert.equal(work.mapped, moves + 1, 'saved static mark still uses the original serializer');
+  assert.equal(work.coordinateReads, 4 * (moves + 1));
+  fire(nodeByAria(app.tree, '撤销'), 'onClick'); app.rerender();
+  assert.equal(store.get('a').marks.length, 0);
+  fire(nodeByAria(app.tree, '重做'), 'onClick'); app.rerender();
+  assert.deepEqual(JSON.parse(JSON.stringify(store.get('a').marks[0].points)), expected);
+  svgPoint(app, 'onPointerDown', 200, 100);
+  svgPoint(app, 'onPointerMove', 220, 120);
+  svgPoint(app, 'onPointerCancel', 800, 400);
+  svgPoint(app, 'onPointerUp', 850, 430);
+  assert.equal(store.get('a').marks.length, 1, 'cancel discards instead of committing');
+  svgPoint(app, 'onPointerDown', 200, 100);
+  svgPoint(app, 'onPointerUp', 850, 430);
+  assert.equal(store.get('a').marks.length, 1, 'single-point stroke still does not commit');
+  app.unmount();
+});
+
 test('stroke cache preserves fixed snapshots and invalidates dimensions', () => {
   const { api } = loadModule();
   let reads = 0;
