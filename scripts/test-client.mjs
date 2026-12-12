@@ -15527,6 +15527,11 @@ test('summary projector audit preserves structural facts and subscription lifecy
   } finally { off(); }
   assert.equal(f.root.count(), 0);
   const offAgain = projector.subscribe(() => {});
+  assert.equal(f.root.count(), 1);
+  for (const key of ['n1', 'n2', 'n4', 'n5']) assert.equal(f.nodeSources.get(key).count(), 1);
+  for (const key of ['n0', 'n3', 'added']) assert.equal(f.nodeSources.get(key).count(), 0);
+  for (const turn of [1, 2]) assert.equal(f.turnSources.get(turn).count(), 1);
+  assert.equal(f.turnSources.get(3).count(), 0);
   f.root.set(undefined);
   for (const s of [...f.nodeSources.values(), ...f.turnSources.values()]) assert.equal(s.count(), 0);
   assert.deepEqual(summaryAuditPlain(projector.getSnapshot()), summaryAuditPlain(collectSummaryChatFacts(undefined)));

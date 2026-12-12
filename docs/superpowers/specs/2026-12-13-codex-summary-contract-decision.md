@@ -46,4 +46,4 @@ node scripts/bench-runtime-performance.mjs summary .investigation/perf-followup/
 
 after revision 为 `c9b64a587d521cfde58fc65580ee7128993a89a1`，bundle SHA-256 为 `96ad86e679f2276237596fb2ff1a18e523f253f20c01a6396b34e0e55a5ba6e1`。五次计数均与 before 完全相同：`5000/300/200/0/1000000/666600/0/0/200/60000`（依次为 nodes/turns/publications/notifications/nodeGet/nodeSource/nodeValues/turnGet/turnValues/turnSource）。after 耗时样本为 `47.9162, 43.8486, 44.4880, 44.7672, 44.3727 ms`，median `44.4880 ms`，p95/max `47.9162 ms`。耗时自然波动不构成优化收益。
 
-本次方法为既有只读 `scripts/.asar-read.mjs` 核验结果加 benchmark runner；未改源、未改 bundle、未运行完整套件，未执行 build、profile/Host/config 变更或安装操作。产品源相对 `2b64c3ce0dadd0e9831d21d52c45bc96037f793b` 无差异，工作树产品 diff 也为空；本记录只保存门禁，不解除 HOLD 或重新设计。
+本次方法为既有只读 `scripts/.asar-read.mjs` 核验结果加 benchmark runner；未改源、未改 bundle、未运行完整套件，未执行 build、profile/Host/config 变更或安装操作。摘要 projector 产品源 `src/session-summary.js` 相对产品基线 `2b64c3ce0dadd0e9831d21d52c45bc96037f793b` 无差异；B3 仅新增本决策文档，不修改任何生产文件。这不否定此前 A 任务对 `src/body.js` 和 `lib/client.js` 的改动，也不表示整个分支的生产文件相对该基线均无差异。本记录只保存门禁，不解除 HOLD 或重新设计。
