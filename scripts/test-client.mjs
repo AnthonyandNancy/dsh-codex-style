@@ -15345,6 +15345,80 @@ function summaryProjectorAuditFixture(nodeCount = 6, turnCount = 2) {
     resetCalls() { for (const key of Object.keys(calls)) calls[key] = 0; } };
 }
 
+test('summary projector audit detects same-reference node source downgrade', async () => {
+  const { collectSummaryChatFacts, createSummaryFactsProjector } =
+    await loadClientExports('collectSummaryChatFacts, createSummaryFactsProjector');
+  const f = summaryProjectorAuditFixture();
+  const projector = createSummaryFactsProjector(f.root);
+  const off = projector.subscribe(() => {});
+  try {
+    const before = f.root.getSnapshot();
+    f.nodeRows.set('n1', { ...f.nodeRows.get('n1'), data: { content: [] } });
+    f.nodeOverrides.set('n1', { getSnapshot: () => f.nodeRows.get('n1') });
+    f.publish();
+    assert.equal(f.root.getSnapshot().order, before.order);
+    assert.equal(f.root.getSnapshot().timeline.turnOrder, before.timeline.turnOrder);
+    assert.deepEqual(summaryAuditPlain(projector.getSnapshot()),
+      summaryAuditPlain(collectSummaryChatFacts(f.root.getSnapshot())));
+    for (const s of [...f.nodeSources.values(), ...f.turnSources.values()]) assert.equal(s.count(), 0);
+  } finally { off(); projector.dispose(); }
+  assert.equal(f.root.count(), 0);
+});
+
+test('summary projector audit detects same-reference turn source downgrade', async () => {
+  const { collectSummaryChatFacts, createSummaryFactsProjector } =
+    await loadClientExports('collectSummaryChatFacts, createSummaryFactsProjector');
+  const f = summaryProjectorAuditFixture();
+  const projector = createSummaryFactsProjector(f.root);
+  const off = projector.subscribe(() => {});
+  try {
+    const before = f.root.getSnapshot();
+    const replacement = { presented: [{ path: 'fallback/new.md', seq: 99, index: 0 }], changes: { seq: 100 } };
+    f.turnRows.set(1, { data: { get: key => key === 'deliverables' ? replacement : undefined } });
+    f.publish();
+    assert.equal(f.root.getSnapshot().order, before.order);
+    assert.equal(f.root.getSnapshot().timeline.turnOrder, before.timeline.turnOrder);
+    assert.deepEqual(summaryAuditPlain(projector.getSnapshot()),
+      summaryAuditPlain(collectSummaryChatFacts(f.root.getSnapshot())));
+    for (const s of [...f.nodeSources.values(), ...f.turnSources.values()]) assert.equal(s.count(), 0);
+  } finally { off(); projector.dispose(); }
+  assert.equal(f.root.count(), 0);
+});
+
+test('summary projector audit preserves structural facts and subscription lifecycle', async () => {
+  const { collectSummaryChatFacts, createSummaryFactsProjector } =
+    await loadClientExports('collectSummaryChatFacts, createSummaryFactsProjector');
+  const f = summaryProjectorAuditFixture();
+  const projector = createSummaryFactsProjector(f.root);
+  assert.equal(f.root.count(), 0);
+  const initial = projector.getSnapshot();
+  const off = projector.subscribe(() => {});
+  try {
+    assert.equal(projector.getSnapshot(), initial);
+    const addedNode = f.addNode({ key: 'added', kind: 'steering', anchorSeq: 99,
+      data: { content: [{ type: 'image', attachment: { attachmentId: 'added-image', name: 'image.png' } }] } });
+    const addedTurn = f.addTurn(3, { presented: [{ path: 'out/added.md', seq: 9, index: 0 }], changes: { seq: 12 } });
+    f.publish({ order: [...f.nodeRows.keys()], timeline: { turnOrder: [...f.turnRows.keys()], turns: f.turns } });
+    assert.deepEqual(summaryAuditPlain(projector.getSnapshot()),
+      summaryAuditPlain(collectSummaryChatFacts(f.root.getSnapshot())));
+    assert.equal(addedNode.count(), 1);
+    assert.equal(addedTurn.count(), 1);
+    assert.equal(f.nodeSources.get('n0').count(), 0);
+    f.nodeRows.delete('added'); f.turnRows.delete(3);
+    f.publish({ order: [...f.nodeRows.keys()], timeline: { turnOrder: [...f.turnRows.keys()], turns: f.turns } });
+    assert.equal(addedNode.count(), 0); assert.equal(addedTurn.count(), 0);
+    assert.deepEqual(summaryAuditPlain(projector.getSnapshot()),
+      summaryAuditPlain(collectSummaryChatFacts(f.root.getSnapshot())));
+  } finally { off(); }
+  assert.equal(f.root.count(), 0);
+  const offAgain = projector.subscribe(() => {});
+  f.root.set(undefined);
+  for (const s of [...f.nodeSources.values(), ...f.turnSources.values()]) assert.equal(s.count(), 0);
+  assert.deepEqual(summaryAuditPlain(projector.getSnapshot()), summaryAuditPlain(collectSummaryChatFacts(undefined)));
+  offAgain(); projector.dispose();
+  assert.equal(f.root.count(), 0);
+});
+
 test('summary capability workload records root scan cost', async t => {
   const { createSummaryFactsProjector } = await loadClientExports('createSummaryFactsProjector');
   const f = summaryProjectorAuditFixture(5000, 300);
