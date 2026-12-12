@@ -450,6 +450,55 @@ test('stroke cache preserves fixed snapshots and invalidates dimensions', () => 
   assert.equal(cache(replacement, 100, 100), '90,80');
 });
 
+test('stroke snapshots copy only their rendered prefix', () => {
+  const { api } = loadModule();
+  const points = [{ x: 0.1, y: 0.2 }];
+  const cache = api.imageAnnotationCreateStrokePointsCache();
+  const rendered = api.imageAnnotationStrokeDrawingSnapshot(points, 1, '#fff', 4, cache);
+  points.push({ x: 0.3, y: 0.4 });
+  const pending = api.imageAnnotationStrokeDrawingSnapshot(points, 2, '#fff', 4, cache);
+  assert.equal(rendered.pointCount, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(rendered.copyPoints())), [{ x: 0.1, y: 0.2 }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(pending.copyPoints())),
+    [{ x: 0.1, y: 0.2 }, { x: 0.3, y: 0.4 }]);
+  const copy = pending.copyPoints();
+  copy[0].x = 0.9;
+  assert.equal(points[0].x, 0.1, 'committed points do not alias gesture points');
+});
+
+test('stroke public mutable marks remain visible after same-object store set', () => {
+  const module = loadModule();
+  const store = module.api.createImageAnnotationStore();
+  const mark = { id: 'mutable', type: 'stroke', width: 0.01, color: '#fff',
+    points: [{ x: 0.1, y: 0.2 }, { x: 0.3, y: 0.4 }] };
+  const state = { comments: [], marks: [mark], markupUndo: [], markupRedo: [] };
+  store.set('a', state);
+  const { app } = mountViewer(module, { store });
+  const getPoints = () => query(app.tree, node => node.type === 'polyline')[0].props.points;
+  const before = getPoints();
+  mark.points[0].x = 0.8;
+  store.set('a', state);
+  app.rerender();
+  const svg = nodeByClass(app.tree, 'dsc-ia-marks');
+  const [, , width, height] = svg.props.viewBox.split(' ').map(Number);
+  assert.notEqual(getPoints(), before);
+  assert.equal(getPoints(), mark.points.map(p => (p.x * width) + ',' + (p.y * height)).join(' '));
+  app.unmount();
+});
+
+test('stroke export draws every committed point in original order', () => {
+  const { api } = loadModule();
+  const calls = [];
+  const context = {
+    save() {}, restore() {}, beginPath() {}, stroke() {},
+    moveTo(x, y) { calls.push(['moveTo', x, y]); },
+    lineTo(x, y) { calls.push(['lineTo', x, y]); }
+  };
+  const points = [{ x: 0.1, y: 0.2 }, { x: 0.4, y: 0.5 }, { x: 0.7, y: 0.8 }];
+  api.imageAnnotationDrawMarks(context, [{ type: 'stroke', points, color: '#fff', width: 0.01 }], 800, 600);
+  assert.deepEqual(calls, [['moveTo', 80, 120], ['lineTo', 320, 300], ['lineTo', 560, 480]]);
+});
+
 test('归一化坐标钳制在 0..1，点击坐标按图片内容 rect 计算', () => {
   const { api } = loadModule();
   expectPoint(api.imageAnnotationNormalizePoint(-0.3, 1.4), 0, 1);
