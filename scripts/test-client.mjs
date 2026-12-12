@@ -15095,6 +15095,90 @@ test('mountCodexBody installs one body mutation observer', async () => {
   assert.ok(mutationObservers[0].disconnects >= 1, 'body observer must disconnect on cleanup');
 });
 
+async function thinkingHeaderAuditFixture() {
+  const sets = [];
+  class TrackingSet extends Set {
+    constructor(iterable) { super(iterable); this.scans = 0; sets.push(this); }
+    [Symbol.iterator]() { this.scans++; return super[Symbol.iterator](); }
+  }
+  class AuditElement {
+    constructor(role, parent = null) {
+      this.role = role; this.parentElement = parent;
+      this.isConnected = true; this.attributes = new Map(); this.active = true;
+    }
+    getAttribute(name) { return this.attributes.get(name) ?? null; }
+    setAttribute(name, value) { this.attributes.set(name, String(value)); }
+    removeAttribute(name) { this.attributes.delete(name); }
+    matches(selector) {
+      return this.role === 'header' && this.active &&
+        selector.startsWith('[data-process-activity="thinking"]');
+    }
+    closest(selector) {
+      for (let node = this; node; node = node.parentElement) {
+        if (node.matches(selector)) return node;
+      }
+      return null;
+    }
+    querySelector(selector) {
+      if (this.role !== 'header') return null;
+      if (selector.startsWith(':scope > [data-shimmer]')) return this.text;
+      if (selector === '[data-dsc-body-thinking-detail]' &&
+          this.text.getAttribute('data-dsc-body-thinking-detail') !== null) return this.text;
+      return null;
+    }
+    querySelectorAll(selector) {
+      if (this.role === 'ancestor' && selector === '[data-process-activity="thinking"]') {
+        return [this.header];
+      }
+      return [];
+    }
+  }
+  const outer = new AuditElement('outer');
+  const ancestor = new AuditElement('ancestor', outer);
+  const header = new AuditElement('header', ancestor);
+  const text = new AuditElement('text', header);
+  text.textContent = 'Thinking · detail'; header.text = text; ancestor.header = header;
+  header.setAttribute('aria-label', 'original');
+  let subscription;
+  const bus = { subscribe(spec) {
+    subscription = spec;
+    return () => { subscription = undefined; };
+  } };
+  const { mountBodyThinkingHeader } = await loadClientExports('mountBodyThinkingHeader', {
+    Set: TrackingSet, Element: AuditElement, MutationObserver: class {},
+    document: { body: outer, querySelectorAll: () => header.isConnected ? [header] : [] }
+  });
+  const dispose = mountBodyThinkingHeader({ get(name) {
+    return name === 'locale' ? { bind: () => key =>
+      key === 'message.turnProcess.separator' ? ' · ' : key } : undefined;
+  } }, bus);
+  const registry = sets.find(set => set.has(header));
+  assert.ok(registry, 'fixture must observe the real decorated Set');
+  return { header, text, ancestor, outer, registry,
+    delivery: records => subscription.onRecords(records),
+    resume: () => subscription.onResume(), dispose };
+}
+
+test('thinking header workload records lifecycle cost', async t => {
+  const f = await thinkingHeaderAuditFixture();
+  try {
+    const beforeScans = f.registry.scans;
+    const start = performance.now();
+    for (let i = 0; i < 1000; i++) f.delivery([{
+      type: 'characterData', target: { parentElement: f.header },
+      addedNodes: [], removedNodes: []
+    }]);
+    const tokenScans = f.registry.scans - beforeScans;
+    f.header.isConnected = false;
+    f.delivery([{ type: 'childList', target: f.outer,
+      addedNodes: [], removedNodes: [f.ancestor] }]);
+    t.diagnostic('[dsc-perf] ' + JSON.stringify({ case: 'body',
+      elapsedMs: performance.now() - start,
+      counts: { tokens: 1000, tokenScans, retainedAfterRemoval: f.registry.size } }));
+    assert.equal(tokenScans, 0, 'token text must not scan the decorated registry');
+  } finally { f.dispose(); }
+});
+
 test('runtime derived source publishes only selected changes and releases upstream', async () => {
   const { createDerivedSource } = await loadClientExports(
     'createDerivedSource: typeof createDerivedSource === "function" ? createDerivedSource : undefined'
