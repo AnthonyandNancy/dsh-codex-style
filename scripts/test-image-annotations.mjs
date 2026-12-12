@@ -176,6 +176,8 @@ ${sourceText}
   imageAnnotationAddMark, imageAnnotationReplaceMark, imageAnnotationMoveMark,
   imageAnnotationRemoveMark, imageAnnotationUndoMarkup, imageAnnotationRedoMarkup,
   imageAnnotationMarkBounds, imageAnnotationDrawMarks,
+  imageAnnotationCreateStrokePointsCache,
+  imageAnnotationStrokeDrawingSnapshot,
   imageAnnotationNormalizedText, imageAnnotationPercent, imageAnnotationClamp01
 };
 `;
@@ -380,6 +382,29 @@ test('CSS 回归：浅色按钮显式浅色文字，缩放菜单向下展开', (
 });
 
 /* ------------------------------- 坐标边界 ------------------------------- */
+
+test('stroke cache preserves fixed snapshots and invalidates dimensions', () => {
+  const { api } = loadModule();
+  let reads = 0;
+  const point = (x, y) => ({ get x() { reads++; return x; }, get y() { reads++; return y; } });
+  const points = [point(0.1, 0.2)];
+  const cache = api.imageAnnotationCreateStrokePointsCache();
+  const old = api.imageAnnotationStrokeDrawingSnapshot(points, 1, '#fff', 4, cache);
+  assert.equal(Object.hasOwn(old, 'points'), false);
+  assert.equal(old.getPoints(100, 100), '10,20');
+  assert.equal(reads, 2);
+  points.push(point(0.3, 0.4));
+  const next = api.imageAnnotationStrokeDrawingSnapshot(points, 2, '#fff', 4, cache);
+  assert.equal(next.getPoints(100, 100), '10,20 30,40');
+  assert.equal(reads, 4, 'forward append reads only the new point');
+  assert.equal(next.getPoints(100, 100), '10,20 30,40');
+  assert.equal(reads, 4, 'same snapshot does not reread coordinates');
+  assert.equal(old.getPoints(100, 100), '10,20', 'old render cannot see future points');
+  assert.equal(old.getPoints(200, 50), '20,10');
+  assert.equal(next.getPoints(200, 50), '20,10 60,20');
+  const replacement = [{ x: 0.9, y: 0.8 }];
+  assert.equal(cache(replacement, 100, 100), '90,80');
+});
 
 test('归一化坐标钳制在 0..1，点击坐标按图片内容 rect 计算', () => {
   const { api } = loadModule();

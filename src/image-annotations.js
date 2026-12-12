@@ -520,6 +520,41 @@ function imageAnnotationFitBox(natural, viewport) {
   return { width: width * scale, height: height * scale, scale };
 }
 
+function imageAnnotationCreateStrokePointsCache() {
+  const entries = new WeakMap();
+  return function (points, width, height, count) {
+    const limit = count === undefined ? points.length : count;
+    let entry = entries.get(points);
+    if (!entry || entry.width !== width || entry.height !== height || limit < entry.count) {
+      entry = { width, height, count: 0, text: '' };
+      entries.set(points, entry);
+    }
+    for (; entry.count < limit; entry.count += 1) {
+      const point = points[entry.count];
+      entry.text += (entry.count ? ' ' : '') +
+        (point.x * width) + ',' + (point.y * height);
+    }
+    return entry.text;
+  };
+}
+
+function imageAnnotationStrokeDrawingSnapshot(points, count, color, width, getStrokePoints) {
+  return {
+    kind: 'stroke', color, width, pointCount: count,
+    getPoints(baseWidth, baseHeight) {
+      return getStrokePoints(points, baseWidth, baseHeight, count);
+    },
+    copyPoints() {
+      const result = [];
+      for (let i = 0; i < count; i++) {
+        const point = points[i];
+        result.push({ x: point.x, y: point.y });
+      }
+      return result;
+    }
+  };
+}
+
 function imageAnnotationMarkStrokeWidth(mark, baseWidth) {
   return Math.max(0.5, (Number(mark && mark.width) || 0.004) * Math.max(1, baseWidth));
 }
