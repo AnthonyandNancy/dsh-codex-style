@@ -1204,7 +1204,13 @@ function mountBodyThinkingHeader(ctx, bus) {
     attributes: ['data-process-activity', 'data-shimmer'],
     onRecords: records => {
       const candidates = new Set();
+      let elementRemoved = false;
       for (const record of records) {
+        if (record.type === 'childList' && !elementRemoved) {
+          for (const node of record.removedNodes ?? []) {
+            if (node instanceof Element) { elementRemoved = true; break; }
+          }
+        }
         const header = hostOf(record.target);
         if (header) candidates.add(header);
         for (const node of record.addedNodes ?? []) {
@@ -1217,6 +1223,11 @@ function mountBodyThinkingHeader(ctx, bus) {
       for (const header of candidates) {
         if (header.isConnected && header.matches(DSC_BODY_THINKING_HEADER)) decorate(header);
         else forget(header);
+      }
+      if (elementRemoved) {
+        for (const header of decorated) {
+          if (!header.isConnected) forget(header);
+        }
       }
     },
     onResume

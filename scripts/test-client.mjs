@@ -15159,6 +15159,45 @@ async function thinkingHeaderAuditFixture() {
     resume: () => subscription.onResume(), dispose };
 }
 
+test('thinking header releases a detached ancestor in the removal batch', async () => {
+  const f = await thinkingHeaderAuditFixture();
+  try {
+    assert.equal(f.registry.size, 1);
+    assert.equal(f.header.getAttribute('aria-label'), '正在思考 detail');
+    f.header.isConnected = false;
+    f.delivery([{ type: 'childList', target: f.outer,
+      addedNodes: [], removedNodes: [f.ancestor] }]);
+    assert.equal(f.registry.size, 0, 'detached header must not remain strongly registered');
+    assert.equal(f.header.getAttribute('aria-label'), 'original');
+    assert.equal(f.text.getAttribute('data-dsc-body-thinking-detail'), null);
+    f.delivery([{ type: 'childList', target: f.outer,
+      addedNodes: [], removedNodes: [f.ancestor] }]);
+    assert.equal(f.registry.size, 0, 'cleanup must be idempotent');
+  } finally { f.dispose(); }
+});
+
+test('thinking header keeps connected moves and avoids text-removal sweeps', async () => {
+  const f = await thinkingHeaderAuditFixture();
+  try {
+    const scans = f.registry.scans;
+    f.delivery([{ type: 'childList', target: f.outer,
+      addedNodes: [], removedNodes: [{ nodeType: 3 }] }]);
+    assert.equal(f.registry.scans, scans, 'text removals are not Element removals');
+    f.delivery([{ type: 'childList', target: f.outer,
+      addedNodes: [f.ancestor], removedNodes: [f.ancestor] }]);
+    assert.equal(f.registry.size, 1, 'connected reparent keeps decoration');
+    assert.equal(f.header.getAttribute('aria-label'), '正在思考 detail');
+    f.header.isConnected = false;
+    f.resume();
+    assert.equal(f.registry.size, 0);
+    f.header.isConnected = true;
+    f.resume();
+    assert.equal(f.registry.size, 1, 'resume redecorates a reconnected header');
+  } finally { f.dispose(); }
+  assert.equal(f.registry.size, 0);
+  assert.equal(f.header.getAttribute('aria-label'), 'original');
+});
+
 test('thinking header workload records lifecycle cost', async t => {
   const f = await thinkingHeaderAuditFixture();
   try {
