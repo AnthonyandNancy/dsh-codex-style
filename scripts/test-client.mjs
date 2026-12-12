@@ -9769,6 +9769,44 @@ test('native nav workload records external mutations', { skip: modelPickerBrowse
   assert.deepEqual(failedRequests, []);
 });
 
+test('native nav keeps position-only shifts with unchanged target size', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors, consoleErrors, failedRequests } = await navMeasureBrowser(t);
+  const result = await page.evaluate(async () => {
+    const f = navMeasure;
+    await f.paint(); f.focus();
+    const before = f.rect(), focus = document.activeElement;
+    const scroll = document.scrollingElement.scrollTop;
+    f.reset();
+    f.geometry.data = 'geometry text '.repeat(15);
+    await f.paint();
+    return { before, after: f.rect(), top: f.nav.style.getPropertyValue('--dsc-extension-top'),
+      counts: { ...f.counts }, focusKept: document.activeElement === focus,
+      scrollKept: document.scrollingElement.scrollTop === scroll };
+  });
+  assert.equal(result.before.width, result.after.width);
+  assert.equal(result.before.height, result.after.height);
+  assert.notEqual(result.before.top, result.after.top, 'outside text shifts position only');
+  assert.ok(Math.abs(parseFloat(result.top) - result.after.top) < 0.01);
+  assert.ok(result.counts.syncs > 0);
+  assert.ok(result.focusKept); assert.ok(result.scrollKept);
+  assert.deepEqual(errors, []); assert.deepEqual(consoleErrors, []); assert.deepEqual(failedRequests, []);
+});
+
+test('native nav restores attributes styles and cancels pending RAF on cleanup', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors, consoleErrors, failedRequests } = await navMeasureBrowser(t);
+  const result = await page.evaluate(async () => {
+    const f = navMeasure;
+    f.geometry.data = 'pending';
+    await Promise.resolve();
+    f.unmount(); f.reset();
+    await f.paint();
+    return { expected: f.before, actual: f.snapshot(), counts: { ...f.counts } };
+  });
+  assert.deepEqual(result.actual, result.expected, 'restore values and CSS priorities');
+  assert.deepEqual(result.counts, { syncs: 0, geometryReads: 0, styleWrites: 0 });
+  assert.deepEqual(errors, []); assert.deepEqual(consoleErrors, []); assert.deepEqual(failedRequests, []);
+});
+
 test('closed notification panel does not subscribe to the full items store', { skip: modelPickerBrowserSkip }, async t => {
   const { page, errors, consoleErrors, failedRequests } = await clientComponentFixture(t,
     'createDerivedSource, notificationUnreadCount, NotificationPanelSeat', `
