@@ -9,7 +9,7 @@
 - **B 摘要：诊断/合同 PASS，产品 fast path HOLD。** 当前 target 的公开 provider/provenance 门禁仍不足，`src/session-summary.js` 未改。
 - **D 原生导航：诊断/合同 PASS，产品过滤 HOLD。** 位置变化不等于尺寸变化，尚无足够 geometry-inert/真实侧栏 trace 证据，`src/chrome.js` 未改。
 - 新鲜集成 **build 成功；npm test 715 pass / 0 fail / 0 skip；独立 runner 测试 1/0/0**。四个 integrated 工作量各五次全部完成，确定性预算通过。
-- 分项独立审查已完成；原三项 Minor 已处理并复核。最终全分支独立审查结果另见末节，交接前不得把待审状态写成已经批准。
+- 分项独立审查与最终全分支独立审查均已完成：**代码/合同 spec PASS、quality PASS；独立证据/范围 spec PASS、quality PASS；Critical 0 / Important 0 / Minor 0**。原三项 Minor 已处理并复核；此结论允许交接，不代表合并或发布授权。
 
 规格/子计划中“仅生成文档、实施需后续授权”是编写阶段的历史状态，由本次明确执行授权取代，但**不解除任何技术 HOLD**。E1–E4、代码分块、压缩、共享缓存、虚拟化、CSS/动画改写及其他 HOLD 不在本次实施中。
 
@@ -107,6 +107,8 @@ SHA-256：
 - HC2：`db128ce8a89b2ffc2cdc997a25df601aba1a1d89f98c0943f675e9c5fc8bca5a`
 - HAC：`147aacd9c0641b60750317242dfed0703d3f33f7372a54799564524ee8bdb5c6`
 
+**换行表示限定：**HAC是实际本地build/测量产物的raw字节hash（1,061,489 bytes，含1,955处CRLF），不是Git归一化blob的字节hash。LF归一化后为1,059,534 bytes、SHA-256 `1541700d37b665dc1af9d7c79b33ae3f18ec62e8a3cef3a2a80260f141dc5899`，与候选Git blob逐字节相同。`final-bundle-newlines.json` 和两独立审查确认此表示差异，无额外生成代码；不为统一hash擅改配置或历史证据。
+
 **Provenance 限定：**子任务常在代码/测试尚未提交时测量，revision 是当时 parent，不是把 parent 原代码当候选。A after 记录 parent `e81fb21`，HA 标识已 build 的 A2 候选。C after 按子计划顺序在 build 前跑 **source VM**，revision 是 C2 `09d8dd7`，bundle hash HC2 也是 C2产物，不能冒称 C3 bundle 性能。C3 随后 build；最终20次 integrated 全在重新 build 后记录同一候选 `b3751b5…` / HAC，补齐一致 provenance。各任务报告保留完整 SHA/执行顺序，不改写历史 JSON。
 
 ### A：登记释放，而非 heap/FPS 保证
@@ -178,4 +180,8 @@ B/D的解锁条件见对应决策。C静态mark缓存、React pending边界修�
 
 原始证据保留在 `.investigation/perf-followup/`，含12份原始JSON、baseline/final身份与日志、每task的完整命令/report、review包/报告和Minor汇总；外部ASAR/官方源码/profile/真实会话数据不纳入归档。交付时提供独立zip及其文件清单/哈希，便于在本地 `.investigation` 不被Git跟踪的情况下复核。
 
-最终全分支审查：**待独立审查返回后填写实际结论**。审查目标包含全部产品/测试提交、保留的计划文档、此证据和原Minor处置；只读审查，不因分项PASS免除全分支检查。若有Critical/Important或计划冲突则先停下处理/报告，不放宽合同。
+最终全分支审查针对 immutable `2b64c3ce0dadd0e9831d21d52c45bc96037f793b` → `6322333d1d03e5ceb8398321b5135bd713f2b7af`（17项提交、完整review包4264行/294461bytes）。代码/合同审查 `sdd/review-final.md`：**spec PASS / quality PASS，C0/I0/M0**；独立证据/范围审查 `sdd/review-final-evidence.md`：**spec PASS / quality PASS，C0/I0/M0**。两者分别读取相关owner/新增测试、预算、12份JSON/60trials及保存日志；未重跑build/tests，未改tracked/index/HEAD，未用分项PASS替代全分支检查。
+
+原B2/B3/D2 Minor已由最终审查独立确认 resolved、非豁免。C的Mini/SDK、Canvas调用与真实React/像素差距，A的VM登记与heap差距，D隔离CSS/支持表与真实侧栏trace差距均作为明确边界保留，无具体未满足的本次授权合同被发现。HOLD不解除。此后只有本文件的最终审查/换行表示说明文档更新；source/lib/scripts继续与已测候选相同，不伪称又跑了一次全量。
+
+归档输出目录为 `.investigation/perf-followup-deliverables/`；zip采用最终文档HEAD短SHA命名，内含 `MANIFEST.json`（逐文件size/SHA-256）并附外部`.sha256`。`archive-evidence.py`只读取有界证据/文档和开发复现脚本，使用exclusive创建，完成后检查ZIP CRC、成员集合与全部manifest哈希。最终实际路径/hash由脚本输出及交接消息给出，不把未来文件/循环自hash写成已发生的结果。保留分支等待用户下一步决定，**不合并、不推送、不安装、不发布**。
