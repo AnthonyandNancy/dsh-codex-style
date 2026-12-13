@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { Script } from 'node:vm';
 import { Context } from '@deepseek-ai/cordis';
+import { captureCssAnimationContract } from './test-animation-parity.mjs';
 
 // 加载实际发行 bundle，并只向测试暴露主题入口；不复制产品实现。
 async function fixture(t, { preference = 'dark', scheme = preference, previousMarker = null, hostVersion, previousHostMarker } = {}) {
@@ -555,4 +556,21 @@ test('Codex queue visual rules are isolated', async () => {
       assert.doesNotMatch(rule, /\[data-(?:queue-dock|goal-bar|dsc-todo-trigger|composer-card)\]/);
     }
   }
+});
+
+test('static animation parity contract covers the shipped light/dark CSS baseline', async () => {
+  const cssFiles = [
+    'src/style.css', 'src/body.css', 'src/header.css', 'src/navigation.css',
+    'src/session-summary.css', 'src/skills.css', 'src/image-annotations.css',
+    'src/image-annotations-integration.css'
+  ];
+  const css = (await Promise.all(cssFiles.map(file => readFile(new URL(`../${file}`, import.meta.url), 'utf8')))).join('\n');
+  const contract = captureCssAnimationContract(css);
+  assert.ok(contract.keyframes.length > 0, 'CSS baseline has keyframes');
+  assert.ok(contract.keyframes.some(({ name }) => name === 'dsc-todo-spin'));
+  assert.ok(contract.keyframes.some(({ name }) => name === 'dsc-body-thinking'));
+  assert.ok(contract.animationDeclarations.length > 0, 'CSS baseline has animation declarations');
+  assert.ok(contract.transitionDeclarations.length > 0, 'CSS baseline has transition declarations');
+  assert.ok(contract.reducedMotionRules.length > 0, 'CSS baseline has reduced-motion branches');
+  assert.ok(contract.reducedMotionRules.every(rule => rule.includes('prefers-reduced-motion:reduce')));
 });
