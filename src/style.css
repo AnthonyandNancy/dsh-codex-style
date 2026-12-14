@@ -619,6 +619,14 @@ body[data-dsh-codex-chrome] [data-dsc-frame] > [data-side="sidebar"]:is(:hover,[
 /* 外框左缘由常驻 frame 的单条描边统一绘制；原生 1px 边框保留宽度但不再着色，避免出现第二条线。 */
 body[data-dsh-codex-chrome] .dsc-independent-rail { background: var(--dsc-docked-shell-fill, var(--cx-window)); border-right-color: transparent; background-clip: padding-box; }
 .dsc-extension-navigation-anchor { flex: 1; align-self: stretch; min-height: 0; }
+.dsc-extension-navigation-anchor--above-more {
+  flex: 0 1 var(--dsc-extension-content-height, 0px);
+  align-self: stretch;
+  min-height: 0;
+}
+.dsc-extension-navigation-anchor--above-more[data-dsc-extension-empty] {
+  display: none;
+}
 /* 原生 panellist 继续负责图标注入、选中态、点击和卸载；只重排其可见区域。
    位置来自自有轨道的剩余空间，超高时独立滚动，不覆盖底部齿轮。
    Windows 原样式在 collapsed 时 display:none，并在开合时淡出，故明确覆盖这两项。 */

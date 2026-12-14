@@ -29,6 +29,12 @@ body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-actions] butt
 body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-actions] span[title] { display: inline-flex; }
 body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-actions] [data-team-action] button > span { display: inline; }
 body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-utilities] { grid-area: 1 / 3; justify-content: flex-end; flex-wrap: wrap; min-width: 0; max-width: 120px; gap: 4px 6px; margin: 0; }
+/* 官方会话面板入口在子智能体运行时显示“子智能体 N”；
+   Codex 顶部保留自有摘要入口，不再重复显示官方切换按钮。 */
+body[data-dsh-codex-style][data-dsc-codex-header]
+  [data-dsc-header-utilities] [data-session-panel-toggle] {
+  display: none !important;
+}
 body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-open-in-app] { order: 100; flex: none; }
 body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-corner] { grid-area: 1 / 4; min-width: 28px; margin: 0; }
 /* 宿主按 (行宽 - 48) / 120 估算可见视图数。行宽由脚本写入可用空间，

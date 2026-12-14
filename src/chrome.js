@@ -5,6 +5,14 @@ const SIDEBAR_NOTIFICATION_PANEL_ID = 'dsc-sidebar-notifications';
 // 「更多」是插件自有 main 面板；与技能页同模式，点击即切换布局页面，
 // 历史、右侧内容与轨道高亮全部由 activePanelId 推导，不再使用侧栏局部状态。
 const MORE_PANEL_ID = 'codex-style-more';
+// 固定扩展项与「更多」共用轨道的 36px 图标和 4px 间距。
+const EXTENSION_RAIL_ROW_HEIGHT = 36;
+const EXTENSION_RAIL_ROW_GAP = 4;
+function extensionNavigationHeight(count) {
+  return count > 0
+    ? count * EXTENSION_RAIL_ROW_HEIGHT + (count - 1) * EXTENSION_RAIL_ROW_GAP
+    : 0;
+}
 
 // root store handle.create() 返回 AppFrame 已持有的布局实例。
 // 只替换启动/重开时的原生 280px 默认值；网格、分隔条及手动宽度仍归宿主。
@@ -165,7 +173,26 @@ function useNativeExtensionNavigation(sidebar, target, panels, pins, hasMore, ha
         return matches.length === 1 ? matches[0] : null;
       });
       // 同名或提交时序不同的行保留原生入口，不让单行识别失败隐藏整个导航。
-      if (!buttons.length || buttons.some(button => !button)) return;
+      if (!buttons.length) {
+        property(target.current, '--dsc-extension-content-height', '0px');
+        mark(target.current, 'data-dsc-extension-empty', '');
+        return;
+      }
+      if (buttons.some(button => !button)) return;
+      const extensionRows = rows.map(row =>
+        !row || (row.available && row.id !== 'plugins' && row.id !== 'schedules')
+      );
+      const extensionCount = extensionRows.filter(Boolean).length;
+      property(
+        target.current,
+        '--dsc-extension-content-height',
+        extensionNavigationHeight(extensionCount) + 'px'
+      );
+      mark(
+        target.current,
+        'data-dsc-extension-empty',
+        extensionCount === 0 ? '' : null
+      );
       const nextNav = buttons[0].closest('nav');
       if (!nextNav || buttons.some(button => button.closest('nav') !== nextNav)) return;
       if (nextNav !== nav) {
@@ -181,7 +208,7 @@ function useNativeExtensionNavigation(sidebar, target, panels, pins, hasMore, ha
       buttonRows = new Map();
       buttons.forEach((button, i) => {
         const row = rows[i];
-        const extension = !row || (row.available && row.id !== 'plugins' && row.id !== 'schedules');
+        const extension = extensionRows[i];
         // 新版主按钮和取消固定按钮是同一 panelEntry 的兄弟；以 nav 的直接子行
         // 为呈现单位，避免只缩主按钮后，原生 pin 仍压在图标中心。
         let entry = button;
@@ -317,8 +344,13 @@ function makeNavigationRail(ctx, sidebar) {
         item('home', '首页', 'siteHome', 'siteHomeFill', () => pick(null)),
         pinnedTaskRows.length > 0 && item('tasks', '定时任务', 'siteTasks', 'siteTasksFill', () => pick(pinnedTaskRows[0].id), undefined, pinnedTaskRows[0]),
         pluginRows.length > 0 && item('plugins', '自定义', 'sitePlugins', 'sitePlugins', () => pick(pluginRows.some(row => row.id === 'plugins') ? 'plugins' : SKILLS_PANEL_ID), category === 'skills'),
+        h('div', {
+          ref: extensions,
+          className: 'dsc-extension-navigation-anchor' +
+            (hasMore ? ' dsc-extension-navigation-anchor--above-more' : ''),
+          'aria-hidden': true
+        }),
         hasMore && item('more', '更多', 'siteMore', 'siteMore', openMore),
-        h('div', { ref: extensions, className: 'dsc-extension-navigation-anchor', 'aria-hidden': true }),
         h('span', { className: 'dsc-rail-hitblock', 'aria-hidden': true })),
       error && h('div', { className: 'dsc-ui dsc-navigation-error' }, h(ErrorLine, { text: error })),
       h(SidebarPinContextMenu, { sidebar })), document.body);

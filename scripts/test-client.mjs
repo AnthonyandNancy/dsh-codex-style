@@ -2073,7 +2073,7 @@ async function railFixture() {
     addEventListener() {}, removeEventListener() {}
   };
   const bundle = (await readFile(new URL('../lib/client.js', import.meta.url), 'utf8'))
-    .replace('    return module.exports;', 'module.exports.fixture = { makeNavigationRail, PrototypeIcon, PROTOTYPE_ICONS }; return module.exports;');
+    .replace('    return module.exports;', 'module.exports.fixture = { makeNavigationRail, extensionNavigationHeight, PrototypeIcon, PROTOTYPE_ICONS }; return module.exports;');
   new Script(bundle).runInNewContext({
     window, document, console: { warn() {}, error() {} }, queueMicrotask,
     requestAnimationFrame: () => 1, cancelAnimationFrame() {},
@@ -2083,7 +2083,8 @@ async function railFixture() {
 }
 
 test('rail uses the ChatGPT artwork and switches only available source states', async () => {
-  const { makeNavigationRail, PrototypeIcon, PROTOTYPE_ICONS } = await railFixture();
+  const { makeNavigationRail, extensionNavigationHeight, PrototypeIcon, PROTOTYPE_ICONS } = await railFixture();
+  assert.deepEqual([0, 1, 2, 4].map(extensionNavigationHeight), [0, 36, 76, 156]);
   const entries = { siteHome: 'siteHomeFill', siteTasks: 'siteTasksFill', sitePlugins: null, siteMore: null };
   for (const [inactive, active] of Object.entries(entries)) {
     for (const name of [inactive, ...(active ? [active] : [])]) {
@@ -2126,6 +2127,14 @@ test('rail uses the ChatGPT artwork and switches only available source states', 
     pinMenu: { store: store(null), open() {}, close() {} }
   };
   const rail = makeNavigationRail(ctx, sidebar)();
+  const railChildren = rail.children[0].children;
+  const anchorIndex = railChildren.findIndex(node =>
+    node?.props?.className?.split(' ').includes('dsc-extension-navigation-anchor'));
+  const moreIndex = railChildren.findIndex(node => node?.props?.['data-dsc-preview-trigger'] === 'more');
+  assert.ok(anchorIndex >= 0, 'extension navigation anchor exists');
+  assert.ok(moreIndex >= 0, 'More exists');
+  assert.equal(moreIndex, anchorIndex + 1, 'More follows extension navigation');
+  assert.match(railChildren[anchorIndex].props.className, /dsc-extension-navigation-anchor--above-more/);
   const items = rail.children[0].children.filter(node => node?.props?.['aria-label']);
   for (const label of ['首页', '自定义', '更多']) {
     const item = items.find(node => node.props['aria-label'] === label);
@@ -10390,7 +10399,7 @@ async function navMeasureBrowser(t) {
   return clientComponentFixture(t, 'useNativeExtensionNavigation', String.raw`
 const stage = document.createElement('section');
 stage.style.cssText = 'width:200px;position:relative';
-stage.innerHTML = '<div id="nm-host" data-slot="sidebar"><div id="nm-geometry" style="font:14px/20px monospace;overflow-wrap:anywhere">x</div><div id="nm-noise" style="position:fixed;left:-10000px;width:20px;height:20px;overflow:hidden">x</div><nav><div><button aria-label="Extension"><span data-slot="sidebar.panellist"><svg width="20" height="20"></svg></span><span>Extension</span></button><button aria-label="Unpin">Pin</button></div><button aria-haspopup="menu">More</button></nav></div><div id="nm-anchor" style="width:64px;height:180px"></div><input id="nm-focus"><div id="nm-seat"></div>';
+stage.innerHTML = '<div id="nm-host" data-slot="sidebar"><div id="nm-geometry" style="font:14px/20px monospace;overflow-wrap:anywhere">x</div><div id="nm-noise" style="position:fixed;left:-10000px;width:20px;height:20px;overflow:hidden">x</div><nav><div id="nm-extension-entry"><button aria-label="Extension"><span data-slot="sidebar.panellist"><svg width="20" height="20"></svg></span><span>Extension</span></button><button aria-label="Unpin">Pin</button></div><button aria-haspopup="menu">More</button></nav></div><div id="nm-anchor" style="width:64px;height:180px"></div><input id="nm-focus"><div id="nm-seat"></div>';
 document.body.append(stage);
 const host = stage.querySelector('#nm-host'), nav = host.querySelector('nav');
 const anchor = stage.querySelector('#nm-anchor');
@@ -10411,9 +10420,9 @@ const rect = () => { const b = read(); return { left: b.left, top: b.top, width:
 const write = nav.style.setProperty.bind(nav.style);
 nav.style.setProperty = (...args) => { counts.styleWrites++; return write(...args); };
 write('--dsc-extension-left', '11px', 'important');
-const attrs = ['data-dsc-extension-nav','data-dsc-extension-entry','data-dsc-extension-hidden','data-dsc-extension-row','data-dsc-extension-pin','data-dsc-extension-glyph','data-dsc-extension-label','title'];
-const props = ['--dsc-extension-left','--dsc-extension-top','--dsc-extension-width','--dsc-extension-height'];
-const nodes = [nav, ...nav.querySelectorAll('*')];
+const attrs = ['data-dsc-extension-nav','data-dsc-extension-entry','data-dsc-extension-hidden','data-dsc-extension-row','data-dsc-extension-pin','data-dsc-extension-glyph','data-dsc-extension-label','data-dsc-extension-empty','title'];
+const props = ['--dsc-extension-left','--dsc-extension-top','--dsc-extension-width','--dsc-extension-height','--dsc-extension-content-height'];
+const nodes = [nav, ...nav.querySelectorAll('*'), anchor];
 const snapshot = () => nodes.map(node => ({
   attrs: attrs.map(key => [key, node.getAttribute(key)]),
   props: props.map(key => [key, node.style.getPropertyValue(key), node.style.getPropertyPriority(key)])
@@ -10428,7 +10437,8 @@ const root = fixtureModules['react-dom/client'].createRoot(stage.querySelector('
 root.render(h(Seat));
 await paint();
 window.navMeasure = {
-  paint, rect, counts, reset, geometry, nav, before, snapshot,
+  paint, rect, counts, reset, geometry, nav, anchor, before, snapshot,
+  removeExtension: () => { stage.querySelector('#nm-extension-entry')?.remove(); },
   focus: () => stage.querySelector('#nm-focus').focus({ preventScroll: true }),
   unmount: () => root.unmount(),
   async workload(name, n) {
@@ -10499,6 +10509,46 @@ test('native nav restores attributes styles and cancels pending RAF on cleanup',
   assert.deepEqual(result.actual, result.expected, 'restore values and CSS priorities');
   assert.deepEqual(result.counts, { syncs: 0, geometryReads: 0, styleWrites: 0 });
   assert.deepEqual(errors, []); assert.deepEqual(consoleErrors, []); assert.deepEqual(failedRequests, []);
+});
+
+test('native extension anchor reserves row height and clears the empty state', {
+  skip: modelPickerBrowserSkip
+}, async t => {
+  const { page, errors, consoleErrors, failedRequests } = await navMeasureBrowser(t);
+  const result = await page.evaluate(async () => {
+    const f = navMeasure;
+    await f.paint();
+    const mounted = {
+      height: f.anchor.style.getPropertyValue('--dsc-extension-content-height'),
+      empty: f.anchor.hasAttribute('data-dsc-extension-empty')
+    };
+    f.removeExtension();
+    await f.paint();
+    return {
+      mounted,
+      empty: {
+        height: f.anchor.style.getPropertyValue('--dsc-extension-content-height'),
+        marked: f.anchor.hasAttribute('data-dsc-extension-empty')
+      }
+    };
+  });
+  assert.deepEqual(result.mounted, { height: '36px', empty: false });
+  assert.deepEqual(result.empty, { height: '0px', marked: true });
+  assert.deepEqual(errors, []);
+  assert.deepEqual(consoleErrors, []);
+  assert.deepEqual(failedRequests, []);
+});
+
+test('rail extension slot keeps native row rhythm and collapses when empty', async () => {
+  const { CSS_TEXT } = await loadClientExports('CSS_TEXT');
+  assert.match(
+    CSS_TEXT,
+    /\.dsc-extension-navigation-anchor--above-more\s*\{[^}]*flex:\s*0 1 var\(--dsc-extension-content-height/
+  );
+  assert.match(
+    CSS_TEXT,
+    /\.dsc-extension-navigation-anchor--above-more\[data-dsc-extension-empty\]\s*\{\s*display:\s*none/
+  );
 });
 
 test('closed notification panel does not subscribe to the full items store', { skip: modelPickerBrowserSkip }, async t => {

@@ -267,3 +267,15 @@ test('header presenter follows selection, hides when none, and releases on dispo
   assert.equal(f.viewRow.style.getPropertyValue('--dsc-view-row-width'), '');
   assert.equal(f.tabs.style.getPropertyValue('--dsc-view-max-width'), '');
 });
+
+test('Codex header hides only the official Session panel toggle', async () => {
+  const { HEADER_CSS_TEXT } = await fixture();
+  assert.match(
+    HEADER_CSS_TEXT,
+    /\[data-dsc-header-utilities\]\s+\[data-session-panel-toggle\]\s*\{[^}]*display:\s*none !important;/
+  );
+  assert.doesNotMatch(
+    HEADER_CSS_TEXT,
+    /\[data-dsc-session-summary-trigger\][^{}]*\{[^}]*display:\s*none !important;/
+  );
+});
