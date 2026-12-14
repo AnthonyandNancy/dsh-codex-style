@@ -8,6 +8,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { createDsh03Host } from './dsh03-host.mjs';
 
 const require = createRequire(import.meta.url);
 const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -19,45 +20,18 @@ const browserPath = [process.env.DSH_BROWSER_EXECUTABLE, chromium.executablePath
   process.platform === 'win32' && path.join(process.env.ProgramFiles || 'C:/Program Files', 'Google/Chrome/Application/chrome.exe')
 ].filter(Boolean).find(candidate => fs.existsSync(candidate));
 
-function openAsar(filename) {
-  const fd = fs.openSync(filename, 'r'), head = Buffer.alloc(8);
-  fs.readSync(fd, head, 0, 8, 0);
-  const headerSize = head.readUInt32LE(4), bytes = Buffer.alloc(headerSize);
-  fs.readSync(fd, bytes, 0, headerSize, 8);
-  const header = JSON.parse(bytes.subarray(8, 8 + bytes.readUInt32LE(4)).toString('utf8'));
-  const files = new Map();
-  function walk(node, prefix = '') {
-    for (const [name, item] of Object.entries(node.files || {})) {
-      const key = prefix ? prefix + '/' + name : name;
-      if (item.files) walk(item, key); else files.set(key, item);
-    }
-  }
-  walk(header);
-  return { files, read(key) {
-    const item = files.get(key); assert.ok(item, 'ASAR member missing: ' + key);
-    const out = Buffer.alloc(item.size); fs.readSync(fd, out, 0, item.size, 8 + headerSize + Number(item.offset)); return out;
-  }, close() { fs.closeSync(fd); } };
-}
 function expose(source, names) {
   const text = source.toString('utf8');
   const end = text.includes('return module.exports}});') ? 'return module.exports}});' : 'return module.exports;';
   assert.ok(text.includes(end), 'module test export seam missing');
-  return text.replace(end, `module.exports.fixture={${names}};${end}`);
+  return text.replace(end, () => `module.exports.fixture={${names}};${end}`);
 }
 
-const asar = openAsar(archive), base = 'dsh/node_modules/@deepseek-ai/';
-const assetBase = base + 'dsh-web-frontend/dist/assets/';
-const asset = re => [...asar.files.keys()].find(key => key.startsWith(assetBase) && re.test(path.basename(key)));
-const indexJs = asset(/^index-.*\.js$/), indexCss = asset(/^index-.*\.css$/), vendorJs = asset(/^vendor-.*\.js$/), vendorCss = asset(/^vendor-.*\.css$/);
-assert.ok(indexJs && indexCss && vendorJs && vendorCss, 'host frontend assets missing');
-let host = asar.read(indexJs).toString('utf8');
-const boot = host.match(/(?:const|let|var)\s+([$\w]+)=globalThis\.dshDesktopBoot/), table = host.match(/function ([$\w]+)\(\)\{return\{react:/);
-assert.ok(boot && table, 'host module table missing');
-host = host.slice(0, boot.index) + '\nwindow.fixtureModules=' + table[1] + '();';
-const chat = expose(asar.read(base + 'dsh-client-ui-chat/lib/client.js'), 'AssistantMarkdown,ChatViewport,ChatReading,ScrollFollow,ChatView_module_css_default,useDisclosure,useFlowHidden,createFlowMotion');
-const hostVersion = JSON.parse(asar.read(base + 'dsh-client-ui-chat/package.json').toString('utf8')).version;
-const hostCss = asar.read(indexCss), vendorStyle = asar.read(vendorCss), vendor = asar.read(vendorJs), vendorName = path.basename(vendorJs);
-asar.close();
+const fixtureHost = createDsh03Host(archive, {
+  packages: ['@deepseek-ai/dsh-client-ui-chat'],
+  expose: { '@deepseek-ai/dsh-client-ui-chat': 'AssistantMarkdown,ChatViewport,ChatReading,ScrollFollow,ChatView_module_css_default,useDisclosure,useFlowHidden,createFlowMotion' },
+});
+const hostVersion = fixtureHost.hostVersion;
 const sourcePath = process.env.DSC_BODY_JS_PATH || path.join(project, 'src/body.js');
 const source = fs.readFileSync(sourcePath, 'utf8');
 const css = fs.readFileSync(path.join(project, 'src/body.css'), 'utf8');
@@ -66,13 +40,13 @@ const plugin = bundlePath ? expose(fs.readFileSync(bundlePath), 'mountBodySmooth
   `window.__ModuleLoader__.load({id:'@anthony/dsh-codex-style',factory:require=>{const React=require('react'),h=React.createElement,{useState,useEffect,useLayoutEffect,useRef,useMemo,useCallback}=React;const BODY_CSS_TEXT=${JSON.stringify(css)};${source};return {fixture:{mountBodySmoothing,BODY_CSS_TEXT}};}});`;
 
 const html = `<!doctype html><html lang="zh-CN" data-ds-dark-theme><head><meta charset="utf-8">
-<link rel="icon" href="data:,"><link rel="stylesheet" href="/vendor.css"><link rel="stylesheet" href="/host.css">
+<link rel="icon" href="data:,"><link rel="stylesheet" href="/host.css">
 <style>html,body{height:100%;margin:0}body{background:#181818;color:#ddd;font:14px/24px 'Segoe UI',sans-serif;--dsh-chat-content-width:748px;--dsh-composer-side-clearance:8px}#session{height:100%}#scrollport{height:calc(100% - 32px);overflow:auto;background:#181818;display:flex;flex-direction:column}#content{flex:1 0 auto;min-height:auto}#composer{position:sticky;bottom:0;z-index:9;flex:none;min-height:100px;margin-top:auto;background:linear-gradient(transparent,#181818 36px);will-change:transform}#composer::after{display:block;content:'输入区';margin:38px auto 0;max-width:748px;padding:12px;border-radius:20px;background:#292929}.history{padding:8px 0}</style></head>
 <body data-dsc-codex-body data-dsh-codex-style><div id="session" data-conversation-session="fixture"><div id="scrollport" data-conversation-scroll><div id="content"></div><div id="composer" data-composer-seat data-conversation-region="composer"></div></div></div>
 <script type="module">
-import '/host.js'; window.loaded={}; window.__ModuleLoader__={load:d=>loaded[d.id]=d.factory(Object.assign(id=>{if(!(id in fixtureModules))throw Error('Missing '+id);return fixtureModules[id]},{asset:x=>'/fixture-asset/'+x}))};
-await import('/chat.js'); await import('/plugin.js');
-const React=fixtureModules.react,h=React.createElement,C=loaded['@deepseek-ai/dsh-client-ui-chat'].fixture,P=loaded['@anthony/dsh-codex-style'].fixture,cls=C.ChatView_module_css_default;
+import '/host.js';
+await import('/plugin.js');
+const React=fixtureModules.react,h=React.createElement,C=fixtureModules['@deepseek-ai/dsh-client-ui-chat'].fixture,P=fixtureModules['@anthony/dsh-codex-style'].fixture,cls=C.ChatView_module_css_default;
 const style=document.createElement('style');style.textContent=P.BODY_CSS_TEXT;document.head.append(style);
 const motion=C.createFlowMotion(()=>null,()=>{}),useGroupAction=(hidden,reveal)=>C.useFlowHidden(hidden,reveal,motion);
 const t=key=>key,usePresentation=selector=>selector({settledReasoningPreview:true});
@@ -94,14 +68,17 @@ window.stop= ${process.env.HOST_OFF === '1' ? '()=>{}' : 'P.mountBodySmoothing()
 window.metrics=()=>{const root=document.querySelector('[data-chat-group-part="response"]')?.firstElementChild,body=root?.firstElementChild,p=body?.querySelector('p'),scroller=document.getElementById('scrollport'),seat=document.getElementById('composer'),edge=document.querySelector('.dsc-body-edge'),ev=document.querySelector('.dsc-body-edge-viewport'),icon=p?.querySelector('a svg');const rect=el=>el?JSON.parse(JSON.stringify(el.getBoundingClientRect())):null;return {root:root?.outerHTML.slice(0,2000),icon:icon?{ariaHidden:icon.getAttribute('aria-hidden'),role:icon.getAttribute('role')}:null,bodyRect:rect(body),scrollRect:rect(scroller),seatRect:rect(seat),edgeRect:rect(edge),edgeViewportRect:rect(ev),scrollTop:scroller.scrollTop,scrollHeight:scroller.scrollHeight,clientHeight:scroller.clientHeight,resizes,scrolls,bodyHeight:body?.offsetHeight,bodyScrollHeight:body?.scrollHeight,clip:body?.style.maxHeight,elementCount:body?.querySelectorAll('*').length,paragraphs:body?.querySelectorAll('p').length,edgeOpacity:edge?getComputedStyle(edge).opacity:null,edgeDisplay:ev?getComputedStyle(ev).display:null};};
 window.ready=true;
 </script></body></html>`;
-const routes = new Map([['/', ['text/html', html]], ['/host.js', ['text/javascript', host]], ['/chat.js', ['text/javascript', chat]], ['/plugin.js', ['text/javascript', plugin]], ['/host.css', ['text/css', hostCss]], ['/vendor.css', ['text/css', vendorStyle]], ['/' + vendorName, ['text/javascript', vendor]]]);
+const routes = new Map(fixtureHost.routes);
+routes.set('/', ['text/html', html]);
+routes.set('/plugin.js', ['text/javascript', plugin]);
 const browser = await chromium.launch({ executablePath: browserPath, headless: process.env.HOST_SHOW !== '1', args: ['--no-proxy-server'] });
 const page = await browser.newPage({ viewport: { width: 1100, height: 760 }, deviceScaleFactor: 1 });
 const errors=[]; page.on('pageerror', error => errors.push(error.message));
 await page.route('**/*', route => { const item = routes.get(new URL(route.request().url()).pathname); return item ? route.fulfill({contentType:item[0],body:item[1]}) : route.fulfill({status:404,body:''}); });
 try {
   await page.goto('http://host-markdown.fixture/');
-  await page.waitForFunction(() => window.ready === true, null, {timeout:10000});
+  try { await page.waitForFunction(() => window.ready === true, null, {timeout:10000}); }
+  catch (error) { throw new Error('Markdown fixture did not initialize: ' + errors.join(' | '), { cause: error }); }
   const before = await page.evaluate(() => metrics());
   const burst = process.env.HOST_MARKDOWN_BURST === '1';
   // 经由 React 状态更新增长 Markdown，保留宿主实际行内元素。
@@ -134,4 +111,4 @@ try {
   assert.deepEqual(errors, []);
   const result={hostVersion,source:bundlePath||sourcePath,enabled:process.env.HOST_OFF!=='1',before,after,duringStream,afterFinish,errors};
   console.log(process.env.HOST_COMPACT==='1' ? JSON.stringify(result) : JSON.stringify(result,null,2));
-} finally { await browser.close(); }
+} finally { await browser.close(); fixtureHost.close(); }

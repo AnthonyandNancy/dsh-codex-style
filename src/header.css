@@ -92,3 +92,17 @@ body[data-dsh-codex-style][data-dsc-codex-header]
   pointer-events: none;
   background: linear-gradient(to bottom, var(--dsw-alias-bg-base, var(--cx-surface)), transparent);
 }
+body[data-dsh-codex-style][data-dsc-codex-header]
+  [data-slot="main.conversation"] > [data-phase="active"]
+  > [data-slot-factory="conversation.content"] > [data-conversation-content][data-content-phase="active"]:has(
+    [data-conversation-scroll] > [data-slot="conversation.session"] [data-slot="conversation.view"]
+    [data-chat-flow]:not([data-conversation-content] [data-conversation-content] *)
+  )::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--cx-space-4, 16px);
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(to bottom, var(--dsw-alias-bg-base, var(--cx-surface)), transparent);
+}

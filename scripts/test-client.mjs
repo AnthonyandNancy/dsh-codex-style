@@ -7,6 +7,7 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { Script } from 'node:vm';
 import { Context, Service } from '@deepseek-ai/cordis';
+import { createDsh03Host } from './fixtures/dsh03-host.mjs';
 
 const require = createRequire(import.meta.url);
 const playwrightPaths = [
@@ -32,6 +33,205 @@ const modelPickerBrowserSkip = !asarPath || !fs.existsSync(asarPath)
     : !browserPath ? 'Chromium unavailable; set DSH_BROWSER_EXECUTABLE' : false;
 const fixtureCompletionId = (sessionId, seq) => 'completion:' + JSON.stringify([sessionId, seq]);
 
+test('DSH 0.3 host closes ASAR resources on construction failure and repeated disposal', {
+  skip: !asarPath || !fs.existsSync(asarPath) ? 'set DSH_ASAR to an installed DSH app.asar' : false,
+}, async t => {
+  const captureAsar = t => {
+    const openSync = fs.openSync, closeSync = fs.closeSync;
+    let fd, closes = 0;
+    t.mock.method(fs, 'openSync', (...args) => {
+      const opened = openSync(...args);
+      if (args[0] === asarPath) fd = opened;
+      return opened;
+    });
+    t.mock.method(fs, 'closeSync', descriptor => {
+      if (descriptor === fd) closes++;
+      return closeSync(descriptor);
+    });
+    t.after(() => {
+      if (fd === undefined) return;
+      try { closeSync(fd); } catch (error) { if (error.code !== 'EBADF') throw error; }
+    });
+    return { get fd() { return fd; }, get closes() { return closes; } };
+  };
+  await t.test('closes a failed ASAR header read', t => {
+    const handle = captureAsar(t), error = new Error('fixture header read failed');
+    t.mock.method(fs, 'readSync', () => { throw error; });
+    assert.throws(() => createDsh03Host(asarPath), caught => caught === error);
+    assert.throws(() => fs.fstatSync(handle.fd), { code: 'EBADF' });
+    assert.equal(handle.closes, 1);
+  });
+  await t.test('closes a failed host construction', t => {
+    const handle = captureAsar(t);
+    assert.throws(() => createDsh03Host(asarPath, { packages: ['@fixture/missing-client-package'] }),
+      /DSH client package has no lib\/client\*\.js: @fixture\/missing-client-package/);
+    assert.throws(() => fs.fstatSync(handle.fd), { code: 'EBADF' });
+    assert.equal(handle.closes, 1);
+  });
+  await t.test('closes a successful fixture only once', t => {
+    const handle = captureAsar(t), fixture = createDsh03Host(asarPath);
+    fixture.close();
+    assert.equal(fixture.routes.size, 0);
+    assert.doesNotThrow(() => fixture.close());
+    assert.throws(() => fs.fstatSync(handle.fd), { code: 'EBADF' });
+    assert.equal(handle.closes, 1);
+  });
+});
+
+test('DSH 0.3 host materializes real React and renderer registrations', { skip: modelPickerBrowserSkip }, async t => {
+  const fixture = createDsh03Host(asarPath, {
+    packages: [
+      '@deepseek-ai/dsh-client-ui-slots',
+      '@deepseek-ai/dsh-client-ui-renderer',
+    ],
+  });
+  const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
+  t.after(async () => { await browser.close(); fixture.close(); });
+  const page = await browser.newPage();
+  const pageErrors = [];
+  page.on('pageerror', error => pageErrors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') pageErrors.push(message.text()); });
+  await page.route('**/*', route => {
+    const item = fixture.routes.get(new URL(route.request().url()).pathname);
+    return item ? route.fulfill({ contentType: item[0], body: item[1] }) : route.fulfill({ status: 404, body: '' });
+  });
+  await page.goto('http://dsh03-host.fixture/');
+  try {
+    await page.waitForFunction(() => window.__dsh03Ready === true, null, { timeout: 10000 });
+  } catch (error) {
+    throw new Error(`DSH 0.3 host did not initialize: ${pageErrors.join(' | ')}`, { cause: error });
+  }
+  const result = await page.evaluate(() => ({
+    hostVersion: window.__dsh03System.manifest.release.version,
+    react: typeof window.fixtureModules.react?.createElement === 'function',
+    renderer: typeof window.fixtureModules['@deepseek-ai/dsh-client-ui-renderer']?.SlotRegistry === 'function',
+    slots: typeof window.fixtureModules['@deepseek-ai/dsh-client-ui-slots']?.SlotCore === 'function',
+    rendererKeys: Object.keys(window.fixtureModules['@deepseek-ai/dsh-client-ui-renderer'] ?? {}).slice(0, 30),
+    slotsKeys: Object.keys(window.fixtureModules['@deepseek-ai/dsh-client-ui-slots'] ?? {}).slice(0, 30),
+    contract: window.dsh03Contract?.(),
+  }));
+  const sourceAsar = openModelPickerAsar(asarPath);
+  try {
+    const sourceVersion = JSON.parse(sourceAsar.read('dsh/node_modules/@deepseek-ai/dsh-client-modules/package.json').toString('utf8')).version;
+    assert.equal(fixture.hostVersion, sourceVersion);
+  } finally {
+    sourceAsar.close();
+  }
+  assert.equal(result.hostVersion, fixture.hostVersion);
+  assert.equal(result.react, true);
+  assert.equal(result.renderer, true);
+  assert.equal(result.slots, true, JSON.stringify(result));
+  assert.equal(result.contract?.available, true);
+  assert.equal(result.contract?.runtime, true);
+});
+
+test('DSH 0.3 Loader preserves the real package owner for slot semantics', { skip: modelPickerBrowserSkip }, async t => {
+  const packageId = '@deepseek-ai/dsh-client-ui-renderer';
+  const fixture = createDsh03Host(asarPath, { packages: [packageId, '@deepseek-ai/dsh-client-ui-chat'] });
+  const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
+  t.after(async () => { await browser.close(); fixture.close(); });
+  const page = await browser.newPage();
+  const pageErrors = [];
+  page.on('pageerror', error => pageErrors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') pageErrors.push(message.text()); });
+  await page.route('**/*', route => {
+    const item = fixture.routes.get(new URL(route.request().url()).pathname);
+    return item ? route.fulfill({ contentType: item[0], body: item[1] }) : route.fulfill({ status: 404, body: '' });
+  });
+  await page.goto('http://dsh03-owner.fixture/');
+  await page.waitForFunction(() => window.__dsh03Ready === true);
+  const result = await page.evaluate(async id => {
+    const { Context } = window.fixtureModules['@deepseek-ai/cordis'];
+    const R = window.fixtureModules.react;
+    const { createSnapshotStore: source } = window.fixtureModules['@deepseek-ai/dsh-client-store'];
+    const ctx = new Context();
+    ctx.reflect.provide('modules', window.__dsh03System);
+    const entry = await window.__dsh03Apply(ctx, id);
+    const owner = entry.fiber.ctx;
+    window.fixtureModules['@deepseek-ai/dsh-client-ui-chat'];
+    const absent = source({ key: undefined, ctx: owner, props: {}, hooks: {}, keyedHooks: {} });
+    owner.slots.installScope('session', {
+      current: absent, bindingSource: () => absent, renderArea: (_binding, props) => props.children,
+    });
+    const list = 'fixture.semantic.list', hoc = 'fixture.semantic.hoc', factory = 'fixture.semantic.factory';
+    owner.slots.register({ name: 'root', children: {
+      [list]: { kind: 'list', scope: 'root' }, [hoc]: { kind: 'hoc', scope: 'root' },
+    } }, function Root({ renderSlot, renderFactorySlot }) {
+      return R.createElement('main', { id: 'semantic-root' },
+        renderSlot(list, {}), renderSlot(hoc, {}, { children: R.createElement('span', { 'data-hoc-child': '' }, 'child') }),
+        renderFactorySlot(factory, { value: 'factory' }));
+    });
+    owner.slots.register({ name: list, id: 'semantic-list' }, () => R.createElement('span', { 'data-list-item': '' }, 'list'));
+    owner.slots.register({ name: hoc, id: 'semantic-hoc' }, ({ children }) => R.createElement('section', { 'data-hoc-owner': '' }, children));
+    owner.slots.registerFactory({ name: factory, scope: 'root' }, ({ value }) =>
+      R.createElement('span', { 'data-factory-item': '' }, value));
+    window.__dsh03DocumentStyles.dispose();
+    owner.uiRenderer.mount(document.getElementById('fixture'));
+    await new Promise(resolve => requestAnimationFrame(() => resolve()));
+    const root = owner.slots.entries('root').at(-1);
+    const listEntry = owner.slots.entries(list).at(-1);
+    const hocEntry = owner.slots.entries(hoc).at(-1);
+    return {
+      packageName: entry.options.name,
+      entryName: entry.fiber.entry?.options.name,
+      state: entry.fiber.state,
+      owners: { root: root?.module, list: listEntry?.module, hoc: hocEntry?.module,
+        factory: document.querySelector('[data-factory-item]')?.closest('[data-slot-factory]')?.dataset.plugin },
+      semantic: {
+        list: document.querySelector('[data-list-item]')?.textContent,
+        hoc: document.querySelector('[data-hoc-owner] [data-hoc-child]')?.textContent,
+        factory: document.querySelector('[data-factory-item]')?.textContent,
+      },
+      anchors: {
+        outlet: [...document.querySelectorAll('[data-slot]')].some(node => getComputedStyle(node).display === 'contents'),
+        item: Boolean(document.querySelector('[data-slot-item][data-plugin]')),
+        children: Boolean(document.querySelector('[data-slot-children]')),
+        factory: Boolean(document.querySelector('[data-slot-factory]')),
+        style: Boolean(document.querySelector('style[data-plugin][data-path]')),
+      },
+    };
+  }, packageId);
+  assert.equal(result.packageName, packageId);
+  assert.equal(result.entryName, packageId);
+  assert.equal(result.state, 2);
+  assert.deepEqual(result.owners, { root: packageId, list: packageId, hoc: packageId, factory: packageId });
+  assert.deepEqual(result.semantic, { list: 'list', hoc: 'child', factory: 'factory' });
+  assert.deepEqual(result.anchors, { outlet: true, item: true, children: true, factory: true, style: true });
+  assert.deepEqual(pageErrors, []);
+});
+
+test('DSH 0.3 host exposes reasoning helpers through the real registration factory', { skip: modelPickerBrowserSkip }, async t => {
+  const fixture = createDsh03Host(asarPath, {
+    packages: ['@deepseek-ai/dsh-client-ui-chat'],
+    expose: { '@deepseek-ai/dsh-client-ui-chat': 'createFlowMotion,useDisclosure,ReasoningRow,AssistantNodeView' },
+  });
+  let browser;
+  t.after(async () => { try { await browser?.close(); } finally { fixture.close(); } });
+  browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
+  const page = await browser.newPage();
+  await page.route('**/*', route => {
+    const item = fixture.routes.get(new URL(route.request().url()).pathname);
+    return item ? route.fulfill({ contentType: item[0], body: item[1] }) : route.fulfill({ status: 404, body: '' });
+  });
+  await page.goto('http://dsh03-expose.fixture/');
+  await page.waitForFunction(() => window.__dsh03Ready === true);
+  const result = await page.evaluate(() => {
+    const chat = window.fixtureModules['@deepseek-ai/dsh-client-ui-chat'];
+    return {
+      apply: typeof chat.apply,
+      exposed: Object.keys(chat.fixture ?? {}),
+      motion: typeof chat.fixture?.createFlowMotion,
+      styles: [...document.querySelectorAll('style[data-plugin="@deepseek-ai/dsh-client-ui-chat"][data-path]')]
+        .map(node => ({ path: node.dataset.path, length: node.textContent.length })),
+    };
+  });
+  assert.equal(result.apply, 'function', 'public package exports remain intact');
+  assert.equal(result.motion, 'function');
+  assert.deepEqual(result.exposed, ['createFlowMotion', 'useDisclosure', 'ReasoningRow', 'AssistantNodeView']);
+  assert.ok(result.styles.some(style => style.path.endsWith('ChatView.module.css') && style.length > 0),
+    'real DocumentStyles installs the materialized chat metadata');
+});
+
 // 只向测试暴露指定顶层函数；模块装载仍需完整 bundle，避免复制产品实现。
 async function loadClientExports(source, globals = {}, modules = {}) {
   let plugin;
@@ -50,6 +250,317 @@ async function loadClientExports(source, globals = {}, modules = {}) {
   new Script(bundle).runInNewContext({ window, URL, URLSearchParams, AbortController, console: { warn() {}, error() {} }, queueMicrotask, ...injectedGlobals });
   return plugin.fixture;
 }
+
+async function loadSourceFunction(name) {
+  const source = await readFile(new URL('../src/client.js', import.meta.url), 'utf8');
+  const functionStart = source.indexOf(`function ${name}(`);
+  const start = source.lastIndexOf('async ', functionStart) === functionStart - 6
+    ? functionStart - 6 : functionStart;
+  if (start === -1) return undefined;
+  const open = source.indexOf('{', start);
+  let depth = 0;
+  let quote = null;
+  let escaped = false;
+  for (let index = open; index < source.length; index += 1) {
+    const character = source[index];
+    if (quote) {
+      if (escaped) escaped = false;
+      else if (character === '\\') escaped = true;
+      else if (character === quote) quote = null;
+      continue;
+    }
+    if (character === '\'' || character === '"' || character === '`') { quote = character; continue; }
+    if (character === '{') depth += 1;
+    else if (character === '}' && --depth === 0) {
+      return new Function(`return (${source.slice(start, index + 1)})`)();
+    }
+  }
+  return undefined;
+}
+
+test('desktop file action prefers remote.desktopFiles.open', async () => {
+  const openDesktopFile = await loadSourceFunction('openDesktopFile');
+  assert.equal(typeof openDesktopFile, 'function');
+  const calls = [];
+  await openDesktopFile({ remote: {
+    desktopFiles: { open: async request => { calls.push(['desktop', request]); return { ok: true }; } },
+    session: { openWorkspacePath: async request => { calls.push(['legacy', request]); return { ok: true }; } }
+  } }, { path: 'C:/project', action: 'reveal', application: 'explorer.exe' }, 'reveal failed');
+  assert.deepEqual(calls, [['desktop', { path: 'C:/project', action: 'reveal', application: 'explorer.exe' }]]);
+});
+
+test('desktop file action checks direct and late namespaces in the required priority with bound receivers', async () => {
+  const openDesktopFile = await loadSourceFunction('openDesktopFile');
+  assert.equal(typeof openDesktopFile, 'function');
+  const request = { path: 'C:/project', action: 'reveal', application: 'explorer.exe' };
+  const scenarios = [
+    {
+      name: 'direct desktopFiles.open',
+      remote: {},
+      direct: { desktopFiles: true, session: true },
+      provided: {
+        'remote.desktopFiles': { label: 'late desktop', open(value) { this.calls.push(this.label); this.request = value; return { ok: true }; } },
+        'remote.session': { label: 'late session', openWorkspacePath(value) { this.calls.push(this.label); this.request = value; return { ok: true }; } }
+      },
+      expected: 'direct desktop'
+    },
+    {
+      name: 'ctx.get desktopFiles.open after a direct namespace without open',
+      remote: { desktopFiles: { label: 'direct desktop without method' }, session: { label: 'direct session', openWorkspacePath(value) { this.calls.push(this.label); this.request = value; return { ok: true }; } } },
+      direct: { desktopFiles: false, session: true },
+      provided: {
+        'remote.desktopFiles': { label: 'late desktop', open(value) { this.calls.push(this.label); this.request = value; return { ok: true }; } }
+      },
+      expected: 'late desktop'
+    },
+    {
+      name: 'direct session.openWorkspacePath after desktop methods are unavailable',
+      remote: { desktopFiles: { label: 'direct desktop without method' }, session: { label: 'direct session', openWorkspacePath(value) { this.calls.push(this.label); this.request = value; return { ok: true }; } } },
+      direct: { desktopFiles: false, session: true },
+      provided: { 'remote.desktopFiles': { label: 'late desktop without method' } },
+      expected: 'direct session'
+    },
+    {
+      name: 'ctx.get session.openWorkspacePath after direct session namespace without method',
+      remote: { desktopFiles: { label: 'direct desktop without method' }, session: { label: 'direct session without method' } },
+      direct: { desktopFiles: false, session: false },
+      provided: {
+        'remote.desktopFiles': { label: 'late desktop without method' },
+        'remote.session': { label: 'late session', openWorkspacePath(value) { this.calls.push(this.label); this.request = value; return { ok: true }; } }
+      },
+      expected: 'late session'
+    }
+  ];
+  for (const scenario of scenarios) {
+    const calls = [];
+    const namespaces = Object.fromEntries(Object.entries(scenario.provided).map(([key, namespace]) => {
+      namespace.calls = calls;
+      return [key, namespace];
+    }));
+    const directDesktop = { label: 'direct desktop', calls, open(value) { this.calls.push(this.label); this.request = value; return { ok: true }; } };
+    const directSession = { label: 'direct session', calls, openWorkspacePath(value) { this.calls.push(this.label); this.request = value; return { ok: true }; } };
+    const ctx = {
+      remote: {
+        ...(scenario.direct.desktopFiles ? { desktopFiles: directDesktop } : scenario.remote.desktopFiles ? { desktopFiles: scenario.remote.desktopFiles } : {}),
+        ...(scenario.direct.session ? { session: directSession } : scenario.remote.session ? { session: scenario.remote.session } : {})
+      },
+      get(key) { return namespaces[key]; }
+    };
+    await openDesktopFile(ctx, request, 'reveal failed');
+    assert.deepEqual(calls, [scenario.expected], scenario.name);
+    const selected = scenario.expected === 'direct desktop' ? directDesktop
+      : scenario.expected === 'direct session' ? directSession : namespaces[scenario.expected === 'late desktop' ? 'remote.desktopFiles' : 'remote.session'];
+    assert.strictEqual(selected.request, request, `${scenario.name} forwards the exact request object`);
+  }
+});
+
+test('desktop file helpers avoid a throwing legacy getter when desktop capability exists', async () => {
+  const request = { path: 'C:/project', action: 'reveal' };
+  for (const name of ['openDesktopFile', 'canOpenDesktopFile']) {
+    const helper = await loadSourceFunction(name);
+    for (const direct of [true, false]) {
+      const desktopFiles = { open() { return { ok: true }; } };
+      const ctx = {
+        remote: {
+          desktopFiles: direct ? desktopFiles : {},
+          get session() { throw new Error('unnecessary legacy namespace read'); }
+        },
+        get(key) {
+          assert.equal(key, 'remote.desktopFiles', 'no lower-priority namespace is needed');
+          assert.equal(direct, false, 'direct desktop capability must avoid ctx.get');
+          return desktopFiles;
+        }
+      };
+      const result = await helper(ctx, request, 'reveal failed');
+      assert.deepEqual(result, name === 'openDesktopFile' ? { ok: true } : true);
+    }
+  }
+});
+
+test('desktop file helpers fall back when the direct desktopFiles getter requires inject', async () => {
+  const request = { path: 'C:/project', action: 'reveal' };
+  for (const name of ['openDesktopFile', 'canOpenDesktopFile']) {
+    const helper = await loadSourceFunction(name);
+    const lookups = [];
+    const calls = [];
+    const desktopFiles = {
+      open(value) {
+        assert.strictEqual(this, desktopFiles, `${name} binds the fallback namespace`);
+        assert.strictEqual(value, request, `${name} forwards the exact request`);
+        calls.push(['desktop', value]);
+        return { ok: true };
+      }
+    };
+    const ctx = {
+      remote: {
+        get desktopFiles() {
+          lookups.push('direct.desktopFiles');
+          throw new Error('cannot get property "remote.desktopFiles" without inject');
+        },
+        get session() { lookups.push('direct.session'); throw new Error('unnecessary legacy namespace read'); }
+      },
+      get(key) {
+        lookups.push(key);
+        assert.equal(key, 'remote.desktopFiles');
+        return desktopFiles;
+      }
+    };
+    const result = await helper(ctx, request, 'reveal failed');
+    assert.deepEqual(result, name === 'openDesktopFile' ? { ok: true } : true);
+    assert.deepEqual(lookups, ['direct.desktopFiles', 'remote.desktopFiles']);
+    assert.deepEqual(calls, name === 'openDesktopFile' ? [['desktop', request]] : []);
+  }
+});
+
+test('desktop file helpers fall back to session when direct desktop and session getters require inject', async () => {
+  const request = { path: 'C:/project', action: 'reveal' };
+  for (const name of ['openDesktopFile', 'canOpenDesktopFile']) {
+    const helper = await loadSourceFunction(name);
+    const lookups = [];
+    const calls = [];
+    const session = {
+      openWorkspacePath(value) {
+        assert.strictEqual(this, session, `${name} binds the fallback namespace`);
+        assert.strictEqual(value, request, `${name} forwards the exact request`);
+        calls.push(['session', value]);
+        return { ok: true };
+      }
+    };
+    const ctx = {
+      remote: {
+        get desktopFiles() {
+          lookups.push('direct.desktopFiles');
+          throw new Error('cannot get property "remote.desktopFiles" without inject');
+        },
+        get session() {
+          lookups.push('direct.session');
+          throw new Error('cannot get property "remote.session" without inject');
+        }
+      },
+      get(key) {
+        lookups.push(key);
+        return key === 'remote.session' ? session : {};
+      }
+    };
+    const result = await helper(ctx, request, 'reveal failed');
+    assert.deepEqual(result, name === 'openDesktopFile' ? { ok: true } : true);
+    assert.deepEqual(lookups, ['direct.desktopFiles', 'remote.desktopFiles', 'direct.session', 'remote.session']);
+    assert.deepEqual(calls, name === 'openDesktopFile' ? [['session', request]] : []);
+  }
+});
+
+test('desktop file helpers look up namespaces lazily in exact fallback order', async () => {
+  const lookups = ['direct.desktopFiles', 'remote.desktopFiles', 'direct.session', 'remote.session'];
+  const request = { path: 'C:/project', action: 'reveal', application: 'explorer.exe' };
+  for (const name of ['openDesktopFile', 'canOpenDesktopFile']) {
+    const helper = await loadSourceFunction(name);
+    for (let selected = 0; selected < lookups.length; selected += 1) {
+      const trace = [];
+      const namespaces = lookups.map((_key, index) => index === selected ? {
+        [index < 2 ? 'open' : 'openWorkspacePath'](value) {
+          assert.strictEqual(this, namespaces[index], `${name} binds the selected namespace`);
+          assert.strictEqual(value, request, `${name} forwards the exact request`);
+          return { ok: true };
+        }
+      } : {});
+      const lookup = index => {
+        assert.ok(index <= selected, `${name} must not probe after the selected capability`);
+        trace.push(lookups[index]);
+        return namespaces[index];
+      };
+      const ctx = {
+        remote: {
+          get desktopFiles() { return lookup(0); },
+          get session() { return lookup(2); }
+        },
+        get(key) { return lookup(key === 'remote.desktopFiles' ? 1 : 3); }
+      };
+      const result = await helper(ctx, request, 'reveal failed');
+      assert.deepEqual(result, name === 'openDesktopFile' ? { ok: true } : true);
+      assert.deepEqual(trace, lookups.slice(0, selected + 1), `${name} capability ${selected + 1}`);
+    }
+  }
+});
+
+test('desktop file action falls back to remote.session.openWorkspacePath', async () => {
+  const openDesktopFile = await loadSourceFunction('openDesktopFile');
+  assert.equal(typeof openDesktopFile, 'function');
+  const calls = [];
+  await openDesktopFile({ remote: {
+    session: { openWorkspacePath: async request => { calls.push(request); return { ok: true }; } }
+  } }, { path: 'C:/project', action: 'reveal' }, 'reveal failed');
+  assert.deepEqual(calls, [{ path: 'C:/project', action: 'reveal' }]);
+});
+
+test('desktop file action preserves an endpoint rejected Error object', async () => {
+  const openDesktopFile = await loadSourceFunction('openDesktopFile');
+  const expected = new Error('permission denied');
+  await assert.rejects(
+    () => openDesktopFile({ remote: { desktopFiles: { open: async () => { throw expected; } } } },
+      { path: 'C:/project', action: 'reveal' }, 'reveal failed'),
+    error => error === expected
+  );
+});
+
+test('desktop file action reports the existing error when both remotes are missing', async () => {
+  const openDesktopFile = await loadSourceFunction('openDesktopFile');
+  assert.equal(typeof openDesktopFile, 'function');
+  await assert.rejects(
+    () => openDesktopFile({ remote: {} }, { path: 'C:/project', action: 'reveal' }, '当前宿主不支持在文件管理器中显示文件夹'),
+    /当前宿主不支持在文件管理器中显示文件夹/
+  );
+});
+
+test('desktop file action preserves rejected remote errors', async () => {
+  const openDesktopFile = await loadSourceFunction('openDesktopFile');
+  await assert.rejects(
+    () => openDesktopFile({ remote: { desktopFiles: { open: async () => ({ ok: false, error: { message: 'permission denied' } }) } } },
+      { path: 'C:/project', action: 'reveal' }, 'reveal failed'),
+    /permission denied/
+  );
+});
+
+test('legacy project reveal is available only when either desktop file endpoint exists', async () => {
+  const canOpenDesktopFile = await loadSourceFunction('canOpenDesktopFile');
+  assert.equal(typeof canOpenDesktopFile, 'function');
+  assert.equal(canOpenDesktopFile({ remote: { desktopFiles: { open() {} } } }), true);
+  assert.equal(canOpenDesktopFile({ remote: { session: { openWorkspacePath() {} } } }), true);
+  assert.equal(canOpenDesktopFile({ remote: {} }), false);
+});
+
+test('legacy project reveal sees methods on late namespaces when direct namespaces are incomplete', async () => {
+  const canOpenDesktopFile = await loadSourceFunction('canOpenDesktopFile');
+  assert.equal(typeof canOpenDesktopFile, 'function');
+  assert.equal(canOpenDesktopFile({
+    remote: { desktopFiles: {}, session: {} },
+    get: key => key === 'remote.desktopFiles' ? { open() {} } : undefined
+  }), true);
+  assert.equal(canOpenDesktopFile({
+    remote: { desktopFiles: {}, session: {} },
+    get: key => key === 'remote.session' ? { openWorkspacePath() {} } : undefined
+  }), true);
+  assert.equal(canOpenDesktopFile({
+    remote: { desktopFiles: {}, session: {} },
+    get: () => ({})
+  }), false);
+});
+
+test('shared presentation explicitly injects uiSession.sessionStatus', async () => {
+  const { apply } = await loadClientExports('apply');
+  const injections = [];
+  apply({
+    inject: (dependencies, callback) => injections.push({ dependencies: [...dependencies], callback }),
+    effect() {},
+    slots: { inject() {} }
+  });
+  const registration = injections.find(({ dependencies }) =>
+    dependencies.includes('uiSession') && dependencies.includes('workspaces') && dependencies.includes('pluginNavigation'));
+  assert.ok(registration, 'shared sidebar/shell scope must be registered through ctx.inject');
+  assert.deepEqual(registration.dependencies, [
+    'sessions', 'uiSession', 'uiSession.sessionStatus', 'workspaces', 'uiWorkspace', 'layout',
+    'shortcuts', 'remote', 'locale', 'pluginNavigation', 'modules'
+  ]);
+});
 
 test('deliverables: native skin stays in the turn tail', async () => {
   const { CSS_TEXT } = await loadClientExports('CSS_TEXT');
@@ -1290,7 +1801,9 @@ test('summary does not substitute empty for missing providers or incomplete hist
     { id: 'b', mode: 'external', name: 'remote' },
     { id: 'c', mode: 'one-shot', label: 'One-shot task' },
     { id: 'd', mode: 'unknown' },
-    { id: 'e', mode: 'continuable', label: 'Stored', name: '   ' }
+    { id: 'e', mode: 'continuable', label: 'Stored', name: '   ' },
+    { id: 'f', mode: 'continuable', label: '   ', name: 'named' },
+    { id: 'g', mode: 'continuable', label: ' \t ', name: '  ' }
   ];
   const parent = { state: 'ready', values: { subagentCatalog: entries } };
   const snapshot = {
@@ -1298,12 +1811,14 @@ test('summary does not substitute empty for missing providers or incomplete hist
     byId: { a: { displayTitle: 'Local title', running: false },
       b: { running: true }, c: { displayTitle: 'One-shot message title', running: false,
         projectionValues: { subagentTiming: { lastTurnCompleted: true } } },
-      d: { displayTitle: 'Unknown message title' }, e: { displayTitle: 'Historical message title' } }
+      d: { displayTitle: 'Unknown message title' }, e: { displayTitle: 'Historical message title' },
+      f: { running: false }, g: { running: false } }
   };
   assert.deepEqual(Array.from(selectSummarySubagents('parent', snapshot, new Map([['a', { running: true }]])), row =>
     [row.id, row.title, row.status, row.navigable]), [
-    ['a', 'reviewer', 'running', true], ['b', 'remote', 'unknownStatus', false],
-    ['c', 'One-shot task', 'completed', true], ['d', 'd', 'unknownStatus', true], ['e', 'Stored', 'unknownStatus', false]
+    ['a', 'Label', 'running', true], ['b', 'remote', 'unknownStatus', false],
+    ['c', 'One-shot task', 'completed', true], ['d', 'd', 'unknownStatus', true], ['e', 'Stored', 'unknownStatus', false],
+    ['f', 'named', 'unknownStatus', true], ['g', 'g', 'unknownStatus', true]
   ]);
   assert.equal(summaryCatalogCoverage({ state: 'ready', values: {} }), 'unavailable');
   assert.equal(summaryCatalogCoverage({ state: 'loading', values: {} }), 'loading');
@@ -2396,17 +2911,14 @@ function openModelPickerAsar(filename) {
 async function bootComposerContextFixture(styledModel = false) {
   const modules = window.fixtureModules, loaded = new Map();
   window.__ModuleLoader__ = { load: ({ id, factory }) => {
-    loaded.set(id, factory(Object.assign(name => {
+    loaded.set(id, factory(name => {
       if (loaded.has(name)) return loaded.get(name);
-      if (!(name in modules)) throw Error('Missing ' + name);
-      return modules[name];
-    }, { asset: name => '/assets/' + name })));
+      const value = modules[name];
+      if (value === undefined) throw Error('Missing ' + name);
+      return value;
+    }, { asset: name => '/assets/' + name }));
   } };
-  await import('/renderer.js');
-  await import('/conversation.js');
-  await import('/chat.js');
   await import('/plugin.js');
-  const pick = name => loaded.get('@deepseek-ai/dsh-client-ui-' + name);
   const P = loaded.get('@anthony/dsh-codex-style').fixture;
   const style = document.createElement('style');
   style.textContent = P.CSS_TEXT;
@@ -2414,8 +2926,12 @@ async function bootComposerContextFixture(styledModel = false) {
   const { Context } = modules['@deepseek-ai/cordis'];
   const R = modules.react, h = R.createElement;
   const { createSnapshotStore: source } = modules['@deepseek-ai/dsh-client-store'];
-  const ctx = new Context(), noop = () => {};
-  await ctx.plugin({ apply: pick('renderer').apply }).await();
+  const rootContext = new Context(), noop = () => {};
+  rootContext.reflect.provide('modules', window.__dsh03System);
+  const rendererEntry = await window.__dsh03Apply(rootContext, '@deepseek-ai/dsh-client-ui-renderer');
+  const ctx = rendererEntry.fiber.ctx;
+  const InputBar = modules['@deepseek-ai/dsh-client-ui-conversation'].fixture.InputBar;
+  const chatModule = modules['@deepseek-ai/dsh-client-ui-chat'];
   const dictionaries = new Map(), locale = source({ revision: 0, active: 'en' });
   const t = ns => (key, params) => {
     const dictionary = dictionaries.get(ns);
@@ -2454,7 +2970,8 @@ async function bootComposerContextFixture(styledModel = false) {
   const empty = source(undefined), none = source({}), idle = source(false), two = source(false);
   function binding(id) {
     return {
-      key: id, ctx: {}, props: { sessionId: id, useAccess: () => true },
+      key: id, ctx, props: { sessionId: id, useAccess: () => true,
+        useMobile: () => false, useDocumentPortal: () => ({ children }) => children },
       hooks: {
         session: source({ promptError: null, running: false, openState: 'closed', pendingSubmissions: [], subagent: null, removed: false }),
         chat, input: id === undefined ? empty : draft, notices: empty, busyEnter: source('steer'),
@@ -2478,11 +2995,12 @@ async function bootComposerContextFixture(styledModel = false) {
     'conversation.input.attachments': { kind: 'single', scope: 'session-maybe' },
     'conversation.input.overlay': list, 'conversation.input.permission': single,
     'conversation.input.plan': single, 'conversation.input.left': list, 'conversation.input.right': list,
-    'conversation.input.model': single, 'conversation.input.activity': single, [dock]: list
+    'conversation.input.model': single, 'conversation.input.activity': single, [dock]: list,
+    'conversation.input.placeholder': { kind: 'chain', scope: 'session' }
   }, inject: () => ({
     t: t('conversation'), inputActions: { pruneAttachments: noop }, keyboard: { editor: null, bindFilePicker: () => noop },
     registerFileIntake: () => noop, variant: 'composer'
-  }) }, pick('conversation').fixture.InputBar);
+  }) }, InputBar);
   const model = source('Fixture Model');
   ctx.slots.register({ name: 'conversation.input.model' }, styledModel ? function StyledModel() {
     const name = R.useSyncExternalStore(model.subscribe, model.getSnapshot);
@@ -2500,8 +3018,9 @@ async function bootComposerContextFixture(styledModel = false) {
     } }, 'Activity');
   });
   const native = ctx.plugin({
-    name: 'WC', inject: ['slots', 'uiConversation', 'uiSession', 'locale', 'configForms', 'connection'],
-    apply: pick('chat').apply
+    name: '@deepseek-ai/dsh-client-ui-chat',
+    inject: ['slots', 'uiConversation', 'uiSession', 'locale', 'configForms', 'connection'],
+    apply: chatModule.apply
   });
   await native.await();
   ctx.uiRenderer.mount(document.getElementById('app'));
@@ -2539,43 +3058,33 @@ async function bootComposerContextFixture(styledModel = false) {
 }
 
 async function composerContextBrowser(t, { styledModel = false } = {}) {
-  const asar = openModelPickerAsar(asarPath);
-  const prefix = 'dsh/node_modules/@deepseek-ai/';
-  const assets = prefix + 'dsh-web-frontend/dist/assets/';
-  const asset = pattern => [...asar.files.keys()].find(key => key.startsWith(assets) && pattern.test(path.basename(key)));
-  const routes = new Map();
-  const route = (name, content, type = 'text/javascript') => routes.set(name, [type, content]);
-  try {
-    let host = asar.read(asset(/^index-.*\.js$/)).toString('utf8');
-    const boot = host.match(/(?:const|let|var)\s+([$\w]+)=globalThis\.dshDesktopBoot/);
-    const table = host.match(/function ([$\w]+)\(\)\{return\{react:/);
-    assert.ok(boot && table, 'host module table must be discoverable');
-    host = host.slice(0, boot.index) + '\nwindow.fixtureModules=' + table[1] + '();';
-    const vendor = asset(/^vendor-.*\.js$/);
-    route('/host.js', host);
-    route('/' + path.basename(vendor), asar.read(vendor));
-    route('/host.css', asar.read(asset(/^index-.*\.css$/)), 'text/css');
-    route('/vendor.css', asar.read(asset(/^vendor-.*\.css$/)), 'text/css');
-    for (const name of ['renderer', 'conversation', 'chat']) {
-      let body = asar.read(prefix + 'dsh-client-ui-' + name + '/lib/client.js').toString('utf8');
-      if (name === 'conversation') {
-        const marker = 'return module.exports}});';
-        assert.ok(body.includes(marker), 'fixture must expose the real InputBar');
-        body = body.replace(marker, 'module.exports.fixture={InputBar};' + marker);
-      }
-      route('/' + name + '.js', body);
-    }
-  } finally { asar.close(); }
-  route('/plugin.js', (await readFile(new URL('../lib/client.js', import.meta.url), 'utf8'))
-    .replace('    return module.exports;', 'module.exports.fixture = { mountComposerContext: typeof mountComposerContext === "function" ? mountComposerContext : null, CSS_TEXT }; return module.exports;'));
-  route('/seat.js', "import '/host.js';\nawait (" + bootComposerContextFixture.toString() + ')(' + styledModel + ');');
-  route('/', '<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/vendor.css"><link rel="stylesheet" href="/host.css"></head><body data-dsh-codex-style="fixture" data-dsc-color-scheme="light"><main id="app"></main><button type="button" id="outside" style="position:fixed;top:5px;left:5px">Outside</button><script type="module" src="/seat.js"></script></body></html>', 'text/html');
+  const fixture = createDsh03Host(asarPath, {
+    packages: ['@deepseek-ai/dsh-client-ui-conversation', '@deepseek-ai/dsh-client-ui-chat'],
+    expose: { '@deepseek-ai/dsh-client-ui-conversation': 'InputBar' },
+  });
+  const routes = fixture.routes;
+  // Run the actual scoped source without rebuilding lib/client.js. Keep the rest
+  // of the plugin factory intact, including the popup and shared React helpers.
+  const composerSource = await readFile(new URL('../src/composer-context.js', import.meta.url), 'utf8');
+  const css = (await readFile(new URL('../assets/tokens.css', import.meta.url), 'utf8')) + '\n' +
+    (await readFile(new URL('../src/style.css', import.meta.url), 'utf8'));
+  let plugin = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
+  const start = plugin.indexOf("const COMPOSER_CONTEXT_LOCALE = '");
+  const end = plugin.indexOf('// 页面前进后退', start);
+  assert.ok(start >= 0 && end > start, 'composer source seam must be present');
+  plugin = plugin.slice(0, start) + composerSource + '\n' + plugin.slice(end);
+  plugin = plugin.replace(/^    const CSS_TEXT = .*;$/m, () => '    const CSS_TEXT = ' + JSON.stringify(css) + ';')
+    .replace('    return module.exports;', 'module.exports.fixture = { mountComposerContext, composerContextLayout, composerContextTargets, CSS_TEXT }; return module.exports;');
+  routes.set('/plugin.js', ['text/javascript', plugin]);
+  routes.set('/seat.js', ['text/javascript', "import '/host.js';\nawait (" + bootComposerContextFixture.toString() + ')(' + styledModel + ');']);
+  routes.set('/', ['text/html', '<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/host.css"></head><body data-dsh-codex-style="fixture" data-dsc-color-scheme="light"><main id="app"></main><button type="button" id="outside" style="position:fixed;top:5px;left:5px">Outside</button><script type="module" src="/seat.js"></script></body></html>']);
   const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
-  t.after(() => browser.close());
+  t.after(async () => { await browser.close(); fixture.close(); });
   const page = await browser.newPage({ viewport: { width: 890, height: 750 }, timezoneId: 'Asia/Singapore', hasTouch: true });
   page.setDefaultTimeout(12000);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push('console: ' + message.text()); });
   await page.route('**/*', request => {
     const item = routes.get(new URL(request.request().url()).pathname);
     return item ? request.fulfill({ contentType: item[0], body: item[1] }) : request.abort();
@@ -2589,6 +3098,138 @@ async function composerContextBrowser(t, { styledModel = false } = {}) {
 const contextRingSelector = '[data-dsc-composer-context-trigger]';
 const nativeStatSelector = '[data-composer-stat]';
 const nativeMeterSelector = '[data-composer-dock] > span[style*="--dsh-context-"]';
+
+for (const sibling of ['right', 'card']) {
+  test('composer context observes existing blank text becoming an entity after ' + sibling, { skip: modelPickerBrowserSkip }, async t => {
+    const { page, errors } = await composerContextBrowser(t);
+    const ring = page.locator(contextRingSelector), stats = page.locator(nativeStatSelector);
+    await stats.first().waitFor();
+    await page.evaluate(() => window.fixture.mount());
+    await ring.waitFor();
+    await page.evaluate(location => {
+      const anchor = document.querySelector(location === 'right'
+        ? '[data-slot="conversation.input.right"]' : '[data-composer-card]');
+      window.mutableTextSibling = document.createTextNode('   ');
+      anchor.after(window.mutableTextSibling);
+    }, sibling);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await ring.waitFor();
+    await stats.first().waitFor({ state: 'hidden' });
+    assert.equal(await page.locator('[data-dsc-context-retired]').count(), 3);
+    await page.evaluate(() => { window.mutableTextSibling.data = 'Unknown composer contribution'; });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.deepEqual(errors, []);
+    assert.equal(await ring.isVisible(), false, 'changing the same text node must release without resize or child insertion');
+    await stats.first().waitFor();
+    assert.equal(await page.locator('[data-dsc-context-retired], [data-dsc-context-empty]').count(), 0);
+    assert.equal(await page.locator(nativeMeterSelector).isVisible(), true);
+    await page.evaluate(() => { window.mutableTextSibling.data = '   '; });
+    await ring.waitFor();
+    await stats.first().waitFor({ state: 'hidden' });
+    await page.evaluate(() => window.mutableTextSibling.remove());
+    await ring.waitFor();
+    assert.deepEqual(errors, []);
+  });
+
+  test('composer context releases safely for an unknown text sibling after ' + sibling, { skip: modelPickerBrowserSkip }, async t => {
+    const { page, errors } = await composerContextBrowser(t);
+    const ring = page.locator(contextRingSelector), stats = page.locator(nativeStatSelector);
+    await stats.first().waitFor();
+    await page.evaluate(() => window.fixture.mount());
+    await ring.waitFor();
+    await stats.first().waitFor({ state: 'hidden' });
+    await page.evaluate(location => {
+      const anchor = document.querySelector(location === 'right'
+        ? '[data-slot="conversation.input.right"]' : '[data-composer-card]');
+      const text = document.createTextNode('Unknown composer contribution');
+      anchor.after(text); window.unknownTextSibling = text;
+    }, sibling);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.deepEqual(errors, [], 'unknown text must not throw in takeover observers');
+    await ring.waitFor({ state: 'hidden' });
+    await stats.first().waitFor();
+    assert.equal(await stats.count(), 2);
+    assert.equal(await page.locator('[data-dsc-context-retired], [data-dsc-context-empty]').count(), 0);
+    assert.equal(await page.locator(nativeMeterSelector).isVisible(), true);
+    await page.evaluate(() => window.unknownTextSibling.remove());
+    await ring.waitFor();
+    await stats.first().waitFor({ state: 'hidden' });
+    assert.deepEqual(errors, []);
+  });
+}
+
+test('composer context observes known root wrapper attribute withdrawal without resize', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await composerContextBrowser(t);
+  const ring = page.locator(contextRingSelector), stats = page.locator(nativeStatSelector);
+  await stats.first().waitFor();
+  await page.evaluate(() => {
+    const card = document.querySelector('[data-composer-card]');
+    const wrapper = document.createElement('div');
+    wrapper.setAttribute('data-slot-item', ''); wrapper.style.display = 'contents';
+    card.before(wrapper); wrapper.append(card); window.cardWrapper = wrapper;
+  });
+  await page.evaluate(() => window.fixture.mount());
+  await ring.waitFor();
+  await stats.first().waitFor({ state: 'hidden' });
+  await page.evaluate(() => { window.cardWrapper.removeAttribute('data-slot-item'); });
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.deepEqual(errors, []);
+  assert.equal(await ring.isVisible(), false, 'known-to-unknown attribute change must release without a viewport resize');
+  await stats.first().waitFor();
+  assert.equal(await page.locator('[data-dsc-context-retired], [data-dsc-context-empty]').count(), 0);
+  await page.evaluate(() => { window.cardWrapper.setAttribute('data-slot-item', ''); });
+  await ring.waitFor();
+  await stats.first().waitFor({ state: 'hidden' });
+  await page.evaluate(() => { window.cardWrapper.replaceWith(...window.cardWrapper.childNodes); });
+  await ring.waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test('composer context crosses nested known wrappers and rejects unknown entity parents', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await composerContextBrowser(t);
+  const ring = page.locator(contextRingSelector), native = page.locator('[data-composer-stat="usage"]');
+  await native.waitFor();
+  assert.equal(await native.evaluate(node => node.parentElement.hasAttribute('data-slot-item')), true);
+  assert.equal(await native.evaluate(node => node.closest('[data-slot-item]').dataset.plugin), '@deepseek-ai/dsh-client-ui-renderer');
+  await page.evaluate(() => window.fixture.mount());
+  await ring.waitFor();
+  assert.equal(await ring.evaluate(node => node.parentElement.hasAttribute('data-slot-item')), true);
+  await page.evaluate(() => {
+    const trigger = document.querySelector('[data-dsc-composer-context-trigger]');
+    const stats = [...document.querySelectorAll('[data-composer-stat]')];
+    window.knownWrappers = [trigger, ...stats].map(node => {
+      const wrapper = document.createElement('div');
+      wrapper.setAttribute('data-slot-children', ''); wrapper.style.display = 'contents';
+      node.before(wrapper); wrapper.append(node); return wrapper;
+    });
+  });
+  await ring.waitFor();
+  await native.waitFor({ state: 'hidden' });
+  assert.equal(await page.locator('[data-composer-dock]').boundingBox(), null);
+  await page.evaluate(() => {
+    const node = document.querySelector('[data-dsc-composer-context-trigger]');
+    const wrapper = document.createElement('div'); wrapper.dataset.fixtureUnknown = ''; wrapper.style.display = 'contents';
+    node.before(wrapper); wrapper.append(node); window.unknownWrapper = wrapper;
+  });
+  await native.waitFor();
+  assert.equal(await ring.isVisible(), false, 'display: contents alone never authorizes an unknown wrapper');
+  assert.equal(await page.locator('[data-dsc-context-retired]').count(), 0);
+  await page.evaluate(() => { window.unknownWrapper.replaceWith(...window.unknownWrapper.childNodes); });
+  await ring.waitFor();
+  await native.waitFor({ state: 'hidden' });
+  await page.evaluate(() => {
+    for (const wrapper of window.knownWrappers) wrapper.replaceWith(...wrapper.childNodes);
+  });
+  await ring.waitFor();
+  await page.evaluate(() => window.fixture.unmount());
+  await ring.waitFor({ state: 'detached' });
+  await native.waitFor();
+  assert.equal(await page.locator('[data-dsc-context-retired], [data-dsc-context-empty]').count(), 0);
+  await page.evaluate(() => window.fixture.mount());
+  await ring.waitFor();
+  await native.waitFor({ state: 'hidden' });
+  assert.deepEqual(errors, []);
+});
 
 test('composer context opens preview, summary and projected details from one ring', { skip: modelPickerBrowserSkip }, async t => {
   const { page, errors } = await composerContextBrowser(t);
@@ -2855,7 +3496,7 @@ test('composer context matches the Codex ring paint and model gap', { skip: mode
   assert.equal(await arc.evaluate(el => getComputedStyle(el).strokeWidth), '2px');
 
   const probe = await ring.evaluate(button => {
-    const model = button.parentElement.nextElementSibling.querySelector('.dsc-model-trigger');
+    const model = button.closest('[data-slot="conversation.input.right"]').nextElementSibling.querySelector('.dsc-model-trigger');
     const rect = el => {
       const { x, y, width, height } = el.getBoundingClientRect();
       return [x, y, width, height];
@@ -3123,23 +3764,10 @@ test('composer context preserves an open native dialog and falls back per input 
 });
 
 test('model picker keeps original effort popup and widens heading hit area', { skip: modelPickerBrowserSkip }, async t => {
-  const asar = openModelPickerAsar(asarPath);
-  let host, hostCss, vendorCss, indexCss, vendorJs, vendorName;
-  try {
-    const prefix = 'dsh/node_modules/@deepseek-ai/dsh-web-frontend/dist/assets/';
-    const asset = pattern => [...asar.files.keys()].find(key => key.startsWith(prefix) && pattern.test(path.basename(key)));
-    const indexJs = asset(/^index-.*\.js$/), indexStyle = asset(/^index-.*\.css$/), vendorStyle = asset(/^vendor-.*\.css$/), vendorScript = asset(/^vendor-.*\.js$/);
-    assert.ok(indexJs && indexStyle && vendorStyle && vendorScript, 'host frontend assets must exist');
-    host = asar.read(indexJs).toString('utf8');
-    const boot = host.match(/(?:const|let|var)\s+([$\w]+)=globalThis\.dshDesktopBoot/);
-    const table = host.match(/function ([$\w]+)\(\)\{return\{react:/);
-    assert.ok(boot && table, 'host module table must be discoverable');
-    host = host.slice(0, boot.index) + `\nwindow.fixtureModules=${table[1]}();`;
-    hostCss = asar.read(indexStyle);
-    vendorCss = asar.read(vendorStyle);
-    vendorJs = asar.read(vendorScript);
-    vendorName = path.basename(vendorScript);
-  } finally { asar.close(); }
+  const fixtureHost = createDsh03Host(asarPath, { packages: ['@deepseek-ai/dsh-client-ui-primitives'] });
+  let browser, routes;
+  t.after(async () => { try { await browser?.close(); } finally { routes?.clear(); fixtureHost.close(); } });
+  const hostCss = fixtureHost.routes.get('/host.css')[1];
 
   const bundle = (await readFile(new URL('../lib/client.js', import.meta.url), 'utf8'))
     .replace('    return module.exports;', 'module.exports.fixture = { makeModelPicker, CSS_TEXT }; return module.exports;');
@@ -3149,12 +3777,10 @@ test('model picker keeps original effort popup and widens heading hit area', { s
   assert.ok(cssLineEnd > cssStart, 'generated CSS_TEXT literal must terminate');
   assert.ok(bundle.slice(cssStart, cssLineEnd).length > 100, 'generated CSS_TEXT must not be empty');
   assert.ok(!bundle.includes('.dsc-model-root'), 'generated CSS must not include a root menu');
-  const html = `<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/host.css"><link rel="stylesheet" href="/vendor.css"></head><body data-dsh-codex-style="fixture" style="margin:0;background:#181818;color:#eee;font:14px/24px 'Segoe UI',sans-serif"><div id="fixture" style="padding:120px 24px"></div><script type="module">
+  const html = `<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/host.css"></head><body data-dsh-codex-style="fixture" style="margin:0;background:#181818;color:#eee;font:14px/24px 'Segoe UI',sans-serif"><div id="fixture" style="padding:120px 24px"></div><script type="module">
 import '/host.js';
-window.loaded={};
-window.__ModuleLoader__={load:d=>loaded[d.id]=d.factory(Object.assign(id=>{if(!(id in fixtureModules))throw Error('Missing '+id);return fixtureModules[id];},{asset:x=>'/fixture-asset/'+x}))};
 await import('/plugin.js');
-const React=fixtureModules.react,h=React.createElement,P=loaded['@anthony/dsh-codex-style'].fixture;
+const React=fixtureModules.react,h=React.createElement,P=fixtureModules['@anthony/dsh-codex-style'].fixture;
 const style=document.createElement('style');style.textContent=P.CSS_TEXT;document.head.append(style);
 const snapshot={current:{provider:'p',model:'m',reasoningEffort:'max'},groups:[{id:'p',name:'Provider',models:[{id:'m',name:'Test Model',description:'Fixture model description',reasoning:{defaultEffort:'medium',efforts:[{id:'low',name:'Low'},{id:'medium',name:'Medium'},{id:'high',name:'High'},{id:'max',name:'Max'}]}},{id:'other',name:'Other Model',description:'Fixture model description',reasoning:{defaultEffort:'medium',efforts:[{id:'low',name:'Low'},{id:'medium',name:'Medium'},{id:'max',name:'Max'}]}}]}],failures:[],status:'ready',pending:false,error:null};
 const store={value:snapshot,listeners:new Set(),getSnapshot(){return this.value},subscribe(fn){this.listeners.add(fn);return()=>this.listeners.delete(fn)},set(next){this.value=next;for(const fn of this.listeners)fn()}};
@@ -3166,16 +3792,10 @@ window.__directory=directory;window.__store=store;
 window.__setSnapshot=patch=>store.set({...snapshot,...patch});
 window.ready=true;
 </script></body></html>`;
-  const routes = new Map([
-    ['/', ['text/html', html]],
-    ['/host.js', ['text/javascript', host]],
-    ['/plugin.js', ['text/javascript', bundle]],
-    ['/host.css', ['text/css', hostCss]],
-    ['/vendor.css', ['text/css', vendorCss]],
-    ['/' + vendorName, ['text/javascript', vendorJs]]
-  ]);
-  const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
-  t.after(() => browser.close());
+  routes = new Map(fixtureHost.routes);
+  routes.set('/', ['text/html', html]);
+  routes.set('/plugin.js', ['text/javascript', bundle]);
+  browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
   const page = await browser.newPage({ viewport: { width: 900, height: 760 } });
   page.setDefaultTimeout(5000);
   const errors = [], consoleErrors = [], failedRequests = [];
@@ -3523,23 +4143,10 @@ window.ready=true;
 });
 
 test('model picker keeps original missing-model and pending behavior', { skip: modelPickerBrowserSkip }, async t => {
-  const asar = openModelPickerAsar(asarPath);
-  let host, hostCss, vendorCss, vendorJs, vendorName;
-  try {
-    const prefix = 'dsh/node_modules/@deepseek-ai/dsh-web-frontend/dist/assets/';
-    const asset = pattern => [...asar.files.keys()].find(key => key.startsWith(prefix) && pattern.test(path.basename(key)));
-    const indexJs = asset(/^index-.*\.js$/), indexStyle = asset(/^index-.*\.css$/), vendorStyle = asset(/^vendor-.*\.css$/), vendorScript = asset(/^vendor-.*\.js$/);
-    assert.ok(indexJs && indexStyle && vendorStyle && vendorScript, 'host frontend assets must exist');
-    host = asar.read(indexJs).toString('utf8');
-    const boot = host.match(/(?:const|let|var)\s+([$\w]+)=globalThis\.dshDesktopBoot/);
-    const table = host.match(/function ([$\w]+)\(\)\{return\{react:/);
-    assert.ok(boot && table, 'host module table must be discoverable');
-    host = host.slice(0, boot.index) + `\nwindow.fixtureModules=${table[1]}();`;
-    hostCss = asar.read(indexStyle);
-    vendorCss = asar.read(vendorStyle);
-    vendorJs = asar.read(vendorScript);
-    vendorName = path.basename(vendorScript);
-  } finally { asar.close(); }
+  const fixtureHost = createDsh03Host(asarPath, { packages: ['@deepseek-ai/dsh-client-ui-primitives'] });
+  let browser, routes;
+  t.after(async () => { try { await browser?.close(); } finally { routes?.clear(); fixtureHost.close(); } });
+  const hostCss = fixtureHost.routes.get('/host.css')[1];
 
   const bundle = (await readFile(new URL('../lib/client.js', import.meta.url), 'utf8'))
     .replace('    return module.exports;', 'module.exports.fixture = { makeModelPicker, CSS_TEXT }; return module.exports;');
@@ -3548,12 +4155,10 @@ test('model picker keeps original missing-model and pending behavior', { skip: m
   const cssLineEnd = bundle.indexOf(';', cssStart);
   assert.ok(cssLineEnd > cssStart, 'generated CSS_TEXT literal must terminate');
   assert.ok(bundle.slice(cssStart, cssLineEnd).length > 100, 'generated CSS_TEXT must not be empty');
-  const html = `<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/host.css"><link rel="stylesheet" href="/vendor.css"></head><body data-dsh-codex-style="fixture" style="margin:0;background:#181818;color:#eee;font:14px/24px 'Segoe UI',sans-serif"><div id="fixture" style="padding:120px 24px"></div><script type="module">
+  const html = `<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/host.css"></head><body data-dsh-codex-style="fixture" style="margin:0;background:#181818;color:#eee;font:14px/24px 'Segoe UI',sans-serif"><div id="fixture" style="padding:120px 24px"></div><script type="module">
 import '/host.js';
-window.loaded={};
-window.__ModuleLoader__={load:d=>loaded[d.id]=d.factory(Object.assign(id=>{if(!(id in fixtureModules))throw Error('Missing '+id);return fixtureModules[id];},{asset:x=>'/fixture-asset/'+x}))};
 await import('/plugin.js');
-const React=fixtureModules.react,h=React.createElement,P=loaded['@anthony/dsh-codex-style'].fixture;
+const React=fixtureModules.react,h=React.createElement,P=fixtureModules['@anthony/dsh-codex-style'].fixture;
 const style=document.createElement('style');style.textContent=P.CSS_TEXT;document.head.append(style);
 const snapshot={current:{provider:'p',model:'m',reasoningEffort:'max'},groups:[{id:'p',name:'Provider',models:[{id:'m',name:'Test Model',reasoning:{defaultEffort:'medium',efforts:[{id:'low',name:'Low'},{id:'high',name:'High'},{id:'max',name:'Max'}]}},{id:'plain',name:'Plain Model'}]}],failures:[],status:'ready',pending:false,error:null};
 const store={value:snapshot,listeners:new Set(),getSnapshot(){return this.value},subscribe(fn){this.listeners.add(fn);return()=>this.listeners.delete(fn)},set(next){this.value=next;for(const fn of this.listeners)fn()}};
@@ -3564,16 +4169,10 @@ fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture')
 window.__setSnapshot=patch=>store.set({...snapshot,...patch});
 window.ready=true;
 </script></body></html>`;
-  const routes = new Map([
-    ['/', ['text/html', html]],
-    ['/host.js', ['text/javascript', host]],
-    ['/plugin.js', ['text/javascript', bundle]],
-    ['/host.css', ['text/css', hostCss]],
-    ['/vendor.css', ['text/css', vendorCss]],
-    ['/' + vendorName, ['text/javascript', vendorJs]]
-  ]);
-  const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
-  t.after(() => browser.close());
+  routes = new Map(fixtureHost.routes);
+  routes.set('/', ['text/html', html]);
+  routes.set('/plugin.js', ['text/javascript', bundle]);
+  browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
   const page = await browser.newPage({ viewport: { width: 900, height: 760 } });
   page.setDefaultTimeout(5000);
   const errors = [];
@@ -3652,20 +4251,19 @@ window.ready=true;
 });
 
 test('composer input card uses the reference surfaces in hero and active sessions', { skip: modelPickerBrowserSkip }, async t => {
-  const asar = openModelPickerAsar(asarPath);
-  let hostCss, vendorCss, inputBarCss, classes;
-  try {
-    const prefix = 'dsh/node_modules/@deepseek-ai/dsh-web-frontend/dist/assets/';
-    const style = pattern => asar.read([...asar.files.keys()].find(key => key.startsWith(prefix) && pattern.test(path.basename(key))));
-    hostCss = style(/^index-.*\.css$/);
-    vendorCss = style(/^vendor-.*\.css$/);
-    const host = asar.read('dsh/node_modules/@deepseek-ai/dsh-client-ui-conversation/lib/client.js').toString('utf8');
-    const cssLiteral = host.match(/\bcss\$\d+=(`(?:\\.|[^`\\])*`);const tagId\$\d+=`@deepseek-ai\/dsh-client-ui-conversation\/InputBar\.module\.css`/)?.[1];
-    const classLiteral = host.match(/\bInputBar_module_css_default=(\{[^}]+\})/)?.[1];
-    assert.ok(cssLiteral && classLiteral, 'host InputBar stylesheet and class names must be discoverable');
-    inputBarCss = new Script(cssLiteral).runInNewContext();
-    classes = new Script('(' + classLiteral + ')').runInNewContext();
-  } finally { asar.close(); }
+  const fixtureHost = createDsh03Host(asarPath, {
+    packages: ['@deepseek-ai/dsh-client-ui-conversation'],
+    expose: { '@deepseek-ai/dsh-client-ui-conversation': 'InputBar,InputBar_module_css_default' },
+  });
+  let browser, routes;
+  t.after(async () => { try { await browser?.close(); } finally { routes?.clear(); fixtureHost.close(); } });
+  const hostCss = fixtureHost.routes.get('/host.css')[1];
+  const conversationRoute = [...fixtureHost.routes.entries()].find(([key]) => key.includes(encodeURIComponent('@deepseek-ai/dsh-client-ui-conversation')) && key.endsWith('/client.js'))?.[1];
+  assert.ok(conversationRoute, 'real conversation registration route must exist');
+  const conversationSource = conversationRoute[1];
+  const classLiteral = conversationSource.match(/\bInputBar_module_css_default=(\{[^}]+\})/)?.[1];
+  assert.ok(classLiteral, 'host InputBar class names must be discoverable');
+  const classes = new Script('(' + classLiteral + ')').runInNewContext();
   const bundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
   const cssLiteral = bundle.match(/\bconst\s+CSS_TEXT\s*=\s*("(?:\\.|[^"\\])*")\s*;/)?.[1];
   assert.ok(cssLiteral, 'generated CSS_TEXT literal must exist');
@@ -3686,18 +4284,13 @@ test('composer input card uses the reference surfaces in hero and active session
     </div>
   </section>`;
   const html = `<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,">
-    <link rel="stylesheet" href="/host.css"><link rel="stylesheet" href="/vendor.css">
-    <link rel="stylesheet" href="/input-bar.css"><link rel="stylesheet" href="/plugin.css">
-    </head><body data-dsh-codex-style="fixture" style="margin:0">${composer('active')}${composer('hero')}</body></html>`;
-  const routes = new Map([
-    ['/', ['text/html', html]],
-    ['/host.css', ['text/css', hostCss]],
-    ['/vendor.css', ['text/css', vendorCss]],
-    ['/input-bar.css', ['text/css', inputBarCss]],
-    ['/plugin.css', ['text/css', JSON.parse(cssLiteral)]]
-  ]);
-  const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
-  t.after(() => browser.close());
+    <link rel="stylesheet" href="/host.css"><link rel="stylesheet" href="/plugin.css">
+    </head><body data-dsh-codex-style="fixture" style="margin:0">${composer('active')}${composer('hero')}
+    <script type="module">import '/host.js'; fixtureModules['@deepseek-ai/dsh-client-ui-conversation']; window.ready=true;</script></body></html>`;
+  routes = new Map(fixtureHost.routes);
+  routes.set('/', ['text/html', html]);
+  routes.set('/plugin.css', ['text/css', JSON.parse(cssLiteral)]);
+  browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
   const page = await browser.newPage({ viewport: { width: 900, height: 760 } });
   await page.route('http://composer-card.fixture/**', route => {
     const item = routes.get(new URL(route.request().url()).pathname);
@@ -3705,6 +4298,9 @@ test('composer input card uses the reference surfaces in hero and active session
     return route.fulfill({ contentType: item[0], body: item[1] });
   });
   await page.goto('http://composer-card.fixture/');
+  await page.waitForFunction(() => window.ready === true);
+  assert.equal(await page.locator('style[data-plugin="@deepseek-ai/dsh-client-ui-conversation"][data-path="src/client/skeleton/InputBar.module.css"]').count(), 1,
+    'the installed InputBar stylesheet retains its native DocumentStyles owner and path');
   const cards = page.locator('[data-composer-card]');
   const readCards = () => cards.evaluateAll(nodes => nodes.map(card => {
     const input = card.querySelector('[data-composer-input]');
@@ -3775,10 +4371,13 @@ test('composer input card uses the reference surfaces in hero and active session
   });
 });
 
-// Real SlotRegistry owns the hero entry and the independent factory child;
-// only directory RPCs and workspace adoption use in-memory deferred replies.
+// Renderer-owned isolated fixture: real SlotRegistry renders captured native
+// components, but the custom registrations inherit the renderer Loader owner.
+// Directory RPCs and workspace adoption use in-memory deferred replies.
 async function bootHeroWorkspaceFixture(options = {}) {
-  document.body.setAttribute('data-dsc-host-windows', options.hostVersion ?? '0.2.2-rc.5');
+  const hostVersion = options.hostVersion ?? '0.3.0-rc.1';
+  if (hostVersion) document.body.setAttribute('data-dsc-host-windows', hostVersion);
+  else document.body.removeAttribute('data-dsc-host-windows');
   if (options.auditPresentation) {
     const NativeObserver = window.MutationObserver;
     const audit = window.heroPresentationAudit = { created: 0, active: 0, callbacks: 0 };
@@ -3799,7 +4398,7 @@ async function bootHeroWorkspaceFixture(options = {}) {
       }
     };
   }
-  const modules = window.fixtureModules, loaded = new Map();
+  const modules = window.fixtureModules;
   // The truncated bootstrap has no app sprite bank. Keep the original host SVGs
   // so native selection checks and Add icons are visible, not only DOM nodes.
   const spriteBank = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -3812,24 +4411,18 @@ async function bootHeroWorkspaceFixture(options = {}) {
     spriteBank.appendChild(document.importNode(svg, true));
   }
   document.body.appendChild(spriteBank);
-  window.__ModuleLoader__ = { load: ({ id, factory }) => {
-    loaded.set(id, factory(Object.assign(name => {
-      if (loaded.has(name)) return loaded.get(name);
-      if (!Object.hasOwn(modules, name)) throw Error('Missing ' + name);
-      return modules[name];
-    }, { asset: name => '/assets/' + name })));
-  } };
-  for (const name of ['renderer', 'workspace', 'directory-picker-native', 'directory-picker-browse', 'plugin']) {
-    await import('/' + name + '.js');
-  }
-  const pick = name => loaded.get('@deepseek-ai/dsh-client-ui-' + name);
-  const P = loaded.get('@anthony/dsh-codex-style').fixture;
+  await import('/plugin.js');
+  const pick = name => modules['@deepseek-ai/dsh-client-ui-' + name];
+  const plugin = modules['@anthony/dsh-codex-style'];
+  const P = plugin.fixture;
   const W = pick('workspace').fixture;
   const R = modules.react, h = R.createElement;
   const { Context } = modules['@deepseek-ai/cordis'];
   const { createSnapshotStore: source } = modules['@deepseek-ai/dsh-client-store'];
-  const ctx = new Context();
-  await ctx.plugin({ apply: pick('renderer').apply }).await();
+  const rootContext = new Context();
+  rootContext.reflect.provide('modules', window.__dsh03System);
+  const rendererEntry = await window.__dsh03Apply(rootContext, '@deepseek-ai/dsh-client-ui-renderer');
+  const ctx = rendererEntry.fiber.ctx;
   const style = document.createElement('style');
   style.textContent = P.CSS_TEXT;
   document.head.append(style);
@@ -3865,6 +4458,7 @@ async function bootHeroWorkspaceFixture(options = {}) {
   ], pinnedSessionIds: [], archivedSessionIds: [], ungroupedSessionIds: [] });
   const owner = source({ open: Boolean(options.open), selectedId: 'p1', visible: true, incarnation: 0 });
   const panelInfo = source({ activePanelId: null });
+  const connectionState = source({});
   const sessions = source({ phase: 'ready', ids: ['fixture-main', 'fixture-other'], byId: {
     'fixture-main': { id: 'fixture-main', cwd: 'D:/fixture/p1', retainedBy: {} },
     'fixture-same': { id: 'fixture-same', cwd: 'D:/fixture/p1', retainedBy: {} },
@@ -3905,7 +4499,7 @@ async function bootHeroWorkspaceFixture(options = {}) {
     workspaces: { list, create: createWorkspace },
     sessions: { list: sessions, open: unexpectedNavigation },
     layout: { panelInfo, selectPanel: unexpectedNavigation },
-    connection: { state: source({}) },
+    connection: { state: connectionState },
     uiWorkspace: { pickDirectory, listDirectory, createDirectory,
       startSession: unexpectedNavigation, openWorkspace: unexpectedNavigation, openSession: unexpectedNavigation },
     pluginNavigation: { open: unexpectedNavigation }
@@ -3941,10 +4535,10 @@ async function bootHeroWorkspaceFixture(options = {}) {
   function ForgeFixture() {
     const [pending, setPending] = R.useState(false), [replacement, setReplacement] = R.useState(false);
     window.replaceBranch = () => { setPending(false); setReplacement(true); };
-    return h('div', { 'data-slot': 'conversation.hero.options' }, h('div', { 'data-forge-worktree': '' },
+    return h('div', { 'data-forge-worktree': '' },
       h('button', { key: String(replacement), disabled: pending, 'aria-haspopup': 'menu', 'aria-expanded': false,
         onClick: () => setPending(true) }, replacement ? '新基准分支' : '基准分支'),
-      h('input', { type: 'checkbox', 'aria-label': '使用工作树' })));
+      h('input', { type: 'checkbox', 'aria-label': '使用工作树' }));
   }
   function Hero({ renderSlot }) {
     const anchor = R.useRef(null), state = R.useSyncExternalStore(owner.subscribe, owner.getSnapshot);
@@ -3952,30 +4546,39 @@ async function bootHeroWorkspaceFixture(options = {}) {
       h('div', null,
         h('button', { ref: anchor, onClick: () => owner.set({ ...owner.getSnapshot(), open: true }) }, '宿主项目入口'),
         renderSlot(hero, { open: state.open, anchorRef: anchor, selectedId: state.selectedId, onPick, onClose }),
-        h('button', null, '标准模式'), h(ForgeFixture)));
+        h('button', null, '标准模式'), renderSlot('conversation.hero.options', {})));
   }
-  ctx.slots.register({ name: 'root', children: { [hero]: { kind: 'single', scope: 'root' } } },
+  ctx.slots.register({ name: 'root', children: {
+    [hero]: { kind: 'single', scope: 'root' }, 'conversation.hero.options': { kind: 'list', scope: 'root' }
+  } },
     function HeroFixtureRoot({ renderSlot }) {
       const state = R.useSyncExternalStore(owner.subscribe, owner.getSnapshot);
       return state.visible ? h(Hero, { key: state.incarnation, renderSlot }) : null;
     });
-  // The host entry keeps its child declaration even when the plugin wins.
-  ctx.slots.register({ name: hero, registrant: 'fixture-native-hero', locale: 'workspace',
-    children: { [originalHole]: { kind: 'single', scope: 'root' } },
-    inject: () => ({ createWorkspace, hooks: { directoryFlow: {
-      getSnapshot: () => ctx.slots.entries(originalHole).length > 0,
-      subscribe: listener => ctx.slots.subscribe(originalHole, listener)
-    } } })
-  }, W.WorkspacePicker);
-  let releaseFactory = options.factory !== false ? ctx.slots.registerFactory({
-    name: 'workspace.picker', scope: 'root', locale: 'workspace',
-    children: { [hole]: { kind: 'single', scope: 'root' } },
-    inject: () => ({ createWorkspace, hooks: { directoryFlow } })
-  }, W.WorkspacePickerFactory) : undefined;
+  ctx.slots.register({ name: 'conversation.hero.options', id: 'fixture-forge-worktree' }, ForgeFixture);
+  // Capture real components through their original registration factories.
+  // These named children are renderer-owned, not native Loader package scopes.
+  let workspaceScope, releaseFactory;
+  await ctx.plugin({ name: '@deepseek-ai/dsh-client-ui-workspace', inject: ['slots'], apply(scope) {
+    workspaceScope = scope;
+    scope.slots.register({ name: hero, locale: 'workspace',
+      children: { [originalHole]: { kind: 'single', scope: 'root' } },
+      inject: () => ({ createWorkspace, hooks: { directoryFlow: {
+        getSnapshot: () => scope.slots.entries(originalHole).length > 0,
+        subscribe: listener => scope.slots.subscribe(originalHole, listener)
+      } } })
+    }, W.WorkspacePicker);
+    if (options.factory !== false) releaseFactory = scope.slots.registerFactory({
+      name: 'workspace.picker', scope: 'root', locale: 'workspace',
+      children: { [hole]: { kind: 'single', scope: 'root' } },
+      inject: () => ({ createWorkspace, hooks: { directoryFlow } })
+    }, W.WorkspacePickerFactory);
+  } }).await();
   if (options.registrationScope) {
-    // Run the bundle's exact registration code under its actual plugin inject.
+    // Run the bundle's exact registration code with its declared plugin inject
+    // in this renderer-owned isolated fixture, not a plugin Loader entry.
     ctx.reflect.provide('theme', {});
-    await ctx.plugin({ inject: loaded.get('@anthony/dsh-codex-style').inject, apply: P.registerHero }).await();
+    await ctx.plugin({ name: '@anthony/dsh-codex-style', inject: plugin.inject, apply: P.registerHero }).await();
   } else {
     const HeroWorkspace = P.makeHeroWorkspace(ctx);
     const heroEntry = options.renderFactoryMissing
@@ -3983,10 +4586,14 @@ async function bootHeroWorkspaceFixture(options = {}) {
       : HeroWorkspace;
     ctx.slots.register({ name: hero, priority: -1, registrant: 'fixture-codex-hero' }, heroEntry);
   }
-  // The real browse module installs its own dictionaries. Its other slot
-  // injections wait for the absent sidebar declaration; mode switches below
-  // register only the actual occupant of this fixture's factory child.
-  await ctx.plugin({ inject: pick('directory-picker-browse').inject, apply: pick('directory-picker-browse').apply }).await();
+  // Real browse apply installs its dictionaries and factories in a renderer-owned
+  // child. Mode switches also register captured components under that owner.
+  const browse = await ctx.plugin({ name: '@deepseek-ai/dsh-client-ui-directory-picker-browse',
+    inject: pick('directory-picker-browse').inject, apply: pick('directory-picker-browse').apply });
+  await browse.await();
+  const directoryScopes = { browse: browse.ctx };
+  await ctx.plugin({ name: '@deepseek-ai/dsh-client-ui-directory-picker-native', inject: ['slots'],
+    apply(scope) { directoryScopes.native = scope; } }).await();
   let releaseDirectory;
   const setDirectoryMode = mode => {
     if (!['native', 'browse', 'none'].includes(mode)) throw Error('Unknown directory mode: ' + mode);
@@ -3994,11 +4601,12 @@ async function bootHeroWorkspaceFixture(options = {}) {
     releaseDirectory = undefined;
     if (options.factory === false || mode === 'none') return;
     releaseDirectory = mode === 'native'
-      ? ctx.slots.register({ name: hole, inject: () => ({ pick: pickDirectory }) }, pick('directory-picker-native').fixture.NativeDirectoryFlow)
-      : ctx.slots.register({ name: hole, locale: 'directory-browser', inject: () => ({ listDirectory, createDirectory }) },
+      ? directoryScopes.native.slots.register({ name: hole, inject: () => ({ pick: pickDirectory }) }, pick('directory-picker-native').fixture.NativeDirectoryFlow)
+      : directoryScopes.browse.slots.register({ name: hole, locale: 'directory-browser', inject: () => ({ listDirectory, createDirectory }) },
         pick('directory-picker-browse').fixture.BrowseDirectoryFlow);
   };
   setDirectoryMode('native');
+  window.__dsh03DocumentStyles.dispose();
   ctx.uiRenderer.mount(document.getElementById('fixture'));
 
   const setSelectedId = selectedId => owner.set({ ...owner.getSnapshot(), selectedId });
@@ -4046,7 +4654,7 @@ async function bootHeroWorkspaceFixture(options = {}) {
     setDirectoryMode,
     withdrawFactory() { releaseDirectory?.(); releaseDirectory = undefined; releaseFactory?.(); },
     restoreFactory() {
-      releaseFactory = ctx.slots.registerFactory({
+      releaseFactory = workspaceScope.slots.registerFactory({
         name: 'workspace.picker', scope: 'root', locale: 'workspace',
         children: { [hole]: { kind: 'single', scope: 'root' } },
         inject: () => ({ createWorkspace, hooks: { directoryFlow } })
@@ -4063,49 +4671,28 @@ async function bootHeroWorkspaceFixture(options = {}) {
       } };
       sessions.set({ ...snapshot, ids: Object.keys(byId), byId });
     },
-    updateConnection: () => ctx.connection.state.set({ connected: true, revision: Date.now() }),
+    updateConnection: () => connectionState.set({ connected: true, revision: Date.now() }),
     resetConnection: () => ctx.emit('connection/reset'),
     showHero: visible => owner.set({ ...owner.getSnapshot(), visible }),
     remountHero: () => owner.set({ ...owner.getSnapshot(), visible: true, incarnation: owner.getSnapshot().incarnation + 1 })
   };
 }
 
-// 使用真实浏览器 Tab 顺序与 MutationObserver；hero 使用真实 registry/factory，gear/view 保留独立外壳。
+// 使用真实浏览器 Tab 顺序与 MutationObserver；hero 在 renderer-owned isolated fixture 中使用真实 registry/factory。
 async function chromeMenuFixture(t, mode, options = {}) {
-  const asar = openModelPickerAsar(asarPath);
-  const heroRoutes = new Map();
-  let host, vendorName, vendor;
-  try {
-    const prefix = 'dsh/node_modules/@deepseek-ai/dsh-web-frontend/dist/assets/';
-    const assets = [...asar.files.keys()].filter(key => key.startsWith(prefix));
-    host = asar.read(assets.find(key => /^index-.*\.js$/.test(path.basename(key)))).toString('utf8');
-    const vendorKey = assets.find(key => /^vendor-.*\.js$/.test(path.basename(key)));
-    vendorName = path.basename(vendorKey);
-    vendor = asar.read(vendorKey);
-    const boot = host.match(/(?:const|let|var)\s+([$\w]+)=globalThis\.dshDesktopBoot/);
-    const table = host.match(/function ([$\w]+)\(\)\{return\{react:/);
-    assert.ok(boot && table, 'host module table must be discoverable');
-    host = host.slice(0, boot.index) + '\nwindow.fixtureModules=' + table[1] + '();';
-    if (mode === 'hero') {
-      for (const kind of ['index', 'vendor']) {
-        const key = assets.find(key => new RegExp('^' + kind + '-.*\\.css$').test(path.basename(key)));
-        heroRoutes.set('/' + kind + '.css', ['text/css', asar.read(key)]);
-      }
-      const expose = {
-        renderer: '', workspace: 'WorkspacePickerFactory, WorkspacePicker, zh, en',
-        'directory-picker-native': 'NativeDirectoryFlow', 'directory-picker-browse': 'BrowseDirectoryFlow'
-      };
-      for (const [name, symbols] of Object.entries(expose)) {
-        let body = asar.read('dsh/node_modules/@deepseek-ai/dsh-client-ui-' + name + '/lib/client.js').toString('utf8');
-        if (symbols) {
-          const marker = 'return module.exports}});';
-          assert.ok(body.includes(marker), 'fixture must expose the real ' + name + ' runtime');
-          body = body.replace(marker, 'module.exports.fixture={' + symbols + '};' + marker);
-        }
-        heroRoutes.set('/' + name + '.js', ['text/javascript', body]);
-      }
-    }
-  } finally { asar.close(); }
+  const packageId = name => '@deepseek-ai/dsh-client-ui-' + name;
+  const fixtureHost = createDsh03Host(asarPath, {
+    packages: ['primitives', ...(mode === 'hero'
+      ? ['workspace', 'directory-picker-native', 'directory-picker-browse'] : [])].map(packageId),
+    expose: mode === 'hero' ? {
+      [packageId('workspace')]: 'WorkspacePickerFactory, WorkspacePicker, zh, en',
+      [packageId('directory-picker-native')]: 'NativeDirectoryFlow',
+      [packageId('directory-picker-browse')]: 'BrowseDirectoryFlow'
+    } : {},
+  });
+  let browser, routes;
+  t.after(async () => { try { await browser?.close(); } finally { routes?.clear(); fixtureHost.close(); } });
+  routes = new Map(fixtureHost.routes);
   const productionBundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
   const registerSource = productionBundle.match(/  const register = \(scope, name, component, inject\) =>[\s\S]*?\n  \};/)?.[0];
   const heroRegistration = productionBundle.match(/  ctx\.inject\(\['workspaces'\][\s\S]*?\n  \/\/ 由宿主等待目录/)?.[0]?.replace(/\n  \/\/ 由宿主等待目录$/, '');
@@ -4115,20 +4702,25 @@ async function chromeMenuFixture(t, mode, options = {}) {
       + registerSource + '\n' + heroRegistration + '\n} }; return module.exports;');
   const html = mode === 'hero'
     ? '<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,">'
-      + '<link rel="stylesheet" href="/vendor.css"><link rel="stylesheet" href="/index.css">'
+      + '<link rel="stylesheet" href="/host.css">'
       + '</head><body data-dsh-codex-style="fixture"><div id="fixture"></div><script type="module">'
       + "import '/host.js';\nawait (" + bootHeroWorkspaceFixture.toString() + ')(' + JSON.stringify(options) + ');'
       + '</script></body></html>'
-    : `<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"></head>
+    : `<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/host.css"></head>
 <body data-dsh-codex-style="fixture"><div id="fixture"></div><script type="module">
 import '/host.js';
-let plugin;
-window.__ModuleLoader__ = {load: d => {
-  plugin = d.factory(Object.assign(id => fixtureModules[id], {asset: x => '/fixture-asset/' + x}));
-}};
 await import('/plugin.js');
+const plugin = fixtureModules['@anthony/dsh-codex-style'];
 const {makeHeroWorkspace, makeGearLauncher, Popover, CSS_TEXT} = plugin.fixture;
 const {createElement: h, useEffect, useRef, useState} = fixtureModules.react;
+const {Context} = fixtureModules['@deepseek-ai/cordis'];
+const {createSnapshotStore: source} = fixtureModules['@deepseek-ai/dsh-client-store'];
+const rootContext = new Context();
+rootContext.reflect.provide('modules', window.__dsh03System);
+const rendererEntry = await window.__dsh03Apply(rootContext, '@deepseek-ai/dsh-client-ui-renderer');
+const ctx = rendererEntry.fiber.ctx;
+const current = source({key: undefined, ctx, props: {}, hooks: {}, keyedHooks: {}});
+ctx.slots.installScope('session', {current, bindingSource: () => current, renderArea: (_binding, props) => props.children});
 const style = document.createElement('style');
 style.textContent = CSS_TEXT;
 document.head.append(style);
@@ -4142,11 +4734,25 @@ function View() {
 }
 const gearCalls = {profile: [], settings: [], footer: [], external: []};
 const profileRequests = [];
-const footerSubscriptions = new Set();
-let footerEntryCount = 0;
+const footerState = source({entries: 0, items: 0});
+const footerEntries = new Map();
+const setFooter = ({entries = 0, items = entries, hidden = false, drawer = false, opensDialog = false} = {}) => {
+  for (const [index, release] of footerEntries) if (index >= entries) { release(); footerEntries.delete(index); }
+  for (let index = 0; index < entries; index++) if (!footerEntries.has(index)) {
+    footerEntries.set(index, ctx.slots.register({name: 'sidebar.footer.action', id: 'fixture-footer-' + index, order: index},
+      function FooterAction({footer, openFooterDialog}) {
+        if (index >= footer.items) return null;
+        return h('div', {hidden: footer.hidden}, h('button', {onClick: () => {
+          gearCalls.footer.push(index);
+          if (footer.opensDialog) openFooterDialog();
+        }}, '第三方入口 ' + (index + 1)));
+      }));
+  }
+  footerState.set({entries, items, hidden, drawer, opensDialog});
+};
 let profileReply = {ok: true, value: {status: 'ready', value: {name: '测试账号', avatarUrl: '/unused-avatar'}}};
 const GearLauncher = makeGearLauncher({
-  modules: {manifest: {release: {version: '0.2.2-rc.5'}}},
+  modules: window.__dsh03System,
   locale: {getSnapshot: () => ({active: 'zh-CN'})},
   remote: {account: {getProfile: client => {
     gearCalls.profile.push(client);
@@ -4154,44 +4760,26 @@ const GearLauncher = makeGearLauncher({
     if (profileReply === 'defer') return new Promise(resolve => profileRequests.push(resolve));
     return Promise.resolve(profileReply);
   }}},
-  slots: {
-    entriesOfSlot: name => name === 'sidebar.footer.action' ? Array(footerEntryCount).fill({}) : [],
-    subscribe: (name, listener) => {
-      if (name !== 'sidebar.footer.action') throw new Error('unexpected slot: ' + name);
-      footerSubscriptions.add(listener);
-      return () => footerSubscriptions.delete(listener);
-    }
-  }
+  slots: ctx.slots
 });
-function Gear() {
+function Gear({renderSlot}) {
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [footer, setFooter] = useState({entries: 0, items: 0});
+  const footer = fixtureModules.react.useSyncExternalStore(footerState.subscribe, footerState.getSnapshot);
   const [footerDialog, setFooterDialog] = useState(false);
   const footerDialogControl = useRef(null);
   useEffect(() => { if (footerDialog) footerDialogControl.current?.focus(); }, [footerDialog]);
-  useEffect(() => {
-    footerEntryCount = footer.entries;
-    for (const listener of footerSubscriptions) listener();
-  }, [footer]);
   const [shortcut, setShortcut] = useState({keys: ['Ctrl', '+', ','], aria: 'Control+,'});
   const hostSettings = useRef(null);
   useEffect(() => { if (settingsOpen) hostSettings.current?.focus(); }, [settingsOpen]);
   window.gearFixture = {
     setShortcut, setSettingsOpen, calls: gearCalls,
-    setFooter: ({entries = 0, items = entries, hidden = false, drawer = false, opensDialog = false} = {}) => setFooter({entries, items, hidden, drawer, opensDialog}),
+    setFooter,
     setProfileReply: value => { profileReply = value; },
     resolveProfile: (index, value) => profileRequests[index](value)
   };
   return h(fixtureModules.react.Fragment, null,
     h('button', {style: {position: 'fixed', top: 8, right: 8}}, '菜单外部'),
-    h('div', {'data-slot': 'sidebar', 'data-sidebar-drawer': footer.drawer ? '' : undefined},
-      h('div', null, h('div', {'data-test-footer-host': ''},
-        h('div', {'data-slot': 'sidebar.footer.action'},
-          Array.from({length: footer.items}, (_, index) => h('div', {key: index, hidden: footer.hidden},
-            h('button', {onClick: () => {
-              gearCalls.footer.push(index);
-              if (footer.opensDialog) setFooterDialog(true);
-            }}, '第三方入口 ' + (index + 1)))))))),
+    renderSlot('sidebar', {footer, openFooterDialog: () => setFooterDialog(true)}),
     footerDialog && h('div', {role: 'dialog', 'aria-label': '第三方独立浮层'},
       h('button', {ref: footerDialogControl, onKeyDown: e => {
         if (e.key === 'Escape') {
@@ -4210,17 +4798,20 @@ if (Fixture === Gear) {
   document.body.dataset.dshCodexChrome = 'fixture';
   window.open = (...args) => { gearCalls.external.push(args); return null; };
 }
-fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture')).render(h(Fixture));
+ctx.slots.register({name: 'root', children: {sidebar: {kind: 'single', scope: 'root'}}},
+  function ChromeFixtureRoot({renderSlot}) { return h(Fixture, {renderSlot}); });
+ctx.slots.register({name: 'sidebar', children: {'sidebar.footer.action': {kind: 'list', scope: 'root'}}},
+  function Sidebar({renderSlot, footer, openFooterDialog}) {
+    return h('div', {key: footer.drawer ? 'drawer' : 'normal', 'data-sidebar-drawer': footer.drawer ? '' : undefined},
+      h('div', null, h('div', {'data-test-footer-host': ''},
+        renderSlot('sidebar.footer.action', {footer, openFooterDialog}))));
+  });
+window.__dsh03DocumentStyles.dispose();
+ctx.uiRenderer.mount(document.getElementById('fixture'));
 </script></body></html>`;
-  const routes = new Map([
-    ['/', ['text/html', html]],
-    ['/host.js', ['text/javascript', host]],
-    ['/plugin.js', ['text/javascript', bundle]],
-    ['/' + vendorName, ['text/javascript', vendor]],
-    ...heroRoutes
-  ]);
-  const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
-  t.after(() => browser.close());
+  routes.set('/', ['text/html', html]);
+  routes.set('/plugin.js', ['text/javascript', bundle]);
+  browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
   const page = await browser.newPage();
   page.setDefaultTimeout(mode === 'hero' ? 3000 : 5000);
   const heroErrors = [], heroRequests = [];
@@ -4253,7 +4844,7 @@ fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture')
     } catch (error) {
       throw new Error('Hero workspace fixture did not load: ' + heroErrors.join(' | '), { cause: error });
     }
-    assert.deepEqual(heroErrors, [], 'the real hero registry and factory assemble without errors');
+    assert.deepEqual(heroErrors, [], 'the real hero registry and captured factory assemble in a renderer-owned isolated fixture without errors');
   }
   if (mode === 'gear') {
     await page.waitForFunction(() => window.gearFixture);
@@ -4262,17 +4853,20 @@ fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture')
   return page;
 }
 
-test('hero workspace actual registration scope mounts the strip and native factory', { skip: modelPickerBrowserSkip }, async t => {
+test('hero workspace renderer-owned isolated fixture mounts the strip and captured factory', { skip: modelPickerBrowserSkip }, async t => {
   const page = await chromeMenuFixture(t, 'hero', { registrationScope: true });
-  assert.equal(await page.locator('[data-dsc-composer-context]').count(), 1, 'the gray strip survives the real injected scope');
+  assert.equal(await page.locator('[data-dsc-composer-context]').count(), 1, 'the gray strip survives the bundle\'s declared injection scope');
   await page.locator('[data-dsc-composer-context] > button').click();
   const menu = page.getByRole('menu').filter({ has: page.getByRole('menuitem', { name: /^添加工作区(?:…)?$/ }) });
   await menu.waitFor();
   assert.equal(await menu.getByRole('menuitem', { name: '隔离项目', exact: true }).count(), 1);
-  assert.equal(await menu.getByRole('menuitem', { name: /^添加工作区(?:…)?$/ }).count(), 1, 'the real native factory footer is retained');
+  assert.equal(await menu.getByRole('menuitem', { name: /^添加工作区(?:…)?$/ }).count(), 1, 'the captured workspace factory footer is retained');
+  assert.deepEqual(await page.locator('[data-slot-factory="workspace.picker"]').evaluateAll(nodes =>
+    nodes.map(node => node.getAttribute('data-plugin'))), ['@deepseek-ai/dsh-client-ui-renderer'],
+  'the captured workspace factory has the isolated fixture renderer owner, not native package ownership');
 });
 
-test('hero workspace add delegates once to the persistent host factory', { skip: modelPickerBrowserSkip }, async t => {
+test('hero workspace add delegates once to the persistent factory in a renderer-owned isolated fixture', { skip: modelPickerBrowserSkip }, async t => {
   const page = await chromeMenuFixture(t, 'hero');
   const trigger = page.locator('[data-dsc-composer-context] > button');
   await trigger.click();
@@ -4666,7 +5260,7 @@ async function openHeroBrowse(page) {
   return dialog;
 }
 for (const name of ['confirm', 'cancel', 'create adoption retry', 'new folder', 'new folder error retry', 'listing error recovery']) {
-  test('hero workspace add browse ' + name + ' uses real components', { skip: modelPickerBrowserSkip }, async t => {
+  test('hero workspace add browse ' + name + ' uses real components in a renderer-owned isolated fixture', { skip: modelPickerBrowserSkip }, async t => {
     const page = await chromeMenuFixture(t, 'hero');
     if (name === 'listing error recovery') await page.evaluate(() => window.heroWorkspaceFixture.failNextListing('listing denied'));
     const dialog = await openHeroBrowse(page);
@@ -4808,8 +5402,10 @@ test('hero workspace menu helper matches only a unique direct native anchor', as
 test('hero workspace native glyph seats preserve host nodes and native selection', { skip: modelPickerBrowserSkip }, async t => {
   const page = await chromeMenuFixture(t, 'hero');
   await page.locator('[data-dsc-composer-context] > button').click();
-  const menu = page.getByRole('menu');
+  const menu = page.locator('[data-menu-popup][data-dsc-hero-workspace-menu]');
   await menu.waitFor();
+  assert.equal(await menu.locator(':scope > [data-search-field]').count(), 1, 'the native search field remains in the popup');
+  assert.equal(await menu.locator(':scope > [role="menu"]').count(), 1, 'one native menu owns the presentation sections');
   const selected = menu.getByRole('menuitem', { name: '隔离项目', exact: true });
   assert.equal(await selected.locator('svg[data-icon="dsw-icon-check-outline-regular"]').count(), 1);
   assert.equal(await selected.locator('svg[data-icon="dsw-icon-check-outline-regular"]').evaluate(svg => svg.getBBox().width > 0), true);
@@ -4819,12 +5415,14 @@ test('hero workspace native glyph seats preserve host nodes and native selection
     'the native folder receives one owned replacement glyph');
   const beforeClose = await menu.evaluate(el => {
     const glyphs = Array.from(el.querySelectorAll('svg[data-icon="dsw-icon-folder-close-regular"]'));
-    window.heroNativeMenu = { el, glyphs, parents: glyphs.map(svg => svg.parentElement),
-      buttons: Array.from(el.querySelectorAll('button')), children: Array.from(el.children) };
+    const items = el.querySelector(':scope > [role="menu"]');
+    window.heroNativeMenu = { el, items, glyphs, parents: glyphs.map(svg => svg.parentElement),
+      buttons: Array.from(el.querySelectorAll('button')), children: Array.from(el.children),
+      sections: Array.from(items.children) };
     return { label: el.getAttribute('aria-label'), side: el.getAttribute('data-anchor-side'),
       marked: el.hasAttribute('data-dsc-hero-workspace-menu'),
-      list: el.querySelector('[data-dsc-hero-workspace-list]')?.parentElement === el,
-      footer: el.querySelector('[data-dsc-hero-workspace-footer]')?.parentElement === el,
+      list: el.querySelector('[data-dsc-hero-workspace-list]')?.parentElement === items,
+      footer: el.querySelector('[data-dsc-hero-workspace-footer]')?.parentElement === items,
       hidden: glyphs.every(svg => getComputedStyle(svg).display === 'none'),
       seats: el.querySelectorAll('[data-dsc-hero-project-glyph-seat]').length };
   });
@@ -4832,14 +5430,15 @@ test('hero workspace native glyph seats preserve host nodes and native selection
   await page.keyboard.press('Escape');
   await menu.waitFor({ state: 'detached' });
   assert.deepEqual(await page.evaluate(() => {
-    const { el, glyphs, parents, buttons, children } = window.heroNativeMenu;
+    const { el, items, glyphs, parents, buttons, children, sections } = window.heroNativeMenu;
     return { label: el.getAttribute('aria-label'), side: el.getAttribute('data-anchor-side'),
       markers: el.querySelectorAll('[data-dsc-hero-project-native-glyph], [data-dsc-hero-project-glyph-seat], [data-dsc-hero-workspace-list], [data-dsc-hero-workspace-footer], [data-dsc-hero-workspace-add]').length,
       root: el.hasAttribute('data-dsc-hero-workspace-menu'),
       parents: glyphs.every((svg, i) => svg.parentElement === parents[i]),
       buttons: buttons.every((button, i) => el.querySelectorAll('button')[i] === button),
-      children: children.every((child, i) => el.children[i] === child) };
-  }), { label: null, side: 'bottom', markers: 0, root: false, parents: true, buttons: true, children: true });
+      children: children.every((child, i) => el.children[i] === child),
+      sections: sections.every((section, i) => items.children[i] === section) };
+  }), { label: null, side: 'bottom', markers: 0, root: false, parents: true, buttons: true, children: true, sections: true });
 });
 
 test('hero workspace presentation restores saved attributes on ambiguity signature changes close and unmount', { skip: modelPickerBrowserSkip }, async t => {
@@ -4901,7 +5500,7 @@ test('hero workspace presentation restores saved attributes on ambiguity signatu
   for (const change of ['version', 'folder', 'plus', 'role', 'anchor']) {
     await page.evaluate(change => {
       const { root, glyphs, add } = window.heroSaved;
-      if (change === 'version') document.body.dataset.dscHostWindows = '0.2.2-rc.6';
+      if (change === 'version') document.body.dataset.dscHostWindows = '0.3.0-rc.2';
       if (change === 'folder') glyphs[1].setAttribute('data-icon', 'dsw-icon-folder-unknown');
       if (change === 'plus') add.querySelector('svg').setAttribute('data-icon', 'dsw-icon-plus-unknown');
       if (change === 'role') root.setAttribute('role', 'listbox');
@@ -4911,7 +5510,7 @@ test('hero workspace presentation restores saved attributes on ambiguity signatu
     await assertRestored();
     await page.evaluate(change => {
       const { root, glyphs, add } = window.heroSaved;
-      if (change === 'version') document.body.dataset.dscHostWindows = '0.2.2-rc.5';
+      if (change === 'version') document.body.dataset.dscHostWindows = '0.3.0-rc.1';
       if (change === 'folder') glyphs[1].setAttribute('data-icon', 'dsw-icon-folder-close-regular');
       if (change === 'plus') add.querySelector('svg').setAttribute('data-icon', 'dsw-icon-plus-outline-regular');
       if (change === 'role') root.setAttribute('role', 'menu');
@@ -4967,12 +5566,14 @@ test('hero workspace presentation has one open observer without self loops or re
   assert.equal(await page.evaluate(() => window.heroPresentationAudit.created), 4, 'one observer per open interval');
 });
 
-for (const hostVersion of ['0.2.2-rc.6', '']) {
+for (const hostVersion of ['0.3.0-rc.2', '']) {
   test('hero workspace presentation fails closed for host marker ' + (hostVersion || 'missing'), { skip: modelPickerBrowserSkip }, async t => {
     const page = await chromeMenuFixture(t, 'hero', { hostVersion });
     await page.locator('[data-dsc-composer-context] > button').click();
-    const menu = page.getByRole('menu');
+    const menu = page.locator('body > [data-menu-popup][data-menu-material]');
     await menu.waitFor();
+    assert.equal(await menu.locator(':scope > [data-search-field]').count(), 1);
+    assert.equal(await menu.locator(':scope > [role="menu"]').count(), 1);
     assert.equal(await menu.getAttribute('aria-label'), null);
     assert.equal(await menu.getAttribute('data-anchor-side'), 'bottom');
     assert.equal(await page.locator('[data-dsc-hero-workspace-menu], [data-dsc-hero-project-glyph-seat]').count(), 0);
@@ -5001,7 +5602,7 @@ test('hero workspace menu geometry keeps native footer outside scrolling in both
   await page.setViewportSize({ width: 900, height: 760 });
   await page.evaluate(() => { document.getElementById('fixture').style.paddingTop = '380px'; });
   await trigger.click();
-  const menu = page.getByRole('menu');
+  const menu = page.locator('[data-menu-popup][data-dsc-hero-workspace-menu]');
   await menu.waitFor();
   const geometry = await menu.evaluate(el => {
     const css = getComputedStyle(el), box = el.getBoundingClientRect();
@@ -5081,7 +5682,7 @@ test('project visual parity: composer project picker uses the closed folder divi
   const trigger = page.locator('.dsc-composer-context').getByRole('button', { name: '隔离项目' });
   assert.equal(await trigger.locator('svg').getAttribute('viewBox'), '0 0 20 20');
   await trigger.click();
-  const menu = page.getByRole('menu', { name: '选择项目' });
+  const menu = page.locator('[data-menu-popup][data-dsc-hero-workspace-menu]');
   const option = menu.getByRole('menuitem', { name: '隔离项目', exact: true });
   await option.waitFor();
   assert.equal(await option.locator('svg[data-icon="dsw-icon-check-outline-regular"]').count(), 1);
@@ -5123,7 +5724,7 @@ test('hero project strip uses primary ink only for resolved projects', { skip: m
   await trigger.hover();
   assert.deepEqual(await projectInk(), black);
   await trigger.click();
-  const menu = page.getByRole('menu', { name: '选择项目' });
+  const menu = page.locator('[data-menu-popup][data-dsc-hero-workspace-menu]');
   await menu.waitFor();
   assert.equal(await trigger.getAttribute('aria-expanded'), 'true');
   assert.deepEqual(await projectInk(), black);
@@ -5184,7 +5785,7 @@ test('settings launcher: uses host profile and shortcut', { skip: modelPickerBro
   const id = await gear.getAttribute('aria-controls');
   assert.ok(id);
   assert.equal(await menu.getAttribute('id'), id);
-  assert.deepEqual(await page.evaluate(() => window.gearFixture.calls.profile.map(({version, locale}) => [version, locale])), [['0.2.2-rc.5', 'zh-CN']]);
+  assert.deepEqual(await page.evaluate(() => window.gearFixture.calls.profile.map(({version, locale}) => [version, locale])), [['0.3.0-rc.1', 'zh-CN']]);
   const settings = menu.getByRole('menuitem', { name: '设置', exact: true });
   assert.equal(await settings.getAttribute('aria-keyshortcuts'), 'Control+,');
   await page.evaluate(() => window.gearFixture.setShortcut({ keys: ['Ctrl', '+', 'K'], aria: 'Control+K' }));
@@ -5267,7 +5868,7 @@ test('settings launcher: fits beside the gear', { skip: modelPickerBrowserSkip }
 
   const setFooter = options => page.evaluate(options => window.gearFixture.setFooter(options), options);
   await setFooter({entries: 2, items: 1, hidden: true});
-  await page.locator('[data-slot="sidebar.footer.action"] > [hidden]').waitFor({state: 'attached'});
+  await page.locator('[data-slot="sidebar.footer.action"] > [data-slot-item][data-plugin] > [hidden]').waitFor({state: 'attached'});
   assert.equal(await group.count(), 0, 'hidden contribution does not activate the footer');
   await setFooter({entries: 2});
   await group.waitFor();
@@ -5657,31 +6258,19 @@ test('chrome menus: Escape from the view launcher closes its open menu', { skip:
 });
 
 async function archiveSettingsBrowser(t, deviceScaleFactor = 1, withCommandMenus = false) {
-  const asar = openModelPickerAsar(asarPath);
-  const routes = new Map();
-  try {
-    const prefix = 'dsh/node_modules/@deepseek-ai/dsh-web-frontend/dist/assets/';
-    const asset = pattern => [...asar.files.keys()].find(key => key.startsWith(prefix) && pattern.test(path.basename(key)));
-    const index = asar.read(asset(/^index-.*\.js$/)).toString('utf8');
-    const boot = index.match(/(?:const|let|var)\s+([$\w]+)=globalThis\.dshDesktopBoot/);
-    const table = index.match(/function ([$\w]+)\(\)\{return\{react:/);
-    assert.ok(boot && table, 'host module table must be discoverable');
-    const vendor = asset(/^vendor-.*\.js$/);
-    routes.set('/host.js', ['text/javascript', index.slice(0, boot.index) + '\nwindow.fixtureModules=' + table[1] + '();']);
-    routes.set('/' + path.basename(vendor), ['text/javascript', asar.read(vendor)]);
-    routes.set('/host.css', ['text/css', asar.read(asset(/^index-.*\.css$/))]);
-    routes.set('/vendor.css', ['text/css', asar.read(asset(/^vendor-.*\.css$/))]);
-  } finally { asar.close(); }
+  const fixtureHost = createDsh03Host(asarPath, { packages: ['@deepseek-ai/dsh-client-ui-primitives'] });
+  let browser, routes;
+  t.after(async () => { try { await browser?.close(); } finally { routes?.clear(); fixtureHost.close(); } });
+  routes = new Map(fixtureHost.routes);
   const bundle = (await readFile(new URL('../lib/client.js', import.meta.url), 'utf8')).replace(
     '    return module.exports;',
     'module.exports.fixture = { registerArchiveSettings, makeSidebarChrome, makeNavigationRail, createSidebarPinMenu, createSidebarPresentation, createArchiveFlow, createArchiveNotice, ArchiveNotice, ArchiveConfirmation, createSystemNotificationsFormSource: typeof createSystemNotificationsFormSource === "function" && createSystemNotificationsFormSource, createNotificationSource: typeof createNotificationSource === "function" && createNotificationSource, CSS_TEXT }; return module.exports;'
   );
-  const html = `<!doctype html><html lang="zh"><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/host.css"><link rel="stylesheet" href="/vendor.css"></head>
+  const html = `<!doctype html><html lang="zh"><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/host.css"></head>
 <body data-dsh-codex-style="fixture" data-dsc-color-scheme="light"><main id="fixture"></main><script type="module">
 import '/host.js';
-let plugin;
-window.__ModuleLoader__={load:d=>plugin=d.factory(Object.assign(id=>{if(!(id in fixtureModules))throw Error('Missing '+id);return fixtureModules[id];},{asset:x=>'/fixture-asset/'+x}))};
 await import('/plugin.js');
+const plugin=fixtureModules['@anthony/dsh-codex-style'];
 const {registerArchiveSettings,makeSidebarChrome,makeNavigationRail,createSidebarPinMenu,createSidebarPresentation,createArchiveFlow,createArchiveNotice,ArchiveNotice,ArchiveConfirmation,createSystemNotificationsFormSource,createNotificationSource,CSS_TEXT}=plugin.fixture;
 const React=fixtureModules.react,h=React.createElement;
 const {Switch}=fixtureModules['@deepseek-ai/dsh-client-ui-primitives'];
@@ -6010,8 +6599,7 @@ root.render(h(Fixture));
 </script></body></html>`;
   routes.set('/fixture/', ['text/html', html]);
   routes.set('/plugin.js', ['text/javascript', bundle]);
-  const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
-  t.after(() => browser.close());
+  browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
   const page = await browser.newPage({ viewport: { width: 900, height: 660 }, deviceScaleFactor });
   page.setDefaultTimeout(5000);
   const errors = [];
@@ -7496,28 +8084,18 @@ test('floating sidebar preserves the notification inbox when a command menu clos
 });
 
 async function headerOpticalBrowser(t, { withHostTheme = false } = {}) {
-  const routes = new Map();
-  const asar = openModelPickerAsar(asarPath);
-  try {
-    const prefix = 'dsh/node_modules/@deepseek-ai/dsh-web-frontend/dist/assets/';
-    const asset = regex => [...asar.files.keys()].find(key => key.startsWith(prefix) && regex.test(path.basename(key)));
-    const index = asar.read(asset(/^index-.*\.js$/)).toString('utf8');
-    const boot = index.match(/(?:const|let|var)\s+([$\w]+)=globalThis\.dshDesktopBoot/);
-    const table = index.match(/function ([$\w]+)\(\)\{return\{react:/);
-    assert.ok(boot && table, 'host module table must be discoverable');
-    const vendor = asset(/^vendor-.*\.js$/);
-    routes.set('/host.js', ['text/javascript', index.slice(0, boot.index) + '\nwindow.fixtureModules=' + table[1] + '();']);
-    routes.set('/' + path.basename(vendor), ['text/javascript', asar.read(vendor)]);
-    routes.set('/host.css', ['text/css', asar.read(asset(/^index-.*\.css$/))]);
-    routes.set('/vendor.css', ['text/css', asar.read(asset(/^vendor-.*\.css$/))]);
-    if (withHostTheme) routes.set('/host-theme.css', ['text/css', readHostThemeSheets(asar)]);
-    const entry = 'dsh/node_modules/@deepseek-ai/dsh-client-ui-conversation/lib/client.js';
-    const host = asar.read(entry).toString('utf8');
-    const exportAnchor = 'exports.Config=Config;';
-    assert.ok(host.includes(exportAnchor), 'host conversation export must be discoverable');
-    routes.set('/conversation.js', ['text/javascript', host.replace(exportAnchor,
-      'exports.fixture={ConversationHeader,ConversationSessionHeader};' + exportAnchor)]);
-  } finally { asar.close(); }
+  const fixtureHost = createDsh03Host(asarPath, {
+    packages: ['@deepseek-ai/dsh-client-ui-conversation'],
+    expose: { '@deepseek-ai/dsh-client-ui-conversation': 'ConversationHeader,ConversationSessionHeader' },
+  });
+  let browser, routes;
+  t.after(async () => { try { await browser?.close(); } finally { routes?.clear(); fixtureHost.close(); } });
+  routes = new Map(fixtureHost.routes);
+  if (withHostTheme) {
+    const asar = openModelPickerAsar(asarPath);
+    try { routes.set('/host-theme.css', ['text/css', readHostThemeSheets(asar)]); }
+    finally { asar.close(); }
+  }
 
   const raw = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
   const returnAnchor = '    return module.exports;';
@@ -7527,15 +8105,7 @@ async function headerOpticalBrowser(t, { withHostTheme = false } = {}) {
 
   async function setup() {
     await import('/host.js');
-    const modules = { ...window.fixtureModules };
-    const requireModule = Object.assign(id => {
-      if (!(id in modules)) throw Error('Missing ' + id);
-      return modules[id];
-    }, { asset: value => '/fixture-asset/' + value });
-    window.__ModuleLoader__ = { load: definition => {
-      modules[definition.id] = definition.factory(requireModule);
-    } };
-    await import('/conversation.js');
+    const modules = window.fixtureModules;
     await import('/plugin.js');
     const P = modules['@anthony/dsh-codex-style'].fixture;
     const C = modules['@deepseek-ai/dsh-client-ui-conversation'].fixture;
@@ -7595,13 +8165,12 @@ async function headerOpticalBrowser(t, { withHostTheme = false } = {}) {
   }
 
   const html = '<!doctype html><html lang="zh-CN" data-platform="win32"><meta charset="utf-8">' +
-    '<link rel="stylesheet" href="/host.css"><link rel="stylesheet" href="/vendor.css">' +
+    '<link rel="stylesheet" href="/host.css">' +
     (withHostTheme ? '<link rel="stylesheet" href="/host-theme.css">' : '') +
     '<body data-dsh-codex-style="fixture" data-dsc-color-scheme="light" style="background:#fff">' +
     '<main id="fixture"></main><script type="module">await (' + setup.toString() + ')()</script>';
   routes.set('/', ['text/html', html]);
-  const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
-  t.after(() => browser.close());
+  browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
   const page = await browser.newPage({ viewport: { width: 1501, height: 200 }, deviceScaleFactor: 1 });
   page.setDefaultTimeout(5000);
   const errors = [];
@@ -7618,11 +8187,11 @@ async function headerOpticalBrowser(t, { withHostTheme = false } = {}) {
 }
 
 
-async function conversationSurfaceBrowser(t) {
+async function conversationSurfaceBrowser(t, { nativeSurfaces = false } = {}) {
   const { page, errors } = await headerOpticalBrowser(t, { withHostTheme: true });
   const { BODY_CSS_TEXT } = await loadClientExports('BODY_CSS_TEXT');
   await page.setViewportSize({ width: 1501, height: 700 });
-  await page.evaluate(({ html, bodyCss }) => {
+  await page.evaluate(async ({ html, bodyCss, nativeSurfaces }) => {
     const fixture = document.getElementById('fixture');
     fixture.dataset.slot = 'conversation.header'; fixture.style.display = 'contents';
     const shell = document.createElement('div'); shell.innerHTML = html;
@@ -7633,21 +8202,88 @@ async function conversationSurfaceBrowser(t) {
     document.body.setAttribute('data-dsc-codex-body', '');
     const style = document.createElement('style'); style.textContent = bodyCss; document.head.append(style);
     document.getElementById('surface-center').style.background = 'var(--dsw-alias-bg-base)';
-    // Exercise the installed rc.5 fence's own radius variables and sticky layer.
-    const fence = document.getElementById('surface-code');
-    fence.classList.add('_block_kjs70_4', '_card_kjs70_107');
-    fence.firstElementChild.className = '_bannerWrap_kjs70_24';
-    fence.querySelector('[data-code-block-banner]').className = '_banner_kjs70_24';
-    fence.querySelector('[data-code-block-content]').className = '_content_kjs70_81';
-    document.getElementById('surface-bubble-probe').className = '_bubble_1sgyj_1';
-    const copy = document.createElement('button');
-    copy.type = 'button'; copy.textContent = '复制代码';
-    copy.onclick = () => { window.surfaceCopyClicked = true; };
-    fence.querySelector('[data-code-block-banner]').append(copy);
-    // Host inline-code selector expects a paragraph inside the Markdown root.
-    for (const id of ['surface-inline', 'surface-outside']) {
-      const code = document.getElementById(id), paragraph = document.createElement('p');
-      code.replaceWith(paragraph); paragraph.append(code);
+    if (nativeSurfaces) {
+      const React = window.fixtureModules.react, h = React.createElement;
+      const { createRoot } = window.fixtureModules['react-dom/client'];
+      const primitives = window.fixtureModules['@deepseek-ai/dsh-client-ui-primitives'];
+      if (typeof primitives?.MarkdownText !== 'object' || typeof primitives?.CodeBlock !== 'function' ||
+          typeof primitives?.UserMessageBubble !== 'function') {
+        throw Error('rc1 conversation primitives are unavailable');
+      }
+      const response = document.querySelector('[data-chat-flow-kind="assistant-step"]');
+      const codeHost = document.getElementById('surface-code');
+      const bubbleHost = document.getElementById('surface-bubble-probe');
+      const outsideHost = document.querySelector('#surface-outside')?.parentElement;
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: async text => { window.surfaceCopyClicked = text === 'fenced code'; } }
+      });
+      response.className = '';
+      response.replaceChildren();
+      const markdownHost = document.createElement('div');
+      codeHost.removeAttribute('id');
+      codeHost.replaceChildren();
+      response.append(markdownHost, codeHost);
+      bubbleHost.removeAttribute('id');
+      bubbleHost.removeAttribute('data-message-bubble');
+      bubbleHost.replaceChildren();
+      outsideHost.className = '';
+      outsideHost.replaceChildren();
+      createRoot(markdownHost).render(h(primitives.MarkdownText, { text: '`code`' }));
+      createRoot(codeHost).render(h(primitives.CodeBlock, {
+        code: 'fenced code', lang: 'js', copyLabel: '复制代码', copiedLabel: '已复制',
+        toolbarLabels: { wrapLabel: '换行', unwrapLabel: '取消换行', codeLabel: '代码' }
+      }));
+      createRoot(bubbleHost).render(h(primitives.UserMessageBubble, {
+        'data-message-bubble': true
+      }, '气泡测试'));
+      createRoot(outsideHost).render(h(primitives.MarkdownText, { text: '`非助手正文`' }));
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const inline = response.querySelector('code');
+      const fence = codeHost.firstElementChild;
+      const bubble = bubbleHost.firstElementChild;
+      const outside = outsideHost.querySelector('code');
+      const codeHeader = fence?.querySelector('[data-code-block-banner="true"]');
+      const copyButton = codeHeader?.querySelector('button[aria-label="复制代码"]');
+      const pre = fence?.querySelector('pre');
+      if (!inline || !fence || !bubble || !outside || !codeHeader || !copyButton || !pre) {
+        throw Error('rc1 conversation primitives did not render native surface DOM');
+      }
+      inline.id = 'surface-inline';
+      fence.id = 'surface-code';
+      bubble.id = 'surface-bubble-probe';
+      outside.id = 'surface-outside';
+      pre.id = 'surface-pre';
+      window.mountEmbeddedMarkdown = async () => {
+        const embedded = document.createElement('div');
+        embedded.setAttribute('data-conversation-content', '');
+        const embeddedResponse = document.createElement('div');
+        embeddedResponse.setAttribute('data-chat-group-part', 'response');
+        embedded.append(embeddedResponse);
+        document.getElementById('surface-flow').append(embedded);
+        createRoot(embeddedResponse).render(h(primitives.MarkdownText, { text: '`nested`' }));
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const embeddedCode = embeddedResponse.querySelector('code');
+        if (!embeddedCode) throw Error('embedded rc1 MarkdownText did not render');
+        embeddedCode.id = 'embedded-code';
+      };
+    } else {
+      // Exercise the installed rc.5 fence's own radius variables and sticky layer.
+      const fence = document.getElementById('surface-code');
+      fence.classList.add('_block_kjs70_4', '_card_kjs70_107');
+      fence.firstElementChild.className = '_bannerWrap_kjs70_24';
+      fence.querySelector('[data-code-block-banner]').className = '_banner_kjs70_24';
+      fence.querySelector('[data-code-block-content]').className = '_content_kjs70_81';
+      document.getElementById('surface-bubble-probe').className = '_bubble_1sgyj_1';
+      const copy = document.createElement('button');
+      copy.type = 'button'; copy.textContent = '复制代码';
+      copy.onclick = () => { window.surfaceCopyClicked = true; };
+      fence.querySelector('[data-code-block-banner]').append(copy);
+      // Host inline-code selector expects a paragraph inside the Markdown root.
+      for (const id of ['surface-inline', 'surface-outside']) {
+        const code = document.getElementById(id), paragraph = document.createElement('p');
+        code.replaceWith(paragraph); paragraph.append(code);
+      }
     }
     window.surfaceTheme = mode => {
       document.body.setAttribute('data-dsc-color-scheme', mode);
@@ -7658,7 +8294,8 @@ async function conversationSurfaceBrowser(t) {
       document.getElementById('surface-root').parentElement.dataset.slot = enabled ? 'main.fixture-global' : 'main.conversation';
     };
     window.surfaceStyle = enabled => document.body.toggleAttribute('data-dsh-codex-style', enabled);
-  }, { html: "<div id=\"surface-frame\" data-dsc-frame data-rightbar-collapsed\n     style=\"position:relative;display:grid;grid-template-columns:352px minmax(0,1fr);padding-top:40px\">\n  <aside data-dsc-sidebar-column></aside>\n  <div id=\"surface-center\" data-dsc-center-column style=\"overflow:hidden\">\n    <div id=\"surface-panel\">\n      <div data-slot=\"main\" style=\"display:contents\">\n        <div data-slot=\"main.conversation\" style=\"display:contents\">\n          <div id=\"surface-root\" data-phase=\"active\">\n            <!-- 移入现有 #fixture，作为 conversation.header 的 slot 包装 -->\n            <div id=\"surface-content\" data-conversation-content data-content-phase=\"active\" style=\"position:relative\">\n              <div data-slot=\"conversation.hero.frame\" style=\"display:contents\">\n                <div id=\"surface-scroll\" data-conversation-scroll style=\"max-height:112px;overflow-y:auto\">\n                  <div data-slot=\"conversation.session\" style=\"display:contents\">\n                    <div data-slot=\"conversation.view\" style=\"display:contents\">\n                      <div id=\"surface-flow\" data-chat-flow>\n                        <button id=\"surface-probe\" type=\"button\" style=\"display:block\">命中测试</button>\n                        <div data-chat-flow-kind=\"assistant-step\" data-chat-group-part=\"response\" class=\"_markdown_13jw0_5\">\n                          <code id=\"surface-inline\">code</code>\n                          <div class=\"md-code-block\" id=\"surface-code\">\n                            <div><div data-code-block-banner style=\"border-top-left-radius:var(--dsl-code-block-border-radius,10px)\">代码工具栏</div></div>\n                            <div data-code-block-content><pre><code id=\"surface-pre\">fenced code</code></pre></div>\n                          </div>\n                        </div>\n                        <div id=\"surface-bubble-probe\" data-message-bubble>气泡测试</div>\n                        <div class=\"_markdown_13jw0_5\"><code id=\"surface-outside\">非助手正文</code></div>\n                        <div style=\"height:300px\"></div>\n                      </div>\n                    </div>\n                  </div>\n                </div>\n              </div>\n            </div>\n          </div>\n        </div>\n      </div>\n    </div>\n  </div>\n  <div id=\"surface-handle\" data-side=\"sidebar\"\n       style=\"position:absolute;top:40px;bottom:0;left:348px;width:8px\"></div>\n</div>", bodyCss: BODY_CSS_TEXT });
+    window.surfaceNative = nativeSurfaces;
+  }, { html: "<div id=\"surface-frame\" data-dsc-frame data-rightbar-collapsed\n     style=\"position:relative;display:grid;grid-template-columns:352px minmax(0,1fr);padding-top:40px\">\n  <aside data-dsc-sidebar-column></aside>\n  <div id=\"surface-center\" data-dsc-center-column style=\"overflow:hidden\">\n    <div id=\"surface-panel\">\n      <div data-slot=\"main\" style=\"display:contents\">\n        <div data-slot=\"main.conversation\" style=\"display:contents\">\n          <div id=\"surface-root\" data-phase=\"active\">\n            <!-- 移入现有 #fixture，作为 conversation.header 的 slot 包装 -->\n            <div id=\"surface-content\" data-conversation-content data-content-phase=\"active\" style=\"position:relative\">\n              <div data-slot=\"conversation.hero.frame\" style=\"display:contents\">\n                <div id=\"surface-scroll\" data-conversation-scroll style=\"max-height:112px;overflow-y:auto\">\n                  <div data-slot=\"conversation.session\" style=\"display:contents\">\n                    <div data-slot=\"conversation.view\" style=\"display:contents\">\n                      <div id=\"surface-flow\" data-chat-flow>\n                        <button id=\"surface-probe\" type=\"button\" style=\"display:block\">命中测试</button>\n                        <div data-chat-flow-kind=\"assistant-step\" data-chat-group-part=\"response\" class=\"_markdown_13jw0_5\">\n                          <code id=\"surface-inline\">code</code>\n                          <div class=\"md-code-block\" id=\"surface-code\">\n                            <div><div data-code-block-banner style=\"border-top-left-radius:var(--dsl-code-block-border-radius,10px)\">代码工具栏</div></div>\n                            <div data-code-block-content><pre><code id=\"surface-pre\">fenced code</code></pre></div>\n                          </div>\n                        </div>\n                        <div id=\"surface-bubble-probe\" data-message-bubble>气泡测试</div>\n                        <div class=\"_markdown_13jw0_5\"><code id=\"surface-outside\">非助手正文</code></div>\n                        <div style=\"height:300px\"></div>\n                      </div>\n                    </div>\n                  </div>\n                </div>\n              </div>\n            </div>\n          </div>\n        </div>\n      </div>\n    </div>\n  </div>\n  <div id=\"surface-handle\" data-side=\"sidebar\"\n       style=\"position:absolute;top:40px;bottom:0;left:348px;width:8px\"></div>\n</div>", bodyCss: BODY_CSS_TEXT, nativeSurfaces });
   return { page, errors };
 }
 
@@ -7784,7 +8421,7 @@ test('conversation surfaces: Windows canvas and resize handle', { skip: modelPic
 });
 
 test('conversation surfaces: Markdown and bubble', { skip: modelPickerBrowserSkip }, async t => {
-  const { page, errors } = await conversationSurfaceBrowser(t);
+  const { page, errors } = await conversationSurfaceBrowser(t, { nativeSurfaces: true });
   const inline = page.locator('#surface-inline');
   for (const mode of ['light', 'dark']) {
     await page.evaluate(mode => { surfaceTheme(mode); surfaceStyle(false); }, mode);
@@ -7792,7 +8429,7 @@ test('conversation surfaces: Markdown and bubble', { skip: modelPickerBrowserSki
     assert.ok(parseFloat(original.borderBottomWidth) > 0);
     assert.notEqual(original.borderBottomColor, 'rgba(0, 0, 0, 0)');
     const outside = await readSurface(page.locator('#surface-outside'));
-    const pre = await readSurface(page.locator('#surface-pre'));
+    const pre = await readSurface(page.locator('#surface-code pre'));
     await page.evaluate(() => surfaceStyle(true));
     const current = await readSurface(inline);
     assert.equal(current.borderBottomWidth, original.borderBottomWidth);
@@ -7803,15 +8440,29 @@ test('conversation surfaces: Markdown and bubble', { skip: modelPickerBrowserSki
     assert.equal((await readSurface(page.locator('#surface-code [data-code-block-banner]'))).borderTopLeftRadius, radius);
     assert.equal((await readSurface(page.locator('#surface-code pre'))).borderBottomLeftRadius, radius);
     assert.equal(await page.locator('#surface-code > :first-child').evaluate(el => getComputedStyle(el).position), 'sticky');
-    await page.locator('#surface-code button').click();
+    await page.locator('#surface-code [data-code-block-banner] button[aria-label="复制代码"]').click();
     assert.equal(await page.evaluate(() => window.surfaceCopyClicked), true);
     assert.deepEqual(await readSurface(page.locator('#surface-outside')), outside);
-    const currentPre = await readSurface(page.locator('#surface-pre'));
+    const currentPre = await readSurface(page.locator('#surface-code pre'));
     // A zero-width border inherits currentColor when the main skin toggles;
     // compare actual paint and geometry, not an invisible border's text color.
-    delete currentPre.borderBottomColor; delete pre.borderBottomColor;
-    assert.deepEqual(currentPre, pre);
-    await page.evaluate(() => {
+    // The native sheet inherits the skin's conversation radius, so only its
+    // four corner values may change when the style is enabled.
+    const radiusFields = ['borderTopLeftRadius', 'borderTopRightRadius', 'borderBottomLeftRadius', 'borderBottomRightRadius'];
+    const comparablePre = value => {
+      const copy = { ...value };
+      delete copy.borderBottomColor;
+      delete copy.borderRadius;
+      for (const field of radiusFields) delete copy[field];
+      return copy;
+    };
+    assert.deepEqual(comparablePre(currentPre), comparablePre(pre));
+    assert.deepEqual(radiusFields.map(field => currentPre[field]), [
+      pre.borderTopLeftRadius, pre.borderTopRightRadius, radius, radius
+    ]);
+    assert.equal(currentPre.borderRadius, `0px 0px ${radius} ${radius}`);
+    await page.evaluate(async () => {
+      if (window.surfaceNative) return window.mountEmbeddedMarkdown();
       const embedded = document.createElement('div'); embedded.setAttribute('data-conversation-content', '');
       embedded.innerHTML = '<div data-chat-group-part="response" class="_markdown_13jw0_5"><p><code id="embedded-code">nested</code></p></div>';
       document.getElementById('surface-flow').append(embedded);
@@ -7881,31 +8532,25 @@ test('conversation header aligns folder ink with the current title', {
 });
 
 async function summaryBrowser(t, { deviceScaleFactor = 1, forgeResponse, defaultOpen = true, liveForge = false, livePanelResponse, changesResponse } = {}) {
-  const asar = openModelPickerAsar(asarPath);
-  const routes = new Map();
-  try {
-    const prefix = 'dsh/node_modules/@deepseek-ai/dsh-web-frontend/dist/assets/';
-    const asset = pattern => [...asar.files.keys()].find(key => key.startsWith(prefix) && pattern.test(path.basename(key)));
-    const index = asar.read(asset(/^index-.*\.js$/)).toString('utf8');
-    const boot = index.match(/(?:const|let|var)\s+([$\w]+)=globalThis\.dshDesktopBoot/);
-    const table = index.match(/function ([$\w]+)\(\)\{return\{react:/);
-    assert.ok(boot && table, 'host module table must be discoverable');
-    const vendor = asset(/^vendor-.*\.js$/);
-    routes.set('/host.js', ['text/javascript', index.slice(0, boot.index) + '\nwindow.fixtureModules=' + table[1] + '();']);
-    routes.set('/' + path.basename(vendor), ['text/javascript', asar.read(vendor)]);
-    routes.set('/host.css', ['text/css', asar.read(asset(/^index-.*\.css$/))]);
-    routes.set('/vendor.css', ['text/css', asar.read(asset(/^vendor-.*\.css$/))]);
-  } finally { asar.close(); }
-  const bundle = (await readFile(new URL('../lib/client.js', import.meta.url), 'utf8')).replace(
+  const fixtureHost = createDsh03Host(asarPath, { packages: ['@deepseek-ai/dsh-client-ui-primitives'] });
+  let browser, routes;
+  t.after(async () => { try { await browser?.close(); } finally { routes?.clear(); fixtureHost.close(); } });
+  routes = new Map(fixtureHost.routes);
+  const composerSource = await readFile(new URL('../src/session-summary.js', import.meta.url), 'utf8');
+  const composerBlock = /function summaryComposerSeat\([\s\S]*?(?=function useSummaryRemovedControlFocus\()/;
+  const sourceComposer = composerSource.match(composerBlock)?.[0];
+  assert.ok(sourceComposer, 'the summary fixture must exercise the current source composer lookup and observer');
+  const generatedBundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
+  assert.match(generatedBundle, composerBlock);
+  const bundle = generatedBundle.replace(composerBlock, () => sourceComposer).replace(
     '    return module.exports;',
-    'module.exports.fixture = { makeSessionSummaryEntry, createConversationHeaderPresenter, CSS_TEXT, SESSION_SUMMARY_CSS_TEXT, SESSION_SUMMARY_MESSAGES }; return module.exports;'
+    'module.exports.fixture = { makeSessionSummaryEntry, summaryComposerSeat, summaryEditableComposer, createConversationHeaderPresenter, CSS_TEXT, SESSION_SUMMARY_CSS_TEXT, SESSION_SUMMARY_MESSAGES }; return module.exports;'
   );
-  const html = `<!doctype html><html lang="zh"><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/host.css"><link rel="stylesheet" href="/vendor.css"></head>
+  const html = `<!doctype html><html lang="zh"><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/host.css"></head>
 <body data-dsh-codex-style="fixture" data-dsc-codex-header="" data-dsc-color-scheme="light"><main id="fixture"></main><script type="module">
 import '/host.js';
-let plugin;
-window.__ModuleLoader__={load:d=>plugin=d.factory(Object.assign(id=>{if(!(id in fixtureModules))throw Error('Missing '+id);return fixtureModules[id];},{asset:x=>'/fixture-asset/'+x}))};
 await import('/plugin.js');
+const plugin=fixtureModules['@anthony/dsh-codex-style'];
 const React=fixtureModules.react,h=React.createElement,P=plugin.fixture;
 const style=document.createElement('style');
 style.textContent=P.CSS_TEXT+'\\n'+P.SESSION_SUMMARY_CSS_TEXT+'\\n#fixture [data-composer-seat]{position:fixed;inset:auto 0 0;}';
@@ -8031,8 +8676,12 @@ function Fixture(){
         tabRow&&h('div',null,h('div',{role:'tablist','data-conversation-tabs':''},
           ...['chat','trajectory'].map((id,i)=>h('button',{type:'button',role:'tab','aria-selected':selected===id,onClick:()=>setSelected(id),key:id},['对话','轨迹'][i]))),
           h(ViewsMoreFixture)))),
-    h('div',{'data-conversation-content':'','data-conversation-session':sessionId},h('div',{'data-conversation-scroll':''},
-      h('div',{'data-composer-seat':''},h('div',{'data-composer-input':'',role:'textbox',contentEditable:true,suppressContentEditableWarning:true},'保留这段草稿')))),
+     h('div',{'data-slot-factory':'conversation.content'},
+       h('div',{'data-conversation-content':'','data-conversation-variant':'embedded','data-conversation-session':sessionId}),
+       h('div',{'data-conversation-content':'','data-conversation-variant':'main','data-conversation-session':'other-session'}),
+       h('div',{'data-conversation-content':'','data-conversation-variant':'main','data-conversation-session':sessionId},
+         h('div',{'data-conversation-scroll':''},
+           h('div',{'data-composer-seat':''},h('div',{'data-composer-input':'',role:'textbox',contentEditable:true,suppressContentEditableWarning:true},'保留这段草稿'))))),
     h('button',{type:'button',id:'outside',style:{position:'fixed',bottom:8,left:8}},'外部按钮'));
 }
 window.drafts=[];window.refreshes=[];window.opened=[];window.reviews=[];window.moreSelections=0;
@@ -8096,8 +8745,7 @@ fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture')
 </script></body></html>`;
   routes.set('/fixture/', ['text/html', html]);
   routes.set('/plugin.js', ['text/javascript', bundle]);
-  const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
-  t.after(() => browser.close());
+  browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
   const page = await browser.newPage({ viewport: { width: 870, height: 660 }, deviceScaleFactor });
   page.setDefaultTimeout(5000);
   const errors = [], requests = [], changeRequests = [], changeDiffRequests = [], forgeRequests = [];
@@ -8138,6 +8786,78 @@ fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture')
   return { page, toggle, panel, waitForPanel, errors, requests, changeRequests, changeDiffRequests, forgeRequests };
 }
 
+test('summary composer ignores same-session main previews under an unrelated nested header', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, panel, waitForPanel, errors } = await summaryBrowser(t);
+  await waitForPanel();
+  const selection = await page.evaluate(() => {
+    const P = fixtureModules['@anthony/dsh-codex-style'].fixture;
+    const marker = document.querySelector('[data-slot="conversation.session.header.utilities"] span[hidden]');
+    const header = marker.closest('[data-slot="conversation.header"]');
+    const root = header.parentElement;
+    const factory = [...root.children].find(node => node.matches('[data-slot-factory="conversation.content"]'));
+    const main = [...factory.children].find(node => node.dataset.conversationVariant === 'main' && node.dataset.conversationSession === 'a');
+    const seat = main.querySelector('[data-composer-seat]');
+    const foreign = document.createElement('section');
+    foreign.hidden = true;
+    foreign.innerHTML = '<div data-slot="conversation.header"><header data-window-drag><div data-slot-factory="conversation.content"></div></header></div>';
+    foreign.querySelector('[data-slot-factory]').append(main.cloneNode(true));
+    header.prepend(foreign);
+    const selected = P.summaryComposerSeat(marker, 'a');
+    return {
+      mainOrder: [...root.querySelectorAll('[data-conversation-content][data-conversation-variant="main"][data-conversation-session="a"]')].map(node => foreign.contains(node) ? 'preview' : 'root-owned'),
+      selectedPreview: foreign.contains(selected), selectedRootOwned: selected === seat,
+      selectedEditable: Boolean(P.summaryEditableComposer(marker, 'a')),
+      rootOwnedEditable: Boolean(P.summaryEditableComposer(marker, 'a', seat))
+    };
+  });
+  assert.deepEqual(selection, {
+    mainOrder: ['preview', 'root-owned'], selectedPreview: false, selectedRootOwned: true,
+    selectedEditable: true, rootOwnedEditable: true
+  });
+  const createOutput = panel.getByRole('button', { name: '创建输出内容', exact: true });
+  const addSource = panel.getByRole('button', { name: '前往输入框添加附件', exact: true });
+  await createOutput.waitFor();
+  await addSource.waitFor();
+  const panelNode = await panel.elementHandle();
+  const composer = page.locator('#fixture > [data-slot-factory="conversation.content"] > [data-conversation-content][data-conversation-variant="main"][data-conversation-session="a"] [data-composer-input]');
+  await composer.evaluate(node => { node.contentEditable = 'false'; });
+  await createOutput.waitFor({ state: 'detached' });
+  assert.equal(await addSource.count(), 0);
+  await composer.evaluate(node => { node.contentEditable = 'true'; });
+  await createOutput.waitFor();
+  await addSource.waitFor();
+  assert.equal(await panel.evaluate((node, original) => node === original, panelNode), true, 'composer observation must not remount the summary scope');
+  assert.deepEqual(await page.evaluate(() => window.refreshes), ['a']);
+  assert.deepEqual(errors, []);
+});
+
+test('summary composer fails closed for unknown root and factory wrappers', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, waitForPanel, errors } = await summaryBrowser(t);
+  await waitForPanel();
+  const result = await page.evaluate(() => {
+    const P = fixtureModules['@anthony/dsh-codex-style'].fixture;
+    const marker = document.querySelector('[data-slot="conversation.session.header.utilities"] span[hidden]');
+    const root = marker.closest('[data-slot="conversation.header"]').parentElement;
+    const factory = [...root.children].find(node => node.matches('[data-slot-factory="conversation.content"]'));
+    const main = [...factory.children].find(node => node.dataset.conversationVariant === 'main' && node.dataset.conversationSession === 'a');
+    const seat = main.querySelector('[data-composer-seat]');
+    const wrapper = document.createElement('section');
+    root.insertBefore(wrapper, factory);
+    wrapper.append(factory);
+    const unknownRoot = P.summaryComposerSeat(marker, 'a');
+    root.insertBefore(factory, wrapper);
+    wrapper.remove();
+    factory.insertBefore(wrapper, main);
+    wrapper.append(main);
+    const unknownFactory = P.summaryComposerSeat(marker, 'a');
+    factory.insertBefore(main, wrapper);
+    wrapper.remove();
+    return { unknownRoot: unknownRoot === null, unknownFactory: unknownFactory === null,
+      restored: P.summaryComposerSeat(marker, 'a') === seat, wrongSession: P.summaryComposerSeat(marker, 'other') === null };
+  });
+  assert.deepEqual(result, { unknownRoot: true, unknownFactory: true, restored: true, wrongSession: true });
+  assert.deepEqual(errors, []);
+});
 
 test('summary source names agree in preview and detail', { skip: modelPickerBrowserSkip }, async t => {
   const { page, panel, waitForPanel, errors, requests, changeRequests } = await summaryBrowser(t);
@@ -9393,8 +10113,8 @@ test('summary subagents keeps navigation and focus scoped during live changes', 
     ['d3', 'd2', 'd1', 'd0', 'r0', 'r1']);
   assert.deepEqual(await avatarIdentity(details), runningAvatar, 'completion keeps the running avatar identity');
   assert.deepEqual({ overview: overviewNames, detail: await names(details, ['r0', 'r1', 'd0']) }, {
-    overview: [['reviewer', 'reviewer'], ['Check focus', 'Check focus']],
-    detail: [['reviewer', 'reviewer'], ['Check focus', 'Check focus'], ['d0', 'd0']]
+    overview: [['Review changes', 'Review changes'], ['Check focus', 'Check focus']],
+    detail: [['Review changes', 'Review changes'], ['Check focus', 'Check focus'], ['d0', 'd0']]
   });
   await agent(details, 'r0').focus();
   await status(['r0', { running: true }]);
@@ -9630,48 +10350,22 @@ function readHostThemeSheets(asar) {
 }
 
 async function clientComponentFixture(t, expose, bootScript) {
-  const asar = openModelPickerAsar(asarPath);
-  let host, hostCss, vendorCss, vendorJs, vendorName;
-  try {
-    const prefix = 'dsh/node_modules/@deepseek-ai/dsh-web-frontend/dist/assets/';
-    const asset = pattern => [...asar.files.keys()].find(key => key.startsWith(prefix) && pattern.test(path.basename(key)));
-    const indexJs = asset(/^index-.*\.js$/), indexStyle = asset(/^index-.*\.css$/);
-    const vendorStyle = asset(/^vendor-.*\.css$/), vendorScript = asset(/^vendor-.*\.js$/);
-    assert.ok(indexJs && indexStyle && vendorStyle && vendorScript, 'host frontend assets must exist');
-    host = asar.read(indexJs).toString('utf8');
-    const boot = host.match(/(?:const|let|var)\s+([$\w]+)=globalThis\.dshDesktopBoot/);
-    const table = host.match(/function ([$\w]+)\(\)\{return\{react:/);
-    assert.ok(boot && table, 'host module table must be discoverable');
-    host = host.slice(0, boot.index) + `\nwindow.fixtureModules=${table[1]}();`;
-    hostCss = asar.read(indexStyle);
-    vendorCss = asar.read(vendorStyle);
-    vendorJs = asar.read(vendorScript);
-    vendorName = path.basename(vendorScript);
-  } finally { asar.close(); }
+  const fixtureHost = createDsh03Host(asarPath, { packages: ['@deepseek-ai/dsh-client-ui-primitives'] });
+  let browser, routes;
+  t.after(async () => { try { await browser?.close(); } finally { routes?.clear(); fixtureHost.close(); } });
 
   const bundle = (await readFile(new URL('../lib/client.js', import.meta.url), 'utf8'))
     .replace('    return module.exports;', `module.exports.fixture = { ${expose} }; return module.exports;`);
-  const html = `<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/host.css"><link rel="stylesheet" href="/vendor.css"></head><body data-dsh-codex-style="fixture" style="margin:0;background:#181818;color:#eee;font:14px/24px 'Segoe UI',sans-serif"><div id="fixture" style="padding:40px"></div><script type="module">
+  const html = `<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/host.css"></head><body data-dsh-codex-style="fixture" style="margin:0;background:#181818;color:#eee;font:14px/24px 'Segoe UI',sans-serif"><div id="fixture" style="padding:40px"></div><script type="module">
 import '/host.js';
-window.loaded={};
-window.__ModuleLoader__={load:definition=>window.loaded[definition.id]=definition.factory(Object.assign(id=>{
-  if(!(id in fixtureModules)) throw Error('Missing '+id);
-  return fixtureModules[id];
-},{asset:x=>'/fixture-asset/'+x}))};
 await import('/plugin.js');
-const React=fixtureModules.react,h=React.createElement,P=window.loaded['@anthony/dsh-codex-style'].fixture;
+const React=fixtureModules.react,h=React.createElement,P=fixtureModules['@anthony/dsh-codex-style'].fixture;
 ${bootScript}
 </script></body></html>`;
-  const routes = new Map([
-    ['/', ['text/html', html]],
-    ['/host.js', ['text/javascript', host]],
-    ['/plugin.js', ['text/javascript', bundle]],
-    ['/host.css', ['text/css', hostCss]],
-    ['/vendor.css', ['text/css', vendorCss]],
-    ['/' + vendorName, ['text/javascript', vendorJs]]
-  ]);
-  const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
-  t.after(() => browser.close());
+  routes = new Map(fixtureHost.routes);
+  routes.set('/', ['text/html', html]);
+  routes.set('/plugin.js', ['text/javascript', bundle]);
+  browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
   const page = await browser.newPage({ viewport: { width: 900, height: 760 } });
   page.setDefaultTimeout(5000);
   const errors = [], consoleErrors = [], failedRequests = [];
@@ -9950,44 +10644,36 @@ window.ready=true;
   assert.equal(await page.locator('[data-row="b"]').textContent(), 'running');
 });
 
-async function workspaceOverlayFixture(t, { showArchiveSettings = false, withHostCorners = false, withHostTheme = false, withPermission = false, mountWindow = null, hostWindows = {}, nativeMenuTargets, initialActive = true, auditTitleObservers = false } = {}) {
-  const asar = openModelPickerAsar(asarPath);
-  const routes = new Map();
-  let releaseVersion;
-  try {
-    const prefix = 'dsh/node_modules/@deepseek-ai/dsh-web-frontend/dist/assets/';
-    const asset = pattern => {
-      const key = [...asar.files.keys()].find(name => name.startsWith(prefix) && pattern.test(path.basename(name)));
-      assert.ok(key, String(pattern));
-      return { name: path.basename(key), body: asar.read(key) };
-    };
-    const host = asset(/^index-.*\.js$/).body.toString('utf8');
-    if (Object.keys(hostWindows).length) {
-      const packages = 'dsh/node_modules/@deepseek-ai/';
-      releaseVersion = JSON.parse(asar.read(packages + 'dsh-client-modules/package.json')).version;
-      for (const [name, expose] of Object.entries(hostWindows)) {
-        const entry = asar.read(packages + 'dsh-client-ui-' + name + '/lib/client.js').toString('utf8');
-        const marker = 'return module.exports}});';
-        assert.ok(entry.includes(marker), 'missing installed host factory marker: ' + name);
-        routes.set('/window-' + name + '.js', ['text/javascript', entry.replace(marker,
-          'module.exports.fixture={' + expose + '};' + marker)]);
-      }
-    }
+async function workspaceOverlayFixture(t, { showArchiveSettings = false, withHostCorners = false, withHostTheme = false, withPermission = false, mountWindow = null, hostWindows = {}, nativeMenuTargets, initialActive = true, auditTitleObservers = false, sourceArchiveHelper = false } = {}) {
+  const packageId = name => '@deepseek-ai/dsh-client-ui-' + name;
+  const fixtureHost = createDsh03Host(asarPath, {
+    packages: [packageId('primitives'), packageId('workspace'), ...Object.keys(hostWindows).map(packageId)],
+    expose: {
+      ...Object.fromEntries(Object.entries(hostWindows).map(([name, symbols]) => [packageId(name), symbols])),
+      ...(mountWindow ? { [packageId('renderer')]: 'createDocumentPortal,bindDocumentViewport' } : {}),
+    },
+  });
+  let browser, routes;
+  t.after(async () => { try { await browser?.close(); } finally { routes?.clear(); fixtureHost.close(); } });
+  routes = new Map(fixtureHost.routes);
+  const releaseVersion = fixtureHost.hostVersion;
+  if (withHostTheme || withHostCorners) {
+    const asar = openModelPickerAsar(asarPath);
+    try {
+      if (withHostTheme) routes.set('/host-theme.css', ['text/css', readHostThemeSheets(asar)]);
+      else routes.set('/host-corners.css', ['text/css', asar.read('dsh/node_modules/@deepseek-ai/dsh-client-ui-theme/src/styles/corner-shape.css')]);
+    } finally { asar.close(); }
+  }
 
-    const boot = host.match(/(?:const|let|var)\s+([$\w]+)=globalThis\.dshDesktopBoot/);
-    const table = host.match(/function ([$\w]+)\(\)\{return\{react:/);
-    assert.ok(boot && table, 'host module table must be discoverable');
-    routes.set('/host.js', ['text/javascript', host.slice(0, boot.index) + '\nwindow.fixtureModules=' + table[1] + '();']);
-    const vendor = asset(/^vendor-.*\.js$/);
-    routes.set('/' + vendor.name, ['text/javascript', vendor.body]);
-    routes.set('/host.css', ['text/css', asset(/^index-.*\.css$/).body]);
-    routes.set('/vendor.css', ['text/css', asset(/^vendor-.*\.css$/).body]);
-    if (withHostTheme) routes.set('/host-theme.css', ['text/css', readHostThemeSheets(asar)]);
-    else if (withHostCorners) routes.set('/host-corners.css', ['text/css', asar.read('dsh/node_modules/@deepseek-ai/dsh-client-ui-theme/src/styles/corner-shape.css')]);
-  } finally { asar.close(); }
-
-  const bundle = (await readFile(new URL('../lib/client.js', import.meta.url), 'utf8'))
+  let bundle = (await readFile(new URL('../lib/client.js', import.meta.url), 'utf8'))
     .replace('    return module.exports;', 'module.exports.fixture = { makeWorkspaceTree, CSS_TEXT, createArchiveFlow, createArchiveNotice, ArchiveNotice, ArchiveConfirmation, ArchiveSettingsSection, useWorkspaceView, useArchiveVisibility, makePermissionPicker, SkillsDetail, ImageAnnotationViewer, SKILLS_CSS_TEXT, IMAGE_ANNOTATIONS_CSS_TEXT, mountCodexTheme }; return module.exports;');
+  if (sourceArchiveHelper) {
+    const source = await readFile(new URL('../src/client.js', import.meta.url), 'utf8');
+    const helperBlock = text => text.match(/function hasBlockingArchiveWindow\(doc, ownPanel\) \{[\s\S]*?(?=\n\nfunction restoreArchiveFocus)/)?.[0];
+    const sourceHelper = helperBlock(source), bundleHelper = helperBlock(bundle);
+    assert.ok(sourceHelper && bundleHelper, 'archive helper source replacement seam must remain discoverable');
+    bundle = bundle.replace(bundleHelper, sourceHelper);
+  }
   routes.set('/plugin.js', ['text/javascript', bundle]);
   const titleAuditScript = auditTitleObservers ? `<script>
 window.__titleAudit={observers:0,targets:0,disconnects:0};
@@ -9997,21 +10683,13 @@ window.__titleAudit={observers:0,targets:0,disconnects:0};
   disconnect(){if(this.titleObserver)window.__titleAudit.disconnects+=1;return super.disconnect();}
 };})();
 </script>` : '';
-  routes.set('/', ['text/html', `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/host.css"><link rel="stylesheet" href="/vendor.css">${withHostTheme ? '<link rel="stylesheet" href="/host-theme.css">' : withHostCorners ? '<link rel="stylesheet" href="/host-corners.css">' : ''}</head><body data-dsh-codex-style="fixture" data-dsc-color-scheme="light" style="margin:0"><div id="fixture" style="width:min(320px, 100vw); margin-top:40px"></div>${titleAuditScript}<script type="module">
+  routes.set('/', ['text/html', `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/host.css">${withHostTheme ? '<link rel="stylesheet" href="/host-theme.css">' : withHostCorners ? '<link rel="stylesheet" href="/host-corners.css">' : ''}</head><body data-dsh-codex-style="fixture" data-dsc-color-scheme="light" style="margin:0"><div id="fixture" style="width:min(320px, 100vw); margin-top:40px"></div>${titleAuditScript}<script type="module">
 import '/host.js';
-const hostWindowModules=new Map();
-let plugin;
-window.__ModuleLoader__={load:d=>{
-  const value=d.factory(Object.assign(id=>{
-    if(hostWindowModules.has(id))return hostWindowModules.get(id);
-    if(!(id in fixtureModules))throw Error('Missing '+id);
-    return fixtureModules[id];
-  },{asset:x=>'/fixture-asset/'+x}));
-  if(d.id.startsWith('@deepseek-ai/dsh-client-ui-')) hostWindowModules.set(d.id,value);
-  else plugin=value;
-}};
-for (const name of ${JSON.stringify(Object.keys(hostWindows))}) await import('/window-'+name+'.js');
+const hostWindowModules=new Map(${JSON.stringify(Object.keys(hostWindows))}.map(name=>{
+  const id='@deepseek-ai/dsh-client-ui-'+name;return [id,fixtureModules[id]];
+}));
 await import('/plugin.js');
+const plugin=fixtureModules['@anthony/dsh-codex-style'];
 const React=fixtureModules.react,h=React.createElement;
 const {makeWorkspaceTree,CSS_TEXT,createArchiveFlow,createArchiveNotice,ArchiveNotice,ArchiveConfirmation,ArchiveSettingsSection,useWorkspaceView,useArchiveVisibility,makePermissionPicker}=plugin.fixture;
 const style=document.createElement('style');style.textContent=CSS_TEXT;document.head.append(style);
@@ -10150,8 +10828,7 @@ if (${Boolean(mountWindow)}) await (${mountWindow?.toString() ?? '() => {}'})(Re
 else overlayFixture.render(${initialActive});
 </script></body></html>`]);
 
-  const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
-  t.after(() => browser.close());
+  browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
   const page = await browser.newPage({ viewport: { width: 900, height: 640 }, reducedMotion: 'reduce' });
   page.setDefaultTimeout(5000);
   const errors = [];
@@ -11471,7 +12148,12 @@ function bootHostWindowGeometry(R, plugin, root, { style, pick, releaseVersion, 
         displayTitle: 'Original workspace', storedTitle: 'Original workspace' }, workspaces: [],
         renameWorkspace: rename, settleWorkspaceAction: close, t }),
       h(DirectoryBrowser, { open: window === 'directory', listDirectory, createDirectory, busy: false, t,
-        onOpen: path => { calls.choose.push(path); close(); }, onClose: close }),
+        labels: Object.fromEntries(['title', 'home', 'cancel', 'open', 'editPath', 'loading', 'truncated', 'showHidden']
+          .map(key => [key, t('browser.' + key)])),
+        create: { directory: createDirectory, labels: {
+          ...Object.fromEntries(['newFolder', 'folderName', 'untitledFolder', 'create'].map(key => [key, t('browser.' + key)])),
+          createIn: name => t('browser.createIn', { name }),
+        } }, onOpen: path => { calls.choose.push(path); close(); }, onClose: close }),
       window === 'wizard' && h(InstallDialog, { install, t, onClose: close, onToggleDetails: () => setDetailsOpen(old => !old),
         onRun: () => { calls.retry++; close(); }, onCancel: () => { calls.back++; close(); } }),
       archiveUI);
@@ -11535,8 +12217,8 @@ test('host window geometry: actual standard and risk dialogs fit inside the fram
 test('host window signatures: native name forms use compact fields only on the installed release', { skip: modelPickerBrowserSkip }, async t => {
   const { page } = await hostGeometryFixture(t);
   const marker = () => page.locator('body').getAttribute('data-dsc-host-windows');
-  assert.equal(await page.evaluate(() => hostWindowsFixture.releaseVersion), '0.2.2-rc.5');
-  assert.equal(await marker(), '0.2.2-rc.5');
+  assert.equal(await page.evaluate(() => hostWindowsFixture.releaseVersion), '0.3.0-rc.1');
+  assert.equal(await marker(), '0.3.0-rc.1');
   const fieldSelector = '.GAkraW_renameInput[data-modal-autofocus], .wnFoaW_renameInput[data-modal-autofocus]';
   const inline = page.getByRole('textbox', { name: 'Unrelated inline field' });
   const original = await inline.evaluate(node => getComputedStyle(node).height);
@@ -11560,7 +12242,7 @@ test('host window signatures: native name forms use compact fields only on the i
   const field = page.getByRole('dialog', { name: 'rename.session.title' }).locator(fieldSelector);
   const active = await measure(field);
 
-  for (const version of ['0.2.2-rc.6', null]) {
+  for (const version of ['0.3.0-rc.2', null]) {
     await page.evaluate(value => hostWindowsFixture.enable(value), version);
     assert.equal(await marker(), null);
     assert.notEqual((await measure(field))[0], active[0]);
@@ -11568,8 +12250,8 @@ test('host window signatures: native name forms use compact fields only on the i
   await page.evaluate(() => hostWindowsFixture.enable());
   assert.deepEqual(await measure(field), active);
   const unrelated = await field.evaluate(node => {
-    const wrapper = node.closest('._root_1ytzq_6').cloneNode(true);
-    wrapper.querySelector('._mask_1ytzq_18').className = 'fixture-next-host-mask';
+    const wrapper = node.closest('.YND1Ca_root[role="presentation"]').cloneNode(true);
+    wrapper.querySelector('.YND1Ca_mask[aria-hidden="true"]').className = 'fixture-next-host-mask';
     document.body.appendChild(wrapper);
     const height = getComputedStyle(wrapper.querySelector('input')).height;
     wrapper.remove();
@@ -11654,7 +12336,7 @@ test('host window geometry: real directory parent and child keep separate scroll
 test('host window geometry: real install wizard keeps its short-window actions reachable', { skip: modelPickerBrowserSkip }, async t => {
   const { page } = await hostGeometryFixture(t);
   const opener = page.getByRole('button', { name: 'wizard', exact: true });
-  const wizard = page.locator('._dialog_1ytzq_33.V7pFBG_installDialog:has(.V7pFBG_wizard)');
+  const wizard = page.locator('.YND1Ca_dialog.V7pFBG_installDialog:has(.V7pFBG_wizard)');
   const scroll = wizard.locator('.V7pFBG_wizardScroll');
   await opener.click();
   await wizard.waitFor();
@@ -11674,6 +12356,9 @@ test('host window geometry: real install wizard keeps its short-window actions r
 
 function bootHostWindowShell(R, plugin, root, { style, pick, releaseVersion, mountTheme, archive, archiveUI }) {
   const h = R.createElement;
+  const { createDocumentPortal } = fixtureModules['@deepseek-ai/dsh-client-ui-renderer'].fixture;
+  const Portal = createDocumentPortal(document);
+  const useDocumentPortal = () => Portal;
   const { ImageLightbox } = fixtureModules['@deepseek-ai/dsh-client-ui-primitives'];
   const { SettingsRoot } = pick('settings-general');
   const { ShortcutReference } = pick('shortcuts');
@@ -11762,7 +12447,10 @@ function bootHostWindowShell(R, plugin, root, { style, pick, releaseVersion, mou
       archiveUI,
       h('button', { onClick: event => archive.request('s1', [event.currentTarget]) }, 'Archive fixture chat'),
       h(SettingsRoot, {
-        wide: true, t, renderSlot, useStore: selector => selector(settings), reconnect: noop,
+        wide: true, t, renderSlot, useDocumentPortal,
+        renderFactorySlot: (name, props) => name === 'settings.section.view'
+          ? renderSlot('settings.section', {}, { only: props.id }) : null,
+        useStore: selector => selector(settings), reconnect: noop,
         useConnectionState: selector => selector('connected'), useSessions: selector => selector(readySession),
         useSections: selector => selector(sections), useOnboardingSteps: selector => selector([]),
         useDesktopUpdate: selector => selector({}), useShortcuts: selector => selector([]), openDesktopUpdate: noop,
@@ -11778,15 +12466,15 @@ function bootHostWindowShell(R, plugin, root, { style, pick, releaseVersion, mou
         t, edit, recording, describeBinding, platform: 'windows', runtime: 'web'
       }),
       active === 'platform' && h(PlatformOverlay, {
-        bridge, page: 'billing', loadingLabel: 'Loading platform', failureLabel: 'Cannot load platform',
+        Portal, bridge, page: 'billing', loadingLabel: 'Loading platform', failureLabel: 'Cannot load platform',
         retryLabel: 'Retry platform', backLabel: 'Back to application', onClose: close
       }),
-      active === 'onboarding' && h(OnboardingSurface, null,
+       active === 'onboarding' && h(Portal, null, h(OnboardingSurface, null,
         h('article', null, h('h2', null, 'Onboarding'),
           h('button', { onClick: () => setSkip(true) }, 'Skip setup'),
           h('button', { onClick: finish }, 'Finish setup')),
         skip && h(OnboardingConfirmation, { t, kind: 'skip', busy: false, onContinueSetup: () => setSkip(false),
-          onClose: () => setSkip(false), onSkip: () => { calls.skip++; finish(); } })),
+          onClose: () => setSkip(false), onSkip: () => { calls.skip++; finish(); } }))),
       active === 'sign-in' && h(SignInDialog, {
         account: closedAccount, t, colorScheme: 'light', close, useApiKey: close,
         start: async () => { calls.signIn++; throw Error('stub login failed'); }, cancel: async () => {}
@@ -11804,7 +12492,8 @@ function bootHostWindowShell(R, plugin, root, { style, pick, releaseVersion, mou
   root.render(h(Fixture));
 }
 
-const hostShellFixture = t => workspaceOverlayFixture(t, { withHostTheme: true, mountWindow: bootHostWindowShell,
+const hostShellFixture = (t, { sourceArchiveHelper = false } = {}) => workspaceOverlayFixture(t, {
+  withHostTheme: true, mountWindow: bootHostWindowShell, sourceArchiveHelper,
   hostWindows: {
     'settings-general': 'SettingsRoot',
     'shortcuts': 'ShortcutReference',
@@ -11814,12 +12503,24 @@ const hostShellFixture = t => workspaceOverlayFixture(t, { withHostTheme: true, 
 
 test('host window shell: settings keeps its own scroll regions and frame layout', { skip: modelPickerBrowserSkip }, async t => {
   const { page } = await hostShellFixture(t);
+  // Exercise the current source stylesheet without rebuilding or altering the native ASAR routes.
+  const sourceCSS = await readFile(new URL('../src/host-windows.css', import.meta.url), 'utf8');
+  await page.evaluate(css => {
+    const generated = fixtureModules['@anthony/dsh-codex-style'].fixture.CSS_TEXT;
+    const marker = css.split(/\r?\n/, 1)[0];
+    const start = generated.lastIndexOf(marker);
+    const style = Array.from(document.querySelectorAll('style')).find(node => node.textContent === generated);
+    if (start < 0 || !style) throw Error('the fixture must retain its generated plugin stylesheet');
+    style.textContent = generated.slice(0, start) + css;
+  }, sourceCSS);
   const trigger = page.getByRole('button', { name: 'Open settings' });
   const panel = page.getByRole('dialog', { name: 'Settings', exact: true });
   const optionList = panel.locator('.AnXs9G_options');
   const nav = panel.locator('.AnXs9G_navList');
   const section = index => nav.getByRole('button', { name: 'Settings section ' + index, exact: true });
   const close = panel.getByRole('button', { name: 'Close settings' });
+  const marker = () => page.locator('body').getAttribute('data-dsc-host-windows');
+  const grid = () => panel.evaluate(node => getComputedStyle(node).gridTemplateColumns);
   const read = () => panel.evaluate(node => {
     const s = getComputedStyle(node), row = getComputedStyle(node.querySelector('.AnXs9G_navCell'));
     return [s.backgroundColor, s.borderRadius, row.height];
@@ -11827,6 +12528,8 @@ test('host window shell: settings keeps its own scroll regions and frame layout'
   const scroll = locator => locator.evaluate(node => ({ y: node.scrollHeight, h: node.clientHeight, x: node.scrollWidth, w: node.clientWidth }));
   await trigger.click();
   assert.deepEqual(await panel.boundingBox(), { x: 50, y: 36, width: 800, height: 568 });
+  assert.equal(await grid(), '188px 612px', 'verified rc.1 restores the nav while retaining the details width');
+  assert.equal(await marker(), '0.3.0-rc.1');
   assert.ok(await section(0).evaluate(el => document.activeElement === el));
   const windows = await read();
   assert.deepEqual(windows, ['rgb(255, 255, 255)', '20px', '36px']);
@@ -11839,20 +12542,41 @@ test('host window shell: settings keeps its own scroll regions and frame layout'
   assert.equal(await section(20).getAttribute('aria-current'), 'true');
   await page.evaluate(() => { windowShellFixture.frame('darwin'); windowShellFixture.color('dark'); });
   assert.deepEqual(await panel.boundingBox(), { x: 50, y: 44, width: 800, height: 552 });
+  assert.equal(await grid(), '188px 612px');
   assert.deepEqual(await read(), ['rgb(45, 45, 45)', '20px', '36px']);
   await page.evaluate(() => windowShellFixture.enable('future-release'));
-  assert.deepEqual(await panel.boundingBox(), { x: 50, y: 44, width: 800, height: 552 });
-  assert.notEqual((await read())[2], '36px', 'unknown releases retain native density');
+  assert.equal(await marker(), null, 'unknown releases must not opt in to Settings geometry');
+  assert.deepEqual(await panel.boundingBox(), { x: 38, y: 44, width: 824, height: 552 });
+  assert.equal(await grid(), '212px 612px', 'unknown releases retain the real rc.1 native grid');
+  assert.deepEqual((await read()).slice(1), ['28px', '40px'], 'unknown releases retain native radius and density');
   await page.evaluate(() => windowShellFixture.enable());
-  const changedSignature = await panel.evaluate(node => {
+  assert.equal(await marker(), '0.3.0-rc.1');
+  assert.deepEqual(await panel.boundingBox(), { x: 50, y: 44, width: 800, height: 552 });
+  assert.equal(await grid(), '188px 612px');
+  const originalMask = await panel.evaluate(node => {
     const mask = node.previousElementSibling, original = mask.className;
     mask.className = 'changed-settings-mask';
-    const value = getComputedStyle(node.querySelector('.AnXs9G_navCell')).height;
-    mask.className = original;
-    return value;
+    return original;
   });
-  assert.notEqual(changedSignature, '36px');
-  await page.evaluate(() => windowShellFixture.frame('web'));
+  assert.deepEqual(await panel.boundingBox(), { x: 38, y: 44, width: 824, height: 552 });
+  assert.equal(await grid(), '212px 612px', 'an incomplete Settings signature restores native geometry');
+  assert.deepEqual((await read()).slice(1), ['28px', '40px']);
+  await panel.evaluate((node, original) => { node.previousElementSibling.className = original; }, originalMask);
+  assert.deepEqual(await panel.boundingBox(), { x: 50, y: 44, width: 800, height: 552 });
+  assert.equal(await grid(), '188px 612px');
+  assert.deepEqual((await read()).slice(1), ['20px', '36px']);
+  await page.evaluate(() => windowShellFixture.disable());
+  assert.equal(await marker(), null, 'disabling removes the verified release marker');
+  assert.deepEqual(await panel.boundingBox(), { x: 38, y: 44, width: 824, height: 552 });
+  assert.equal(await grid(), '212px 612px');
+  assert.deepEqual((await read()).slice(1), ['28px', '40px']);
+  await page.evaluate(() => { windowShellFixture.enable(); windowShellFixture.frame('web'); });
+  await page.setViewportSize({ width: 768, height: 640 });
+  assert.deepEqual(await panel.boundingBox(), { x: 24, y: 24, width: 720, height: 592 });
+  assert.equal(await grid(), '188px 532px', 'the desktop panel retains the host max-width');
+  await page.setViewportSize({ width: 767, height: 640 });
+  assert.deepEqual(await panel.boundingBox(), { x: 0, y: 0, width: 767, height: 640 });
+  assert.equal((await read())[1], '0px', 'the native 767px breakpoint owns the flat full-width shell');
   await page.setViewportSize({ width: 278, height: 135 });
   assert.deepEqual(await panel.boundingBox(), { x: 0, y: 0, width: 278, height: 135 });
   assert.equal((await read())[1], '0px', 'the host web breakpoint owns the flat shell');
@@ -12071,7 +12795,7 @@ test('host window shell: onboarding and account confirmations preserve their own
 
 for (const outcome of ['resume', 'reset', 'already archived']) {
   test('archive dialog: defers a late refusal behind real onboarding — ' + outcome, { skip: modelPickerBrowserSkip }, async t => {
-    const { page } = await hostShellFixture(t);
+    const { page } = await hostShellFixture(t, { sourceArchiveHelper: true });
     const request = page.getByRole('button', { name: 'Archive fixture chat' });
     const opener = page.getByRole('button', { name: 'onboarding', exact: true });
     const surface = page.locator('.kBGKfW_onboardingOverlay');
@@ -12119,17 +12843,71 @@ for (const outcome of ['resume', 'reset', 'already archived']) {
   });
 }
 
+test('archive dialog: unknown portal signatures release the archive block', { skip: modelPickerBrowserSkip }, async t => {
+  const { page } = await hostShellFixture(t, { sourceArchiveHelper: true });
+  const request = page.getByRole('button', { name: 'Archive fixture chat' });
+  const opener = page.getByRole('button', { name: 'onboarding', exact: true });
+  const surface = page.locator('.kBGKfW_onboardingOverlay');
+  const finish = surface.getByRole('button', { name: 'Finish setup' });
+  const confirm = page.locator('.dsc-archive-confirm__panel');
+  const scenarios = [
+    {
+      name: 'unknown portal wrapper',
+      mutate: () => {
+        const wrapper = document.body.querySelector(':scope > [data-document-portal]');
+        wrapper.setAttribute('data-document-portal-unknown', '');
+        wrapper.removeAttribute('data-document-portal');
+      },
+      restore: () => {
+        const wrapper = document.body.querySelector(':scope > [data-document-portal-unknown]');
+        wrapper.removeAttribute('data-document-portal-unknown');
+        wrapper.setAttribute('data-document-portal', '');
+      }
+    },
+    {
+      name: 'withdrawn onboarding signature',
+      mutate: () => document.body.querySelector(':scope > [data-document-portal] > .kBGKfW_onboardingOverlay')
+        .setAttribute('role', 'dialog'),
+      restore: () => document.body.querySelector(':scope > [data-document-portal] > .kBGKfW_onboardingOverlay')
+        .setAttribute('role', 'presentation')
+    },
+    {
+      name: 'unknown host release',
+      mutate: () => document.body.setAttribute('data-dsc-host-windows', '0.3.0-rc.2'),
+      restore: () => document.body.setAttribute('data-dsc-host-windows', '0.3.0-rc.1')
+    }
+  ];
+  for (const scenario of scenarios) {
+    await page.evaluate(() => overlayFixture.deferArchiveRefusal());
+    await request.click();
+    await opener.click();
+    await surface.waitFor();
+    await finish.focus();
+    await page.evaluate(scenario.mutate);
+    await page.evaluate(() => overlayFixture.releaseArchiveRefusal());
+    await page.waitForFunction(() => overlayFixture.archivePending() === 's1');
+    await confirm.waitFor();
+    assert.equal(await confirm.isVisible(), true, `${scenario.name} must not block the archive confirmation`);
+    await page.keyboard.press('Escape');
+    await confirm.waitFor({ state: 'detached' });
+    await page.evaluate(scenario.restore);
+    await finish.click();
+    await surface.waitFor({ state: 'detached' });
+    assert.equal(await page.evaluate(() => overlayFixture.archivePending()), undefined);
+  }
+});
+
 test('host window shell: native image lightbox keeps the stage, image bounds and focus', { skip: modelPickerBrowserSkip }, async t => {
   const { page } = await hostShellFixture(t);
   const open = page.getByRole('button', { name: 'lightbox', exact: true });
   const panel = page.getByRole('dialog', { name: 'Attachment preview' });
-  const stage = panel.locator('._stage_19zw2_9');
-  const mask = stage.locator('._mask_19zw2_19');
+  const stage = panel.locator('.Zz70EW_stage');
+  const mask = stage.locator('.Zz70EW_mask');
   const close = panel.getByRole('button', { name: 'Close preview' });
   const image = panel.getByRole('img');
   const color = locator => locator.evaluate(node => getComputedStyle(node).backgroundColor);
   await open.click();
-  await page.waitForFunction(() => document.querySelector('._image_19zw2_26')?.naturalWidth === 760);
+  await page.waitForFunction(() => document.querySelector('.Zz70EW_image')?.naturalWidth === 760);
   assert.deepEqual(await panel.boundingBox(), { x: 0, y: 0, width: 900, height: 640 });
   assert.deepEqual(await stage.boundingBox(), { x: 0, y: 36, width: 900, height: 604 });
   const fullImage = await image.boundingBox();
@@ -13325,26 +14103,15 @@ test('project hover cards keep the next project reachable when only the old widt
 
 // Runs the shipped Todo against the installed host's React, never a copied component.
 test('Todo portal preserves dock geometry, focus, updates and theme surfaces', { skip: modelPickerBrowserSkip }, async t => {
-  const asar = openModelPickerAsar(asarPath);
-  const prefix = 'dsh/node_modules/@deepseek-ai/dsh-web-frontend/dist/assets/';
-  const asset = pattern => [...asar.files.keys()].find(key => key.startsWith(prefix) && pattern.test(path.basename(key)));
-  let host, vendor, vendorName;
-  try {
-    host = asar.read(asset(/^index-.*\.js$/)).toString('utf8');
-    const boot = host.match(/(?:const|let|var)\s+([$\w]+)=globalThis\.dshDesktopBoot/);
-    const table = host.match(/function ([$\w]+)\(\)\{return\{react:/);
-    assert.ok(boot && table);
-    host = host.slice(0, boot.index) + `\nwindow.fixtureModules=${table[1]}();`;
-    vendorName = path.basename(asset(/^vendor-.*\.js$/));
-    vendor = asar.read(prefix + vendorName);
-  } finally { asar.close(); }
+  const fixtureHost = createDsh03Host(asarPath, { packages: ['@deepseek-ai/dsh-client-ui-primitives'] });
+  let browser, routes;
+  t.after(async () => { try { await browser?.close(); } finally { routes?.clear(); fixtureHost.close(); } });
   const bundle = (await readFile(new URL('../lib/client.js', import.meta.url), 'utf8'))
     .replace('    return module.exports;', 'module.exports.fixture = { makeCodexTodoDock, CSS_TEXT }; return module.exports;');
   const html = `<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"></head><body data-dsh-codex-style="fixture" data-dsc-color-scheme="dark"><div style="position:absolute;left:40px;right:40px;bottom:40px"><div id="fixture" data-slot="conversation.input.dock" style="overflow:hidden"></div><button id="after">Composer</button></div><script type="module">
 import '/host.js';
-window.__ModuleLoader__={load:d=>window.plugin=d.factory(id=>fixtureModules[id])};
 await import('/plugin.js');
-const P=plugin.fixture,R=fixtureModules.react,h=R.createElement;
+const P=fixtureModules['@anthony/dsh-codex-style'].fixture,R=fixtureModules.react,h=R.createElement;
 const css=document.createElement('style');css.textContent=P.CSS_TEXT;document.head.append(css);
 const store=value=>({value,listeners:new Set(),getSnapshot(){return this.value},subscribe(fn){this.listeners.add(fn);return()=>this.listeners.delete(fn)},set(v){this.value=v;for(const fn of this.listeners)fn()}});
 window.locale=store({active:'en'});window.tasks=store([{content:'Waiting task',status:'pending'},{content:'Running task',status:'in_progress'},{content:'Done task',status:'completed'}]);
@@ -13354,9 +14121,10 @@ function useProjection(key){if(key!=='todos')throw Error('Unexpected projection'
 function App(){const sessionId=R.useSyncExternalStore(fn=>address.subscribe(fn),()=>address.getSnapshot());return h(Dock,{sessionId,useProjection,t:key=>({'todo.title':'Tasks','todo.status.pending':'Pending','todo.status.in_progress':'In progress','todo.status.completed':'Completed'})[key]})}
 window.root=fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture'));root.render(h(App));window.ready=true;
 </script></body></html>`;
-  const routes = new Map([['/', ['text/html', html]], ['/host.js', ['text/javascript', host]], ['/plugin.js', ['text/javascript', bundle]], ['/' + vendorName, ['text/javascript', vendor]]]);
-  const browser = await chromium.launch({ executablePath: browserPath, headless: true, ignoreDefaultArgs: ['--hide-scrollbars'], args: ['--no-proxy-server'] });
-  t.after(() => browser.close());
+  routes = new Map(fixtureHost.routes);
+  routes.set('/', ['text/html', html]);
+  routes.set('/plugin.js', ['text/javascript', bundle]);
+  browser = await chromium.launch({ executablePath: browserPath, headless: true, ignoreDefaultArgs: ['--hide-scrollbars'], args: ['--no-proxy-server'] });
   const page = await browser.newPage({ viewport: { width: 760, height: 650 } });
   page.setDefaultTimeout(4000);
   const errors = [];
@@ -13517,42 +14285,24 @@ window.root=fixtureModules['react-dom/client'].createRoot(document.getElementByI
 
 // 运行真实 DSH renderer、QueueDock 注册和原语；只替换会话数据与远程动作。
 async function queueFixture(t) {
-  const asar = openModelPickerAsar(asarPath);
-  const prefix = 'dsh/node_modules/@deepseek-ai/';
-  const frontend = prefix + 'dsh-web-frontend/dist/assets/';
-  const asset = re => [...asar.files.keys()].find(key => key.startsWith(frontend) && re.test(path.basename(key)));
-  const files = new Map();
-  try {
-    const index = asar.read(asset(/^index-.*\.js$/)).toString('utf8');
-    const boot = index.match(/(?:const|let|var)\s+([$\w]+)=globalThis\.dshDesktopBoot/);
-    const table = index.match(/function ([$\w]+)\(\)\{return\{react:/);
-    assert.ok(boot && table, 'missing native frontend module table');
-    const vendor = asset(/^vendor-.*\.js$/);
-    files.set('/host.js', ['text/javascript', index.slice(0, boot.index) + '\nwindow.fixtureModules=' + table[1] + '();']);
-    files.set('/' + path.basename(vendor), ['text/javascript', asar.read(vendor)]);
-    files.set('/host.css', ['text/css', asar.read(asset(/^index-.*\.css$/))]);
-    files.set('/vendor.css', ['text/css', asar.read(asset(/^vendor-.*\.css$/))]);
-    files.set('/renderer.js', ['text/javascript', asar.read(prefix + 'dsh-client-ui-renderer/lib/client.js')]);
-    const theme = asar.read(prefix + 'dsh-client-ui-theme/lib/client.js').toString('utf8');
-    const conversation = asar.read(prefix + 'dsh-client-ui-conversation/lib/client.js').toString('utf8');
-    const surface = 'queueDockEntry, UserText, UserTextRegistry, PlainUserText, en, zh, ja, InputBar_module_css_default, ConversationRoot_module_css_default';
-    const nativeCss = ['css$1', 'css$4', 'css$6', 'css$9'].join(', ');
-    const ending = 'return module.exports}});';
-    assert.ok(conversation.includes(ending), 'cannot expose the native queue fixture');
-    assert.ok(theme.includes(ending) && theme.includes('function installIconSprite('), 'cannot expose the native icon sprite');
-    files.set('/theme.js', ['text/javascript', theme.replace(ending, 'module.exports.fixture={installIconSprite};' + ending)]);
-    files.set('/conversation.js', ['text/javascript', conversation.replace(ending,
-      'module.exports.fixture={' + surface + ', css:[' + nativeCss + '].join(String.fromCharCode(10))};' + ending)]);
-  } finally { asar.close(); }
+  const fixtureHost = createDsh03Host(asarPath, {
+    packages: ['@deepseek-ai/dsh-client-ui-conversation', '@deepseek-ai/dsh-client-ui-theme'],
+    expose: {
+      '@deepseek-ai/dsh-client-ui-conversation': 'queueDockEntry,UserText,UserTextRegistry,PlainUserText,en,zh,ja,InputBar_module_css_default,ConversationRoot_module_css_default',
+      '@deepseek-ai/dsh-client-ui-theme': 'installIconSprite',
+    },
+  });
+  let browser, files;
+  t.after(async () => { try { await browser?.close(); } finally { files?.clear(); fixtureHost.close(); } });
+  files = new Map(fixtureHost.routes);
 
   const plugin = (await readFile(new URL('../lib/client.js', import.meta.url), 'utf8'))
     .replace('    return module.exports;', 'module.exports.fixture = { mount: typeof mountCodexQueue === "function" ? mountCodexQueue : null, CSS_TEXT }; return module.exports;');
   files.set('/plugin.js', ['text/javascript', plugin]);
-  files.set('/', ['text/html', '<!doctype html><html data-ds-dark-theme><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/host.css"><link rel="stylesheet" href="/vendor.css"></head><body data-dsh-codex-style="fixture" data-dsc-color-scheme="dark" style="margin:0"><div id="fixture" style="position:absolute;inset:16px;overflow:hidden"></div><script type="module" src="/fixture.js"></script></body></html>']);
-  files.set('/fixture.js', ['text/javascript', "import '/host.js';\n(" + startQueueFixture + ')();']);
+  files.set('/', ['text/html', '<!doctype html><html data-ds-dark-theme><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/host.css"></head><body data-dsh-codex-style="fixture" data-dsc-color-scheme="dark" style="margin:0"><div id="fixture" style="position:absolute;inset:16px;overflow:hidden"></div><script type="module" src="/fixture.js"></script></body></html>']);
+  files.set('/fixture.js', ['text/javascript', "import '/host.js';\nawait (" + startQueueFixture + ')();']);
 
-  const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
-  t.after(() => browser.close());
+  browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
   const page = await browser.newPage({ viewport: { width: 900, height: 680 }, serviceWorkers: 'block' });
   page.setDefaultTimeout(6000);
   const errors = [];
@@ -13568,21 +14318,15 @@ async function queueFixture(t) {
 }
 
 async function startQueueFixture() {
-  const M = window.fixtureModules, loaded = {};
-  window.__ModuleLoader__ = { load: d => loaded[d.id] = d.factory(Object.assign(id => {
-    if (!(id in M)) throw new Error('Missing fixture module: ' + id);
-    return M[id];
-  }, { asset: asset => '/fixture-asset/' + asset })) };
-  await import('/renderer.js');
-  await import('/theme.js');
-  await import('/conversation.js');
+  const M = window.fixtureModules;
   await import('/plugin.js');
   const R = M.react, h = R.createElement, { Context } = M['@deepseek-ai/cordis'];
-  const Q = loaded['@deepseek-ai/dsh-client-ui-conversation'].fixture;
-  const P = loaded['@anthony/dsh-codex-style'].fixture;
+  const Q = M['@deepseek-ai/dsh-client-ui-conversation'].fixture;
+  const P = M['@anthony/dsh-codex-style'].fixture;
   const ctx = new Context();
-  loaded['@deepseek-ai/dsh-client-ui-renderer'].apply(ctx);
-  loaded['@deepseek-ai/dsh-client-ui-theme'].fixture.installIconSprite(ctx, undefined);
+  ctx.reflect.provide('modules', window.__dsh03System);
+  await window.__dsh03Apply(ctx, '@deepseek-ai/dsh-client-ui-renderer');
+  M['@deepseek-ai/dsh-client-ui-theme'].fixture.installIconSprite(ctx, undefined);
   const source = value => {
     const listeners = new Set();
     return { getSnapshot: () => value, subscribe: fn => { listeners.add(fn); return () => listeners.delete(fn); },
@@ -13659,7 +14403,7 @@ async function startQueueFixture() {
   });
 
   const style = document.createElement('style');
-  style.textContent = Q.css + '\n' + P.CSS_TEXT;
+  style.textContent = P.CSS_TEXT;
   document.head.append(style);
   const presentation = P.mount && ctx.plugin({ name: 'fixture-codex-queue', inject: ['slots', 'locale'], apply: P.mount });
   if (presentation) await presentation.await();
@@ -13981,7 +14725,7 @@ test('Codex queue stays aligned to the current composer in both layouts and them
   await page.evaluate(() => queueFixture.setRows([queueFixture.makeRow('long', 'Queue message '.repeat(40))]));
   await page.waitForFunction(() => {
     const preview = document.querySelector('.dsc-queue-preview');
-    return preview?.textContent.length > 400 && [preview, ...preview.children].some(el => {
+    return preview?.textContent.length > 400 && [preview, ...preview.querySelectorAll('*')].some(el => {
       const style = getComputedStyle(el);
       return el.clientWidth > 0 && el.scrollWidth > el.clientWidth && style.textOverflow === 'ellipsis' && style.whiteSpace === 'nowrap';
     });
@@ -13996,32 +14740,15 @@ test('Codex queue stays aligned to the current composer in both layouts and them
 async function nativeCardsBrowser(t, factories, boot, {
   touch = false, deviceScaleFactor = 1, width = 880, routes: hostRoutes = {}, composerContextGeometry = false
 } = {}) {
-  const asar = openModelPickerAsar(asarPath);
-  const prefix = 'dsh/node_modules/@deepseek-ai/';
-  const assets = prefix + 'dsh-web-frontend/dist/assets/';
-  const asset = pattern => [...asar.files.keys()].find(key => key.startsWith(assets) && pattern.test(path.basename(key)));
-  const routes = new Map();
+  const packageId = name => '@deepseek-ai/dsh-client-ui-' + name;
+  const fixtureHost = createDsh03Host(asarPath, {
+    packages: [...Object.keys(factories).map(packageId), packageId('responsive')],
+    expose: Object.fromEntries(Object.entries(factories).filter(([, symbols]) => symbols).map(([name, symbols]) => [packageId(name), symbols])),
+  });
+  let browser, routes;
+  t.after(async () => { try { await browser?.close(); } finally { routes?.clear(); fixtureHost.close(); } });
+  routes = new Map(fixtureHost.routes);
   const add = (url, data, type = 'text/javascript') => routes.set(url, [type, data]);
-  try {
-    const host = asar.read(asset(/^index-.*\.js$/)).toString('utf8');
-    const bootstrap = host.match(/(?:const|let|var)\s+([$\w]+)=globalThis\.dshDesktopBoot/);
-    const moduleTable = host.match(/function ([$\w]+)\(\)\{return\{react:/);
-    assert.ok(bootstrap && moduleTable, 'host module table must be discoverable');
-    add('/host.js', host.slice(0, bootstrap.index) + '\nwindow.fixtureModules=' + moduleTable[1] + '();');
-    const vendor = asset(/^vendor-.*\.js$/);
-    add('/' + path.basename(vendor), asar.read(vendor));
-    add('/vendor.css', asar.read(asset(/^vendor-.*\.css$/)), 'text/css');
-    add('/host.css', asar.read(asset(/^index-.*\.css$/)), 'text/css');
-    for (const [name, expose] of Object.entries({ renderer: '', ...factories })) {
-      let factory = asar.read(prefix + 'dsh-client-ui-' + name + '/lib/client.js').toString('utf8');
-      if (expose) {
-        const marker = 'return module.exports}});';
-        assert.ok(factory.includes(marker), 'fixture could not expose ' + name);
-        factory = factory.replace(marker, 'module.exports.fixture={' + expose + '};' + marker);
-      }
-      add('/' + name + '.js', factory);
-    }
-  } finally { asar.close(); }
 
   let css;
   if (process.env.FOLD_BUNDLE === '1') {
@@ -14035,22 +14762,31 @@ async function nativeCardsBrowser(t, factories, boot, {
   add('/fixture.css', '#fixture{margin:16px auto;width:calc(100% - 32px);max-width:680px;}'
     + '#fixture-thread{display:grid;min-width:0;}#fixture-right:empty{display:none;}', 'text/css');
   if (composerContextGeometry) {
-    const bundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
+    let bundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
+    if (process.env.FOLD_BUNDLE !== '1') {
+      const source = await readFile(new URL('../src/composer-context.js', import.meta.url), 'utf8');
+      const start = bundle.indexOf("const COMPOSER_CONTEXT_LOCALE = '");
+      const end = bundle.indexOf('// 页面前进后退', start);
+      assert.ok(start >= 0 && end > start, 'fixture must use current Composer source');
+      bundle = bundle.slice(0, start) + source + '\n' + bundle.slice(end);
+    }
     const marker = '    return module.exports;';
     assert.ok(bundle.includes(marker), 'fixture must expose the generated composer context mount');
-    add('/composer-context-test.js', bundle.replace(marker, '    window.fixtureComposerContext = mountComposerContext;\n' + marker));
+    // The 0.3 loader queues registrations; importing the plugin is not enough
+    // to execute its factory. Materialization uses the real host dependencies.
+    add('/composer-context-test.js', bundle.replace(marker, '    window.fixtureComposerContext = mountComposerContext;\n' + marker)
+      + '\nwindow.fixtureModules["@anthony/dsh-codex-style"];\n');
   }
   add('/fixture.js', "import '/host.js';\n"
     + 'const host = await (' + bootNativeCardsHost.toString() + ')(' + JSON.stringify(Object.keys(factories)) + ');\n'
     + (composerContextGeometry ? "await import('/composer-context-test.js');\n" : '')
     + 'await (' + boot.toString() + ')(host, ' + composerContextGeometry + ');');
   add('/', '<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,">'
-    + '<link rel="stylesheet" href="/vendor.css"><link rel="stylesheet" href="/host.css">'
+    + '<link rel="stylesheet" href="/host.css">'
     + '<link rel="stylesheet" href="/fixture.css"><link id="codex-style" rel="stylesheet" href="/codex.css">'
     + '</head><body data-dsh-codex-style="fixture" data-dsc-color-scheme="light"><div id="fixture"></div>'
     + '<script type="module" src="/fixture.js"></script></body></html>', 'text/html');
-  const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
-  t.after(() => browser.close());
+  browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
   const page = await browser.newPage({ viewport: { width, height: 900 }, deviceScaleFactor,
     timezoneId: 'Asia/Singapore', hasTouch: touch });
   page.setDefaultTimeout(6000);
@@ -14069,7 +14805,7 @@ async function nativeCardsBrowser(t, factories, boot, {
     return route.abort();
   });
   await page.goto('http://native-conversation-cards.fixture/');
-  try { await page.waitForFunction(() => Boolean(window.fixture)); }
+  try { await page.waitForFunction(() => window.fixture && !(window.fixture instanceof Element)); }
   catch (error) { throw new Error('Native cards fixture did not load: ' + errors.join(' | '), { cause: error }); }
   return { page, errors, requests };
 }
@@ -14077,21 +14813,16 @@ async function nativeCardsBrowser(t, factories, boot, {
 // Same real renderer, Cordis context, locale and session adapter as the
 // composer-context fixture; support independent native consumers in this test.
 async function bootNativeCardsHost(factories) {
-  const modules = window.fixtureModules, loaded = new Map();
-  window.__ModuleLoader__ = { load: ({ id, factory }) => {
-    loaded.set(id, factory(Object.assign(name => {
-      if (loaded.has(name)) return loaded.get(name);
-      if (!Object.hasOwn(modules, name)) throw Error('Missing ' + name);
-      return modules[name];
-    }, { asset: name => '/assets/' + name })));
-  } };
-  for (const name of ['renderer', ...factories]) await import('/' + name + '.js');
-  const pick = name => loaded.get('@deepseek-ai/dsh-client-ui-' + name);
+  const modules = window.fixtureModules;
+  const pick = name => modules['@deepseek-ai/dsh-client-ui-' + name];
+  for (const name of factories) pick(name);
   const { Context } = modules['@deepseek-ai/cordis'];
   const R = modules.react, h = R.createElement;
   const { createSnapshotStore: source } = modules['@deepseek-ai/dsh-client-store'];
   const ctx = new Context(), noop = () => {};
-  await ctx.plugin({ apply: pick('renderer').apply }).await();
+  ctx.reflect.provide('modules', window.__dsh03System);
+  await ctx.plugin({ name: '@deepseek-ai/dsh-client-ui-renderer', inject: ['modules'], apply: pick('renderer').apply }).await();
+  await ctx.plugin(pick('responsive')).await();
   const dictionaries = new Map(), locale = source({ revision: 0, active: 'en' });
   const translate = ns => (key, params) => {
     const dictionary = dictionaries.get(ns), lang = locale.getSnapshot().active;
@@ -14107,7 +14838,11 @@ async function bootNativeCardsHost(factories) {
   if (!factories.includes('session')) ctx.reflect.provide('uiSession', { provide: noop });
   ctx.reflect.provide('connection', { state: source({}) });
   const config = source({ value: { performanceUsage: 'compact' } });
-  ctx.reflect.provide('configForms', { get: () => config, developerTools: { enabled: source(true) } });
+  ctx.reflect.provide('configForms', {
+    get: () => config,
+    whileServed: (_names, callback) => callback(),
+    developerTools: { enabled: source(true) },
+  });
   const apply = (name, injection = []) => ctx.plugin({
     name: '@deepseek-ai/dsh-client-ui-' + name, inject: injection, apply: pick(name).apply
   }).await();
@@ -14122,6 +14857,11 @@ async function bootNativeCardsHost(factories) {
     document.documentElement.toggleAttribute('data-ds-dark-theme', value === 'dark');
   };
   const language = active => locale.set({ active, revision: locale.getSnapshot().revision + 1 });
+  window.__nativeHostDiagnostics = {
+    responsive: typeof ctx.get('uiResponsive'),
+    slotRoot: typeof ctx.slots.provideRoot,
+    mobile: typeof ctx.slots.provideRoot === 'function' ? 'root-api' : 'missing'
+  };
   return { R, h, ctx, source, use, pick, apply, translate, stylesheet, theme, language, noop };
 }
 
@@ -14129,7 +14869,9 @@ async function bootNativeCardsHost(factories) {
 
 async function bootNativeTurnTail({ R, h, ctx, source, use, pick, apply, translate, stylesheet, theme, noop }) {
   const calls = [], sessionId = 'fixture-tail';
-  const records = source({ ids: [sessionId], byId: { [sessionId]: { cwd: 'D:/fixture', displayTitle: 'Fixture' } } });
+  const records = source({ ids: [sessionId], projectionsBySession: {}, byId: {
+    [sessionId]: { cwd: 'D:/fixture', displayTitle: 'Fixture' },
+  } });
   const workspaces = source({ items: [] });
   const plan = source([{ callId: 'plan-1', title: 'Recorded plan', markdown: '# Recorded plan' }]);
   const tab = source(null);
@@ -14147,7 +14889,7 @@ async function bootNativeTurnTail({ R, h, ctx, source, use, pick, apply, transla
     content: [{ type: 'text', text: JSON.stringify(task) }], isError: false, subCalls: []
   };
   const proposal = {
-    turn: 1, callId: 'proposal-1', action: 'create_personalized_page',
+    turn: 1, callId: 'proposal-1', cardId: 'proposal-1', action: 'create_personalized_page',
     title: 'Fixture proposal', brief: 'Recorded proposal details. '.repeat(20),
     details: { slot: 'sidebar-right', initialContent: 'Recorded initial content' }
   };
@@ -14177,6 +14919,14 @@ async function bootNativeTurnTail({ R, h, ctx, source, use, pick, apply, transla
   let catalog = [task], settleProposal;
   const remote = {
     session: {}, commands: {}, workspaceFiles: {},
+    desktopFiles: {
+      canOpen: async () => ({ ok: true, value: true }),
+      applications: async () => ({ ok: true, value: [] }),
+      open: async request => {
+        calls.push({ kind: 'desktopFiles.open', request });
+        return { ok: true, value: true };
+      }
+    },
     schedule: {
       catalog: async () => ({ ok: true, value: catalog }),
       deliveryLimits: async () => ({ ok: true, value: { newSessionIntervalSeconds: 0 } }),
@@ -14206,7 +14956,10 @@ async function bootNativeTurnTail({ R, h, ctx, source, use, pick, apply, transla
   const current = source(mainBinding);
   ctx.slots.installScope('session', { current, bindingSource: () => current, renderArea: (_binding, props) => props.children });
   ctx.slots.provideRoot({
-    hooks: { sessions: records, workspaces },
+    hooks: { sessions: records, workspaces, filePaths: source({
+      projectionsBySession: {},
+      byId: { [sessionId]: { cwd: 'D:/fixture', projectionValues: { workingDirectory: 'D:/fixture' }, path: 'D:/fixture', unavailable: false } },
+    }) },
     props: { useContextMenu: () => ({ getTriggerProps: () => ({}) }) }
   });
   const disposes = () => noop;
@@ -14218,7 +14971,7 @@ async function bootNativeTurnTail({ R, h, ctx, source, use, pick, apply, transla
     layout: { panelInfo: source({ activePanelId: null }) }, remote,
     remoteAccess: { whenAccess(_name, register) { ctx.effect(register); } }
   })) ctx.reflect.provide(name, value);
-  for (const name of ['session', 'commands', 'workspaceFiles', 'schedule', 'actionCards']) {
+  for (const name of ['session', 'commands', 'workspaceFiles', 'desktopFiles', 'schedule', 'actionCards']) {
     ctx.reflect.provide('remote.' + name, remote[name]);
   }
   ctx.uiConversation.binding = () => ({ target: () => source({ nodes: { turnDataSource: () => plan } }) });
@@ -14273,7 +15026,7 @@ test('native conversation cards: turn tail', { skip: modelPickerBrowserSkip }, a
       const seq = Number(url.searchParams.get('seq'));
       if (seq === 44) return undefined;
       const list = seq === 42 ? files.slice(0, 1) : seq === 43 ? [] : files;
-      return { turn: 1, files: list, total: list.length, added: 61234, deleted: 120 };
+      return { turn: 1, cwd: 'D:/fixture', files: list, total: list.length, added: 61234, deleted: 120 };
     },
     '/api/changes.diff': url => {
       const index = Number(url.searchParams.get('index'));
@@ -14597,10 +15350,16 @@ async function bootNativeComposer({ h, ctx, source, use, pick, apply, stylesheet
       props: { inputActions: inputs.get(sessionId).actions }
     })
   });
+  const sessionStatus = source(new Map());
+  const syncSessionStatus = () => sessionStatus.set(new Map(
+    [...ctx.uiSession.pendingInteractions.getSnapshot()].map(([sessionId, interaction]) => [sessionId, { pendingInteraction: interaction }])
+  ));
+  ctx.uiSession.pendingInteractions.subscribe(syncSessionStatus);
+  syncSessionStatus();
 
   const list = { kind: 'list', scope: 'session' }, single = { kind: 'single', scope: 'session' };
   const bar = 'conversation.composer.bar';
-  ctx.slots.provideRoot({ hooks: { workspaces: source({ phase: 'ready', items: [] }) },
+  ctx.slots.provideRoot({ hooks: { workspaces: source({ phase: 'ready', items: [] }), sessionStatus },
     props: { useResource: () => ({ status: 'none' }) } });
   ctx.locale.register('conversation', { en, zh });
   ctx.slots.registerFactory({
@@ -14832,7 +15591,15 @@ test('native conversation cards: composer', { skip: modelPickerBrowserSkip }, as
   catch (error) { throw new Error('Native composer did not render: ' + errors.join(' | '), { cause: error }); }
   await page.evaluate(() => window.fixture.approve());
   try { await overlay.waitFor(); }
-  catch (error) { throw new Error('Native approval did not render: ' + errors.join(' | '), { cause: error }); }
+  catch (error) {
+    const diagnostic = await page.evaluate(() => ({
+      calls: window.fixture.calls,
+      seat: document.querySelector('[data-composer-seat]')?.outerHTML,
+      outside: document.querySelector('#fixture-outside-approval')?.outerHTML,
+      slots: window.fixture.entries?.()
+    }));
+    throw new Error('Native approval did not render: ' + JSON.stringify({ errors, diagnostic }), { cause: error });
+  }
   await assertSkin();
 
   const calls = () => page.evaluate(() => window.fixture.calls);
@@ -16222,4 +16989,384 @@ test('image annotation UI has no global revision subscriptions', async () => {
   const calls = source.match(/imageAnnotationIntegrationUseRevision\(runtime\)/g) || [];
   assert.equal(calls.length, 0,
     'composer and message wrappers must use keyed revisions only');
+});
+
+// Step 2: provider fibers are essential here. Root-owned services would make
+// undeclared nested access work and conceal the DSH 0.3 regression.
+test('shared status Cordis rejects a parent-only injection before either navigation registration', async t => {
+  const ctx = new Context();
+  t.after(() => ctx.fiber.dispose());
+  class ParentSession extends Service {
+    constructor(scope) { super(scope, 'uiSession'); }
+  }
+  class SessionStatus extends Service {
+    constructor(scope) { super(scope, 'uiSession.sessionStatus'); }
+  }
+  await ctx.plugin(ParentSession).await();
+  await ctx.plugin(SessionStatus).await();
+  const registrations = [];
+  const shared = ctx.inject(['uiSession'], scope => {
+    void scope.uiSession.sessionStatus;
+    registrations.push('sidebar.workspaces', 'shell.overlay');
+  });
+  await assert.rejects(shared.await(), /cannot get property "uiSession\.sessionStatus" without inject/);
+  assert.equal(shared.state, 3, 'the old callback must fail, not silently skip a dependency');
+  assert.deepEqual(registrations, [], 'the failure happens before both navigation entries');
+});
+
+test('shared status Cordis waits for the child service and releases the dependent scope on withdrawal', async t => {
+  const ctx = new Context();
+  t.after(() => ctx.fiber.dispose());
+  class ParentSession extends Service {
+    constructor(scope) { super(scope, 'uiSession'); }
+  }
+  class SessionStatus extends Service {
+    constructor(scope) { super(scope, 'uiSession.sessionStatus'); }
+  }
+  await ctx.plugin(ParentSession).await();
+  let starts = 0, stops = 0;
+  const shared = ctx.inject(['uiSession', 'uiSession.sessionStatus'], scope => {
+    assert.ok(scope.uiSession.sessionStatus instanceof SessionStatus);
+    starts += 1;
+    return () => { stops += 1; };
+  });
+  await shared.await();
+  assert.equal(shared.state, 0);
+  assert.equal(starts, 0, 'missing child service keeps the callback dormant');
+  const first = ctx.plugin(SessionStatus);
+  await first.await();
+  await shared.await();
+  assert.equal(shared.state, 2);
+  assert.equal(starts, 1);
+  await first.dispose();
+  await shared.await();
+  assert.equal(shared.state, 0);
+  assert.equal(stops, 1, 'withdrawal must dispose the active callback exactly once');
+  const replacement = ctx.plugin(SessionStatus);
+  await replacement.await();
+  await shared.await();
+  assert.equal(shared.state, 2);
+  assert.equal(starts, 2);
+  await shared.dispose();
+  assert.equal(stops, 2);
+  await replacement.dispose();
+  assert.equal(stops, 2, 'dependency disposal after plugin disposal must not repeat cleanup');
+});
+
+// Deliberately do not read lib/client.js or run the build: this regression must
+// exercise the current source, including its exact shared registration boundary.
+async function sharedStatusSourceBundle(oldInjection = false) {
+  const source = await readFile(new URL('../src/client.js', import.meta.url), 'utf8');
+  const register = source.match(/  const register = \(scope, name, component, inject\) => scope\.slots\.inject\(name, \(\) => \{[\s\S]*?\n  \}\);/);
+  const start = source.indexOf("  ctx.inject(['sessions', 'uiSession'");
+  const end = source.indexOf("\n  ctx.inject(['modules', 'locale', 'remote', 'remote.account']", start);
+  const apply = source.indexOf('function apply(ctx) {');
+  assert.ok(register && start >= 0 && end > start && apply >= 0, 'locate the unchanged shared source boundary');
+  let shared = source.slice(start, end);
+  if (oldInjection) {
+    const before = shared;
+    shared = shared.replace("'uiSession', 'uiSession.sessionStatus',", "'uiSession',");
+    assert.notEqual(shared, before, 'the in-memory RED control must remove only the missing dependency');
+  }
+  const inputs = await Promise.all([
+    'src/chrome.js', 'src/sidebar-pins.js', 'src/notifications.js', 'src/skills.js',
+    'src/style.css', 'assets/tokens.css', 'assets/chrome.css', 'src/host-windows.css', 'assets/icons.json',
+  ].map(file => readFile(new URL('../' + file, import.meta.url), 'utf8')));
+  const [chrome, pins, notifications, skills, style, tokens, chromeCss, windowsCss, icons] = inputs;
+  const mark = await readFile(new URL('../assets/dsh-mark.png', import.meta.url));
+  const css = tokens.replace(':root', 'body[data-dsh-codex-style]') + '\n'
+    + chromeCss.replace(/\.(rail[\w-]*|sidebar[\w-]*|brand[\w-]*|new-chat)\b/g, (_, name) => '.dsc-' + name)
+    + '\n' + style + '\n' + windowsCss;
+  const id = '@anthony/dsh-codex-style';
+  const bundle = `window.__ModuleLoader__.load({id:${JSON.stringify(id)},factory:function(require){
+    const module={exports:{}},exports=module.exports;
+    const CSS_TEXT=${JSON.stringify(css)},PROTOTYPE_ICONS=${icons};
+    const BRAND_MARK=${JSON.stringify('data:image/png;base64,' + mark.toString('base64'))};
+    const PLUGIN_PACKAGE=${JSON.stringify(id)},PLUGIN_VERSION='shared-status-fixture';
+    ${chrome}\n${pins}\n${source.slice(0, apply)}\n${notifications}\n${skills}
+    function apply(ctx){
+      ${register[0]}
+      const archiveFallback=createSnapshotStore(undefined);
+      let archiveFlow=null;
+      window.__dsh03SharedScope=${shared.trim().replace(/^ctx\.inject/, 'ctx.inject')}
+    }
+    exports.apply=apply;exports.inject=['slots'];
+    exports.fixture={CSS_TEXT};
+    return module.exports;
+  }});`;
+  new Script(bundle, { filename: 'shared-status-current-source.js' });
+  return { id, bundle };
+}
+
+// This is a worker-local transport, not a Remote/status service substitute.
+// Native Connection, Gateway, generated namespaces, access, controller stores,
+// UiSession, UiSessionStatus, layout and slots run unchanged from the ASAR.
+async function bootSharedStatusNativeHost() {
+  const modules = window.fixtureModules;
+  const { Context } = modules['@deepseek-ai/cordis'];
+  const { createVolatile } = modules['@deepseek-ai/dsh-client-connection'].fixture;
+  const { createSnapshotStore } = modules['@deepseek-ai/dsh-client-store'];
+  const ctx = new Context();
+  ctx.reflect.provide('modules', window.__dsh03System);
+  const opened = [], closed = [], calls = [];
+  const streams = new Map();
+  const waitAbort = signal => signal.aborted ? Promise.resolve() : new Promise(resolve =>
+    signal.addEventListener('abort', resolve, { once: true }));
+  const transport = {
+    ownsHost: true,
+    async fetch(_input, init) {
+      const request = JSON.parse(init.body);
+      calls.push(request.method);
+      let result;
+      if (request.method === 'settings/describe') result = { ok: true, value: { namespaces: [], writable: false } };
+      else throw new Error('Unexpected shared-status transport call: ' + request.method);
+      return new Response(JSON.stringify({ type: 'server-response', rpcId: request.rpcId, result }), {
+        headers: { 'content-type': 'application/json' },
+      });
+    },
+    async *openStream(endpoint, _payload, signal) {
+      opened.push(endpoint);
+      const record = { queue: [], wake: undefined };
+      streams.set(endpoint, record);
+      try {
+        if (endpoint === '$events') yield { type: 'ready', clientId: 'shared-status-fixture', host: { home: 'D:/fixture' } };
+        else if (endpoint === 'remoteAccess/follow') yield { type: 'baseline', owner: true };
+        else if (endpoint === 'sessionStatus/follow') yield { type: 'baseline', items: [] };
+        else if (endpoint === 'workspace/follow') yield { type: 'baseline', value: { items: [], archivedSessionIds: [], pinnedSessionIds: [] } };
+        else if (endpoint === 'codexStyleNotifications/watch') yield [];
+        else throw new Error('Unexpected shared-status transport stream: ' + endpoint);
+        while (!signal.aborted) {
+          if (record.queue.length) { yield record.queue.shift(); continue; }
+          await Promise.race([waitAbort(signal), new Promise(resolve => { record.wake = resolve; })]);
+          record.wake = undefined;
+        }
+      } finally {
+        closed.push(endpoint);
+        if (streams.get(endpoint) === record) streams.delete(endpoint);
+      }
+    },
+  };
+  window.__DSH_TRANSPORT__ = transport;
+  const owned = [];
+  const native = async short => {
+    const id = '@deepseek-ai/' + short;
+    const entry = await window.__dsh03Apply(ctx, id);
+    owned.push(entry.fiber);
+    return entry;
+  };
+  const configured = async (short, config) => {
+    const id = '@deepseek-ai/' + short, plugin = modules[id];
+    const fiber = typeof plugin === 'function'
+      ? ctx.plugin(plugin, config)
+      : ctx.plugin({ name: id, inject: plugin.inject, apply: plugin.apply }, config);
+    await fiber.await();
+    owned.push(fiber);
+    return fiber;
+  };
+  await native('dsh-client-ui-renderer');
+  await native('dsh-typert-registry');
+  await configured('dsh-client-connection', { recovery: createVolatile({ followBrowserNetwork: false }) });
+  await native('dsh-api-gateway');
+  await native('dsh-api-remotes');
+  await native('dsh-api-remote-access');
+  await native('dsh-client-ui-settings');
+  await native('dsh-client-locale');
+  await native('dsh-client-ui-theme');
+  await configured('dsh-client-shortcuts', { stopSequenceMs: createVolatile(500) });
+  await native('dsh-client-ui-layout');
+  const sessionsModule = modules['@deepseek-ai/dsh-api-session-controller'];
+  const sessionsFiber = ctx.plugin({ name: '@deepseek-ai/dsh-api-session-controller', inject: ['remote'], apply(scope) {
+    new sessionsModule.fixture.ClientSessions(scope, scope.remote);
+  } });
+  await sessionsFiber.await();
+  owned.push(sessionsFiber);
+  await native('dsh-client-ui-session');
+  await native('dsh-api-workspace-controller');
+  await native('dsh-client-ui-context-menu');
+  await configured('dsh-client-ui-workspace', { recentViewLimit: createSnapshotStore(10) });
+  await native('dsh-client-ui-sidebar');
+  await native('dsh-client-ui-plugin-manager');
+  return {
+    ctx, native, opened, closed, calls, streams,
+    emit(endpoint, frame) {
+      const stream = streams.get(endpoint);
+      if (!stream) throw new Error('Missing native transport stream: ' + endpoint);
+      stream.queue.push(frame); stream.wake?.();
+    },
+    async dispose() {
+      for (const fiber of owned.reverse()) await fiber.dispose();
+      await ctx.fiber.dispose();
+      delete window.__DSH_TRANSPORT__;
+    },
+  };
+}
+
+async function sharedStatusNativeBrowser(t, { oldInjection = false } = {}) {
+  const packages = [
+    'dsh-client-ui-session', 'dsh-client-ui-session-status', 'dsh-api-session-controller',
+    'dsh-api-workspace-controller', 'dsh-client-ui-workspace', 'dsh-client-ui-layout',
+    'dsh-client-ui-sidebar', 'dsh-client-shortcuts', 'dsh-client-locale', 'dsh-client-ui-theme',
+    'dsh-api-gateway', 'dsh-api-remotes', 'dsh-api-remote-access', 'dsh-client-connection',
+    'dsh-typert-registry', 'dsh-client-ui-settings', 'dsh-client-ui-context-menu', 'dsh-client-ui-plugin-manager',
+  ].map(name => '@deepseek-ai/' + name);
+  const host = createDsh03Host(asarPath, {
+    packages,
+    expose: {
+      '@deepseek-ai/dsh-api-session-controller': 'ClientSessions',
+      '@deepseek-ai/dsh-client-ui-session': 'UiSession',
+      '@deepseek-ai/dsh-client-ui-session-status': 'UiSessionStatus',
+    },
+  });
+  let browser, routes, page;
+  t.after(async () => {
+    try {
+      if (page && !page.isClosed()) await page.evaluate(async () => { await window.__dsh03SharedHost?.dispose(); });
+    } finally {
+      try { await browser?.close(); } finally { routes?.clear(); host.close(); }
+    }
+  });
+  const plugin = await sharedStatusSourceBundle(oldInjection);
+  routes = new Map(host.routes);
+  const connectionUrl = [...routes.keys()].find(url => decodeURIComponent(url).endsWith('/dsh-client-connection/client.browser.js'));
+  assert.ok(connectionUrl, 'use the actual ASAR browser Connection registration');
+  const connectionSource = routes.get(connectionUrl)[1], definitions = [];
+  new Script(connectionSource).runInNewContext({ window: { __ModuleLoader__: { load: definition => definitions.push(definition) } } });
+  const connectionFactory = definitions[0].factory.toString();
+  const connectionEnd = connectionFactory.lastIndexOf('return module.exports');
+  assert.ok(connectionEnd >= 0 && connectionSource.includes(connectionFactory));
+  const exposedConnection = connectionSource.replace(connectionFactory, () =>
+    connectionFactory.slice(0, connectionEnd) + 'module.exports.fixture={createVolatile};' + connectionFactory.slice(connectionEnd));
+  new Script(exposedConnection, { filename: 'shared-status-native-connection.js' });
+  routes.set(connectionUrl, ['text/javascript', exposedConnection]);
+  routes.set('/shared-status.js', ['text/javascript', plugin.bundle]);
+  const bootRow = { id: plugin.id, url: '/shared-status.js', rev: 'shared-status-source', inject: [], external: [], immediately: false };
+  routes.set('/host.js', ['text/javascript', routes.get('/host.js')[1]
+    .replace('"entries":[', '"entries":[' + JSON.stringify(bootRow) + ',')
+    .replace('"rev":"dsh03-fixture","entries":[', '"rev":"dsh03-fixture","entries":[' + JSON.stringify(plugin.id) + ',')]);
+  browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
+  page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  await page.route('**/*', route => {
+    const item = routes.get(new URL(route.request().url()).pathname);
+    return item ? route.fulfill({ contentType: item[0], body: item[1] }) : route.fulfill({ status: 404, body: '' });
+  });
+  await page.goto('http://dsh03-shared-status.fixture/');
+  try {
+    await page.waitForFunction(() => window.__dsh03Ready === true, null, { timeout: 10000 });
+  } catch (error) {
+    throw new Error('Native shared status module boot failed: ' + errors.join(' | '), { cause: error });
+  }
+  await page.evaluate('window.__dsh03SharedHostBoot=' + bootSharedStatusNativeHost.toString());
+  try {
+    await page.evaluate(async () => { window.__dsh03SharedHost = await window.__dsh03SharedHostBoot(); });
+  } catch (error) {
+    throw new Error('Native shared status host setup failed; no substitute services were installed: '
+      + errors.join(' | '), { cause: error });
+  }
+  await page.evaluate(async id => {
+    await import('/shared-status.js');
+    const plugin = window.fixtureModules[id];
+    const style = document.createElement('style'); style.textContent = plugin.fixture.CSS_TEXT; document.head.append(style);
+    document.body.dataset.dshCodexStyle = 'shared-status-fixture';
+    window.__dsh03SharedEntry = await window.__dsh03Apply(window.__dsh03SharedHost.ctx, id);
+  }, plugin.id);
+  return { page, errors, pluginId: plugin.id };
+}
+
+test('DSH 0.3 native shared status scope activates after late availability and disposes its entries', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors, pluginId } = await sharedStatusNativeBrowser(t, {
+    oldInjection: process.env.DSC_SHARED_STATUS_RED === '1',
+  });
+  const before = await page.evaluate(() => ({
+    state: window.__dsh03SharedScope.state,
+    sidebar: window.__dsh03SharedHost.ctx.slots.entries('sidebar.workspaces').filter(entry => entry.module === '@anthony/dsh-codex-style').length,
+    shell: window.__dsh03SharedHost.ctx.slots.entries('shell.overlay').filter(entry => entry.options.id === 'codex-style:shell').length,
+  }));
+  assert.equal(before.state, 0, 'the shared scope must wait for the separate native status service');
+  assert.equal(before.sidebar, 0);
+  assert.equal(before.shell, 0);
+  await page.evaluate(async () => {
+    const host = window.__dsh03SharedHost;
+    window.__dsh03StatusEntry = await host.native('dsh-client-ui-session-status');
+    await window.__dsh03SharedScope.await();
+  });
+  await page.waitForFunction(() => window.__dsh03SharedScope.state !== 0);
+  const active = await page.evaluate(() => {
+    const host = window.__dsh03SharedHost, ctx = host.ctx;
+    const status = ctx.uiSession.sessionStatus;
+    const entries = name => ctx.slots.entries(name).map(entry => ({ id: entry.options.id, module: entry.module }));
+    // Service.ctx is Cordis' caller-traced proxy, not its provider context.
+    // Read provider metadata only; never fetch a service to bypass injection.
+    const owner = name => Reflect.ownKeys(ctx.reflect.store).map(key => ctx.reflect.store[key])
+      .filter(impl => impl?.name === name)
+      .map(impl => impl.value?.ctx?.fiber?.entry?.options.name)
+      .find(Boolean);
+    return {
+      state: window.__dsh03SharedScope.state,
+      parentOwner: owner('uiSession'),
+      statusOwner: owner('uiSession.sessionStatus'),
+      statusClass: status.constructor.name,
+      statusListeners: status.statusListeners.size,
+      statusReadingReady: status.readingReady.getSnapshot(),
+      nativeParent: ctx.uiSession instanceof window.fixtureModules['@deepseek-ai/dsh-client-ui-session'].fixture.UiSession,
+      nativeStatus: status instanceof window.fixtureModules['@deepseek-ai/dsh-client-ui-session-status'].fixture.UiSessionStatus,
+      sidebar: entries('sidebar.workspaces'), shell: entries('shell.overlay'),
+      opened: [...host.opened],
+      errors: window.__dsh03SharedScope.getErrors?.(),
+    };
+  });
+  assert.equal(active.state, 2, JSON.stringify({ active, errors }));
+  assert.equal(active.parentOwner, '@deepseek-ai/dsh-client-ui-session', JSON.stringify({ active, errors }));
+  assert.equal(active.statusOwner, '@deepseek-ai/dsh-client-ui-session-status', JSON.stringify({ active, errors }));
+  assert.equal(active.statusClass, 'UiSessionStatus');
+  assert.equal(active.nativeParent, true);
+  assert.equal(active.nativeStatus, true);
+  assert.equal(active.statusReadingReady, true);
+  assert.ok(active.statusListeners > 0, 'the real completion tracker must subscribe to native status');
+  assert.ok(active.sidebar.some(entry => entry.module === pluginId), JSON.stringify(active.sidebar));
+  assert.ok(active.shell.some(entry => entry.id === 'codex-style:shell' && entry.module === pluginId));
+  assert.ok(active.opened.includes('sessionStatus/follow'), 'native status must consume the actual Gateway transport');
+  await page.evaluate(async () => {
+    window.__dsh03SharedHost.ctx.uiRenderer.mount(document.getElementById('fixture'));
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  assert.equal(await page.locator('[data-dsc-frame]').count(), 1);
+  assert.equal(await page.locator('[data-dsc-sidebar-column]').count(), 1);
+  assert.equal(await page.locator('[data-slot="sidebar.workspaces"][data-plugin]').count() > 0, true);
+  assert.equal(await page.locator('#dsc-sidebar-card.dsc-sidebar-shell .dsc-sidebar').count(), 1);
+  const withdrawn = await page.evaluate(async () => {
+    const host = window.__dsh03SharedHost, ctx = host.ctx;
+    const status = ctx.uiSession.sessionStatus;
+    await window.__dsh03StatusEntry.fiber.dispose();
+    await window.__dsh03SharedScope.await();
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return {
+      state: window.__dsh03SharedScope.state,
+      listeners: status.statusListeners.size,
+      sidebar: ctx.slots.entries('sidebar.workspaces').filter(entry => entry.module === '@anthony/dsh-codex-style').length,
+      shell: ctx.slots.entries('shell.overlay').filter(entry => entry.options.id === 'codex-style:shell').length,
+      frames: document.querySelectorAll('[data-dsc-frame]').length,
+      closed: [...host.closed],
+    };
+  });
+  assert.deepEqual({ state: withdrawn.state, listeners: withdrawn.listeners, sidebar: withdrawn.sidebar, shell: withdrawn.shell, frames: withdrawn.frames },
+    { state: 0, listeners: 0, sidebar: 0, shell: 0, frames: 0 });
+  assert.ok(withdrawn.closed.includes('sessionStatus/follow'));
+  await page.evaluate(async () => {
+    window.__dsh03StatusEntry = await window.__dsh03SharedHost.native('dsh-client-ui-session-status');
+    await window.__dsh03SharedScope.await();
+  });
+  await page.waitForFunction(() => document.querySelector('[data-dsc-frame]') !== null);
+  assert.equal(await page.evaluate(() => window.__dsh03SharedScope.state), 2);
+  await page.evaluate(async () => {
+    await window.__dsh03SharedEntry.fiber.dispose();
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  assert.equal(await page.locator('[data-dsc-frame]').count(), 0);
+  assert.equal(await page.evaluate(() => window.__dsh03SharedHost.ctx.slots.entries('sidebar.workspaces').filter(entry => entry.module === '@anthony/dsh-codex-style').length), 0);
+  assert.equal(await page.evaluate(() => window.__dsh03SharedHost.ctx.slots.entries('shell.overlay').filter(entry => entry.options.id === 'codex-style:shell').length), 0);
+  assert.deepEqual(errors, []);
+  t.diagnostic(JSON.stringify({ active, withdrawn }));
 });

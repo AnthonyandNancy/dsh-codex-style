@@ -6,7 +6,7 @@ const h = React.createElement;
 const { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, useSyncExternalStore, useId } = React;
 const PLUGIN_ID = 'dsh-codex-style';
 const HOST_WINDOWS_MARKER = 'data-dsc-host-windows';
-const HOST_WINDOWS_RELEASE = '0.2.2-rc.5';
+const HOST_WINDOWS_RELEASE = '0.3.0-rc.1';
 const headerPresentation = createSnapshotStore(false);
 
 // 自绘图标沿用本项目原型；功能与目录全部来自宿主。
@@ -424,7 +424,9 @@ function hasBlockingArchiveWindow(doc, ownPanel) {
   if (body?.getAttribute(HOST_WINDOWS_MARKER) !== HOST_WINDOWS_RELEASE) return false;
   // 宿主引导的 body portal 不是 ARIA 模态窗；不插手其 inert 与键盘管理。
   const stages = body.querySelectorAll(':scope > .kBGKfW_onboardingOverlay[role="presentation"] > .kBGKfW_onboardingStage');
-  return Array.from(stages).some(stage => archiveFocusAvailable(stage.parentElement));
+  const portalStages = body.querySelectorAll(':scope > [data-document-portal] > .kBGKfW_onboardingOverlay[role="presentation"] > .kBGKfW_onboardingStage');
+  return Array.from(stages).some(stage => archiveFocusAvailable(stage.parentElement))
+    || Array.from(portalStages).some(archiveFocusAvailable);
 }
 
 function restoreArchiveFocus(doc, archive, request) {
@@ -1471,6 +1473,49 @@ const firstSidebarMenuItem = panel => menuFocusItems(panel, [])[0];
 const isAbsoluteHostPath = path => typeof path === 'string' &&
   (path.startsWith('/') || /^[A-Za-z]:[/\\]/.test(path) || path.startsWith('\\\\'));
 
+async function openDesktopFile(ctx, request, failureMessage) {
+  let directDesktopFiles;
+  try { directDesktopFiles = ctx.remote?.desktopFiles; } catch {}
+  let endpoint = typeof directDesktopFiles?.open === 'function' ? directDesktopFiles.open.bind(directDesktopFiles) : null;
+  if (!endpoint) {
+    let desktopFiles;
+    try { desktopFiles = ctx.get?.('remote.desktopFiles'); } catch {}
+    endpoint = typeof desktopFiles?.open === 'function' ? desktopFiles.open.bind(desktopFiles) : null;
+  }
+  if (!endpoint) {
+    let directSession;
+    try { directSession = ctx.remote?.session; } catch {}
+    endpoint = typeof directSession?.openWorkspacePath === 'function' ? directSession.openWorkspacePath.bind(directSession) : null;
+  }
+  if (!endpoint) {
+    let session;
+    try { session = ctx.get?.('remote.session'); } catch {}
+    endpoint = typeof session?.openWorkspacePath === 'function' ? session.openWorkspacePath.bind(session) : null;
+  }
+  if (!endpoint) throw new Error(failureMessage);
+  const answer = await endpoint(request);
+  if (answer?.ok === false) {
+    const error = answer.error;
+    if (error instanceof Error) throw error;
+    throw new Error(error?.message || failureMessage);
+  }
+  return answer;
+}
+function canOpenDesktopFile(ctx) {
+  let directDesktopFiles;
+  try { directDesktopFiles = ctx.remote?.desktopFiles; } catch {}
+  if (typeof directDesktopFiles?.open === 'function') return true;
+  let desktopFiles;
+  try { desktopFiles = ctx.get?.('remote.desktopFiles'); } catch {}
+  if (typeof desktopFiles?.open === 'function') return true;
+  let directSession;
+  try { directSession = ctx.remote?.session; } catch {}
+  if (typeof directSession?.openWorkspacePath === 'function') return true;
+  let session;
+  try { session = ctx.get?.('remote.session'); } catch {}
+  return typeof session?.openWorkspacePath === 'function';
+}
+
 function useSidebarMenuResolution(ctx, occurrence, target, isCurrent, reportError) {
   const owned = useRef(null);
   const [view, setView] = useState(null);
@@ -1928,10 +1973,7 @@ function makeWorkspaceTree(ctx, completionStore, archive) {
     const revealWorkspace = hoverData => {
       hideHover();
       run(async () => {
-        const sessionRemote = ctx.remote?.session;
-        if (typeof sessionRemote?.openWorkspacePath !== 'function') throw new Error('当前宿主不支持在文件管理器中显示文件夹');
-        const result = await sessionRemote.openWorkspacePath({ path: hoverData.path, action: 'reveal' });
-        if (result?.ok === false) throw result.error;
+        await openDesktopFile(ctx, { path: hoverData.path, action: 'reveal' }, '当前宿主不支持在文件管理器中显示文件夹');
       });
     };
     const editWorkspace = (workspace, opener) => {
@@ -2264,7 +2306,7 @@ function makeWorkspaceTree(ctx, completionStore, archive) {
     }, [ctx, projectMenu, projectOpen, blockedLegacyMenu, kindsSource]);
     const showLegacyReveal = projectOpen && projectMenu.legacyReveal && projectMenu !== blockedLegacyMenu &&
       projectMenu.path?.trim() && lacksWorkspaceMenu(projectRegistry) &&
-      typeof ctx.remote?.session?.openWorkspacePath === 'function';
+      canOpenDesktopFile(ctx);
     const projectResolution = useSidebarMenuResolution(ctx, projectOpen ? projectMenu : null, projectMenu?.target,
       projectIsCurrent, reportMenuError);
     const nativeFolder = projectResolution.items.find(item => item.id === 'open-in-app.workspace/reveal' && item.children === undefined);
@@ -2405,7 +2447,7 @@ function makeWorkspaceTree(ctx, completionStore, archive) {
           leading: h(PrototypeIcon, { name: 'siteFolder', className: 'dsc-site-icon' }), onClick: () => {
           if (!projectIsCurrent() || legacyBlock.current === projectMenu ||
               !lacksWorkspaceMenu(ctx.get?.('contextMenus')) ||
-              typeof ctx.remote?.session?.openWorkspacePath !== 'function') return;
+              !canOpenDesktopFile(ctx)) return;
           closeProjectMenu(true);
           revealWorkspace(projectMenu);
         } })]],
@@ -2921,7 +2963,7 @@ function apply(ctx) {
   registerArchiveSettings(ctx, archiveFallback, createSystemNotificationsFormSource(ctx));
   ctx.slots.inject('plugins.detail.section', () => ctx.slots.register({ name: 'plugins.detail.section', id: 'codex-style:support' }, PluginSupportSection));
   // 等各区域自己的服务就绪；权限 RPC 的命名空间不能由 remote 根服务存在来推断。
-  ctx.inject(['sessions', 'uiSession', 'workspaces', 'uiWorkspace', 'layout', 'shortcuts', 'remote', 'locale', 'pluginNavigation', 'modules'], scope => {
+  ctx.inject(['sessions', 'uiSession', 'uiSession.sessionStatus', 'workspaces', 'uiWorkspace', 'layout', 'shortcuts', 'remote', 'locale', 'pluginNavigation', 'modules'], scope => {
     const sidebar = createSidebarPresentation();
     sidebar.pins = createSidebarPinAdapter(scope);
     sidebar.pinMenu = createSidebarPinMenu();

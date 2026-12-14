@@ -72,6 +72,7 @@ body[data-dsc-codex-body][data-dsh-codex-style] [data-chat-flow-kind="command"] 
   --dsw-alias-label-secondary: var(--cx-text-2);
 }
 body[data-dsc-codex-body] [data-chat-flow-kind="model-retry"] > [data-slot="conversation.chat.node"] > details > summary,
+body[data-dsc-codex-body] [data-chat-flow-kind="model-retry"] > [data-slot="conversation.chat.node"] > [data-retry-row][data-inspect-scope] > div > [data-disclosure-header] > [data-disclosure-row],
 body[data-dsc-codex-body] :is([data-chat-flow-kind="compaction"], [data-chat-flow-kind="manual-compaction"]) button:has([data-compaction-icon="context"]) {
   min-height: calc(36px + var(--dsh-content-font-delta, 0px));
 }
@@ -167,24 +168,27 @@ body[data-dsc-codex-body] [data-process-activity="readImage"] [data-step-process
 body[data-dsc-codex-body] [data-chat-flow] [data-tool]:is([data-tool="read_image"], [data-tool="ops_read_image"]) { --dsc-body-icon: var(--dsc-body-images); }
 body[data-dsc-codex-body] :is([data-process-activity="commands"], [data-process-activity="edit"], [data-process-activity="write"], [data-process-activity="tools"], [data-process-activity="readImage"]) [data-step-process-icon],
 body[data-dsc-codex-body] [data-chat-flow] :is([data-variant="edit"], [data-variant="write"], [data-variant="bash"], [data-variant="others"], [data-tool="read_image"], [data-tool="ops_read_image"])[data-tool] [data-disclosure-row] > :first-child,
+body[data-dsc-codex-body] [data-chat-flow] [data-sample="bash"] [data-disclosure-row] > :first-child,
 body[data-dsc-codex-body] [data-chat-flow] [data-sample="bash"] > span:first-child { position: relative; width: 16px; min-width: 16px; height: 16px; }
 body[data-dsc-codex-body] :is([data-process-activity="commands"], [data-process-activity="edit"], [data-process-activity="write"], [data-process-activity="tools"], [data-process-activity="readImage"]) [data-step-process-icon] > *,
 body[data-dsc-codex-body] [data-chat-flow] :is([data-variant="edit"], [data-variant="write"], [data-variant="bash"], [data-variant="others"], [data-tool="read_image"], [data-tool="ops_read_image"])[data-tool] [data-disclosure-row] > :first-child > *,
+body[data-dsc-codex-body] [data-chat-flow] [data-sample="bash"] [data-disclosure-row] > :first-child > *,
 body[data-dsc-codex-body] [data-chat-flow] [data-sample="bash"] > span:first-child > * { visibility: hidden; }
 body[data-dsc-codex-body] :is([data-process-activity="commands"], [data-process-activity="edit"], [data-process-activity="write"], [data-process-activity="tools"], [data-process-activity="readImage"]) [data-step-process-icon]::before,
 body[data-dsc-codex-body] [data-chat-flow] :is([data-variant="edit"], [data-variant="write"], [data-variant="bash"], [data-variant="others"], [data-tool="read_image"], [data-tool="ops_read_image"])[data-tool] [data-disclosure-row] > :first-child::before,
+body[data-dsc-codex-body] [data-chat-flow] [data-sample="bash"] [data-disclosure-row] > :first-child::before,
 body[data-dsc-codex-body] [data-chat-flow] [data-sample="bash"] > span:first-child::before { content: ''; position: absolute; inset: 0; background: currentColor; mask: var(--dsc-body-icon) center / 16px 16px no-repeat; }
 /* 原生前导箭头移至右侧；只在悬停或键盘焦点时显示，点击展开后移出也隐藏。 */
-body[data-dsc-codex-body] [data-chat-flow] [data-tool] [data-disclosure-row] > :first-child > svg { display: none; }
+body[data-dsc-codex-body] [data-chat-flow] :is([data-tool], [data-sample="bash"]) [data-disclosure-row] > :first-child > svg { display: none; }
 body[data-dsc-codex-body] [data-chat-flow] [data-tool] [data-disclosure-row] > :first-child > span:first-child { opacity: 1 !important; transform: none !important; }
 body[data-dsc-codex-body] [data-chat-flow] :is([data-tool], [data-variant="think"]) [data-disclosure-row][data-expandable],
-body[data-dsc-codex-body] [data-chat-flow] [data-sample="bash"][data-expandable] { position: relative; padding-right: 18px; }
+body[data-dsc-codex-body] [data-chat-flow] :is([data-sample="bash"] [data-disclosure-row][data-expandable], [data-sample="bash"][data-expandable]) { position: relative; padding-right: 18px; }
 body[data-dsc-codex-body] [data-chat-flow] :is([data-tool], [data-variant="think"]) [data-disclosure-row][data-expandable]::after,
-body[data-dsc-codex-body] [data-chat-flow] [data-sample="bash"][data-expandable]::after { content: ''; position: absolute; right: 3px; top: 8px; width: 5px; height: 5px; border-right: 1px solid currentColor; border-bottom: 1px solid currentColor; transform: rotate(45deg); opacity: 0; transition: transform 160ms ease, opacity 120ms ease; }
+body[data-dsc-codex-body] [data-chat-flow] :is([data-sample="bash"] [data-disclosure-row][data-expandable], [data-sample="bash"][data-expandable])::after { content: ''; position: absolute; right: 3px; top: 8px; width: 5px; height: 5px; border-right: 1px solid currentColor; border-bottom: 1px solid currentColor; transform: rotate(45deg); opacity: 0; transition: transform 160ms ease, opacity 120ms ease; }
 body[data-dsc-codex-body] [data-chat-flow] :is([data-tool], [data-variant="think"]) [data-disclosure-row][data-expandable]:is(:hover, :focus-visible, :has(:focus-visible))::after,
-body[data-dsc-codex-body] [data-chat-flow] [data-sample="bash"][data-expandable]:is(:hover, :focus-visible, :has(:focus-visible))::after { opacity: 1; }
+body[data-dsc-codex-body] [data-chat-flow] :is([data-sample="bash"] [data-disclosure-row][data-expandable], [data-sample="bash"][data-expandable]):is(:hover, :focus-visible, :has(:focus-visible))::after { opacity: 1; }
 body[data-dsc-codex-body] [data-chat-flow] :is([data-tool], [data-variant="think"]) [data-disclosure-row][data-expandable][aria-expanded="true"]::after,
-body[data-dsc-codex-body] [data-chat-flow] [data-sample="bash"][data-expandable][aria-expanded="true"]::after { transform: rotate(225deg); }
+body[data-dsc-codex-body] [data-chat-flow] :is([data-sample="bash"] [data-disclosure-row][data-expandable][aria-expanded="true"], [data-sample="bash"][data-expandable][aria-expanded="true"])::after { transform: rotate(225deg); }
 /* 沿用原生 TextShimmer 的无障碍隐藏副本，只重设灰色高光的扫过方式。 */
 body[data-dsc-codex-body] [data-chat-flow] [data-shimmer] > [aria-hidden="true"] { position: absolute; inset: 0; overflow: hidden; pointer-events: none; mask: none; }
 body[data-dsc-codex-body] [data-chat-flow] [data-shimmer] > [aria-hidden="true"] > span { position: absolute; inset: 0; width: auto; color: var(--dsc-body-shimmer); transform: none; mask-image: linear-gradient(105deg, transparent 42%, #000 50%, transparent 58%); mask-size: 250% 100%; animation: dsc-body-light 2s linear infinite; }
@@ -193,10 +197,10 @@ body[data-dsc-codex-body] [data-process-activity][aria-expanded="true"] > [data-
 @keyframes dsc-body-light { from { mask-position: 130% 0; } to { mask-position: -30% 0; } }
 @keyframes dsc-body-thinking { from { background-position: 130% 0; } to { background-position: -30% 0; } }
 /* 通用披露保持原淡入，命令组和工具详情的展开由正文组件按实际高度执行。 */
-body[data-dsc-codex-body] [data-chat-flow] [data-disclosure-header]:not([data-tool] *) + * { animation: dsc-body-reveal 180ms cubic-bezier(.2,.8,.2,1) both; }
+body[data-dsc-codex-body] [data-chat-flow] [data-disclosure-header]:not([data-tool] *):not([data-sample="bash"] *) + * { animation: dsc-body-reveal 180ms cubic-bezier(.2,.8,.2,1) both; }
 @keyframes dsc-body-reveal { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: translateY(0); } }
 /* 只在工具标题的宿主高光副本上移动固定渐变，图标、箭头、详情和布局保持原位。 */
-body[data-dsc-codex-body] [data-chat-flow] :is([data-tool] [data-disclosure-row], [data-sample="bash"], [data-process-activity]:not([data-process-activity="thinking"])) > [data-shimmer]:not([data-dsc-body-tool-intro="entering"]) > [aria-hidden="true"] > span {
+body[data-dsc-codex-body] [data-chat-flow] :is([data-tool] [data-disclosure-row], [data-sample="bash"] [data-disclosure-row], [data-sample="bash"], [data-process-activity]:not([data-process-activity="thinking"])) > [data-shimmer]:not([data-dsc-body-tool-intro="entering"]) > [aria-hidden="true"] > span {
   mask-image: linear-gradient(90deg, transparent 75%, #000 96%, transparent 100%);
   mask-size: 100% 100%;
   animation: dsc-body-tool-sweep 4s linear var(--dsc-body-tool-sweep-delay, 0s) infinite backwards;
@@ -304,7 +308,7 @@ body[data-dsc-codex-body] .dsc-body-message-fold-toggle:focus-visible {
     color: var(--dsc-body-running) !important;
     background: none !important;
   }
-  body[data-dsc-codex-body] [data-chat-flow] [data-disclosure-header]:not([data-tool] *) + * { animation: none !important; }
+  body[data-dsc-codex-body] [data-chat-flow] [data-disclosure-header]:not([data-tool] *):not([data-sample="bash"] *) + * { animation: none !important; }
   body[data-dsc-codex-body] .dsc-body-smooth-fade { animation: none !important; }
   body[data-dsc-codex-body] .dsc-body-turn__label svg,
   body[data-dsc-codex-body] [data-step-process-chevron],
@@ -316,9 +320,19 @@ body[data-dsh-codex-style][data-dsc-codex-body]
   [data-slot="main.conversation"] > [data-phase="active"] > [data-conversation-content][data-content-phase="active"] {
   --dsc-conversation-card-radius: var(--cx-radius-2xl, 16px);
 }
+body[data-dsh-codex-style][data-dsc-codex-body]
+  [data-slot="main.conversation"] > [data-phase="active"] > [data-slot-factory="conversation.content"]
+  > [data-conversation-content][data-content-phase="active"] {
+  --dsc-conversation-card-radius: var(--cx-radius-2xl, 16px);
+}
 @supports (corner-shape: superellipse(1.5)) {
   body[data-dsh-codex-style][data-dsc-codex-body]
     [data-slot="main.conversation"] > [data-phase="active"] > [data-conversation-content][data-content-phase="active"] {
+    --dsc-conversation-card-radius: calc(var(--cx-radius-2xl, 16px) * 1.25);
+  }
+  body[data-dsh-codex-style][data-dsc-codex-body]
+    [data-slot="main.conversation"] > [data-phase="active"] > [data-slot-factory="conversation.content"]
+    > [data-conversation-content][data-content-phase="active"] {
     --dsc-conversation-card-radius: calc(var(--cx-radius-2xl, 16px) * 1.25);
   }
 }
@@ -329,12 +343,31 @@ body[data-dsh-codex-style][data-dsc-codex-body]
   border-radius: var(--cx-radius-xs, 4px);
 }
 body[data-dsh-codex-style][data-dsc-codex-body]
+  [data-slot="main.conversation"] > [data-phase="active"] > [data-slot-factory="conversation.content"]
+  > [data-conversation-content][data-content-phase="active"]
+  [data-chat-group-part="response"] code:not(pre *, .md-code-block *, [data-conversation-content] [data-conversation-content] *) {
+  border-color: transparent;
+  border-radius: var(--cx-radius-xs, 4px);
+}
+body[data-dsh-codex-style][data-dsc-codex-body]
   [data-slot="main.conversation"] > [data-phase="active"] > [data-conversation-content][data-content-phase="active"]
   :is([data-message-bubble], [data-chat-group-part="response"] .md-code-block:has(> [data-code-block-content]):has(> * > [data-code-block-banner])):not([data-conversation-content] [data-conversation-content] *) {
   border-radius: var(--dsc-conversation-card-radius);
 }
 body[data-dsh-codex-style][data-dsc-codex-body]
+  [data-slot="main.conversation"] > [data-phase="active"] > [data-slot-factory="conversation.content"]
+  > [data-conversation-content][data-content-phase="active"]
+  :is([data-message-bubble], [data-chat-group-part="response"] .md-code-block:has(> [data-code-block-content]):has(> * > [data-code-block-banner])):not([data-conversation-content] [data-conversation-content] *) {
+  border-radius: var(--dsc-conversation-card-radius);
+}
+body[data-dsh-codex-style][data-dsc-codex-body]
   [data-slot="main.conversation"] > [data-phase="active"] > [data-conversation-content][data-content-phase="active"]
+  [data-chat-group-part="response"] .md-code-block:has(> [data-code-block-content]):has(> * > [data-code-block-banner]):not([data-conversation-content] [data-conversation-content] *) {
+  --dsl-code-block-border-radius: var(--dsc-conversation-card-radius);
+}
+body[data-dsh-codex-style][data-dsc-codex-body]
+  [data-slot="main.conversation"] > [data-phase="active"] > [data-slot-factory="conversation.content"]
+  > [data-conversation-content][data-content-phase="active"]
   [data-chat-group-part="response"] .md-code-block:has(> [data-code-block-content]):has(> * > [data-code-block-banner]):not([data-conversation-content] [data-conversation-content] *) {
   --dsl-code-block-border-radius: var(--dsc-conversation-card-radius);
 }

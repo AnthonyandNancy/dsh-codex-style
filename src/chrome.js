@@ -1802,7 +1802,7 @@ function expandedHeroForgeTrigger(forge) {
   return forge?.querySelector('button[aria-haspopup="menu"][aria-expanded="true"]');
 }
 
-// rc.5 的 BaseMenu 不提供 aria-controls：用实测的原生 CSS 锚点唯一匹配 body 中的
+// rc.1 的 BaseMenu 不提供 aria-controls：用实测的原生 CSS 锚点唯一匹配 body 中的
 // 菜单，再由同一个 menu token 识别 backing。不能把其他原生菜单当作 Forge。
 function isInsideHeroForgePortal(target, forge, body = document.body) {
   let anchorName;
@@ -1947,7 +1947,10 @@ function findHeroWorkspaceMenu(anchor, body = document.body) {
   if (!/^--dsh-menu-trigger-[\w-]+$/.test(name || '')) return null;
   const menus = Array.from(body.children).filter(node =>
     node.hasAttribute('data-menu-material') &&
-    node.getAttribute('role') === 'menu' &&
+    (node.getAttribute('role') === 'menu' ||
+      (node.hasAttribute('data-menu-popup') && !node.hasAttribute('role') &&
+        node.querySelectorAll(':scope > [data-search-field]').length === 1 &&
+        node.querySelectorAll(':scope > [role="menu"]').length === 1)) &&
     node.style.positionAnchor === name);
   return menus.length === 1 ? menus[0] : null;
 }
@@ -1974,8 +1977,16 @@ function HeroWorkspaceMenuPresentation({ anchor, open }) {
     };
     const signature = menu => {
       if (!menu) return null;
-      // rc.5: material、滚动 viewport、可选 footer 都是原位的直接子节点。
-      const sections = Array.from(menu.children).filter(node => node.getAttribute('role') === 'presentation');
+      // rc.1: ordinary menus expose direct presentation sections; search menus
+      // add a search field and put those same sections under one nested menu.
+      const searchPopup = menu.hasAttribute('data-menu-popup');
+      const roots = searchPopup
+        ? Array.from(menu.children).filter(node => node.getAttribute('role') === 'menu')
+        : [menu];
+      if (searchPopup && (roots.length !== 1 || menu.querySelectorAll(':scope > [data-search-field]').length !== 1)) return null;
+      const presentationRoot = roots[0];
+      if (!presentationRoot || (!searchPopup && menu.getAttribute('role') !== 'menu')) return null;
+      const sections = Array.from(presentationRoot.children).filter(node => node.getAttribute('role') === 'presentation');
       if (sections.length < 1 || sections.length > 2) return null;
       const [list, footer] = sections;
       const buttons = Array.from(list.querySelectorAll('button[role="menuitem"]'));
@@ -2000,7 +2011,7 @@ function HeroWorkspaceMenuPresentation({ anchor, open }) {
       return { menu, list, footer, add, folders };
     };
     const bind = () => {
-      const next = body.getAttribute('data-dsc-host-windows') === '0.2.2-rc.5'
+      const next = body.getAttribute('data-dsc-host-windows') === '0.3.0-rc.1'
         ? signature(findHeroWorkspaceMenu(anchor.current, body)) : null;
       if (next && owned?.menu === next.menu && owned.list === next.list && owned.footer === next.footer &&
           owned.add === next.add && owned.glyphs.length === next.folders.length &&
@@ -2032,7 +2043,7 @@ function HeroWorkspaceMenuPresentation({ anchor, open }) {
       if (records.some(record => !record.target.closest?.('[data-dsc-hero-project-glyph-seat]'))) bind();
     });
     observer.observe(body, { childList: true, subtree: true, attributes: true,
-      attributeFilter: ['style', 'role', 'data-menu-material', 'data-icon', 'aria-hidden', 'data-dsc-host-windows'] });
+      attributeFilter: ['style', 'role', 'data-menu-material', 'data-menu-popup', 'data-search-field', 'data-icon', 'aria-hidden', 'data-dsc-host-windows'] });
     bind();
     return () => {
       observer.disconnect();

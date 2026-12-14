@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { createDsh03Host } from './fixtures/dsh03-host.mjs';
 
 // 真实宿主 React 组件 + 本插件样式；思考增量由本地 fixture 提供，不发起模型请求。
 const require = createRequire(import.meta.url);
@@ -28,63 +29,16 @@ const skip = !asarPath || !fs.existsSync(asarPath)
   : !chromium ? 'Playwright unavailable; set CODEX_PLAYWRIGHT_MODULE'
     : !browserPath ? 'Chromium unavailable; set DSH_BROWSER_EXECUTABLE' : false;
 
-function openAsar(filename) {
-  const fd = fs.openSync(filename, 'r');
-  const head = Buffer.alloc(8);
-  fs.readSync(fd, head, 0, 8, 0);
-  const headerSize = head.readUInt32LE(4), headerBytes = Buffer.alloc(headerSize);
-  fs.readSync(fd, headerBytes, 0, headerSize, 8);
-  const header = JSON.parse(headerBytes.subarray(8, 8 + headerBytes.readUInt32LE(4)).toString('utf8'));
-  const files = new Map();
-  const walk = (node, prefix = '') => {
-    for (const [name, item] of Object.entries(node.files || {})) {
-      const key = prefix ? `${prefix}/${name}` : name;
-      if (item.files) walk(item, key); else files.set(key, item);
-    }
-  };
-  walk(header);
-  return {
-    files,
-    read(key) {
-      const item = files.get(key);
-      assert.ok(item, `ASAR member not found: ${key}`);
-      const bytes = Buffer.alloc(item.size);
-      fs.readSync(fd, bytes, 0, item.size, 8 + headerSize + Number(item.offset));
-      return bytes;
-    },
-    close: () => fs.closeSync(fd)
-  };
-}
-
 test('running reasoning stays expandable and tool title entrances stay scoped', { skip }, async t => {
-  const asar = openAsar(asarPath);
-  let host, chat, tools, hostCss, vendorCss, vendorJs, vendorName, hostVersion;
-  try {
-    const prefix = 'dsh/node_modules/@deepseek-ai/dsh-web-frontend/dist/assets/';
-    const asset = pattern => [...asar.files.keys()].find(key => key.startsWith(prefix) && pattern.test(path.basename(key)));
-    const indexJs = asset(/^index-.*\.js$/), indexCss = asset(/^index-.*\.css$/);
-    const vendor = asset(/^vendor-.*\.js$/), vendorStyle = asset(/^vendor-.*\.css$/);
-    assert.ok(indexJs && indexCss && vendor && vendorStyle, 'host frontend assets must exist');
-    host = asar.read(indexJs).toString('utf8');
-    const boot = host.match(/(?:const|let|var)\s+([$\w]+)=globalThis\.dshDesktopBoot/);
-    const table = host.match(/function ([$\w]+)\(\)\{return\{react:/);
-    assert.ok(boot && table, 'host module table must be discoverable');
-    host = host.slice(0, boot.index) + `\nwindow.fixtureModules=${table[1]}();`;
-    const base = 'dsh/node_modules/@deepseek-ai/dsh-client-ui-chat/';
-    hostVersion = JSON.parse(asar.read(base + 'package.json').toString('utf8')).version;
-    chat = asar.read(base + 'lib/client.js').toString('utf8');
-    const exports = 'ChatGroupSeat,AssistantNodeView,ReasoningRow,ReasoningContent,useDisclosure,useFlowHidden,useMotionHidden,createFlowMotion';
-    const marker = 'return module.exports}});';
-    assert.ok(chat.includes(marker), 'host component test export seam must exist');
-    chat = chat.replace(marker, `module.exports.fixture={${exports}};${marker}`);
-    tools = asar.read('dsh/node_modules/@deepseek-ai/dsh-client-ui-tool/lib/client.js').toString('utf8');
-    assert.ok(tools.includes(marker), 'host tool test export seam must exist');
-    tools = tools.replace(marker, `module.exports.fixture={BashRow,ToolRow};${marker}`);
-    hostCss = asar.read(indexCss);
-    vendorCss = asar.read(vendorStyle);
-    vendorJs = asar.read(vendor);
-    vendorName = path.basename(vendor);
-  } finally { asar.close(); }
+  const fixtureHost = createDsh03Host(asarPath, {
+    packages: ['@deepseek-ai/dsh-client-ui-chat', '@deepseek-ai/dsh-client-ui-tool'],
+    expose: {
+      '@deepseek-ai/dsh-client-ui-chat': 'ChatGroupSeat,AssistantNodeView,ReasoningRow,ReasoningContent,useDisclosure,useFlowHidden,useMotionHidden,createFlowMotion',
+      '@deepseek-ai/dsh-client-ui-tool': 'BashRow,ToolRow',
+    },
+  });
+  t.after(() => fixtureHost.close());
+  const hostVersion = fixtureHost.hostVersion;
 
   const bundlePath = process.env.DSH_BODY_BUNDLE;
   let bodyCss, pluginBundle;
@@ -100,18 +54,12 @@ test('running reasoning stays expandable and tool title entrances stay scoped', 
     bodyCss = fs.readFileSync(new URL('../src/body.css', import.meta.url), 'utf8');
   }
   const html = `<!doctype html><html data-ds-dark-theme><head><meta charset="utf-8">
-<link rel="icon" href="data:,"><link rel="stylesheet" href="/vendor.css"><link rel="stylesheet" href="/host.css">
+<link rel="icon" href="data:,"><link rel="stylesheet" href="/host.css">
 <style>${bodyCss}</style></head><body data-dsc-codex-body data-dsh-codex-style style="color:#eee;background:#181818;font:14px/24px sans-serif">
 <div id="fixture" style="width:740px;margin:32px"></div><script type="module">
 import '/host.js';
-window.loaded={};
-window.__ModuleLoader__={load:d=>loaded[d.id]=d.factory(Object.assign(id=>{
-  if(!(id in fixtureModules))throw Error('Missing '+id);return fixtureModules[id];
-},{asset:x=>'/fixture-asset/'+x}))};
-await import('/chat.js');
-await import('/tools.js');
-const React=fixtureModules.react,h=React.createElement,C=loaded['@deepseek-ai/dsh-client-ui-chat'].fixture;
-const T=loaded['@deepseek-ai/dsh-client-ui-tool'].fixture;
+const React=fixtureModules.react,h=React.createElement,C=fixtureModules['@deepseek-ai/dsh-client-ui-chat'].fixture;
+const T=fixtureModules['@deepseek-ai/dsh-client-ui-tool'].fixture;
 const source=value=>{const listeners=new Set();return{getSnapshot:()=>value,subscribe:fn=>{listeners.add(fn);return()=>listeners.delete(fn);},set:next=>{value=next;listeners.forEach(fn=>fn());}}};
 const useSource=(store,select=x=>x)=>select(React.useSyncExternalStore(store.subscribe,store.getSnapshot));
 const policy=source({foldedReplies:'all',foldCompletedTurns:true,stepGrouping:'collapsed',liveProcessDetail:true,settledReasoningPreview:true,collapseTiming:'completion'});
@@ -176,11 +124,8 @@ window.fixture={
 window.ready=true;
 </script></body></html>`;
 
-  const routes = new Map([
-    ['/', ['text/html', html]], ['/host.js', ['text/javascript', host]], ['/chat.js', ['text/javascript', chat]], ['/tools.js', ['text/javascript', tools]],
-    ['/host.css', ['text/css', hostCss]], ['/vendor.css', ['text/css', vendorCss]],
-    ['/' + vendorName, ['text/javascript', vendorJs]]
-  ]);
+  const routes = new Map(fixtureHost.routes);
+  routes.set('/', ['text/html', html]);
   const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1050, height: 950 } });
@@ -192,10 +137,11 @@ window.ready=true;
     return item ? route.fulfill({ contentType: item[0], body: item[1] }) : route.fulfill({ status: 404, body: '' });
   });
   await page.goto('http://body-reasoning.fixture/');
-  await page.waitForFunction(() => window.ready === true);
+  try { await page.waitForFunction(() => window.ready === true); }
+  catch (error) { throw new Error('Reasoning fixture did not initialize: ' + errors.join(' | '), { cause: error }); }
   await page.addScriptTag({ content: pluginBundle ?? fs.readFileSync(new URL('../src/body.js', import.meta.url), 'utf8') });
-  await page.evaluate(() => {
-    const compiled = window.loaded['@anthony/dsh-codex-style']?.fixture;
+  await page.evaluate(hasBundle => {
+    const compiled = hasBundle ? window.fixtureModules['@anthony/dsh-codex-style'].fixture : null;
     const mountSmoothing = compiled?.mountBodySmoothing ?? window.mountBodySmoothing;
     const mountThinking = compiled?.mountBodyThinkingHeader ?? window.mountBodyThinkingHeader;
     const isBodyRoot = compiled?.dscBodyIsRoot ?? window.dscBodyIsRoot;
@@ -233,7 +179,7 @@ window.ready=true;
       counts.admittedRoots = 0;
       return result;
     };
-  });
+  }, Boolean(pluginBundle));
   const groupSelector = '[data-chat-group-key="g"] > div > [data-process-activity="thinking"]';
   const group = page.locator(groupSelector);
   await group.click();
@@ -372,10 +318,10 @@ window.ready=true;
   await page.waitForFunction(selector => document.querySelector(selector)?.getAttribute('aria-expanded') === 'false', groupSelector);
 
   await page.locator('[data-chat-call-id="existing"]').waitFor();
-  await page.evaluate(() => {
-    const compiled = window.loaded['@anthony/dsh-codex-style']?.fixture;
+  await page.evaluate(hasBundle => {
+    const compiled = hasBundle ? window.fixtureModules['@anthony/dsh-codex-style'].fixture : null;
     window.disposeToolEntrance = (compiled?.mountBodyToolEntrance ?? window.mountBodyToolEntrance)(window.fixtureBodyContext);
-  });
+  }, Boolean(pluginBundle));
   const introAttribute = 'data-dsc-body-tool-intro';
   const entrance = `[${introAttribute}="entering"]`;
   const shown = `[${introAttribute}="shown"]`;
@@ -442,8 +388,11 @@ window.ready=true;
   });
   const shell = toolLabel('new-shell');
   const shellEntrance = page.locator(`[data-chat-call-id="new-shell"] ${entrance}`);
-  await shellEntrance.waitFor();
-  assert.equal(await shell.evaluate(label => label.parentElement.dataset.sample), 'bash');
+  try { await shellEntrance.waitFor(); }
+  catch (error) {
+    throw new Error('Shell fixture entrance missing: ' + await page.locator('[data-chat-call-id="new-shell"]').evaluate(node => node.outerHTML) + ' | ' + errors.join(' | '), { cause: error });
+  }
+  assert.equal(await shell.evaluate(label => label.closest('[data-sample]')?.dataset.sample), 'bash', await shell.evaluate(label => label.outerHTML + '\n' + [...label.parentElement.children].map(child => child.outerHTML).join('\n')));
   await page.locator(`[data-chat-call-id="new-generic"] ${entrance}`).waitFor();
   assert.equal(await toolLabel('hidden-first').getAttribute(introAttribute), null);
   const geometry = await shell.evaluate(label => {

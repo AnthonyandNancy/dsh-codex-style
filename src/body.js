@@ -52,7 +52,7 @@ function CodexTurnProcess({ node, turnProcess, useSession }) {
     canCollapse && !open && h('style', null, bodyCollapsedReplyCss(node.data.turn, turnProcess.spec.answerStep != null)));
 }
 
-const DSC_BODY_EXPAND_CONTROL = '.dsc-body-turn__label[aria-expanded], [data-process-activity][aria-controls][aria-expanded], [data-sample="bash"][aria-expanded], [data-tool] [data-disclosure-row][aria-expanded], [data-variant="think"] [data-disclosure-row][aria-expanded]';
+const DSC_BODY_EXPAND_CONTROL = '.dsc-body-turn__label[aria-expanded], [data-process-activity][aria-controls][aria-expanded], [data-sample="bash"][aria-expanded], [data-sample="bash"] [data-disclosure-row][aria-expanded], [data-tool] [data-disclosure-row][aria-expanded], [data-variant="think"] [data-disclosure-row][aria-expanded]';
 const DSC_BODY_THINKING_HOST = '[data-process-activity="thinking"]';
 const DSC_BODY_THINKING_HEADER = `${DSC_BODY_THINKING_HOST}:has(> [data-shimmer])`;
 const DSC_BODY_THINKING_TEXT = ':scope > [data-shimmer] > :first-child > :first-child';
@@ -1120,7 +1120,7 @@ function mountBodySmoothing(bus) {
 const DSC_BODY_TOOL_FLOW = '[data-chat-flow]:not([data-step-process-content])';
 const DSC_BODY_TOOL_ACTIVITY = '[data-process-activity]:not([data-process-activity="thinking"])';
 const DSC_BODY_TOOL_ROW = ':is([data-tool], [data-sample="bash"])';
-const DSC_BODY_TOOL_LABEL = `[data-tool] [data-disclosure-row] > [data-shimmer], [data-sample="bash"] > [data-shimmer], ${DSC_BODY_TOOL_ACTIVITY} > [data-shimmer]`;
+const DSC_BODY_TOOL_LABEL = `[data-tool] [data-disclosure-row] > [data-shimmer], [data-sample="bash"] [data-disclosure-row] > [data-shimmer], [data-sample="bash"] > [data-shimmer], ${DSC_BODY_TOOL_ACTIVITY} > [data-shimmer]`;
 const DSC_BODY_TOOL_INTRO = 'data-dsc-body-tool-intro';
 const DSC_BODY_TOOL_EXCLUDED = '[data-chat-flow-kind="assistant-step"], [data-streaming], [data-shimmer] > span';
 

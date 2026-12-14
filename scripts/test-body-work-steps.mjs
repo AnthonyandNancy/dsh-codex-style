@@ -7,6 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { createDsh03Host } from './fixtures/dsh03-host.mjs';
 
 const require = createRequire(import.meta.url);
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -26,67 +27,37 @@ const skip = !archive || !fs.existsSync(archive)
   ? 'set DSH_ASAR to an installed DSH app.asar'
   : !chromium ? 'Playwright unavailable; set CODEX_PLAYWRIGHT_MODULE'
     : !browserPath ? 'Chromium unavailable; set DSH_BROWSER_EXECUTABLE' : false;
-function readArchive(filename) {
-  const fd = fs.openSync(filename, 'r');
-  const head = Buffer.alloc(8); fs.readSync(fd, head, 0, 8, 0);
-  const headerSize = head.readUInt32LE(4), bytes = Buffer.alloc(headerSize);
-  fs.readSync(fd, bytes, 0, headerSize, 8);
-  const header = JSON.parse(bytes.subarray(8, 8 + bytes.readUInt32LE(4)).toString('utf8'));
-  const files = new Map();
-  function walk(node, prefix = '') {
-    for (const [name, item] of Object.entries(node.files || {})) {
-      const key = prefix ? prefix + '/' + name : name;
-      if (item.files) walk(item, key); else files.set(key, item);
-    }
-  }
-  walk(header);
-  return {
-    files,
-    read(key) {
-      const item = files.get(key);
-      if (!item) throw new Error('Missing ASAR member: ' + key);
-      const value = Buffer.alloc(item.size);
-      fs.readSync(fd, value, 0, item.size, 8 + headerSize + Number(item.offset));
-      return value;
-    },
-    close() { fs.closeSync(fd); }
-  };
-}
 async function workStepsFixture(t) {
-const asar = readArchive(archive), base = 'dsh/node_modules/@deepseek-ai/';
-t.after(() => asar.close());
-const assetsPrefix = base + 'dsh-web-frontend/dist/assets/';
-const asset = re => [...asar.files.keys()].find(key => key.startsWith(assetsPrefix) && re.test(path.basename(key)));
-const indexJs = asset(/^index-.*\.js$/), indexCss = asset(/^index-.*\.css$/), vendorJs = asset(/^vendor-.*\.js$/), vendorCss = asset(/^vendor-.*\.css$/);
-assert.ok(indexJs && indexCss && vendorJs && vendorCss, 'missing frontend assets');
-let host = asar.read(indexJs).toString('utf8');
-const boot = host.match(/(?:const|let|var)\s+([$\w]+)=globalThis\.dshDesktopBoot/), table = host.match(/function ([$\w]+)\(\)\{return\{react:/);
-assert.ok(boot && table, 'missing native frontend module table');
-host = host.slice(0, boot.index) + '\nwindow.fixtureModules = ' + table[1] + '();';
+const fixtureHost = createDsh03Host(archive, {
+  packages: ['@deepseek-ai/dsh-client-ui-chat', '@deepseek-ai/dsh-client-ui-tool', '@deepseek-ai/dsh-client-ui-user-questions', '@deepseek-ai/dsh-client-ui-workflow-run'],
+  expose: {
+    '@deepseek-ai/dsh-client-ui-chat': 'ChatFlow,ChatGroupSeat,ReasoningRow,AssistantNodeView,ContextMessageNodeView,RunningStatus,TurnProcessNodeView,useDisclosure,useFlowHidden,useMotionHidden,createFlowMotion,TurnGroups,TurnTriggerNodeView,messageDefinition,zh,en,SystemPromptNodeView,CommandNodeView,RetryNodeView,CompactionNodeView,TurnErrorNodeView,TurnMaxTokensNodeView,ManualCompactionNodeView,PartialArguments',
+    '@deepseek-ai/dsh-client-ui-tool': 'ToolRow,BashRow,ToolCallTree',
+    '@deepseek-ai/dsh-client-ui-user-questions': 'QuestionReplyView',
+    '@deepseek-ai/dsh-client-ui-workflow-run': 'WorkflowRunPanel',
+  },
+});
+t.after(() => fixtureHost.close());
 function expose(src, names) {
   src = src.toString('utf8');
   const end = src.includes('return module.exports}});') ? 'return module.exports}});' : 'return module.exports;';
   assert.ok(src.includes(end), 'missing plugin module ending');
   return src.replace(end, `module.exports.fixture={${names}};${end}`);
 }
-const chat=expose(asar.read(base+'dsh-client-ui-chat/lib/client.js'),'ChatFlow,ChatGroupSeat,ReasoningRow,AssistantNodeView,ContextMessageNodeView,RunningStatus,TurnProcessNodeView,useDisclosure,useFlowHidden,useMotionHidden,createFlowMotion,TurnGroups,TurnTriggerNodeView,messageDefinition,zh,en,SystemPromptNodeView,CommandNodeView,RetryNodeView,CompactionNodeView,TurnErrorNodeView,TurnMaxTokensNodeView,ManualCompactionNodeView,PartialArguments');
-const tool=expose(asar.read(base+'dsh-client-ui-tool/lib/client.js'),'ToolRow,BashRow,ToolCallTree');
-const questions=expose(asar.read(base+'dsh-client-ui-user-questions/lib/client.js'),'QuestionReplyView');
-const workflow=expose(asar.read(base+'dsh-client-ui-workflow-run/lib/client.js'),'WorkflowRunPanel');
-const renderer=asar.read(base+'dsh-client-ui-renderer/lib/client.js');
 const bodySource=fs.readFileSync(path.join(root,'src/body.js'),'utf8'),bodyCss=fs.readFileSync(path.join(root,'src/body.css'),'utf8');
 const bundlePath=process.env.DSH_BODY_BUNDLE || path.join(root,'lib/client.js');
 const plugin=process.env.FOLD_BUNDLE ? expose(fs.readFileSync(bundlePath),'CodexTurnProcess,mountCodexBody,CSS_TEXT,bodyDuration') : `window.__ModuleLoader__.load({id:'@anthony/dsh-codex-style',factory:require=>{const React=require('react'),h=React.createElement,{useState,useEffect,useLayoutEffect,useRef,useMemo,useCallback}=React;const BODY_CSS_TEXT=${JSON.stringify(bodyCss)},CSS_TEXT='';${bodySource};return {fixture:{CodexTurnProcess,mountCodexBody,CSS_TEXT,bodyDuration}};}});`;
-const vendorName=path.basename(vendorJs);
-const routes={'/host.js':['text/javascript',host],['/'+vendorName]:['text/javascript',asar.read(vendorJs)],'/host.css':['text/css',asar.read(indexCss)],'/vendor.css':['text/css',asar.read(vendorCss)],'/chat.js':['text/javascript',chat],'/tool.js':['text/javascript',tool],'/questions.js':['text/javascript',questions],'/workflow.js':['text/javascript',workflow],'/renderer.js':['text/javascript',renderer],'/plugin.js':['text/javascript',plugin]};
-const hostVersion=JSON.parse(asar.read(base+'dsh-client-ui-chat/package.json').toString('utf8')).version;
-const html=`<!doctype html><html lang="zh-CN" data-ds-dark-theme><head><meta charset="utf-8"><title>正文效果隔离检查</title><link rel="stylesheet" href="/vendor.css"><link rel="stylesheet" href="/host.css"></head><body data-dsh-codex-style="fixture" style="margin:0;background:#181818;color:#eee;font:14px/24px 'Segoe UI',sans-serif"><main id="fixture" style="width:740px;margin:48px auto"></main><script type="module">
-import '/host.js';window.loaded={};window.__ModuleLoader__={load:d=>loaded[d.id]=d.factory(Object.assign(id=>{if(!(id in fixtureModules))throw Error('Missing '+id);return fixtureModules[id];},{asset:x=>'/fixture-asset/'+x}))};
-await import('/chat.js');await import('/tool.js');await import('/questions.js');await import('/workflow.js');await import('/renderer.js');await import('/plugin.js');
+const routes=Object.fromEntries(fixtureHost.routes);
+routes['/plugin.js']=['text/javascript',plugin];
+const hostVersion=fixtureHost.hostVersion;
+const html=`<!doctype html><html lang="zh-CN" data-ds-dark-theme><head><meta charset="utf-8"><title>正文效果隔离检查</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/host.css"></head><body data-dsh-codex-style="fixture" style="margin:0;background:#181818;color:#eee;font:14px/24px 'Segoe UI',sans-serif"><main id="fixture" style="width:740px;margin:48px auto"></main><script type="module">
+import '/host.js';window.loaded=window.fixtureModules;
+await import('/plugin.js');
 const React=fixtureModules.react,h=React.createElement,C=loaded['@deepseek-ai/dsh-client-ui-chat'].fixture,T=loaded['@deepseek-ai/dsh-client-ui-tool'].fixture,P=loaded['@anthony/dsh-codex-style'].fixture;
 window.nativeGroupingClass=C.TurnGroups;const style=document.createElement('style');style.textContent=P.CSS_TEXT;document.head.appendChild(style);
 const {Context}=fixtureModules['@deepseek-ai/cordis'];const ctx=new Context();window.ctx=ctx;
-new loaded['@deepseek-ai/dsh-client-ui-renderer'].SlotRegistry(ctx);
+ctx.reflect.provide('modules',window.__dsh03System);
+await ctx.plugin({name:'@deepseek-ai/dsh-client-ui-renderer',apply:loaded['@deepseek-ai/dsh-client-ui-renderer'].apply,inject:['modules']}).await();
 ctx.slots.register({name:'root',children:{'conversation.chat.node':{kind:'keyed',scope:'root'}}},()=>null);
 ctx.slots.register({name:'conversation.chat.node',key:'turn-process'},C.TurnProcessNodeView);
 ctx.slots.register({name:'conversation.chat.node',key:'turn-trigger'},C.TurnTriggerNodeView);
@@ -110,7 +81,7 @@ const policy=source({foldedReplies:'all',foldCompletedTurns:true,stepGrouping:'c
 const turnState=source({status:'open',reason:null}),view=source({turnProcesses:[]}),model=source({});window.model=model;
 const chat=source({nodes:new Map(),navigation:{items:()=>[{anchorKey:'a1'}]}}),groups=source(new Map()),session=source({running:true});window.setSessionRunning=running=>session.set({running});
 const turnData=new Map();turnData.source=()=>({getSnapshot:()=>null,subscribe:()=>()=>{}});
-window.calls=[];
+window.calls=[];window.compactionCalls=[];window.compactionPending=[];
 const make=()=>{const state=turnState.getSnapshot(),closed=state.status==='closed';const turn={turn:1,status:state.status,start:{time:clockStart},...(closed?{end:{time:clockStart+218000,data:{reason:{kind:state.reason||'completed'}}}}:{}),data:turnData};
  const spec={turn:1,processStartSeq:1,answerAnchorSeq:closed&&!window.noAnswer?50:null,answerStep:window.noAnswer?null:2,inlineReasoning:true};
  const loc={kind:'step',turn};const nodes=new Map([
@@ -157,6 +128,11 @@ window.addAdjacentCards=items=>{
  chat.set({nodes:new Map([...before,...nodes].map(node=>[node.key,node])),navigation:{items:()=>[]}});
  fixtureEntries.set([...fixtureEntries.getSnapshot(),...nodes.map(({key})=>({kind:'node',key}))]);
 };
+window.removeAdjacentCards=keys=>{
+ const remove=new Set(keys),nodes=new Map([...chat.getSnapshot().nodes].filter(([key])=>!remove.has(key)));
+ chat.set({nodes,navigation:{items:()=>[]}});
+ fixtureEntries.set(fixtureEntries.getSnapshot().filter(entry=>entry.kind!=='node'||!remove.has(entry.key)));
+};
 const translateNotice=(key,args={})=>Object.entries(args).reduce((s,[k,v])=>s.replaceAll('{'+k+'}',v),C[noticeLanguage][key]||key);
 const usePresentation=selector=>useSource(policy,selector),useStore=selector=>useSource(view,selector),useChat=selector=>useSource(chat,selector),useSession=selector=>useSource(session,selector);
 const useChatNode=(key,selector=x=>x)=>useSource(chat,s=>selector(s.nodes.get(key)));
@@ -168,14 +144,16 @@ const renderSlot=(name,owner,opts)=>{
  const outlet=child=>h('div',{'data-slot':name,style:{display:'contents'}},child);
  if(name==='conversation.chat.commandview'||name==='tool.call.toolview')return outlet(opts.fallback);
  if(name==='conversation.chat.node'){
-  if(opts.entryKey==='turn-process'){const e=ctx.slots.entriesOfSlot(name).find(e=>e.options.key==='turn-process');return h(e.component,{...owner,t,useSession});}
+  if(opts.entryKey==='turn-process'){const e=ctx.slots.entriesOfSlot(name).find(e=>e.options.key==='turn-process');return h(e.component,{...owner,t,useSession,usePresentation});}
   if(opts.entryKey==='turn-trigger'){const e=ctx.slots.entriesOfSlot(name).find(e=>e.options.key==='turn-trigger');return h(e.component,{...owner,t:translateNotice});}
   if(Object.hasOwn(adjacentViews,opts.entryKey))return outlet(h(adjacentViews[opts.entryKey],{
    ...owner,t:translateNotice,renderSlot,sessionId:'fixture',useSessions:select=>select({byId:{}}),
-   useSessionStatus:select=>select({}),openSession:()=>{}
+   useSessionStatus:select=>select(new Map()),openSession:()=>{},usePresentation,
+   useCompactionPreview:selector=>selector(true),openCompaction:(summarySeq,signal)=>{const call={summarySeq,signal};window.compactionCalls.push(call);return new Promise(resolve=>window.compactionPending.push({summarySeq,signal,resolve}));},
+   renderSlot:(slot,props,options)=>renderSlot(slot,{...props,usePresentation},options)
   }));
   if(opts.entryKey==='tool-call'&&owner.node.data.root)return h(FixtureToolTree,{node:owner.node});
-  if(opts.entryKey==='context')return h(C.ContextMessageNodeView,{...owner,t});
+  if(opts.entryKey==='context')return h(C.ContextMessageNodeView,{...owner,t,usePresentation});
   if(opts.entryKey==='assistant-step')return h(C.AssistantNodeView,{...owner,useContextMenu:()=>({getTriggerProps:()=>({})}),resolveFilePath:x=>x,useTurnData:()=>null,useDisclosure:C.useDisclosure,useGroupAction,usePresentation,renderSlot,t});
   if(opts.entryKey==='tool-call' && owner.node.key==='t3')return h(T.BashRow,{toolName:'bash',block:{kind:'result',callId:'fixture-shell',call:{name:'bash',argsRaw:JSON.stringify({command:'node scripts/build.mjs'})},args:{text:()=>undefined},content:[{type:'text',text:'Built successfully\\nExit code: 0'}],isError:false},sessionId:'fixture',useSessions:selector=>selector({byId:{fixture:{cwd:'D:/fixture'}}}),useDisclosure:C.useDisclosure,t,inspect:()=>calls.push({type:'inspect'})});
   if(opts.entryKey==='tool-call')return h(T.ToolRow,{...owner.node.data,useDisclosure:C.useDisclosure,t,icon:h('svg',{width:14,height:14},h('circle',{cx:7,cy:7,r:5,fill:'none',stroke:'currentColor'})),inspect:()=>calls.push({type:'inspect'}),onOpenFile:path=>calls.push({type:'file',path})});
@@ -184,7 +162,7 @@ const renderSlot=(name,owner,opts)=>{
  return null;
 };
 function FixtureToolTree({node}){return h(T.ToolCallTree,{
- node,t,renderSlot,useDisclosure:C.useDisclosure,useHostInfo:select=>select({}),sessionId:'fixture',
+ node,t,renderSlot,useDisclosure:C.useDisclosure,usePresentation,useHostInfo:select=>select({}),sessionId:'fixture',
  useContextMenu:()=>({getTriggerProps:()=>({})}),resolveFilePath:path=>path,cwd:'D:/fixture',
  openFile:path=>calls.push({type:'file',path}),inspectCall:callId=>calls.push({type:'inspect',callId})
 });}
@@ -204,6 +182,7 @@ t.after(() => browser.close());
 const page=await browser.newPage({viewport:{width:1050,height:950},deviceScaleFactor:1.5,timezoneId:'Asia/Singapore'}),errors=[];
 page.setDefaultTimeout(4000);
 page.on('pageerror',error=>errors.push(error.message));
+page.on('console',message=>{if(message.type()==='error')errors.push(message.text());});
 routes['/']=['text/html',html];
 await page.route('**/*',route=>{const found=routes[new URL(route.request().url()).pathname];return found?route.fulfill({contentType:found[0],body:found[1]}):route.fulfill({status:404,body:''});});
 await page.goto('http://turn-fold.fixture/');
@@ -320,8 +299,8 @@ const hasExpansion = target => target.evaluate((el,id) => el.getAnimations().som
   assert.equal(await edit.getAttribute('aria-expanded'),'true');
   await edit.click();
   await editBody.waitFor({state:'hidden'});
-  const bash=commandBody.locator('[data-sample="bash"][data-expandable]');
-  const bashBody=commandBody.locator('[data-sample="bash"] + *');
+  const bash=commandBody.locator('[data-sample="bash"] [data-disclosure-row][data-expandable]');
+  const bashBody=commandBody.locator('[data-sample="bash"] [data-disclosure-header] + *');
   await bash.press('Enter');
   await verifySettled(bashBody, await verifyExpansion(bashBody,'shell detail'), 'shell detail');
   assert.equal(await bash.getAttribute('aria-expanded'),'true');
@@ -502,7 +481,7 @@ test('native conversation cards: adjacent disclosures and typed tool output stay
     {shape:'matches',files:[{path:file,matches:[{lineNumber:1,line:'Read result'}]}],total:1,truncated:false});
   const web=result('fixture-web','web_search',{queries:['fixture']},'Web result',
     {answer:'Web result',sources:[],truncated:false});
-  const compaction={summary:'Compacted fixture summary',shadowedItemCount:3,shadowedTokenCount:120};
+  const compaction={seq:105,time,summaryEventSeq:106,summary:'Compacted fixture summary',shadowedItemCount:3,shadowedTokenCount:120};
   const command={name:'/fixture',outcome:{kind:'done',text:'Command first line\nCommand second line'}};
   await page.evaluate(items=>window.addAdjacentCards(items),[
     {key:'system',kind:'system-prompt',data:{text:promptText}},
@@ -609,23 +588,53 @@ test('native conversation cards: adjacent disclosures and typed tool output stay
   const minHeight=target=>target.evaluate(el=>getComputedStyle(el).minHeight);
   assert.equal(await minHeight(system.locator('[data-disclosure-row]')),'36px');
   assert.equal(await minHeight(context.locator('[data-disclosure-row]')),'36px');
-  const retry=page.locator('[data-chat-flow-kind="model-retry"] > [data-slot="conversation.chat.node"] > details > summary');
+  const retry=page.locator('[data-chat-flow-kind="model-retry"] [data-disclosure-row]');
   assert.equal(await minHeight(retry),'36px');
   await retry.press('Enter');
-  assert.match(await retry.locator('..').textContent(),/Fixture retry reason/);
+  const retryDetails=retry.locator('../..').locator('[data-disclosure-header] + *');
+  assert.match(await retryDetails.textContent(),/Fixture retry reason/,'retry details stay native and expandable');
+  const typedToolDisclosure=call('fixture-read').locator('[data-tool="read"] [data-disclosure-row]');
+  assert.notEqual(await minHeight(typedToolDisclosure),'36px','typed tool disclosure stays outside retry geometry');
+  assert.notEqual(await minHeight(inspector.locator('[data-disclosure-row]')),'36px','right inspector disclosure stays outside retry geometry');
   const compact=page.locator('[data-chat-flow-kind="compaction"], [data-chat-flow-kind="manual-compaction"]').locator('button:has([data-compaction-icon="context"])');
   assert.equal(await compact.count(),2,'unstructured /compact keeps the command fallback');
-  for(const marker of await compact.all()){
-    assert.equal(await minHeight(marker),'36px');
-    await marker.click();
-    assert.equal(await marker.getAttribute('aria-expanded'),'true');
-  }
+  const automatic=compact.nth(0),manual=compact.nth(1);
+  for(const marker of [automatic,manual]) assert.equal(await minHeight(marker),'36px');
+  assert.equal(await automatic.getAttribute('data-compaction-seq'),'105');
+  assert.equal(await manual.getAttribute('data-compaction-seq'),'105');
+  await automatic.click();
+  await page.waitForFunction(()=>window.compactionCalls.length===1);
+  assert.deepEqual(await page.evaluate(()=>({summarySeq:window.compactionCalls[0].summarySeq,signal:window.compactionCalls[0].signal instanceof AbortSignal,aborted:window.compactionCalls[0].signal.aborted})),{summarySeq:106,signal:true,aborted:false});
+  await page.waitForFunction(()=>document.querySelector('[data-chat-flow-kind="compaction"] button')?.getAttribute('aria-busy')==='true');
+  assert.equal(await automatic.isDisabled(),true,'checkpoint button disables while the summary request is pending');
+  await page.evaluate(()=>window.compactionPending.shift().resolve(null));
+  await page.waitForFunction(()=>document.querySelector('[data-chat-flow-kind="compaction"] button')?.getAttribute('aria-busy')==='false');
+  assert.equal(await automatic.isDisabled(),false,'successful checkpoint open restores the button');
+  assert.equal(await page.locator('[data-chat-flow-kind="compaction"] [role="alert"]').count(),0,'successful checkpoint open has no failure text');
+  await manual.click();
+  await page.waitForFunction(()=>window.compactionCalls.length===2);
+  assert.deepEqual(await page.evaluate(()=>({summarySeq:window.compactionCalls[1].summarySeq,signal:window.compactionCalls[1].signal instanceof AbortSignal,aborted:window.compactionCalls[1].signal.aborted})),{summarySeq:106,signal:true,aborted:false});
+  assert.equal(await manual.isDisabled(),true,'manual checkpoint button disables while the summary request is pending');
+  await page.evaluate(()=>window.compactionPending.shift().resolve('Fixture summary could not be opened'));
+  await page.waitForFunction(()=>document.querySelector('[data-chat-flow-kind="manual-compaction"] [role="alert"]')?.textContent==='Fixture summary could not be opened');
+  assert.equal(await manual.locator('..').getByRole('alert').textContent(),'Fixture summary could not be opened');
+  assert.equal(await manual.isDisabled(),false,'failed checkpoint open restores the button');
+  await automatic.click();
+  await page.waitForFunction(()=>window.compactionCalls.length===3);
+  assert.equal(await automatic.isDisabled(),true,'a second checkpoint request is pending before unmount');
+  await page.evaluate(()=>window.removeAdjacentCards(['automatic']));
+  await page.waitForFunction(()=>window.compactionCalls[2].signal.aborted===true);
+  assert.equal(await page.evaluate(()=>window.compactionCalls[2].signal.aborted),true,'unmount aborts the pending checkpoint request');
   const fallback=page.locator('[data-chat-node-key="manual-fallback"] [data-disclosure-row]');
   await fallback.press('Enter');
   assert.match(await fallback.locator('../..').textContent(),/Command second line/);
 
   await page.evaluate(()=>window.stopWatch());
   await page.waitForFunction(()=>!document.body.hasAttribute('data-dsc-codex-body'));
+  if(await retry.count()) {
+    assert.notEqual(await minHeight(retry),'36px','unmount releases retry geometry override');
+    assert.equal(await retry.getAttribute('aria-expanded'),'true','unmount retains native retry disclosure state');
+  }
   assert.deepEqual(await style(outside),inspectorStyle,'right-hand diff does not consume the conversation styling');
   assert.deepEqual(await Promise.all(cards.map(getScroll)),scrollBefore,'typed outputs retain native overflow and wrap');
   assert.equal(await prompt.locator('[data-context-text]').textContent(),promptText,'unmount retains native content and state');

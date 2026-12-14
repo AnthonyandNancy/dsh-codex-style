@@ -6,7 +6,7 @@ import { Context } from '@deepseek-ai/cordis';
 import { captureCssAnimationContract } from './test-animation-parity.mjs';
 
 // 加载实际发行 bundle，并只向测试暴露主题入口；不复制产品实现。
-async function fixture(t, { preference = 'dark', scheme = preference, previousMarker = null, hostVersion, previousHostMarker } = {}) {
+async function fixture(t, { preference = 'dark', scheme = preference, previousMarker = null, hostVersion, hostModules, previousHostMarker, sourceTheme = false } = {}) {
   let plugin;
   const attributes = new Map(previousMarker === null ? [] : [['data-dsc-color-scheme', previousMarker]]);
   if (previousHostMarker !== undefined) attributes.set('data-dsc-host-windows', previousHostMarker);
@@ -32,11 +32,29 @@ async function fixture(t, { preference = 'dark', scheme = preference, previousMa
     } },
     localStorage: { getItem: () => null }
   };
-  const original = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
-  const bundle = original.replace('    return module.exports;', 'module.exports.fixture = { mountCodexTheme }; return module.exports;');
-  assert.notEqual(bundle, original, 'bundle test export inserted');
-  new Script(bundle, { filename: 'dsh-codex-style/client.js' }).runInNewContext({ window, document, console: { warn() {}, error() {} } });
-  assert.equal(typeof plugin.fixture.mountCodexTheme, 'function', 'bundle includes theme lifecycle');
+  if (sourceTheme) {
+    // Step 6 is verified before the lead builds: execute the actual source effect,
+    // including its constants, without changing or substituting the release gate.
+    const source = await readFile(new URL('../src/client.js', import.meta.url), 'utf8');
+    const constants = ['PLUGIN_ID', 'HOST_WINDOWS_MARKER', 'HOST_WINDOWS_RELEASE'].map(name => {
+      const declaration = source.match(new RegExp(`^const ${name} = [^;]+;`, 'm'));
+      assert.ok(declaration, 'source declares ' + name);
+      return declaration[0];
+    });
+    const start = source.indexOf('function mountCodexTheme(');
+    const end = source.indexOf('\nfunction apply(ctx)', start);
+    assert.ok(start >= 0 && end > start, 'source theme lifecycle boundary');
+    const scope = { document };
+    new Script(constants.join('\n') + '\n' + source.slice(start, end) + '\nthis.mountCodexTheme = mountCodexTheme;')
+      .runInNewContext(scope);
+    plugin = { fixture: { mountCodexTheme: scope.mountCodexTheme } };
+  } else {
+    const original = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
+    const bundle = original.replace('    return module.exports;', 'module.exports.fixture = { mountCodexTheme }; return module.exports;');
+    assert.notEqual(bundle, original, 'bundle test export inserted');
+    new Script(bundle, { filename: 'dsh-codex-style/client.js' }).runInNewContext({ window, document, console: { warn() {}, error() {} } });
+  }
+  assert.equal(typeof plugin.fixture.mountCodexTheme, 'function', 'theme lifecycle is available');
 
   const ctx = new Context();
   const layers = new Map(), setCalls = [], overrideCalls = [];
@@ -62,7 +80,8 @@ async function fixture(t, { preference = 'dark', scheme = preference, previousMa
     }
   };
   ctx.provide('theme', theme);
-  if (hostVersion !== undefined) ctx.provide('modules', { manifest: { release: { version: hostVersion } } });
+  if (hostModules !== undefined) ctx.provide('modules', hostModules);
+  else if (hostVersion !== undefined) ctx.provide('modules', { manifest: { release: { version: hostVersion } } });
   const dark = { '--dsw-alias-bg-base': '#111111', '--dsw-alias-label-primary': '#fcfcfc', '--dsw-radius-panel': '25px' };
   const light = { '--dsw-alias-bg-base': '#ffffff', '--dsw-alias-label-primary': '#0d0d0d' };
   t.after(() => ctx.fiber.dispose());
@@ -158,24 +177,41 @@ test('unload restores a pre-existing marker without resetting host preference', 
   assert.deepEqual(f.setCalls, []);
 });
 
-test('host window signatures: the theme effect owns and restores the release marker', async t => {
-  const known = await fixture(t, { hostVersion: '0.2.2-rc.5', previousHostMarker: 'previous-owner' });
-  assert.equal(known.hostMarker(), '0.2.2-rc.5');
-  known.update('light', 'light');
-  assert.equal(known.hostMarker(), '0.2.2-rc.5');
-  await known.stop();
-  assert.equal(known.hostMarker(), 'previous-owner');
+for (const previousHostMarker of [undefined, 'previous-owner']) {
+  test('host window signatures: verified rc.1 owns and restores ' + (previousHostMarker ?? 'no marker'), async t => {
+    const known = await fixture(t, { sourceTheme: true, hostVersion: '0.3.0-rc.1', previousHostMarker });
+    assert.equal(known.hostMarker(), '0.3.0-rc.1', 'only the statically verified release opts in');
+    known.update('light', 'light');
+    assert.equal(known.hostMarker(), '0.3.0-rc.1');
+    await known.stop();
+    assert.equal(known.hostMarker(), previousHostMarker);
+  });
+}
 
-  const unknown = await fixture(t, { hostVersion: '0.2.2-rc.6', previousHostMarker: '0.2.2-rc.5' });
-  assert.equal(unknown.hostMarker(), undefined, 'a previously set marker must not activate the wrong release');
-  await unknown.stop();
-  assert.equal(unknown.hostMarker(), '0.2.2-rc.5', 'unload restores pre-existing state');
+for (const hostVersion of ['0.2.2-rc.5', '0.3.0-rc.2', '0.3.0']) {
+  for (const previousHostMarker of [undefined, '0.3.0-rc.1']) {
+    test(`host window signatures: unverified ${hostVersion} rejects and restores ${previousHostMarker ?? 'no marker'}`, async t => {
+      const unknown = await fixture(t, { sourceTheme: true, hostVersion, previousHostMarker });
+      assert.equal(unknown.hostMarker(), undefined, 'pre-existing supported marker must not opt in an unknown release');
+      assert.ok(!unknown.attributeWrites.some(([key, value]) => key === 'data-dsc-host-windows' && value === '0.3.0-rc.1'));
+      unknown.update('light', 'light');
+      assert.equal(unknown.hostMarker(), undefined);
+      await unknown.stop();
+      assert.equal(unknown.hostMarker(), previousHostMarker, 'unload restores pre-existing state');
+    });
+  }
+}
 
-  const missing = await fixture(t);
-  assert.equal(missing.hostMarker(), undefined);
-  await missing.stop();
-  assert.equal(missing.hostMarker(), undefined);
-});
+for (const [label, hostModules] of [['modules', undefined], ['manifest', {}], ['release', { manifest: {} }], ['version', { manifest: { release: {} } }]]) {
+  for (const previousHostMarker of [undefined, '0.3.0-rc.1']) {
+    test(`host window signatures: missing ${label} rejects and restores ${previousHostMarker ?? 'no marker'}`, async t => {
+      const missing = await fixture(t, { sourceTheme: true, hostModules, previousHostMarker });
+      assert.equal(missing.hostMarker(), undefined);
+      await missing.stop();
+      assert.equal(missing.hostMarker(), previousHostMarker);
+    });
+  }
+}
 
 test('composer width axis and active row styles ship in the generated bundle', async () => {
   const bundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');

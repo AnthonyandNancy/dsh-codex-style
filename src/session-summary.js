@@ -668,7 +668,7 @@ function selectSummarySubagents(sessionId, sessionsSnapshot, statuses) {
       : timing?.lastTurnCompleted === true && !timing.active ? 'completed' : 'unknownStatus';
     rows.set(id, {
       id, mode, status,
-      title: [entry.name, entry.label, id].find(summaryText),
+      title: [entry.label, entry.name, id].find(summaryText),
       navigable: mode !== 'external' && summary?.formatStatus !== 'migration-required' &&
         projection?.state !== 'migration-required' && projection?.state !== 'error'
     });
@@ -931,10 +931,13 @@ function prepareSummaryDraft(ctx, scope, prompt) {
 }
 
 function summaryComposerSeat(marker, sessionId) {
-  // Match the current main session, not any nested conversation or composer.
+  // Only the header root's own content (legacy) or direct content factory can own the main seat.
   const main = marker?.closest('[data-slot="conversation.header"]')?.parentElement;
-  const content = [...(main?.children ?? [])].find(node =>
-    node.matches('[data-conversation-content]') && node.getAttribute('data-conversation-session') === sessionId);
+  const content = [...(main?.children ?? [])].flatMap(node =>
+    node.matches('[data-slot-factory="conversation.content"]') ? [...node.children] : [node]).find(node =>
+    node.matches('[data-conversation-content]') &&
+    node.getAttribute('data-conversation-variant') === 'main' &&
+    node.getAttribute('data-conversation-session') === sessionId);
   const scroll = content?.querySelector('[data-conversation-scroll]');
   return [...(scroll?.children ?? [])].find(node => node.matches('[data-composer-seat]')) ?? null;
 }

@@ -131,17 +131,40 @@ const COMPOSER_CONTEXT_MODEL = 'conversation.input.model';
 const COMPOSER_CONTEXT_RETIRED = 'data-dsc-context-retired';
 const COMPOSER_CONTEXT_EMPTY = 'data-dsc-context-empty';
 
+// Only the renderer's public transparent wrappers may be crossed. A foreign
+// element remains an entity, even when it happens to use display: contents.
+function composerContextTransparent(node) {
+  return node?.nodeType === 1 && !node.hasAttribute('data-slot') &&
+    node.matches('[data-slot-item], [data-slot-children]');
+}
+
+function composerContextParent(node) {
+  let parent = node?.parentElement;
+  while (composerContextTransparent(parent)) parent = parent.parentElement;
+  return parent;
+}
+
+function composerContextEntities(node) {
+  const entities = [];
+  for (const child of node?.childNodes ?? []) {
+    if (composerContextTransparent(child)) entities.push(...composerContextEntities(child));
+    else if (child.nodeType === 1 || (child.nodeType === 3 && child.textContent.trim() !== '')) entities.push(child);
+  }
+  return entities;
+}
+
 function composerContextLayout(trigger) {
   const card = trigger?.closest('[data-composer-card]');
-  const root = card?.parentElement;
-  const right = trigger?.parentElement;
-  const controls = right?.parentElement;
-  const dock = card?.nextElementSibling;
-  return { card, root, right, controls, dock, modelSlot: right?.nextElementSibling };
+  const root = composerContextParent(card);
+  const right = trigger?.closest('[data-slot="' + COMPOSER_CONTEXT_RIGHT + '"]');
+  const controls = composerContextParent(right);
+  const siblings = composerContextEntities(root), seats = composerContextEntities(controls);
+  const dock = siblings[siblings.indexOf(card) + 1];
+  return { card, root, right, controls, dock, modelSlot: seats[seats.indexOf(right) + 1] };
 }
 
 function composerContextVisible(node) {
-  return !!node?.getClientRects().length &&
+  return node?.nodeType === 1 && !!node.getClientRects().length &&
     !node.closest('[hidden], [inert], [aria-hidden="true"]') &&
     node.ownerDocument.defaultView.getComputedStyle(node).visibility === 'visible';
 }
@@ -166,15 +189,15 @@ function composerContextRingFits(trigger, model) {
 
 function composerContextTargets(layout, model, expected) {
   const { root, right, controls, dock, modelSlot } = layout;
-  if (!root || !right.matches('[data-slot="' + COMPOSER_CONTEXT_RIGHT + '"]') ||
-      !modelSlot?.matches('[data-slot="' + COMPOSER_CONTEXT_MODEL + '"]') ||
+  if (!root || !right?.matches('[data-slot="' + COMPOSER_CONTEXT_RIGHT + '"]') ||
+      modelSlot?.nodeType !== 1 || !modelSlot.matches('[data-slot="' + COMPOSER_CONTEXT_MODEL + '"]') ||
       !composerContextVisible(controls) || !composerContextVisible(model) ||
-      !dock?.matches('[data-composer-dock]') ||
-      root.querySelectorAll(':scope > [data-composer-dock], :scope > [data-composer-card]').length !== 2) return null;
+      dock?.nodeType !== 1 || !dock.matches('[data-composer-dock]') ||
+      composerContextEntities(root).filter(node => node.matches?.('[data-composer-dock], [data-composer-card]')).length !== 2) return null;
 
   const outlets = dock.querySelectorAll('[data-slot="' + COMPOSER_DOCK + '"]');
   const outlet = outlets[0];
-  if (outlets.length !== 1 || outlet.parentElement !== dock || outlet.querySelector('[data-slot-error]')) return null;
+  if (outlets.length !== 1 || composerContextParent(outlet) !== dock || outlet.querySelector('[data-slot-error]')) return null;
   const targets = [];
   for (const id of COMPOSER_STATS_IDS) {
     const nodes = outlet.querySelectorAll('[data-composer-stat="' + id + '"]');
@@ -182,12 +205,12 @@ function composerContextTargets(layout, model, expected) {
     if (nodes.length !== Number(!!expected[id])) return null;
     if (!node) continue;
     const buttons = node.querySelectorAll('button[aria-haspopup="dialog"]');
-    if (node.parentElement !== outlet || node.tagName !== 'SPAN' || buttons.length !== Number(expected[id] === 'detail') ||
+    if (composerContextParent(node) !== outlet || node.tagName !== 'SPAN' || buttons.length !== Number(expected[id] === 'detail') ||
         (buttons.length && !node.style.anchorName?.startsWith('--dsh-stat-'))) return null;
     targets.push(node);
   }
 
-  const meters = Array.from(dock.children).filter(node => node.style?.anchorName?.startsWith('--dsh-context-'));
+  const meters = composerContextEntities(dock).filter(node => node.style?.anchorName?.startsWith('--dsh-context-'));
   if (meters.length !== Number(expected.context)) return null;
   if (meters.length) {
     if (meters[0].tagName !== 'SPAN' || meters[0].querySelectorAll('button[aria-haspopup="dialog"]').length !== 1) return null;
@@ -196,9 +219,8 @@ function composerContextTargets(layout, model, expected) {
   const focus = root.ownerDocument.activeElement;
   if (targets.some(node => node.contains(focus) || node.querySelector('button[aria-expanded="true"]'))) return null;
 
-  const meaningful = node => node.nodeType === 1 || (node.nodeType === 3 && node.textContent.trim() !== '');
-  const empty = !Array.from(dock.childNodes).some(node => node !== outlet && meaningful(node) && !targets.includes(node)) &&
-    !Array.from(outlet.childNodes).some(node => meaningful(node) && !targets.includes(node));
+  const empty = !composerContextEntities(dock).some(node => node !== outlet && !targets.includes(node)) &&
+    !composerContextEntities(outlet).some(node => !targets.includes(node));
   return { targets, empty };
 }
 
@@ -254,21 +276,24 @@ function useComposerContextTakeover(slots, anchor, expected) {
     const sync = () => {
       const layout = composerContextLayout(trigger);
       const { root, card, right, controls, dock, modelSlot } = layout;
-      const buttons = modelSlot?.matches('[data-slot="' + COMPOSER_CONTEXT_MODEL + '"]')
+      const buttons = modelSlot?.nodeType === 1 && modelSlot.matches('[data-slot="' + COMPOSER_CONTEXT_MODEL + '"]')
         ? Array.from(modelSlot.querySelectorAll('button')) : [];
       const nodes = [root, card, controls, dock];
       if (nodes.some((node, index) => node !== watched[index])) {
         mutations.disconnect();
         mutations.observe(doc.body, { attributes: true, attributeFilter: ['data-dsh-codex-style'] });
-        if (root) mutations.observe(root, { childList: true });
+        if (root) mutations.observe(root, {
+          childList: true, characterData: true, subtree: true, attributes: true,
+          attributeFilter: ['hidden', 'inert', 'aria-hidden', 'class', 'style', 'data-composer-card', 'data-composer-dock', 'data-slot', 'data-slot-error', 'data-slot-item', 'data-slot-children']
+        });
         if (card) mutations.observe(card, { attributes: true, attributeFilter: ['hidden', 'inert', 'aria-hidden', 'data-composer-card'] });
         if (controls) mutations.observe(controls, {
           childList: true, subtree: true, attributes: true,
-          attributeFilter: ['hidden', 'inert', 'aria-hidden', 'class', 'style', 'data-slot']
+          attributeFilter: ['hidden', 'inert', 'aria-hidden', 'class', 'style', 'data-slot', 'data-slot-item', 'data-slot-children']
         });
-        if (dock) mutations.observe(dock, {
+        if (dock?.nodeType === 1) mutations.observe(dock, {
           childList: true, characterData: true, subtree: true, attributes: true,
-          attributeFilter: ['aria-expanded', 'aria-haspopup', 'data-composer-stat', 'data-composer-dock', 'style', 'data-slot', 'data-slot-error']
+          attributeFilter: ['aria-expanded', 'aria-haspopup', 'data-composer-stat', 'data-composer-dock', 'style', 'data-slot', 'data-slot-error', 'data-slot-item', 'data-slot-children']
         });
         if (dock !== watched[3]) {
           watched[3]?.removeEventListener('focusout', afterDockBlur);
@@ -284,7 +309,8 @@ function useComposerContextTakeover(slots, anchor, expected) {
       }
       const visible = buttons.filter(composerContextVisible);
       if (!latest.current || !doc.body.hasAttribute('data-dsh-codex-style') || !trigger.isConnected ||
-          right?.lastChild !== trigger || visible.length !== 1 || !composerStatsUncontested(slots)) return release();
+          composerContextParent(trigger) !== right || composerContextEntities(right).at(-1) !== trigger ||
+          visible.length !== 1 || !composerStatsUncontested(slots)) return release();
       const result = composerContextTargets(layout, visible[0], latest.current);
       if (!result || !composerContextRingFits(trigger, visible[0])) return release();
       if (focusFrame !== null) return;

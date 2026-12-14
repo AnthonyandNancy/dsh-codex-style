@@ -75,6 +75,78 @@ function fakeContext(skills, options = {}) {
 const connected = (f, ctx) => { const controller = f.createSkillsController(ctx); controller.connect(ctx.remote.codexStyleSkills); return controller; };
 const sample = (name, source, extra = {}) => ({ name, description: name + ' 描述', whenToUse: '', invocation: { modelInvocable: true, userInvocable: true }, source, provider: 'p', ...extra });
 
+async function loadSourceFunction(name) {
+  const source = await readFile(new URL('../src/client.js', import.meta.url), 'utf8');
+  const functionStart = source.indexOf(`function ${name}(`);
+  const start = source.lastIndexOf('async ', functionStart) === functionStart - 6
+    ? functionStart - 6 : functionStart;
+  if (start === -1) return undefined;
+  const open = source.indexOf('{', start);
+  let depth = 0;
+  let quote = null;
+  let escaped = false;
+  for (let index = open; index < source.length; index += 1) {
+    const character = source[index];
+    if (quote) {
+      if (escaped) escaped = false;
+      else if (character === '\\') escaped = true;
+      else if (character === quote) quote = null;
+      continue;
+    }
+    if (character === '\'' || character === '"' || character === '`') { quote = character; continue; }
+    if (character === '{') depth += 1;
+    else if (character === '}' && --depth === 0) {
+      return new Function(`return (${source.slice(start, index + 1)})`)();
+    }
+  }
+  return undefined;
+}
+
+test('skills open action keeps the path-only request while reveal adds its action', async () => {
+  const openDesktopFile = await loadSourceFunction('openDesktopFile');
+  assert.equal(typeof openDesktopFile, 'function');
+  const calls = [];
+  const ctx = { remote: { desktopFiles: { open: async request => { calls.push(request); return { ok: true }; } } } };
+  await openDesktopFile(ctx, { path: 'C:/skills/alpha/SKILL.md' }, '宿主未能打开该文件');
+  await openDesktopFile(ctx, { path: 'C:/skills/alpha/SKILL.md', action: 'reveal' }, '宿主未能定位该文件');
+  assert.deepEqual(calls, [
+    { path: 'C:/skills/alpha/SKILL.md' },
+    { path: 'C:/skills/alpha/SKILL.md', action: 'reveal' }
+  ]);
+});
+
+test('skills file action falls back to the legacy remote when desktop files are unavailable', async () => {
+  const openDesktopFile = await loadSourceFunction('openDesktopFile');
+  assert.equal(typeof openDesktopFile, 'function');
+  const calls = [];
+  await openDesktopFile({ remote: { session: { openWorkspacePath: async request => { calls.push(request); return { ok: true }; } } } },
+    { path: 'C:/skills/alpha/SKILL.md' }, '宿主未能打开该文件');
+  await openDesktopFile({ remote: { session: { openWorkspacePath: async request => { calls.push(request); return { ok: true }; } } } },
+    { path: 'C:/skills/alpha/SKILL.md', action: 'reveal' }, '宿主未能定位该文件');
+  assert.deepEqual(calls, [
+    { path: 'C:/skills/alpha/SKILL.md' },
+    { path: 'C:/skills/alpha/SKILL.md', action: 'reveal' }
+  ]);
+});
+
+test('skills file action reports the existing error when both remotes are missing', async () => {
+  const openDesktopFile = await loadSourceFunction('openDesktopFile');
+  assert.equal(typeof openDesktopFile, 'function');
+  await assert.rejects(
+    () => openDesktopFile({ remote: {} }, { path: 'C:/skills/alpha/SKILL.md' }, '宿主未能打开该文件'),
+    /宿主未能打开该文件/
+  );
+});
+
+test('skills file action preserves rejected remote errors', async () => {
+  const openDesktopFile = await loadSourceFunction('openDesktopFile');
+  await assert.rejects(
+    () => openDesktopFile({ remote: { desktopFiles: { open: async () => ({ ok: false, error: { message: 'permission denied' } }) } } },
+      { path: 'C:/skills/alpha/SKILL.md', action: 'reveal' }, '宿主未能定位该文件'),
+    /permission denied/
+  );
+});
+
 test('scope is global without a retained session and uses the retained session cwd otherwise', async () => {
   const f = await loadBundle();
   const skills = { catalog: async () => ({ ok: true, value: { skills: [sample('alpha', 'project-dsh')], complete: true } }), content: async () => ({ ok: true, value: null }) };

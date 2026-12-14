@@ -285,12 +285,10 @@ function SkillsDetail({ ctx, controller, scope, skill, onClose, restoreFocus }) 
       ctx.sidebarRight.openResource(skillFileAddress(scope.sessionId, scope.cwd, skill.path));
       return Promise.resolve();
     }
-    return ctx.remote.session.openWorkspacePath({ path: skill.path }).then(answer => {
-      if (!answer?.ok) throw new Error('宿主未能打开该文件');
-    });
+    return openDesktopFile(ctx, { path: skill.path }, '宿主未能打开该文件');
   };
   const reveal = () => skill.path === undefined ? Promise.reject(new Error('该技能没有文件路径'))
-    : ctx.remote.session.openWorkspacePath({ path: skill.path, action: 'reveal' }).then(answer => { if (!answer?.ok) throw new Error('宿主未能定位该文件'); });
+    : openDesktopFile(ctx, { path: skill.path, action: 'reveal' }, '宿主未能定位该文件');
   const copyMarkdown = async () => {
     let content = state.content;
     if (content === '') { const value = await controller.content(skill, scope); content = value?.content || ''; }

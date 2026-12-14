@@ -1,5 +1,12 @@
 # 更新记录
 
+## 未发布
+
+- 适配 DSH `0.3.0-rc.1` 的独立会话状态依赖，修复共享侧栏与 rail 注册链；文件动作优先使用 `desktopFiles.open`，保留旧宿主回退和原生菜单优先级。
+- 会话摘要优先显示创建时的任务 label，并按主会话和真实 session ID 定位 factory 包装后的 composer；导航、头像和行标识仍使用原始 ID。
+- Composer 上下文圆环只穿透已知 slot wrapper，无法安全接管时恢复原生统计；补充正文/header 的精确 factory 路径和 Bash DisclosureRow 适配，保留既有动效参数。
+- Windows 表面门禁仅接受已核对的 rc.1 结构，支持原生带搜索的项目菜单，并保留未知版本、结构变化及卸载时的恢复行为。浏览器回归改用只读 ASAR 的真实模块、renderer 和样式 metadata；最终安全回归 679/679 通过。这不是正式 `0.3.0` Electron 实机验证；完整 body/header factory 与有效的旧版 runtime/视觉性能基线仍标记为未验证。
+
 ## 0.5.18 · 2026-12-13
 
 - 及时释放已移除的思考标题登记，避免保留断开的标题；普通文字更新不新增登记扫描。

@@ -268,6 +268,12 @@ body[data-dsh-codex-style] [data-composer-dock][data-dsc-context-empty]:not(:has
   > :not([data-dsc-context-retired], [data-slot="conversation.composer.dock"]),
   > [data-slot="conversation.composer.dock"] > :not([data-dsc-context-retired])
 )) { display: none; }
+body[data-dsh-codex-style] [data-composer-dock][data-dsc-context-empty]:not(:has(
+  > :not([data-dsc-context-retired], [data-slot="conversation.composer.dock"]),
+  > [data-slot="conversation.composer.dock"] > :not([data-slot-item], [data-slot-children], [data-dsc-context-retired]),
+  > [data-slot="conversation.composer.dock"] > :is([data-slot-item], [data-slot-children]) > :not([data-slot-item], [data-slot-children], [data-dsc-context-retired]),
+  > [data-slot="conversation.composer.dock"] > :is([data-slot-item], [data-slot-children]) > :is([data-slot-item], [data-slot-children]) > :not([data-slot-item], [data-slot-children], [data-dsc-context-retired])
+)) { display: none; }
 /* 旧读数 dock 确实折叠时，普通主会话在宿主测高范围内保留卡片外部底距。 */
 body[data-dsh-codex-style] [data-slot="main.conversation"] > [data-phase="active"]
   > [data-conversation-content][data-content-phase="active"] [data-conversation-scroll]
@@ -277,9 +283,28 @@ body[data-dsh-codex-style] [data-slot="main.conversation"] > [data-phase="active
     > [data-composer-dock] > :not([data-dsc-context-retired], [data-slot="conversation.composer.dock"]),
     > [data-composer-dock] > [data-slot="conversation.composer.dock"] > :not([data-dsc-context-retired])
   )) { padding-block-end: var(--cx-space-4); }
+body[data-dsh-codex-style] :is(
+  [data-slot="main.conversation"] > [data-phase="active"] > [data-conversation-content][data-content-phase="active"],
+  [data-slot="main.conversation"] > [data-phase="active"] > [data-slot-factory="conversation.content"] > [data-conversation-content][data-content-phase="active"]
+) [data-conversation-scroll]
+  > [data-composer-seat][data-conversation-region="composer"]
+  [data-slot="conversation.composer.bar"]:not([data-conversation-content] [data-conversation-content] *)
+  > :has(> [data-composer-card] + [data-composer-dock][data-dsc-context-empty]):not(:has(
+    > [data-composer-dock] > :not([data-dsc-context-retired], [data-slot="conversation.composer.dock"]),
+    > [data-composer-dock] > [data-slot="conversation.composer.dock"] > :not([data-slot-item], [data-slot-children], [data-dsc-context-retired]),
+    > [data-composer-dock] > [data-slot="conversation.composer.dock"] > :is([data-slot-item], [data-slot-children]) > :not([data-slot-item], [data-slot-children], [data-dsc-context-retired]),
+    > [data-composer-dock] > [data-slot="conversation.composer.dock"] > :is([data-slot-item], [data-slot-children]) > :is([data-slot-item], [data-slot-children]) > :not([data-slot-item], [data-slot-children], [data-dsc-context-retired])
+  )) { padding-block-end: var(--cx-space-4); }
 /* React 可以先替换旧读数节点，再通知局部观察器；未验证的新节点优先于插件圆环。 */
 body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] > :has(
   > [data-composer-dock] > [data-slot="conversation.composer.dock"] >
+    :is([data-composer-stat="activity"], [data-composer-stat="usage"]):not([data-dsc-context-retired]),
+  > [data-composer-dock] > span[style*="--dsh-context-"]:not([data-dsc-context-retired])
+) > [data-composer-card] [data-dsc-composer-context-trigger]:not([data-dsc-context-measuring]) { display: none; }
+body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] > :has(
+  > [data-composer-dock] > [data-slot="conversation.composer.dock"] > :is([data-slot-item], [data-slot-children]) >
+    :is([data-composer-stat="activity"], [data-composer-stat="usage"]):not([data-dsc-context-retired]),
+  > [data-composer-dock] > [data-slot="conversation.composer.dock"] > :is([data-slot-item], [data-slot-children]) > :is([data-slot-item], [data-slot-children]) >
     :is([data-composer-stat="activity"], [data-composer-stat="usage"]):not([data-dsc-context-retired]),
   > [data-composer-dock] > span[style*="--dsh-context-"]:not([data-dsc-context-retired])
 ) > [data-composer-card] [data-dsc-composer-context-trigger]:not([data-dsc-context-measuring]) { display: none; }
@@ -291,6 +316,20 @@ body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] [data-compose
   ):has(
     > [data-slot="conversation.input.right"] + [data-slot="conversation.input.model"]:last-child:not([hidden], [inert], [aria-hidden="true"])
       > .dsc-model:only-child > .dsc-model-trigger:only-child:not([hidden], [inert], [aria-hidden="true"])
+  ) {
+  column-gap: var(--cx-space-1);
+  --dsc-context-ring-inset: var(--cx-space-1);
+  --dsc-context-model-inset: var(--cx-space-1);
+}
+body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] [data-composer-card]
+  :not([hidden], [inert], [aria-hidden="true"]):has(
+    > [data-slot="conversation.input.right"]:first-child:not([hidden], [inert], [aria-hidden="true"]) > :is([data-slot-item], [data-slot-children]):only-child > [data-dsc-composer-context-trigger]:only-child:is(:not([hidden]), [data-dsc-context-measuring]),
+    > [data-slot="conversation.input.right"]:first-child:not([hidden], [inert], [aria-hidden="true"]) > :is([data-slot-item], [data-slot-children]):only-child > :is([data-slot-item], [data-slot-children]):only-child > [data-dsc-composer-context-trigger]:only-child:is(:not([hidden]), [data-dsc-context-measuring])
+  ):has(
+    > [data-slot="conversation.input.right"] + [data-slot="conversation.input.model"]:last-child:not([hidden], [inert], [aria-hidden="true"])
+      > .dsc-model:only-child > .dsc-model-trigger:only-child:not([hidden], [inert], [aria-hidden="true"]),
+    > [data-slot="conversation.input.right"] + [data-slot="conversation.input.model"]:last-child:not([hidden], [inert], [aria-hidden="true"])
+      > :is([data-slot-item], [data-slot-children]):only-child > .dsc-model:only-child > .dsc-model-trigger:only-child:not([hidden], [inert], [aria-hidden="true"])
   ) {
   column-gap: var(--cx-space-1);
   --dsc-context-ring-inset: var(--cx-space-1);
