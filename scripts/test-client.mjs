@@ -6266,7 +6266,7 @@ test('chrome menus: Escape from the view launcher closes its open menu', { skip:
   assert.equal(await trigger.evaluate(node => node === document.activeElement), true);
 });
 
-async function archiveSettingsBrowser(t, deviceScaleFactor = 1, withCommandMenus = false) {
+async function archiveSettingsBrowser(t, deviceScaleFactor = 1, withCommandMenus = false, auditOrders = false) {
   const fixtureHost = createDsh03Host(asarPath, { packages: ['@deepseek-ai/dsh-client-ui-primitives'] });
   let browser, routes;
   t.after(async () => { try { await browser?.close(); } finally { routes?.clear(); fixtureHost.close(); } });
@@ -6275,6 +6275,8 @@ async function archiveSettingsBrowser(t, deviceScaleFactor = 1, withCommandMenus
     '    return module.exports;',
     'module.exports.fixture = { registerArchiveSettings, makeSidebarChrome, makeNavigationRail, createSidebarPinMenu, createSidebarPresentation, createArchiveFlow, createArchiveNotice, ArchiveNotice, ArchiveConfirmation, createSystemNotificationsFormSource: typeof createSystemNotificationsFormSource === "function" && createSystemNotificationsFormSource, createNotificationSource: typeof createNotificationSource === "function" && createNotificationSource, CSS_TEXT }; return module.exports;'
   );
+  const instrumented = auditOrders ? bundle.replace('onActiveOrders(Object.fromEntries(',
+    '(orders => { window.firstOrders ??= orders; onActiveOrders(orders); })(Object.fromEntries(') : bundle;
   const html = `<!doctype html><html lang="zh"><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/host.css"></head>
 <body data-dsh-codex-style="fixture" data-dsc-color-scheme="light"><main id="fixture"></main><script type="module">
 import '/host.js';
@@ -6295,6 +6297,7 @@ const releaseRoot=slots.register({name:'root',children:{
 const releaseOverride=slots.register({name,priority:-1},()=>null);
 window.archiveWrites=[];
 window.archiveMutations=[];
+window.orderWrites=[];
 function viewStore(id,archivedFilter){
   const source=createSnapshotStore({groupBy:'workspace',orderBy:'updated',archivedFilter}),listeners=new Set();
   const update=patch=>source.set({...source.getSnapshot(),...patch});
@@ -6307,7 +6310,11 @@ function viewStore(id,archivedFilter){
     count:()=>listeners.size,
     actions:{
       setGroupBy:groupBy=>update({groupBy}),
-      setOrderBy:orderBy=>update({orderBy}),
+      setOrderBy:(orderBy,orders)=>{
+        if (${auditOrders}) window.receivedFirstOrders = orders === window.firstOrders;
+        window.orderWrites.push([id,orderBy,structuredClone(orders)]);
+        update({orderBy,sessionOrderByAccount:orders});
+      },
       setArchivedFilter:mode=>{window.archiveWrites.push([id,mode]);update({archivedFilter:mode})}
     }
   };
@@ -6332,6 +6339,17 @@ const commandReset=new Set();
 window.resetFloatingCommands=()=>{for(const listener of commandReset) listener();};
 window.removeFloatingCommandWorkspace=()=>{
   ctx.workspaces.list.set({...ctx.workspaces.list.getSnapshot(),items:[]});
+};
+window.publishOrderFixture=(title,updatedAt)=>{
+  const sessions=Array.from({length:8},(_,i)=>({id:'m'+i,title:'成员 '+i,updatedAt:900-i*50}));
+  sessions[7]={id:'m7',title,updatedAt};
+  sessions.push({id:'archived',title:'已归档样本',updatedAt:825});
+  const ids=sessions.map(s=>s.id);
+  ctx.sessions.list.set({phase:'ready',ids,byId:Object.fromEntries(sessions.map(s=>[s.id,s]))});
+  const workspaces=ctx.workspaces.list;
+  if(!workspaces.getSnapshot().items.length) workspaces.set({...workspaces.getSnapshot(),
+    items:[{workspaceId:'ordered',path:'D:/ordered',title:'排序项目',sessionIds:ids},
+      {workspaceId:'empty',path:'D:/empty',title:'空项目',sessionIds:[]}],pinnedSessionIds:['m6']});
 };
 const notificationSessions=new Map();
 let selectedNotification;
@@ -6603,11 +6621,16 @@ function Fixture(){
     Rail && h(Rail), h(ArchiveNotice,{notice}),h(ArchiveConfirmation,{archive,locale:archiveLocale,workspaces:ctx.workspaces.list}));
 }
 const root=fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture'));
+window.remountArchiveSidebar=()=>{
+  window.previousOrders=window.firstOrders;
+  window.firstOrders=window.receivedFirstOrders=undefined;
+  root.render(h(Fixture,{key:'second'}));
+};
 window.unmountArchiveFixture=()=>{root.unmount();window.dropNotificationFeed();window.dropNotificationHistory();window.dropNotificationForm();window.dropArchiveView();releaseConfig();releaseOverride();releaseRoot();archive.dispose();notice.dispose();sidebar.dispose()};
 root.render(h(Fixture));
 </script></body></html>`;
   routes.set('/fixture/', ['text/html', html]);
-  routes.set('/plugin.js', ['text/javascript', bundle]);
+  routes.set('/plugin.js', ['text/javascript', instrumented]);
   browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
   const page = await browser.newPage({ viewport: { width: 900, height: 660 }, deviceScaleFactor });
   page.setDefaultTimeout(5000);
@@ -10511,6 +10534,31 @@ test('native nav restores attributes styles and cancels pending RAF on cleanup',
   assert.deepEqual(errors, []); assert.deepEqual(consoleErrors, []); assert.deepEqual(failedRequests, []);
 });
 
+test('native nav releases replaced controls and restores marks on reattachment', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors, consoleErrors, failedRequests } = await navMeasureBrowser(t);
+  const result = await page.evaluate(async () => {
+    const f = navMeasure;
+    const entry = document.getElementById('nm-extension-entry');
+    const pin = entry.querySelector('[aria-label="Unpin"]');
+    const label = entry.querySelector('[data-dsc-extension-label]');
+    const marked = () => [pin.hasAttribute('data-dsc-extension-pin'), label.hasAttribute('data-dsc-extension-label')];
+    const before = marked();
+    entry.remove();
+    await f.paint();
+    const removed = marked();
+    f.nav.prepend(entry);
+    await f.paint();
+    const back = marked();
+    f.unmount();
+    return { before, removed, back, restored: f.snapshot(), original: f.before };
+  });
+  assert.deepEqual(result.before, [true, true]);
+  assert.deepEqual(result.removed, [false, false]);
+  assert.deepEqual(result.back, result.before);
+  assert.deepEqual(result.restored, result.original);
+  assert.deepEqual([...errors, ...consoleErrors, ...failedRequests], []);
+});
+
 test('native extension anchor reserves row height and clears the empty state', {
   skip: modelPickerBrowserSkip
 }, async t => {
@@ -10664,23 +10712,26 @@ function Row({ id }) {
     active: true,
     render: state => {
       counts[id] += 1;
-      return h('span', { 'data-row': id }, state?.running ? 'running' : 'idle');
+      return h('span', { 'data-row': id }, state?.pendingInteraction ? 'pending' : state?.running ? 'running' : 'idle');
     }
   });
 }
 function App() {
-  return h('div', null, ['a', 'b', 'c'].map(id => h(Row, { key: id, id })));
+  return h('div', null, ['a', 'b', 'c'].map(id => h(Row, { key: id, id })), h(Row, { id: 'b' }));
 }
 fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture')).render(h(App));
 window.__counts = counts;
 window.__setStatus = (id, value) => {
-  const next = new Map(status.getSnapshot());
-  next.set(id, value);
+  const next = id === null ? structuredClone(status.getSnapshot()) : new Map(status.getSnapshot());
+  if (id !== null) {
+    if (value === null) next.delete(id);
+    else next.set(id, value);
+  }
   status.set(next);
 };
 window.ready=true;
 `);
-  await page.waitForFunction(() => window.__counts && document.querySelectorAll('[data-row]').length === 3);
+  await page.waitForFunction(() => window.__counts && document.querySelectorAll('[data-row]').length === 4);
   const before = await page.evaluate(() => ({ ...window.__counts }));
   assert.deepEqual(errors, [], 'row-status fixture has no page errors');
   assert.deepEqual(consoleErrors, [], 'row-status fixture has no console errors');
@@ -10691,7 +10742,22 @@ window.ready=true;
   assert.equal(after.a, before.a, 'unrelated rows must not re-render');
   assert.equal(after.c, before.c, 'unrelated rows must not re-render');
   assert.ok(after.b > before.b, 'the changed row must re-render through its real render prop');
-  assert.equal(await page.locator('[data-row="b"]').textContent(), 'running');
+  const copies = page.locator('[data-row="b"]');
+  assert.deepEqual(await copies.allTextContents(), ['running', 'running']);
+  for (const [id, state, expected] of [
+    [null, null, 'running'],
+    ['b', { running: true, pendingInteraction: {} }, 'pending'],
+    [null, null, 'pending'],
+    ['b', null, 'idle'],
+    ['b', { running: true }, 'running']
+  ]) {
+    await page.evaluate(async ([id, state]) => {
+      window.__setStatus(id, state);
+      await new Promise(requestAnimationFrame);
+    }, [id, state]);
+    assert.deepEqual(await copies.allTextContents(), [expected, expected]);
+  }
+  assert.deepEqual([...errors, ...consoleErrors, ...failedRequests], []);
 });
 
 async function workspaceOverlayFixture(t, { showArchiveSettings = false, withHostCorners = false, withHostTheme = false, withPermission = false, mountWindow = null, hostWindows = {}, nativeMenuTargets, initialActive = true, auditTitleObservers = false, sourceArchiveHelper = false } = {}) {
@@ -11189,6 +11255,25 @@ test('sidebar tree resumes with the latest catalog and status snapshots', { skip
 function archiveRow(page, title = '会话摘要 Alpha') {
   return page.locator('.dsc-thread').filter({ hasText: title }).last();
 }
+
+test('local catalog rename keeps keyboard actions on the latest session', { skip: modelPickerBrowserSkip }, async t => {
+  const { page } = await workspaceOverlayFixture(t, { nativeMenuTargets: ['session', 'sessionHeader'] });
+  const title = '改名后的会话 Beta';
+  await page.evaluate(title => {
+    const snapshot = overlayFixture.ctx.sessions.list.getSnapshot();
+    overlayFixture.setArchiveActivity([]);
+    overlayFixture.replaceCatalog({ ...snapshot, byId: { ...snapshot.byId, s2: { ...snapshot.byId.s2, title } } });
+  }, title);
+  const trigger = archiveRow(page, title).locator('.dsc-thread-main');
+  const menu = page.getByRole('menu', { name: '对话菜单', exact: true });
+  for (const name of ['置顶', '取消置顶', '归档']) {
+    await trigger.press('Shift+F10');
+    await menu.getByRole('menuitem', { name, exact: true }).press('Enter');
+    await menu.waitFor({ state: 'detached' });
+  }
+  assert.deepEqual(await page.evaluate(() => calls.pins), [['pin', 's2'], ['unpin', 's2']]);
+  assert.deepEqual(await page.evaluate(() => calls.archive), [['s2', false]]);
+});
 
 async function readOverlayGeometry(locator) {
   return locator.evaluate(panel => {
@@ -17420,3 +17505,131 @@ test('DSH 0.3 native shared status scope activates after late availability and d
   assert.deepEqual(errors, []);
   t.diagnostic(JSON.stringify({ active, withdrawn }));
 });
+
+test('local orders preserve every workspace and member', async () => {
+  const api = await loadClientExports(
+    'pick: typeof reuseActiveOrders === "function" ? reuseActiveOrders : undefined');
+  assert.equal(typeof api.pick,'function');
+  const ids=Object.freeze(['pin','normal','offscreen','archived']);
+  const prev=Object.freeze({w:ids,empty:Object.freeze([])});
+  const same={w:[...ids],empty:[]};
+  assert.equal(api.pick(prev,same),prev);
+  for (const next of [
+    {w:ids}, {w:ids,empty:[],extra:[]}, {empty:[],w:ids},
+    {w:['pin','normal','archived','offscreen'],empty:[]},
+    {w:['pin','renamed-id','offscreen','archived'],empty:[]},
+    {w:['pin','normal','offscreen'],empty:[]}, {w:[],empty:ids}
+  ]) assert.equal(api.pick(prev,next),next);
+  const special=Object.fromEntries([['__proto__',['u']],['constructor',[]]]);
+  assert.equal(api.pick(special,structuredClone(special)),special);
+  assert.equal(api.pick(null,same),same);
+});
+
+test('local orders accept the first empty result on each sidebar mount', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await archiveSettingsBrowser(t, 1, false, true);
+  for (const id of ['first', 'next']) {
+    await page.evaluate(id => {
+      window.mountArchiveView(id);
+      if (id === 'next') window.remountArchiveSidebar();
+    }, id);
+    await page.waitForFunction(() => window.firstOrders && window.firstOrders !== window.previousOrders);
+    await page.getByRole('button', { name: '视图选项', exact: true }).click();
+    await page.getByRole('menuitem', { name: '聊天排序方式', exact: true }).click();
+    await page.getByRole('menuitemradio', { name: '手动排序', exact: true }).click();
+    assert.equal(await page.evaluate(() => window.receivedFirstOrders), true);
+  }
+  assert.deepEqual(await page.evaluate(() => window.orderWrites), [['first', 'manual', {}], ['next', 'manual', {}]]);
+  assert.deepEqual(errors, []);
+});
+
+test('local orders publish the last complete snapshot through the manual order menu',
+  {skip:modelPickerBrowserSkip},async t=>{
+    const {page,errors}=await archiveSettingsBrowser(t);
+    await page.evaluate(()=>window.mountArchiveView('first'));
+    for (const [title,time] of [['初始',550],['离屏改名',550],['改序',925],['再次改名',925]]) {
+      await page.evaluate(async ([title,time])=>{
+        window.publishOrderFixture(title,time);
+        for(let i=0;i<4;i++)await new Promise(requestAnimationFrame);
+      },[title,time]);
+    }
+    assert.equal(await page.getByText('已归档样本',{exact:true}).count(),0);
+    await page.getByRole('button',{name:'视图选项',exact:true}).click();
+    await page.getByRole('menuitem',{name:'聊天排序方式',exact:true}).click();
+    await page.getByRole('menuitemradio',{name:'手动排序',exact:true}).click();
+    assert.deepEqual(await page.evaluate(()=>window.orderWrites),[['first','manual',{
+      ordered:['m6','m7','m0','m1','archived','m2','m3','m4','m5'],empty:[]
+    }]]);
+    assert.deepEqual(errors,[]);
+  });
+
+test('local geometry reanchors a floating inbox without changing the shell box',
+  {skip:modelPickerBrowserSkip},async t=>{
+    const {page,errors}=await archiveSettingsBrowser(t,1);
+    await page.setViewportSize({width:960,height:800});
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await page.evaluate(()=>document.querySelector('#archive-frame').setAttribute('data-sidebar-collapsed',''));
+    await page.locator('#dsc-sidebar-card[data-open="false"]').waitFor({state:'attached'});
+    await page.evaluate(()=>showNotificationPreview());
+    const shell=page.locator('#dsc-sidebar-card[data-mode="floating"][data-open="true"]');
+    await shell.waitFor();
+    const bell=page.locator('.dsc-notification-trigger');
+    const panel=page.getByRole('dialog',{name:'通知',exact:true});
+    await bell.click(); await panel.waitFor();
+    await page.waitForTimeout(220);
+    const a=await shell.boundingBox(), top=(await panel.boundingBox()).y;
+    await bell.evaluate(el=>{
+      const read=el.getBoundingClientRect.bind(el);
+      el.getBoundingClientRect=()=>{
+        const r=read(); return new DOMRect(r.x,r.y+17,r.width,r.height);
+      };
+      const frame=document.querySelector('#archive-frame');
+      frame.setAttribute('data-sidebar-collapsed',frame.getAttribute('data-sidebar-collapsed'));
+    });
+    try {
+      await page.waitForFunction(y=>Math.abs(document.querySelector('.dsc-notification-panel')
+        .getBoundingClientRect().top-y-17)<1,top,{timeout:2500});
+      assert.deepEqual(await shell.boundingBox(),a);
+    } finally { await bell.evaluate(el=>{delete el.getBoundingClientRect;}); }
+    await page.setViewportSize({width:292,height:400});
+    await page.waitForFunction(()=>{
+      const r=document.querySelector('.dsc-notification-panel').getBoundingClientRect();
+      return r.left>=0 && r.right<=innerWidth && r.top>=0 && r.bottom<=innerHeight;
+    });
+    const box=await shell.boundingBox();
+    assert.ok(box.x+box.width<=292);
+    await page.keyboard.press('Escape');
+    await panel.waitFor({state:'detached'});
+    assert.deepEqual(errors,[]);
+  });
+
+test('local title overflow preserves the pixel boundary, duration and keyboard animation',
+  { skip: modelPickerBrowserSkip }, async t => {
+    const { page, errors, consoleErrors, failedRequests } = await clientComponentFixture(t,
+      'ThreadTitle, sidebarTitleMeasurementBus, CSS_TEXT', `
+const style = document.createElement('style');
+style.textContent = P.CSS_TEXT;
+document.head.append(style);
+P.sidebarTitleMeasurementBus.setActive(true);
+const root = fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture'));
+root.render(h('div', { className: 'dsc-ui dsc-thread' },
+  h('button', { className: 'dsc-thread-main' }, h(P.ThreadTitle, { title: 'A' }))));
+window.ready = true;
+`);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    const viewport = page.locator('.dsc-thread-title');
+    await viewport.evaluate(el => { el.style.flex = '0 0 100px'; });
+    for (const extra of [0, 1, 2]) {
+      await viewport.evaluate((el, extra) => { el.firstElementChild.style.width = `${100 + extra}px`; }, extra);
+      await page.waitForFunction(extra => {
+        const el = document.querySelector('.dsc-thread-title');
+        return el.style.getPropertyValue('--dsc-title-shift') === `${-extra}px`;
+      }, extra);
+      const state = await viewport.evaluate(el => [el.firstElementChild.scrollWidth - el.clientWidth,
+        el.dataset.overflow, el.style.getPropertyValue('--dsc-title-duration')]);
+      assert.deepEqual(state, [extra, String(extra > 1), `${extra / 30}s`]);
+    }
+    await page.keyboard.press('Tab');
+    assert.equal(await page.locator('.dsc-thread-main:focus-visible .dsc-thread-title-text')
+      .evaluate(el => getComputedStyle(el).animationName), 'dsc-title-scroll');
+    assert.deepEqual([...errors, ...consoleErrors, ...failedRequests], []);
+  });

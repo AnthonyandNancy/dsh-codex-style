@@ -5,7 +5,7 @@
 //    验证编号、快照、持久化、去重、清理与 Remote 校验；
 // 2) 真实 Host SDK 隔离夹具：从本机已安装 ASAR 只读提取
 //    @deepseek-ai/dsh-typert-protocol、dsh-scope、dsh-agent 的 dispatch、官方
-//    dsh-llm message.js（及零依赖 util 包），配本地 @deepseek-ai/cordis，
+//    dsh-llm message.js 及同一宿主的 Cordis 和运行依赖，
 //    在临时 profile 目录中验证 apply()、Remote 注册、scope 过滤和卸载。
 //    ASAR 不存在时该组测试 skip（报告会写明 NOT RUN 原因）。
 //
@@ -16,7 +16,7 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { closeSync, existsSync, openSync, readSync } from 'node:fs';
-import { access, cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -1178,7 +1178,11 @@ function openAsarReader(asarPath) {
 
 const SDK_PACKAGE_PREFIX = 'dsh/node_modules/@deepseek-ai/';
 const SDK_PACKAGES = {
+  // Typert 使用同版 Cordis 的 Context.root，不能混入项目的开发依赖。
+  'cordis': ['package.json', 'lib/index.js'],
+  'cosmokit': ['package.json', 'lib/index.js'],
   'dsh-typert-protocol': ['package.json', 'lib/index.js'],
+  'dsh-error': ['package.json', 'lib/index.js'],
   'dsh-scope': ['package.json', 'lib/index.js'],
   'dsh-util-crypto': ['package.json', 'lib/index.js'],
   'dsh-brand': ['package.json', 'lib/index.js'],
@@ -1214,11 +1218,13 @@ async function buildRealSdk() {
       await writeFile(target, asar.read(`${SDK_PACKAGE_PREFIX}${packageName}/${member}`));
     }
   }
-  // 官方 dsh-llm 的 message.js 只依赖 3 个零依赖 util 包；这里只暴露 createUserMessage 所需入口。
+  // 只暴露 createUserMessage 入口，包含 0.3 中消息模块的相对导入。
   {
     const packageDir = join(nodeModules, 'dsh-llm');
     await mkdir(join(packageDir, 'lib', 'types'), { recursive: true });
-    await writeFile(join(packageDir, 'lib', 'types', 'message.js'), asar.read(`${SDK_PACKAGE_PREFIX}dsh-llm/lib/types/message.js`));
+    for (const member of ['message.js', 'request-images.js', 'error.js']) {
+      await writeFile(join(packageDir, 'lib', 'types', member), asar.read(`${SDK_PACKAGE_PREFIX}dsh-llm/lib/types/${member}`));
+    }
     await writeFile(join(packageDir, 'package.json'), JSON.stringify({
       name: '@deepseek-ai/dsh-llm',
       private: true,
@@ -1237,16 +1243,6 @@ async function buildRealSdk() {
       type: 'module'
     }, null, 2));
   }
-  // 本地已安装的 Cordis 及其依赖复制进夹具，避免测试期间解析到其它副本。
-  for (const [linkName, source] of [
-    ['@deepseek-ai/cordis', join(pluginRoot, 'node_modules', '@deepseek-ai', 'cordis')],
-    ['@deepseek-ai/cosmokit', join(pluginRoot, 'node_modules', '@deepseek-ai', 'cosmokit')],
-    ['@standard-schema/spec', join(pluginRoot, 'node_modules', '@standard-schema', 'spec')]
-  ]) {
-    const target = join(fixtureRoot, 'node_modules', ...linkName.split('/'));
-    await cp(source, target, { recursive: true });
-  }
-
   const cordis = await import(pathToFileURL(join(nodeModules, 'cordis', 'lib', 'index.js')).href);
   const protocol = await import(pathToFileURL(join(nodeModules, 'dsh-typert-protocol', 'lib', 'index.js')).href);
   const scope = await import(pathToFileURL(join(nodeModules, 'dsh-scope', 'lib', 'index.js')).href);

@@ -765,6 +765,8 @@ test('dragging a session in updated mode switches to manual and persists the com
   f.view.sessionOrderByAccount = { two: ['b', 'a'] };
   let tree = f.render({ view: f.view });
   openProject(tree, 'two');
+  const catalog = f.catalog.getSnapshot();
+  f.catalog.set({ ...catalog, byId: { ...catalog.byId, a: { ...catalog.byId.a, title: 'Renamed before drag' } } });
   tree = f.render({ view: f.view });
   const projectRows = all(project(tree, 'two'), byClass('dsc-thread'));
   assert.deepEqual(projectRows.map(node => node.props.key), ['b', 'a']);

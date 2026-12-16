@@ -48,15 +48,16 @@ const fixtureHtml = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-
   </div>
 </body></html>`;
 
-async function fixture(t) {
-  const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
+async function fixture(t, source = js, showScrollbars = false) {
+  const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'],
+    ...(showScrollbars ? { ignoreDefaultArgs: ['--hide-scrollbars'] } : {}) });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1000, height: 760 } });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.setContent(fixtureHtml);
   await page.addStyleTag({ content: css + '\n' + fixtureCss });
-  await page.addScriptTag({ content: js });
+  await page.addScriptTag({ content: source });
   await page.evaluate(() => {
     window.__messageFoldFixtures = new Map();
     window.__stopMessageFold = mountBodyMessageFold();
@@ -255,4 +256,140 @@ test('teardown removes marks and controls and future messages stay untouched', {
   assert.equal(state.folded, null);
   assert.equal(state.toggleCount, 0);
   assert.deepEqual(errors, []);
+});
+
+async function firstSweep(page, coupled) {
+  return page.evaluate(coupled=>{
+    __stop();
+    document.getElementById('messages').replaceChildren();
+    __messageFoldFixtures.clear();
+    __addMessage({id:'first',height:900});
+    __addMessage({id:'last',height:80});
+    const a=__messageFoldFixtures.get('first').bubble;
+    const b=__messageFoldFixtures.get('last').bubble;
+    const seen=[];
+    Object.defineProperty(b,'scrollHeight',{configurable:true,get(){
+      const written=a.hasAttribute('data-dsc-body-message-fold');
+      seen.push(written);
+      return coupled && !written ? 361 : 359;
+    }});
+    try {
+      window.__stopMessageFold=mountBodyMessageFold();
+      return {seen,first:a.getAttribute('data-dsc-body-message-fold'),
+        last:b.getAttribute('data-dsc-body-message-fold'),
+        buttons:document.querySelectorAll('.dsc-body-message-fold-toggle').length};
+    } finally { delete b.scrollHeight; }
+  },coupled);
+}
+
+test('local fold preserves dependent rows on the first sweep',{skip},async t=>{
+  const {page,errors}=await fixture(t);
+  const result=await firstSweep(page,true);
+  assert.deepEqual(result,{seen:[true],first:'collapsed',last:null,buttons:1});
+  assert.deepEqual(errors,[]);
+});
+
+function experimentalSweep() {
+  const anchor='for (const row of liveRows) settleRow(row);';
+  assert.equal(js.split(anchor).length,2);
+  return js.replace(anchor,()=>`const plan = [];
+    for (const row of liveRows) {
+      if (!row.isConnected) continue;
+      const bubble = bubbleOf(row);
+      if (!bubble) continue;
+      watchRow(row);
+      plan.push({row,bubble,tall:decide(bubble)});
+    }
+    for (const {row,bubble,tall} of plan) {
+      if (disposed || !row.isConnected || !bubble.isConnected ||
+          rowBubbles.get(row) !== bubble || bubble.closest(DSC_BODY_MESSAGE_ROW) !== row) continue;
+      apply(bubble,tall);
+    }`);
+}
+
+test('local fold captures why unconditional batching is unsafe',{skip},async t=>{
+  const a=await fixture(t), b=await fixture(t,experimentalSweep());
+  const plain=await firstSweep(a.page,false), fast=await firstSweep(b.page,false);
+  assert.deepEqual(plain.seen,[true]); assert.deepEqual(fast.seen,[false]);
+  const visible=({first,last,buttons})=>({first,last,buttons});
+  assert.deepEqual(visible(fast),visible(plain));
+  const expected=await firstSweep(a.page,true), actual=await firstSweep(b.page,true);
+  if (process.env.DSC_CHECK==='D1-negative') assert.deepEqual(visible(actual),visible(expected));
+  assert.equal(expected.last,null); assert.equal(actual.last,'collapsed');
+  assert.equal(expected.buttons,1); assert.equal(actual.buttons,2);
+  assert.deepEqual([...a.errors,...b.errors],[]);
+});
+
+test('local fold keeps threshold, ownership and scroll through replacement',{skip},async t=>{
+  const {page,errors}=await fixture(t);
+  await page.evaluate(()=>{
+    for(const h of [335,336,337]) __addMessage({id:String(h),height:h});
+    __addMessage({id:'wrap',height:null,text:'折叠临界行宽。'.repeat(100)});
+  });
+  await page.waitForFunction(()=>__read('336').toggleCount===1);
+  await settle(page);
+  const initial=await page.evaluate(()=>['335','336','337'].map(id=>{
+    const r=__read(id);return [r.full,r.toggleCount];
+  }));
+  assert.deepEqual(initial,[[359,0],[360,1],[361,1]]);
+  const stable=await page.evaluate(()=>{
+    const scroll=document.querySelector('#scroll');scroll.scrollTop=60;
+    const top=scroll.scrollTop;
+    __replaceBubble('337');__removeRow('336');__reattachRow('336');
+    return top;
+  });
+  await settle(page);
+  assert.equal(await page.locator('#scroll').evaluate(e=>e.scrollTop),stable);
+  for(const width of [420,680]) {
+    await page.evaluate(w=>__setFlowWidth(w),width);await settle(page);
+    const facts=await page.evaluate(()=>['335','336','337','wrap'].map(id=>{
+      const r=__read(id);return [r.full>=r.cap+40,r.toggleCount];
+    }));
+    for(const [tall,n] of facts) assert.equal(n,Number(tall));
+  }
+  await page.evaluate(()=>__stop());await settle(page);
+  assert.equal(await page.locator('.dsc-body-message-fold-toggle').count(),0);
+  assert.deepEqual(errors,[]);
+});
+
+test('local fold tracks first and settled decisions when the scrollbar disappears',{skip},async t=>{
+  for(const show of [false,true]) {
+    const {page,errors}=await fixture(t,js,show);
+    const record=await page.evaluate(async()=>{
+      __stop();
+      const view=document.querySelector('#scroll');
+      view.style.width='480px';view.style.height='780px';
+      document.querySelector('#flow').style.width='100%';
+      __addMessage({id:'long',height:900});
+      __addMessage({id:'last',height:null});
+      const {content,bubble,row}=__messageFoldFixtures.get('last');
+      // Find the first wrapping line above the real cap, with a scrollbar.
+      let lo=1,hi=1500;
+      while(lo<hi) {
+        const mid=Math.floor((lo+hi)/2);
+        content.textContent='测'.repeat(mid);
+        if(bubble.scrollHeight>=360)hi=mid;else lo=mid+1;
+      }
+      content.textContent='测'.repeat(lo);
+      const read=()=>({width:view.clientWidth,top:view.scrollTop,lines:content.offsetHeight/20,
+        full:bubble.scrollHeight,buttons:row.querySelectorAll('button').length,
+        y:row.querySelector('button')?.getBoundingClientRect().top??null});
+      const before=read();
+      window.__stopMessageFold=mountBodyMessageFold();
+      const first=read();
+      const settle=async()=>{for(let i=0;i<5;i++)await new Promise(requestAnimationFrame);};
+      await settle();const stable=read();
+      document.querySelector('.dsc-body-message-fold-toggle').click();
+      view.style.width='435px';await settle();const resized=read();
+      const expanded=__read('long').toggleText;
+      __stop();window.__stopMessageFold=mountBodyMessageFold();await settle();
+      return {before,first,stable,resized,expanded,remounted:__read('long').toggleText};
+    });
+    t.diagnostic(JSON.stringify({show,...record}));
+    assert.ok(record.before.full>=360);
+    assert.deepEqual(record.first,record.stable);
+    for(const r of [record.stable,record.resized])assert.equal(r.buttons,Number(r.full>=360));
+    assert.equal(record.expanded,'收起');assert.equal(record.remounted,'展开全文');
+    assert.deepEqual(errors,[]);
+  }
 });
