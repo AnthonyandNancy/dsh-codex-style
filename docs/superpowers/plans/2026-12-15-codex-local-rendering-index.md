@@ -6,7 +6,7 @@
 
 **Architecture:** 复用宿主 React 的虚拟 DOM、现有派生源和测量总线。按消费者隔离更新，按浏览器读写依赖评估批处理。基准、候选变更和换序归因分开，允许单项停止而不影响其他项。
 
-**Tech Stack:** Node.js ≥20（本机 24.19.0）、`node:test`、React、Cordis、DSH ASAR `0.3.0-rc.1`、Playwright、Chromium CDP、Git Bash。
+**Tech Stack:** Node.js ≥20（本机 24.19.0）、`node:test`、React、Cordis、DSH ASAR `0.3.0-rc.2`（本轮目标）、Playwright、Chromium CDP、Git Bash。
 
 ## Global Constraints
 
@@ -19,7 +19,7 @@
 
 ---
 
-**状态：已授权原地分支实施。** 依据[已审阅的设计](../specs/2026-12-15-codex-local-rendering-design.md)。仅在当前目录 `git switch -c codex-local-rendering`，不另建工作树。不使用子代理，覆盖模板默认建议，按 `superpowers:executing-plans` 串行实施。所有提交点都需要另行授权；不安装、不发布。设计 §7 的 CSS 备选不进入任何任务。
+**状态：已授权原地分支实施，并于 2026-12-17 再次授权自检后新建分支继续执行。** 依据[已审阅的设计](../specs/2026-12-15-codex-local-rendering-design.md)。首轮已进入 `codex-local-rendering`；本次从当前提交原地执行 `git switch -c codex-local-rendering-review`，不另建工作树，不重置已有提交。不使用子代理，覆盖模板默认建议，按 `superpowers:executing-plans` 串行实施。所有提交点都需要另行授权；不提交、不安装、不推送、不发布。设计 §7 的 CSS 备选不进入任何任务。
 
 **自检修订（优先于原示例）：** P 分开检验点击到首次可见与点击到浏览器呈现，基线和候选统一 LF 并核实差异。A 增加真实菜单动作参数回归。B1 分离前台状态和后台完成，先验证跨分钟语义；B1 的整行状态投影和 C 的整树复用已触发时间依赖停止条件，仅保留回归。E 为每个提示层记录列表、会话和对应动作。没有安全证明的 D1 不启用批处理，D2 没有可消除的同批强制刷新则不改总线。缺证、出现冲突或仅计数下降均不进入组合。
 
@@ -100,6 +100,8 @@ node --test --test-reporter=tap --test-name-pattern='sidebar row status|title me
 
 `GO` 是进入组合验证的资格，不等于上线。`HOLD` 保留反例、测试和原因，不把实验代码、备用分支或新配置塞进产品。`REVERT` 只撤回本次独立候选：未提交则仅在隔离副本中反向应用该项已审差异，重新构建；已提交且获撤回授权时按精确提交逆向撤回。不得全目录重置或丢弃用户改动。
 
+本次继续执行不运行 `git revert`、`git reset` 或改写历史。需要收缩已有候选时，先在测试内存中隔离并验证，再按本计划授权范围用精确源码补丁处理；保留原提交和原分支。只调整对应的候选断言，不能删除通用行为断言或降低长期释放门槛来制造通过。
+
 ### Task 2: 组合复验与交接
 
 **Files:** 仅合并已通过项涉及的 `src/chrome.js`、`src/client.js`、`src/body.js`、对应测试和自动生成的 `lib/client.js`；保留 `src/notifications.js`、所有样式与版本文件原样。
@@ -132,9 +134,57 @@ node scripts/trace-local-reorder.mjs combined
 
 - [ ] **Step 4: 填写交付记录并停止。** 逐项记录 `候选编号、基线/候选哈希、ASAR/浏览器版本、目标计数、时间差与噪声、负对照、首帧/动画/交互证据、回退范围、GO/HOLD/REVERT 及理由`。缺任何关键证据写 HOLD。仅在另获提交授权时按子计划的文件清单拆分提交，不提交本地性能原始数据，不安装、不推送、不发布。
 
+### Task 3: 当前提交上的继续验收（2026-12-17）
+
+**Files:** 修订本文与设计 §9.1；按需要新增 `scripts/review-local-rendering.mjs` 及自测，复用 `lab()`、`sample()`、`compare()`、`compareFeedback()` 和 `begin()`。产品最多修改 `src/chrome.js` 中已经审阅的 A 接收点或 `useNativeExtensionNavigation` 清理路径，构建仅用 `npm run build`。不重做已 HOLD 的 B1、B2、C、D1、D2，不使用忽略目录中的旧临时脚本作为交付前提。
+
+**Interfaces:** 原版对照仍为 `DSC_BASE=b1444eba3c91a4ce64f769f187998e3d8ae5cd54`；继续执行起点为 `1ad5302ec3beaa1095970f9ab9f0f7c18e644abb`。在内存中用唯一命名区间构造 `base`、`A`、`cleanup`、`candidate`，要求 A 与 cleanup 合回逐字等于当前构建。计时不含计数或追踪；分段 CDP 追踪不用于收益百分比。
+
+- [x] **Step 1: 修正口径并原地切换新分支。** 核对已有提交、干净工作区与下列哈希；先修正文档，再切分支，文档修订随工作区带入。若目标分支已存在，核对起点后使用，不覆盖它。
+
+```bash
+git status --short --branch --untracked-files=all
+git rev-parse HEAD
+git branch --list codex-local-rendering-review
+git switch -c codex-local-rendering-review
+git status --short --branch
+```
+
+预期 HEAD 为上述继续执行起点，分支为 `codex-local-rendering-review`；不创建工作树、不重新提交首轮成果。当前 rc.2 LF 客户端哈希为 `fa490d03c4c3d4b902f2ff27e813a7df83485e79bdf485cef35b3a345b67841a`（1,031,226 bytes）；共同验证基线哈希为 `7daf5baae42577e409a6e820f93b421675677027598766e11480d90ded3bfbd7`。原有 Task 1 与 Task 2 前两步的勾选表示首轮执行记录，不代表新分支最终验收已完成。
+
+- [x] **Step 2: 诊断组合负对照。** 独立页面以相同前置状态测 `catalog`、`panel`、`sidebar`、`reorder`、`typing`、`inbox`；每组五对、交替先后、同轮 A/A。通知使用真实点击，保留三次首次可见及呈现读数。组合、A-only、cleanup-only 分开报告；两种消息长度不互相比较。一次只追踪一个动作，记录导航同步与还原、观察器触发、真实节点变化、样式刷新堆栈及事件丢失状态。初轮和复测保留，已有 `combined` 标签不得重用。
+
+预期：缺失字段、事件丢失、新警告或稳定负向结果均阻断组合 GO。若只在相同版本也出现不稳定信号，记录环境噪声及独立复核，不能凭猜测把退化归因给清理。若最小修正有因果依据，先建立能拒绝旧路径的回归，再只改对应 hook，重新构建；否则明确 HOLD 并停止扩大产品改动。
+
+继续诊断的可复现入口如下。自测不需要浏览器；后两条命令必须使用本轮固定的 `0.3.0-rc.2` ASAR，不得放宽 `lab()` 的版本断言，或修改宿主版本标记来绕过阻断。
+
+```bash
+node --test --test-reporter=tap scripts/test-review-local-rendering.mjs
+DSC_HOST_VERSION=0.3.0-rc.2 node --env-file=.investigation/local-render.env scripts/review-local-rendering.mjs traces rc2-nav-review1 inbox panel sidebar
+DSC_HOST_VERSION=0.3.0-rc.2 node --env-file=.investigation/local-render.env scripts/review-local-rendering.mjs pairs rc2-isolated-review2 catalog panel sidebar reorder typing inbox
+```
+
+预期自测 7/7，覆盖共同验证基线与 A/清理区间隔离、非法区间、同组五对统计、缺失呈现及探针范围。每条命令显式固定宿主为 rc.2，报告使用未使用过的标签，异常的部分记录保留，不覆盖。配对统计把 rc.2 版本门控迁移放进共同验证基线，不归给 A 或 cleanup；不同宿主的结果不能混入首轮证据。
+
+- [x] **Step 3: 对最终代码重新执行完整验收。** 使用 `.investigation/local-render.env` 的环境参数，浏览器 channel 显式为 Chrome；测试、计时及追踪串行，禁止同时跑多个性能任务。
+
+```bash
+npm run build
+DSC_BROWSER_CHANNEL=chrome DSC_CHECK=A node --env-file=.investigation/local-render.env --run test
+DSC_BROWSER_CHANNEL=chrome DSC_CHECK=A node --env-file=.investigation/local-render.env --test --test-reporter=tap scripts/test-animation-parity.mjs scripts/test-visual-parity.mjs scripts/test-local-rendering.mjs scripts/test-local-reorder.mjs
+node --env-file=.investigation/local-render.env scripts/bench-local-rendering.mjs final-review
+node --env-file=.investigation/local-render.env scripts/trace-local-reorder.mjs final-review
+git diff --check
+git diff --exit-code "$DSC_BASE" -- '*.css' package.json package-lock.json src/notifications.js src/body.js src/client.js
+```
+
+`node --run test` 执行 package.json 的同一 `test` 脚本并把 env-file 变量传给子进程，避免换 shell 丢失环境。rc.2 本轮 `node --run test` 为 782 项、502 pass、0 fail、280 skip；跳过项来自部分真实 Markdown/host SDK 需要独立宿主或 Playwright 入口，不能冒充已执行。额外宿主套件为 108/108，视觉/动效/生命周期/换序套件为 20/20；截图、等进度动效、首次空映射、实时菜单动作和长期释放不变。A 若撤回，不设置 `DSC_CHECK=A`，但保留通用行为测试；不得让无优化的版本承担虚假的下降断言。最终性能仍使用本文 §3 门槛。
+
+- [x] **Step 4: 更新交付记录并停止。** 标出新分支起点、最终构建哈希、最终组合 GO/HOLD、每项处理及证据、首次与复测的冲突、实际浏览器限制和未决项。核对最终报告哈希等于磁盘构建，检查 `git status --short --branch --untracked-files=all`。不提交、不推送、不安装、不发布。
+
 ## 4. 执行记录
 
-以下为实际执行结果，子计划中的代码块为实施示例；有差异时以本节及项目内 `scripts/` 为准。原分支 `codex-performance-followup`，在同一目录切到 `codex-local-rendering`。原版构建无差异，原版侧栏及正文 79 项、针对性浏览器 8 项通过。使用 Node 24.19.0、ASAR 0.3.0-rc.1、Chrome 158.0.8127.109，未使用桌面 Electron 内核。只对隔离环境、180 个会话、12 个项目、40 轮非流式历史记录负责。
+以下为实际执行结果，子计划中的代码块为实施示例；有差异时以本节及项目内 `scripts/` 为准。本轮在 `codex-local-rendering-review` 原目录分支执行，使用 Node 24.19.0、ASAR 0.3.0-rc.2（SHA-256 `538cc0e286ab6b41e3e7f0c9e24452a536f066e81d82a06ba5378800060ce32c`，244,547,552 bytes）、Chrome 158.0.8127.109，未使用桌面 Electron 内核。ASAR 顶层、`dsh` 与 `dsh-client-modules` 版本均为 rc.2；只对隔离环境、180 个会话、12 个项目、40 轮非流式历史记录负责。
 
 ### 口径与实施修订
 
@@ -169,3 +219,20 @@ D2 的 SHA-256 为 `91cc636ec39509b5630f314b54ef32cbf8452293eae9faaec8b78a9a36da
 - 首次全套暴露两处测试环境问题：流式套件默认使用未安装的 Edge，另有三个 SDK 用例因隔离依赖不完整跳过。指定 `DSC_BROWSER_CHANNEL=chrome`，只在 `scripts/test-image-annotations-host.mjs` 内补齐 `dsh-error` 和消息模块的相对导入，并从同一 ASAR 读取 Cordis 4.2.0 与 Cosmokit；本地开发版 Cordis 4.0.5 缺少协议使用的 `Context.root`。原有断言及产品依赖不变。重跑 `npm test` 为 794/794，附加四套为 20/20，均无跳过、取消、失败，见 `npm-chrome.log`、`extra-final.log`。
 - 真实菜单验收覆盖两个侧栏实例首次空映射、等序改名、换序、手动初始化完整成员；改名后立即按 Shift+F10，再置顶、取消置顶和归档均只作用于最新会话。双实例状态克隆、等待、删除和重新接入，以及标题 0/1/2 px 溢出边界和键盘动画通过。
 - `visual-A7mxwu`：明暗主题 × 普通/减少动态效果 × 5 个状态，20 对截图逐字节一致。`motion-twno39`：两种动态模式、两版各 7 个动作，侧栏开关、展开收起、悬浮、搜索和通知的终态与等进度断言通过；悬浮标题的五个位移为 0、−36.5、−73、−109.5、−146 px。`lifetime-yohTa6` 再次验证原版 36/176/316/456、组合 1/1/1/1，订阅、观察和提示数量稳定。
+
+### 已执行但未通过的组合门槛
+
+`combined.json` 有 640 条计时、64 条独立计数，两种消息组的 catalog 树 48 → 24、行 1200 → 600；长组脚本节省 29.194 ms、噪声 19.925 ms、5/5，短组节省 18.064 ms、噪声 17.374 ms、仅 3/5。短组通知 P95 慢 19 ms、噪声 4 ms、4/5，并出现状态、侧栏、缩窗和换序反向信号，不能宣布组合通过。
+
+`combined-review.json` 为独立六臂复核，共 360 条计时。组合 catalog 脚本长/短组分别节省 28.646/56.898 ms，噪声 5.981/5.710 ms，均 5/5；但短组通知任务慢 45.817 ms、噪声 27.790 ms、5/5，首次可见慢 15 ms、噪声 5.4 ms、4/5，呈现慢 16 ms、噪声 0、4/5。cleanup-only 对应任务慢 42.261 ms、首次可见慢 13.3 ms、呈现慢 16 ms；A-only 未达到反向门槛。这是待归因信号，不是导航清理已经被证明为根因。
+
+`combined-reorder.json` 已验证四种换序的实际身份与归属：等序无移动增删；组内移动各两行、无提示增删；跨上限增删各两行及各四提示；跨组增删各四行及各八提示。组合未减少必要 DOM 变化。旧 Task 2 Step 3 仍未勾选，因为性能门槛未通过。
+
+### 新分支执行记录与宿主资源阻断（2026-12-17）
+
+- 文档自检已修正设计的过时授权状态、当前起点与原版对照的区别，并补录组合未通过的负对照。已从 `1ad5302ec3beaa1095970f9ab9f0f7c18e644abb` 原地创建并切到 `codex-local-rendering-review`，没有创建工作树，没有提交或推送本轮改动。
+- 新增 `scripts/review-local-rendering.mjs` 和 `scripts/test-review-local-rendering.mjs`，不依赖忽略目录的临时脚本。先观察缺少新模块的失败，再完成实现，自测 5/5，无跳过、取消或失败。新探针只作用于诊断副本；本轮尚未修改产品源码或构建内容。
+- `nav-review1` 分段追踪曾在浏览器启动前被版本断言阻断：实际 `0.3.0-rc.2`，旧预期为 `0.3.0-rc.1`。本轮明确选择 rc.2 后，已只读核对 `D:/Program Files/DeepSeekHarness/resources/app.asar` 的顶层 `package.json`、`dsh/package.json` 与 `dsh-client-modules/package.json`，三者均为 rc.2；产品版本门控、host-windows CSS 门控和 fixture 版本合同已同步到 rc.2，并以回归覆盖。
+- rc.2 结构验收已通过：真实 ASAR 的 release identity、renderer/DocumentStyles owner、Modal/ImageLightbox、workspace/primitives、CSS owner、搜索菜单合同和完整/拆分 lightbox 负例均绿；渲染夹具可启动。此前 rc.1 的历史 794/794、20/20 和性能报告不混入本轮。
+- 当前组合仍为 **HOLD／未完成最终验收**。rc.2 诊断自测 7/7；`rc2-isolated-review2.json` 为 360 条计时、48 条独立计数，且共同验证基线 SHA-256 为 `7daf5baae42577e409a6e820f93b421675677027598766e11480d90ded3bfbd7`，候选构建 SHA-256 为 `fa490d03c4c3d4b902f2ff27e813a7df83485e79bdf485cef35b3a345b67841a`。长消息 `catalog` 的候选任务/JS 5/5 更快（27.350/26.259 ms），但长消息 `inbox` 首次可见慢 6.8 ms、1/5；短消息 `panel` 任务/JS/styles 分别慢 54.350/19.472/32.579 ms、均 1/5，短消息 `inbox` JS 慢 6.838 ms、首次可见慢 19.100 ms、呈现慢 16 ms，均 1/5。组合负对照稳定存在，继续 HOLD，不猜测归因。
+- rc.2 `rc2-nav-review2.json` 已完成 48 个动作案例：宿主导航变化均有一次 schedule/sync；候选与 cleanup 在侧栏变化中各记录一次 restore，A/base 没有 restore；诊断副本没有新增 RAF、ResizeObserver 或 MutationObserver。`rc2-nav-review1-partial.jsonl` 是一次重复标签启动留下的空文件，未被覆盖或当作报告。Task 3 Step 2 已完成但门槛未通过；Step 3 只继续执行行为验收和完整回归，不以性能 HOLD 为 GO。此前 rc.1 的历史 794/794、20/20 和性能报告不混入本轮。工作区另出现的 `docs/plans/2026-12-17-codex-session-summary-official-data-implementation-plan.md` 不属于本任务，保持原样。

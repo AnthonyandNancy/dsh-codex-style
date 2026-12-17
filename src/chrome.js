@@ -1867,7 +1867,7 @@ function expandedHeroForgeTrigger(forge) {
   return forge?.querySelector('button[aria-haspopup="menu"][aria-expanded="true"]');
 }
 
-// rc.1 的 BaseMenu 不提供 aria-controls：用实测的原生 CSS 锚点唯一匹配 body 中的
+// rc.2 的 BaseMenu 不提供 aria-controls：用实测的原生 CSS 锚点唯一匹配 body 中的
 // 菜单，再由同一个 menu token 识别 backing。不能把其他原生菜单当作 Forge。
 function isInsideHeroForgePortal(target, forge, body = document.body) {
   let anchorName;
@@ -2042,7 +2042,7 @@ function HeroWorkspaceMenuPresentation({ anchor, open }) {
     };
     const signature = menu => {
       if (!menu) return null;
-      // rc.1: ordinary menus expose direct presentation sections; search menus
+// rc.2: ordinary menus expose direct presentation sections; search menus
       // add a search field and put those same sections under one nested menu.
       const searchPopup = menu.hasAttribute('data-menu-popup');
       const roots = searchPopup
@@ -2076,7 +2076,7 @@ function HeroWorkspaceMenuPresentation({ anchor, open }) {
       return { menu, list, footer, add, folders };
     };
     const bind = () => {
-      const next = body.getAttribute('data-dsc-host-windows') === '0.3.0-rc.1'
+      const next = body.getAttribute('data-dsc-host-windows') === '0.3.0-rc.2'
         ? signature(findHeroWorkspaceMenu(anchor.current, body)) : null;
       if (next && owned?.menu === next.menu && owned.list === next.list && owned.footer === next.footer &&
           owned.add === next.add && owned.glyphs.length === next.folders.length &&

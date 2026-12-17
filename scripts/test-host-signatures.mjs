@@ -124,7 +124,7 @@ async function openInstalledHost(t, archivePath) {
   return { entry, webAsset, client };
 }
 
-const VERIFIED_RELEASE = '0.3.0-rc.1';
+const VERIFIED_RELEASE = '0.3.0-rc.2';
 const installedAsar = process.env.DSH_ASAR;
 const installedOnly = { skip: !installedAsar && 'set DSH_ASAR to an installed DSH app.asar' };
 
@@ -170,12 +170,12 @@ function assertStyleOwner(record, owner, path, classes) {
   for (const name of classes.split(' ')) assert.ok(css.includes('.' + name), 'installed owner/path/class: ' + owner + '/' + path + '/' + name);
 }
 
-test('host window signatures: source gates opt in only the verified rc.1 release', async () => {
+test('host window signatures: source gates opt in only the verified rc.2 release', async () => {
   const client = await readFile(new URL('../src/client.js', import.meta.url), 'utf8');
   const chrome = await readFile(new URL('../src/chrome.js', import.meta.url), 'utf8');
   assert.equal(client.match(/^const HOST_WINDOWS_RELEASE = '([^']+)';/m)?.[1], VERIFIED_RELEASE,
-    'old rc.5 gate must not remain after rc.1 structural verification');
-  assert.match(chrome, /body\.getAttribute\('data-dsc-host-windows'\) === '0\.3\.0-rc\.1'/);
+    'source gate must match the verified rc.2 structural verification');
+  assert.match(chrome, /body\.getAttribute\('data-dsc-host-windows'\) === '0\.3\.0-rc\.2'/);
 });
 
 function lightboxBackdrop(parts) {
@@ -195,7 +195,7 @@ test('host window signatures: browser CSS rejects splitStages and applies only t
   const page = await fixturePage(t);
   const css = await readFile(new URL('../src/host-windows.css', import.meta.url), 'utf8');
   const selector = css.split('\n').find(line => line.startsWith('body[') && line.includes('.Zz70EW_backdrop')).trim().slice(0, -1).trim();
-  await page.setContent(`<body data-dsh-codex-style data-dsc-host-windows="0.3.0-rc.1">
+  await page.setContent(`<body data-dsh-codex-style data-dsc-host-windows="0.3.0-rc.2">
     <div id="complete" class="Zz70EW_backdrop" role="dialog" aria-modal="true"><div class="Zz70EW_stage">
       <div class="Zz70EW_mask" aria-hidden="true"></div><img class="Zz70EW_image"><button class="Zz70EW_close" aria-label="关闭"></button>
     </div></div>
@@ -269,7 +269,7 @@ test('host window signatures: hero menu retains direct relationships and restore
   ]) assert.ok(menu.includes(signature), 'retained runtime menu contract: ' + signature);
 });
 
-test('host window signatures: real rc.1 search menu contract is explicitly supported and unrelated portals fail closed', installedOnly, async t => {
+test('host window signatures: real rc.2 search menu contract is explicitly supported and unrelated portals fail closed', installedOnly, async t => {
   const chrome = await readFile(new URL('../src/chrome.js', import.meta.url), 'utf8');
   const source = await readFile(new URL('../src/client.js', import.meta.url), 'utf8');
   const { client } = await openInstalledHost(t, installedAsar);
@@ -288,7 +288,7 @@ test('host window signatures: real rc.1 search menu contract is explicitly suppo
   assert.ok(menu.includes("node.querySelectorAll(':scope > [data-search-field]').length === 1"));
   assert.ok(menu.includes("node.querySelectorAll(':scope > [role=\"menu\"]').length === 1"));
   assert.ok(menu.includes('svg[data-icon="dsw-icon-folder-close-regular"]'));
-  assert.ok(source.includes("HOST_WINDOWS_RELEASE = '0.3.0-rc.1'"));
+  assert.ok(source.includes("HOST_WINDOWS_RELEASE = '0.3.0-rc.2'"));
 });
 
 test('host window signatures: search popup fixture is owned while lookalike portals are rejected', async () => {
@@ -312,7 +312,7 @@ test('host window signatures: search popup fixture is owned while lookalike port
   const searchField = makeNode({ 'data-search-field': '' });
   const searchSurface = makeNode({ 'data-menu-material': 'translucent', 'data-menu-popup': '', anchorName: '', positionAnchor: anchor.style.anchorName }, [searchField, list]);
   const body = { children: [searchSurface] };
-  assert.equal(scope.findHeroWorkspaceMenu(anchor, body), searchSurface, 'rc.1 search popup should be owned');
+  assert.equal(scope.findHeroWorkspaceMenu(anchor, body), searchSurface, 'rc.2 search popup should be owned');
   const unrelated = makeNode({ 'data-menu-material': 'translucent', 'data-menu-popup': '', positionAnchor: anchor.style.anchorName }, [makeNode({ 'data-search-field': '' }), makeNode({ role: 'listbox' })]);
   body.children = [unrelated];
   assert.equal(scope.findHeroWorkspaceMenu(anchor, body), null, 'lookalike popup with wrong nested role must fail closed');
@@ -326,7 +326,7 @@ test('host window signatures: browser search popup presentation preserves direct
   const material = '<div aria-hidden="true"></div>';
   const row = icon => `<div><button role="menuitem"><span aria-hidden="true"><svg data-icon="${icon}"></svg></span></button></div>`;
   const sections = `<div role="presentation">${row('dsw-icon-folder-close-regular')}${row('dsw-icon-folder-close-regular')}</div><div role="presentation">${row('dsw-icon-plus-outline-regular')}</div>`;
-  await page.setContent(`<body data-dsc-host-windows="0.3.0-rc.1"><button id="anchor" style="anchor-name:--dsh-menu-trigger-search"></button>
+  await page.setContent(`<body data-dsc-host-windows="0.3.0-rc.2"><button id="anchor" style="anchor-name:--dsh-menu-trigger-search"></button>
     <div id="popup" data-menu-material="translucent" data-menu-popup style="position-anchor:--dsh-menu-trigger-search" aria-label="original" data-anchor-side="bottom">
       ${material}<div data-search-field><input role="searchbox" aria-label="搜索"></div><div role="menu">${sections}</div>
     </div></body>`);

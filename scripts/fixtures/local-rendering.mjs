@@ -7,6 +7,12 @@ import { createDsh03Host } from './dsh03-host.mjs';
 
 const id = '@anthony/dsh-codex-style';
 const env = process.env;
+// Selecting another host starts a separate validation run; never rewrite its manifest.
+export function assertRenderingHostVersion(actual, expected = '0.3.0-rc.2') {
+  assert.equal(expected, '0.3.0-rc.2', 'unsupported validation target');
+  assert.equal(actual, expected, 'ASAR must match the explicit rendering validation target');
+  return actual;
+}
 function once(text, from, to) {
   assert.equal(text.split(from).length, 2, from);
   return text.replace(from, () => to);
@@ -149,7 +155,7 @@ export async function lab() {
   }});
   let browser;
   try {
-    assert.equal(host.hostVersion,'0.3.0-rc.1');
+    assertRenderingHostVersion(host.hostVersion, env.DSC_HOST_VERSION ?? '0.3.0-rc.2');
     const routes = new Map(host.routes), boot = startup();
     const key = [...routes.keys()].find(k=>decodeURIComponent(k).endsWith('/dsh-client-connection/client.browser.js'));
     assert.ok(key);

@@ -6,7 +6,7 @@ const h = React.createElement;
 const { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, useSyncExternalStore, useId } = React;
 const PLUGIN_ID = 'dsh-codex-style';
 const HOST_WINDOWS_MARKER = 'data-dsc-host-windows';
-const HOST_WINDOWS_RELEASE = '0.3.0-rc.1';
+const HOST_WINDOWS_RELEASE = '0.3.0-rc.2';
 const headerPresentation = createSnapshotStore(false);
 
 // 自绘图标沿用本项目原型；功能与目录全部来自宿主。

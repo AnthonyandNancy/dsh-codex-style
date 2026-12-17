@@ -178,22 +178,22 @@ test('unload restores a pre-existing marker without resetting host preference', 
 });
 
 for (const previousHostMarker of [undefined, 'previous-owner']) {
-  test('host window signatures: verified rc.1 owns and restores ' + (previousHostMarker ?? 'no marker'), async t => {
-    const known = await fixture(t, { sourceTheme: true, hostVersion: '0.3.0-rc.1', previousHostMarker });
-    assert.equal(known.hostMarker(), '0.3.0-rc.1', 'only the statically verified release opts in');
+  test('host window signatures: verified rc.2 owns and restores ' + (previousHostMarker ?? 'no marker'), async t => {
+    const known = await fixture(t, { sourceTheme: true, hostVersion: '0.3.0-rc.2', previousHostMarker });
+    assert.equal(known.hostMarker(), '0.3.0-rc.2', 'only the statically verified release opts in');
     known.update('light', 'light');
-    assert.equal(known.hostMarker(), '0.3.0-rc.1');
+    assert.equal(known.hostMarker(), '0.3.0-rc.2');
     await known.stop();
     assert.equal(known.hostMarker(), previousHostMarker);
   });
 }
 
-for (const hostVersion of ['0.2.2-rc.5', '0.3.0-rc.2', '0.3.0']) {
-  for (const previousHostMarker of [undefined, '0.3.0-rc.1']) {
+for (const hostVersion of ['0.2.2-rc.5', '0.3.0-rc.1', '0.3.0']) {
+  for (const previousHostMarker of [undefined, '0.3.0-rc.2']) {
     test(`host window signatures: unverified ${hostVersion} rejects and restores ${previousHostMarker ?? 'no marker'}`, async t => {
       const unknown = await fixture(t, { sourceTheme: true, hostVersion, previousHostMarker });
       assert.equal(unknown.hostMarker(), undefined, 'pre-existing supported marker must not opt in an unknown release');
-      assert.ok(!unknown.attributeWrites.some(([key, value]) => key === 'data-dsc-host-windows' && value === '0.3.0-rc.1'));
+       assert.ok(!unknown.attributeWrites.some(([key, value]) => key === 'data-dsc-host-windows' && value === '0.3.0-rc.2'));
       unknown.update('light', 'light');
       assert.equal(unknown.hostMarker(), undefined);
       await unknown.stop();
@@ -203,7 +203,7 @@ for (const hostVersion of ['0.2.2-rc.5', '0.3.0-rc.2', '0.3.0']) {
 }
 
 for (const [label, hostModules] of [['modules', undefined], ['manifest', {}], ['release', { manifest: {} }], ['version', { manifest: { release: {} } }]]) {
-  for (const previousHostMarker of [undefined, '0.3.0-rc.1']) {
+  for (const previousHostMarker of [undefined, '0.3.0-rc.2']) {
     test(`host window signatures: missing ${label} rejects and restores ${previousHostMarker ?? 'no marker'}`, async t => {
       const missing = await fixture(t, { sourceTheme: true, hostModules, previousHostMarker });
       assert.equal(missing.hostMarker(), undefined);

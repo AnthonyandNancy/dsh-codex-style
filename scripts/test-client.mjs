@@ -4384,7 +4384,7 @@ test('composer input card uses the reference surfaces in hero and active session
 // components, but the custom registrations inherit the renderer Loader owner.
 // Directory RPCs and workspace adoption use in-memory deferred replies.
 async function bootHeroWorkspaceFixture(options = {}) {
-  const hostVersion = options.hostVersion ?? '0.3.0-rc.1';
+  const hostVersion = options.hostVersion ?? '0.3.0-rc.2';
   if (hostVersion) document.body.setAttribute('data-dsc-host-windows', hostVersion);
   else document.body.removeAttribute('data-dsc-host-windows');
   if (options.auditPresentation) {
@@ -5519,7 +5519,7 @@ test('hero workspace presentation restores saved attributes on ambiguity signatu
     await assertRestored();
     await page.evaluate(change => {
       const { root, glyphs, add } = window.heroSaved;
-      if (change === 'version') document.body.dataset.dscHostWindows = '0.3.0-rc.1';
+      if (change === 'version') document.body.dataset.dscHostWindows = '0.3.0-rc.2';
       if (change === 'folder') glyphs[1].setAttribute('data-icon', 'dsw-icon-folder-close-regular');
       if (change === 'plus') add.querySelector('svg').setAttribute('data-icon', 'dsw-icon-plus-outline-regular');
       if (change === 'role') root.setAttribute('role', 'menu');
@@ -5794,7 +5794,7 @@ test('settings launcher: uses host profile and shortcut', { skip: modelPickerBro
   const id = await gear.getAttribute('aria-controls');
   assert.ok(id);
   assert.equal(await menu.getAttribute('id'), id);
-  assert.deepEqual(await page.evaluate(() => window.gearFixture.calls.profile.map(({version, locale}) => [version, locale])), [['0.3.0-rc.1', 'zh-CN']]);
+  assert.deepEqual(await page.evaluate(() => window.gearFixture.calls.profile.map(({version, locale}) => [version, locale])), [['0.3.0-rc.2', 'zh-CN']]);
   const settings = menu.getByRole('menuitem', { name: '设置', exact: true });
   assert.equal(await settings.getAttribute('aria-keyshortcuts'), 'Control+,');
   await page.evaluate(() => window.gearFixture.setShortcut({ keys: ['Ctrl', '+', 'K'], aria: 'Control+K' }));
@@ -12352,8 +12352,8 @@ test('host window geometry: actual standard and risk dialogs fit inside the fram
 test('host window signatures: native name forms use compact fields only on the installed release', { skip: modelPickerBrowserSkip }, async t => {
   const { page } = await hostGeometryFixture(t);
   const marker = () => page.locator('body').getAttribute('data-dsc-host-windows');
-  assert.equal(await page.evaluate(() => hostWindowsFixture.releaseVersion), '0.3.0-rc.1');
-  assert.equal(await marker(), '0.3.0-rc.1');
+  assert.equal(await page.evaluate(() => hostWindowsFixture.releaseVersion), '0.3.0-rc.2');
+  assert.equal(await marker(), '0.3.0-rc.2');
   const fieldSelector = '.GAkraW_renameInput[data-modal-autofocus], .wnFoaW_renameInput[data-modal-autofocus]';
   const inline = page.getByRole('textbox', { name: 'Unrelated inline field' });
   const original = await inline.evaluate(node => getComputedStyle(node).height);
@@ -12377,7 +12377,7 @@ test('host window signatures: native name forms use compact fields only on the i
   const field = page.getByRole('dialog', { name: 'rename.session.title' }).locator(fieldSelector);
   const active = await measure(field);
 
-  for (const version of ['0.3.0-rc.2', null]) {
+  for (const version of ['0.3.0-rc.3', null]) {
     await page.evaluate(value => hostWindowsFixture.enable(value), version);
     assert.equal(await marker(), null);
     assert.notEqual((await measure(field))[0], active[0]);
@@ -12663,8 +12663,8 @@ test('host window shell: settings keeps its own scroll regions and frame layout'
   const scroll = locator => locator.evaluate(node => ({ y: node.scrollHeight, h: node.clientHeight, x: node.scrollWidth, w: node.clientWidth }));
   await trigger.click();
   assert.deepEqual(await panel.boundingBox(), { x: 50, y: 36, width: 800, height: 568 });
-  assert.equal(await grid(), '188px 612px', 'verified rc.1 restores the nav while retaining the details width');
-  assert.equal(await marker(), '0.3.0-rc.1');
+  assert.equal(await grid(), '188px 612px', 'verified rc.2 restores the nav while retaining the details width');
+  assert.equal(await marker(), '0.3.0-rc.2');
   assert.ok(await section(0).evaluate(el => document.activeElement === el));
   const windows = await read();
   assert.deepEqual(windows, ['rgb(255, 255, 255)', '20px', '36px']);
@@ -12682,10 +12682,10 @@ test('host window shell: settings keeps its own scroll regions and frame layout'
   await page.evaluate(() => windowShellFixture.enable('future-release'));
   assert.equal(await marker(), null, 'unknown releases must not opt in to Settings geometry');
   assert.deepEqual(await panel.boundingBox(), { x: 38, y: 44, width: 824, height: 552 });
-  assert.equal(await grid(), '212px 612px', 'unknown releases retain the real rc.1 native grid');
+  assert.equal(await grid(), '212px 612px', 'unknown releases retain the real rc.2 native grid');
   assert.deepEqual((await read()).slice(1), ['28px', '40px'], 'unknown releases retain native radius and density');
   await page.evaluate(() => windowShellFixture.enable());
-  assert.equal(await marker(), '0.3.0-rc.1');
+  assert.equal(await marker(), '0.3.0-rc.2');
   assert.deepEqual(await panel.boundingBox(), { x: 50, y: 44, width: 800, height: 552 });
   assert.equal(await grid(), '188px 612px');
   const originalMask = await panel.evaluate(node => {
@@ -13008,8 +13008,8 @@ test('archive dialog: unknown portal signatures release the archive block', { sk
     },
     {
       name: 'unknown host release',
-      mutate: () => document.body.setAttribute('data-dsc-host-windows', '0.3.0-rc.2'),
-      restore: () => document.body.setAttribute('data-dsc-host-windows', '0.3.0-rc.1')
+      mutate: () => document.body.setAttribute('data-dsc-host-windows', '0.3.0-rc.3'),
+      restore: () => document.body.setAttribute('data-dsc-host-windows', '0.3.0-rc.2')
     }
   ];
   for (const scenario of scenarios) {
