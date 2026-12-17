@@ -188,6 +188,97 @@ const DSC_BODY_SMOOTH = {
   frameMs: 1000 / 144, // 正文揭示和布局测量的帧间预算
   holdMs: 400       // 文本停止增长超过该时长后不再保留末尾缓冲
 };
+const DSC_BODY_REVEAL_MODE_ATTR = 'data-dsc-stream-reveal';
+const DSC_BODY_REVEAL_RUN_ATTR = 'data-dsc-reveal-run';
+const DSC_BODY_REVEAL_BLOCK_ATTR = 'data-dsc-reveal-block-fade';
+const DSC_BODY_REVEAL_COLOR_VAR = '--dsc-reveal-color';
+const DSC_BODY_REVEAL_HIGHLIGHT_PREFIX = 'dsc-reveal-step-';
+const DSC_BODY_HIGHLIGHT = Object.freeze({
+  steps: 8,
+  fadeMs: 240,
+  firstSightLimit: 200,
+  burstLimit: 8000,
+  maxActiveRuns: 512,
+  slowFrameMs: 50,
+  slowFrameRun: 4,
+  yieldMs: 3000,
+  blockFadeMs: 220
+});
+
+function dscBodyHighlightSupported() {
+  return typeof CSS !== 'undefined' && CSS !== null && CSS.highlights != null
+    && typeof Highlight === 'function' && typeof StaticRange === 'function';
+}
+
+function createStreamingRevealModeSource(ctx) {
+  let mode = 'smooth';
+  let form = null;
+  let offForm = null;
+  let injectFiber = null;
+  let disposed = false;
+  const listeners = new Set();
+  const publish = next => {
+    if (disposed || mode === next) return;
+    mode = next;
+    for (const listener of [...listeners]) {
+      try { listener(); } catch (error) { console.error('codex-style: reveal mode listener failed', error); }
+    }
+  };
+  const sync = () => {
+    if (disposed) return;
+    const snapshot = form?.getSnapshot?.();
+    const desired = snapshot?.status === 'ready' && snapshot.value?.streamingHighlightReveal === true;
+    publish(desired && dscBodyHighlightSupported() ? 'highlight' : 'smooth');
+  };
+  const attach = scope => {
+    if (typeof scope?.configForms?.get !== 'function') return;
+    const bind = () => {
+      const next = scope.configForms.get('ui-skin-codex-style');
+      offForm?.();
+      offForm = null;
+      form = next || null;
+      if (form && typeof form.subscribe === 'function') offForm = form.subscribe(sync);
+      sync();
+      return () => {
+        offForm?.();
+        offForm = null;
+        if (form === next) form = null;
+        sync();
+      };
+    };
+    if (typeof scope.effect === 'function') scope.effect(bind, 'codex-style: reveal mode preference');
+    else bind();
+  };
+  if (typeof ctx?.inject === 'function') {
+    try { injectFiber = ctx.inject(['configForms'], attach); } catch { injectFiber = null; }
+  } else {
+    sync();
+  }
+  return {
+    getSnapshot: () => mode,
+    subscribe(listener) {
+      if (typeof listener !== 'function') return () => {};
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      offForm?.();
+      offForm = null;
+      form = null;
+      try {
+        if (typeof injectFiber === 'function') injectFiber();
+        else injectFiber?.dispose?.();
+      } catch (error) {
+        console.error('codex-style: reveal mode scope dispose failed', error);
+      }
+      injectFiber = null;
+      listeners.clear();
+    }
+  };
+}
+
 // 只按公开块级标签识别 Markdown 文本块与揭示单元，不依赖宿主的哈希类名。
 const DSC_BODY_MD_BLOCKS = new Set(['P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'UL', 'OL', 'PRE', 'BLOCKQUOTE', 'TABLE', 'HR', 'FIGURE', 'DL']);
 
@@ -292,17 +383,82 @@ function dscBodyHasFollowing(container, element) {
   return false;
 }
 
-function dscBodyCharRect(element, index) {
+function createBodyFrameScheduler() {
+  const tasks = new Map();
+  let frame = 0;
+  let nextId = 0;
+  let disposed = false;
+  const flush = timestamp => {
+    frame = 0;
+    if (disposed) return;
+    const batch = [...tasks.values()];
+    tasks.clear();
+    for (const task of batch) {
+      if (disposed) return;
+      try { task.read?.(timestamp); } catch (error) { console.error('codex-style: frame read failed', error); }
+    }
+    for (const task of batch) {
+      if (disposed) return;
+      try { task.write?.(timestamp); } catch (error) { console.error('codex-style: frame write failed', error); }
+    }
+  };
+  const schedule = () => {
+    if (disposed || frame || tasks.size === 0) return;
+    frame = requestAnimationFrame(flush);
+  };
+  return {
+    request(task) {
+      if (disposed) return () => {};
+      const token = ++nextId;
+      tasks.set(token, task);
+      schedule();
+      return () => {
+        tasks.delete(token);
+        if (!tasks.size && frame) { cancelAnimationFrame(frame); frame = 0; }
+      };
+    },
+    dispose() {
+      disposed = true;
+      tasks.clear();
+      if (frame) { cancelAnimationFrame(frame); frame = 0; }
+    }
+  };
+}
+
+function dscBodyTextIndex(element, cache = null) {
+  const existing = cache?.get(element);
+  if (existing) return existing;
+  const nodes = [];
+  let total = 0;
   const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT, null);
-  let remain = Math.max(0, Math.floor(index));
-  let node;
-  while ((node = walker.nextNode())) {
-    if (node.length === 0) continue;
-    if (remain < node.length) {
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (!node.length) continue;
+    nodes.push({ node, start: total, length: node.length });
+    total += node.length;
+  }
+  const entry = { nodes, total };
+  cache?.set(element, entry);
+  return entry;
+}
+
+function dscBodyCharRect(element, index, cache = null) {
+  const entry = dscBodyTextIndex(element, cache);
+  const remain = Math.max(0, Math.floor(index));
+  if (remain >= entry.total) return null;
+  let low = 0;
+  let high = entry.nodes.length - 1;
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    const item = entry.nodes[mid];
+    if (remain < item.start) {
+      high = mid - 1;
+    } else if (remain >= item.start + item.length) {
+      low = mid + 1;
+    } else {
       const range = document.createRange();
       try {
-        range.setStart(node, remain);
-        range.setEnd(node, remain + 1);
+        range.setStart(item.node, remain - item.start);
+        range.setEnd(item.node, remain - item.start + 1);
       } catch {
         return null;
       }
@@ -311,7 +467,6 @@ function dscBodyCharRect(element, index) {
       }
       return null;
     }
-    remain -= node.length;
   }
   return null;
 }
@@ -339,6 +494,439 @@ function dscBodyEdgeColor(root) {
   return null;
 }
 
+function dscBodyHighlightCss() {
+  const { steps } = DSC_BODY_HIGHLIGHT;
+  const scope = `body[data-dsc-codex-body][${DSC_BODY_REVEAL_MODE_ATTR}="highlight"] [data-streaming] [${DSC_BODY_REVEAL_RUN_ATTR}]`;
+  const rules = [];
+  for (let step = 0; step < steps; step += 1) {
+    const t = step / (steps - 1);
+    const alpha = Math.round((1 - Math.pow(1 - t, 2)) * 10000) / 100;
+    rules.push(`${scope}::highlight(${DSC_BODY_REVEAL_HIGHLIGHT_PREFIX}${step}) {\n  color: color-mix(in srgb, var(${DSC_BODY_REVEAL_COLOR_VAR}, currentColor) ${alpha}%, transparent);\n}`);
+  }
+  return rules.join('\n');
+}
+
+function dscBodyCommonPrefix(left, right) {
+  const limit = Math.min(left.length, right.length);
+  let index = 0;
+  while (index < limit && left.charCodeAt(index) === right.charCodeAt(index)) index += 1;
+  return index;
+}
+
+// 只为当前会逐字揭示的 Markdown 单元建立快照；代码块/引用/复杂列表由整块 CSS 淡入负责。
+function dscBodyHighlightState(container) {
+  const entries = [];
+  const parts = [];
+  const blocks = new Set();
+  let start = 0;
+  for (const unit of dscBodyCollectUnits(container)) {
+    if (unit.fade) {
+      if (unit.el) blocks.add(unit.el);
+      continue;
+    }
+    const walker = document.createTreeWalker(unit.el, NodeFilter.SHOW_TEXT, null);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const data = node.data;
+      if (!data) continue;
+      entries.push({ node, start, data });
+      parts.push(data);
+      start += data.length;
+    }
+  }
+  return { snapshot: { text: parts.join(''), entries }, blocks };
+}
+
+function dscBodySnapshotRange(snapshot, start, end) {
+  const entries = snapshot.entries;
+  let first = null;
+  let last = null;
+  for (const entry of entries) {
+    const entryStart = entry.start;
+    const entryEnd = entryStart + entry.node.data.length;
+    if (entryEnd <= start) continue;
+    if (entryStart >= end) break;
+    if (!first) first = { node: entry.node, offset: Math.max(0, start - entryStart) };
+    last = { node: entry.node, offset: Math.min(entry.node.data.length, end - entryStart) };
+  }
+  if (!first || !last) return null;
+  try {
+    return new StaticRange({
+      startContainer: first.node,
+      startOffset: first.offset,
+      endContainer: last.node,
+      endOffset: last.offset
+    });
+  } catch {
+    return null;
+  }
+}
+
+function dscBodyRangeElements(snapshot, start, end, target) {
+  for (const entry of snapshot.entries) {
+    const entryStart = entry.start;
+    const entryEnd = entryStart + entry.node.data.length;
+    if (entryEnd <= start) continue;
+    if (entryStart >= end) break;
+    const element = entry.node.parentElement;
+    if (element) target.add(element);
+  }
+}
+
+function dscBodyCreateHighlightRegistry() {
+  const { steps } = DSC_BODY_HIGHLIGHT;
+  const names = Array.from({ length: steps }, (_, step) => DSC_BODY_REVEAL_HIGHLIGHT_PREFIX + step);
+  const values = new Array(steps).fill(null);
+  return {
+    setStep(step, ranges) {
+      let highlight = values[step];
+      if (ranges.length === 0) {
+        if (highlight && highlight.size > 0) highlight.clear();
+        return;
+      }
+      if (!highlight) {
+        highlight = new Highlight();
+        values[step] = highlight;
+        CSS.highlights.set(names[step], highlight);
+      } else {
+        highlight.clear();
+      }
+      for (const range of ranges) highlight.add(range);
+    },
+    clear() {
+      for (const highlight of values) if (highlight && highlight.size > 0) highlight.clear();
+    },
+    remove() {
+      for (let step = 0; step < steps; step += 1) {
+        const highlight = values[step];
+        if (highlight) highlight.clear();
+        values[step] = null;
+        CSS.highlights.delete(names[step]);
+      }
+    }
+  };
+}
+
+function dscBodyCreateRevealColors() {
+  let seen = new WeakMap();
+  const marked = new Set();
+  return {
+    publish(elements) {
+      const active = new Set();
+      const theme = document.body.hasAttribute('data-ds-dark-theme') ? 'dark' : 'light';
+      const writes = new Map();
+      for (const element of elements) {
+        if (!element?.isConnected) continue;
+        active.add(element);
+        const signature = theme + '|' + (element.getAttribute('class') || '');
+        if (seen.get(element) === signature && element.hasAttribute(DSC_BODY_REVEAL_RUN_ATTR)) continue;
+        seen.set(element, signature);
+        const color = getComputedStyle(element).color;
+        if (color) writes.set(element, color);
+      }
+      for (const [element, color] of writes) {
+        if (element.style.getPropertyValue(DSC_BODY_REVEAL_COLOR_VAR) !== color) {
+          element.style.setProperty(DSC_BODY_REVEAL_COLOR_VAR, color);
+        }
+        if (!element.hasAttribute(DSC_BODY_REVEAL_RUN_ATTR)) {
+          element.setAttribute(DSC_BODY_REVEAL_RUN_ATTR, '');
+          marked.add(element);
+        }
+      }
+      for (const element of [...marked]) {
+        if (active.has(element) && element.isConnected) continue;
+        element.removeAttribute(DSC_BODY_REVEAL_RUN_ATTR);
+        element.style.removeProperty(DSC_BODY_REVEAL_COLOR_VAR);
+        marked.delete(element);
+        seen.delete(element);
+      }
+    },
+    remove() {
+      for (const element of marked) {
+        element.removeAttribute(DSC_BODY_REVEAL_RUN_ATTR);
+        element.style.removeProperty(DSC_BODY_REVEAL_COLOR_VAR);
+      }
+      marked.clear();
+      seen = new WeakMap();
+    }
+  };
+}
+
+const DSC_CHAT_ROW_SELECTOR = '[data-chat-flow-kind]';
+const DSC_CHAT_ROW_LAID_OUT = 'data-dsc-chat-laid-out';
+const DSC_CHAT_ROW_HEIGHT_ATTR = 'data-dsc-chat-row-height';
+const DSC_CHAT_ROW_EXCLUDED_KINDS = new Set(['user', 'steering', 'turn-tail']);
+const DSC_CHAT_ROW_CACHE_LIMIT = 4096;
+const DSC_CHAT_ROW_WIDTH_SETTLE_MS = 140;
+
+function dscChatRowKey(row) {
+  const node = row.getAttribute('data-chat-node-key');
+  if (!node) return null;
+  return node + '|' + (row.getAttribute('data-chat-flow-kind') || '') + '|' +
+    (row.getAttribute('data-chat-group-part') || '');
+}
+
+function dscChatRowHeightCache(limit = DSC_CHAT_ROW_CACHE_LIMIT) {
+  const values = new Map();
+  return {
+    get(key) {
+      const height = values.get(key);
+      if (height === undefined) return undefined;
+      values.delete(key);
+      values.set(key, height);
+      return height;
+    },
+    set(key, height) {
+      if (!Number.isFinite(height) || height <= 0) return;
+      values.delete(key);
+      values.set(key, height);
+      while (values.size > limit) values.delete(values.keys().next().value);
+    },
+    clear() { values.clear(); },
+    get size() { return values.size; }
+  };
+}
+
+function dscChatRowEligible(row) {
+  if (!row?.isConnected) return false;
+  if (DSC_CHAT_ROW_EXCLUDED_KINDS.has(row.getAttribute('data-chat-flow-kind'))) return false;
+  if (row.closest('[hidden], [data-turn-process-hidden]')) return false;
+  if (row.querySelector('[hidden], [data-turn-process-hidden], [data-streaming]')) return false;
+  if (row.parentElement?.closest(DSC_CHAT_ROW_SELECTOR)) return false;
+  if (row.contains(document.activeElement)) return false;
+  if (row.querySelector('[role="tooltip"]')) return false;
+  return true;
+}
+
+function mountChatRowSkip(bus, scheduler = null) {
+  if (typeof MutationObserver !== 'function'
+      || typeof document.querySelector !== 'function'
+      || typeof document.querySelectorAll !== 'function') return () => {};
+  const ownBus = bus ?? createMutationBus(document.body);
+  if (!ownBus) return () => {};
+  const heights = dscChatRowHeightCache();
+  const waiting = new Set();
+  let scroller = null;
+  let resize = null;
+  let lastWidth = 0;
+  let lastFontSignature = '';
+  let settleTimer = 0;
+  let cancelMeasure = null;
+  let disposed = false;
+  const frames = scheduler ?? {
+    request(task) {
+      const id = requestAnimationFrame(() => {
+        task.read?.();
+        task.write?.();
+      });
+      return () => cancelAnimationFrame(id);
+    }
+  };
+
+  const unmark = row => {
+    row.removeAttribute(DSC_CHAT_ROW_LAID_OUT);
+    row.removeAttribute(DSC_CHAT_ROW_HEIGHT_ATTR);
+    row.style.removeProperty('contain-intrinsic-size');
+  };
+
+  const applyCached = row => {
+    const key = dscChatRowKey(row);
+    const height = key ? heights.get(key) : undefined;
+    if (height === undefined) return false;
+    row.style.setProperty('contain-intrinsic-size', `auto ${height}px`);
+    row.setAttribute(DSC_CHAT_ROW_HEIGHT_ATTR, String(height));
+    row.setAttribute(DSC_CHAT_ROW_LAID_OUT, '');
+    return true;
+  };
+
+  const queueRow = (row, cachedBeforeLayout) => {
+    if (!row || row.nodeType !== 1 || !row.matches?.(DSC_CHAT_ROW_SELECTOR)) return;
+    if (!dscChatRowEligible(row)) {
+      unmark(row);
+      return;
+    }
+    if (cachedBeforeLayout && applyCached(row)) return;
+    if (!row.hasAttribute(DSC_CHAT_ROW_LAID_OUT)) waiting.add(row);
+  };
+
+  const requestMeasure = () => {
+    if (cancelMeasure || waiting.size === 0 || disposed) return;
+    const batch = [...waiting];
+    waiting.clear();
+    const measured = [];
+    cancelMeasure = frames.request({
+      read() {
+        for (const row of batch) {
+          if (!dscChatRowEligible(row)) continue;
+          const height = row.getBoundingClientRect().height;
+          if (height > 0) measured.push({ row, height: Math.round(height * 100) / 100 });
+        }
+      },
+      write() {
+        cancelMeasure = null;
+        for (const { row, height } of measured) {
+          if (!dscChatRowEligible(row)) continue;
+          const key = dscChatRowKey(row);
+          if (key) heights.set(key, height);
+          row.style.setProperty('contain-intrinsic-size', `auto ${height}px`);
+          row.setAttribute(DSC_CHAT_ROW_HEIGHT_ATTR, String(height));
+          row.setAttribute(DSC_CHAT_ROW_LAID_OUT, '');
+        }
+        requestMeasure();
+      }
+    });
+  };
+
+  const disconnectWidth = () => {
+    resize?.disconnect();
+    resize = null;
+    scroller = null;
+    lastWidth = 0;
+    lastFontSignature = '';
+  };
+
+  const layoutFontSignature = () => {
+    const style = scroller && typeof getComputedStyle === 'function' ? getComputedStyle(scroller) : null;
+    const dpr = typeof devicePixelRatio === 'number' ? devicePixelRatio : 1;
+    return (style?.fontSize || '') + '|' + dpr;
+  };
+
+  const scheduleRelay = () => {
+    clearTimeout(settleTimer);
+    settleTimer = setTimeout(() => {
+      settleTimer = 0;
+      if (!disposed) relayAll();
+    }, DSC_CHAT_ROW_WIDTH_SETTLE_MS);
+  };
+
+  const relayAll = () => {
+    heights.clear();
+    for (const row of document.querySelectorAll(DSC_CHAT_ROW_SELECTOR)) {
+      unmark(row);
+      if (dscChatRowEligible(row)) waiting.add(row);
+    }
+    requestMeasure();
+  };
+
+  const followScroller = () => {
+    const next = document.querySelector('[data-conversation-scroll]');
+    if (next === scroller) return;
+    disconnectWidth();
+    scroller = next;
+    if (!next || typeof ResizeObserver !== 'function') return;
+    lastWidth = next.getBoundingClientRect?.().width || next.clientWidth || 0;
+    lastFontSignature = layoutFontSignature();
+    resize = new ResizeObserver(entries => {
+      if (disposed) return;
+      const width = entries[entries.length - 1]?.contentRect?.width ?? 0;
+      if (!(width > 0)) return;
+      const fontSignature = layoutFontSignature();
+      const widthChanged = lastWidth > 0 && Math.abs(width - lastWidth) >= 0.5;
+      const fontChanged = fontSignature !== lastFontSignature;
+      lastWidth = width;
+      lastFontSignature = fontSignature;
+      if (widthChanged || fontChanged) scheduleRelay();
+    });
+    resize.observe(next);
+  };
+
+  const scanAll = () => {
+    for (const row of document.querySelectorAll(DSC_CHAT_ROW_SELECTOR)) {
+      if (!dscChatRowEligible(row)) {
+        unmark(row);
+        continue;
+      }
+      if (!applyCached(row) && !row.hasAttribute(DSC_CHAT_ROW_LAID_OUT)) waiting.add(row);
+    }
+    requestMeasure();
+  };
+
+  const onRecords = records => {
+    if (disposed) return;
+    let scrollerChanged = false;
+    for (const record of records) {
+      const target = record.target;
+      if (record.type === 'childList') {
+        for (const node of record.addedNodes) {
+          if (node.nodeType !== 1) continue;
+          if (node.matches?.(DSC_CHAT_ROW_SELECTOR)) queueRow(node, true);
+          for (const row of node.querySelectorAll?.(DSC_CHAT_ROW_SELECTOR) ?? []) queueRow(row, true);
+          if (node.matches?.('[data-conversation-scroll]') || node.querySelector?.('[data-conversation-scroll]')) scrollerChanged = true;
+        }
+        for (const node of record.removedNodes) {
+          if (node.nodeType === 1 && (node.matches?.('[data-conversation-scroll]') || node.querySelector?.('[data-conversation-scroll]'))) scrollerChanged = true;
+        }
+        const targetRow = (target.nodeType === 1 ? target : target.parentElement)?.closest?.(DSC_CHAT_ROW_SELECTOR);
+        if (targetRow) {
+          unmark(targetRow);
+          if (dscChatRowEligible(targetRow)) waiting.add(targetRow);
+        }
+      } else if (record.type === 'attributes') {
+        if (record.attributeName !== 'hidden'
+            && record.attributeName !== 'data-streaming'
+            && record.attributeName !== 'data-turn-process-hidden'
+            && record.attributeName !== 'data-chat-flow-kind') continue;
+        const rows = [];
+        if (target.matches?.(DSC_CHAT_ROW_SELECTOR)) rows.push(target);
+        for (const row of target.querySelectorAll?.(DSC_CHAT_ROW_SELECTOR) ?? []) rows.push(row);
+        const outer = target.closest?.(DSC_CHAT_ROW_SELECTOR);
+        if (outer) rows.push(outer);
+        for (const row of rows) {
+          unmark(row);
+          if (dscChatRowEligible(row)) waiting.add(row);
+        }
+      }
+    }
+    if (scrollerChanged) followScroller();
+    requestMeasure();
+  };
+
+  const onSuspend = () => {
+    cancelMeasure?.();
+    cancelMeasure = null;
+  };
+  const onResume = () => {
+    followScroller();
+    scanAll();
+  };
+
+  const onWindowResize = () => {
+    if (disposed || !scroller) return;
+    const width = scroller.getBoundingClientRect?.().width || 0;
+    const fontSignature = layoutFontSignature();
+    const widthChanged = lastWidth > 0 && Math.abs(width - lastWidth) >= 0.5;
+    const fontChanged = fontSignature !== lastFontSignature;
+    if (widthChanged) lastWidth = width;
+    if (fontChanged) lastFontSignature = fontSignature;
+    if (widthChanged || fontChanged) scheduleRelay();
+  };
+  globalThis.addEventListener?.('resize', onWindowResize, { passive: true });
+
+  const offBus = ownBus.subscribe({
+    types: ['childList', 'attributes'],
+    attributes: ['hidden', 'data-streaming', 'data-turn-process-hidden', 'data-chat-flow-kind'],
+    onRecords,
+    onSuspend,
+    onResume
+  });
+  followScroller();
+  scanAll();
+
+  return () => {
+    disposed = true;
+    offBus();
+    if (!bus) ownBus.dispose();
+    globalThis.removeEventListener?.('resize', onWindowResize);
+    cancelMeasure?.();
+    cancelMeasure = null;
+    clearTimeout(settleTimer);
+    settleTimer = 0;
+    disconnectWidth();
+    for (const row of document.querySelectorAll(DSC_CHAT_ROW_SELECTOR)) unmark(row);
+    waiting.clear();
+    heights.clear();
+  };
+}
+
 const BODY_MUTATION_ATTRIBUTES = Object.freeze([
   'data-streaming',
   'data-conversation-session',
@@ -349,6 +937,7 @@ const BODY_MUTATION_ATTRIBUTES = Object.freeze([
   'data-state',
   'aria-expanded',
   'data-chat-flow-kind',
+  'data-turn-process-hidden',
   'data-submission-echo',
   'data-message-bubble'
 ]);
@@ -460,7 +1049,7 @@ function createMutationBus(root, options = {}) {
   };
 }
 
-function mountBodySmoothing(bus) {
+function mountBodySmoothing(bus, scheduler = null) {
   if (typeof MutationObserver !== 'function' || typeof requestAnimationFrame !== 'function') return () => {};
   const ownBus = bus ?? createMutationBus(document.body);
   if (!ownBus) return () => {};
@@ -474,6 +1063,10 @@ function mountBodySmoothing(bus) {
   let wakeAt = 0;
   let nextFrameAt = 0;
   let disposed = false;
+  const textIndexCache = new Map();
+  let lastStepAt = 0;
+  let slowFrames = 0;
+  let degradeUntil = 0;
   const isReduced = () => !!(reduce && reduce.matches);
   const isHidden = () => document.visibilityState === 'hidden';
   const watchedViews = new Map();
@@ -510,9 +1103,29 @@ function mountBodySmoothing(bus) {
     sizeObserver.observe(view);
   }
 
+  let cancelFrame = null;
+  function unschedule() {
+    cancelFrame?.();
+    cancelFrame = null;
+    if (frame) { cancelAnimationFrame(frame); frame = 0; }
+  }
   function schedule() {
-    if (frame || disposed) return;
-    frame = requestAnimationFrame(step);
+    if (cancelFrame || disposed) return;
+    if (scheduler) {
+      cancelFrame = scheduler.request({
+        write: now => {
+          cancelFrame = null;
+          step(now);
+        }
+      });
+    } else {
+      frame = requestAnimationFrame(now => {
+        frame = 0;
+        cancelFrame = null;
+        step(now);
+      });
+      cancelFrame = () => { cancelAnimationFrame(frame); frame = 0; };
+    }
   }
 
   // 缓冲区等待新增文字时无需逐帧空转；到期后再排空末尾。
@@ -635,7 +1248,7 @@ function mountBodySmoothing(bus) {
       return;
     }
     let index = atEnd ? total - 1 : Math.floor(state.cursor);
-    let rect = dscBodyCharRect(unit.el, index);
+    let rect = dscBodyCharRect(unit.el, index, textIndexCache);
     if (!rect) {
       // 折叠空白/换行没有可测量字形，寻找同方向的可见字符，不能放开整个队列。
       const text = unit.el.textContent;
@@ -644,7 +1257,7 @@ function mountBodySmoothing(bus) {
         const next = text.slice(index).search(/\S/);
         index = next < 0 ? -1 : index + next;
       }
-      if (index >= 0) rect = dscBodyCharRect(unit.el, index);
+      if (index >= 0) rect = dscBodyCharRect(unit.el, index, textIndexCache);
     }
     if (!rect) { paintBoundary(state); return; }
     const origin = { top: box.top + el.clientTop, left: box.left + el.clientLeft };
@@ -862,6 +1475,7 @@ function mountBodySmoothing(bus) {
       state.finishRate = Math.max(state.finishRate ?? DSC_BODY_SMOOTH.finishCps, catchupRate);
       rate = state.finishRate;
     }
+    if (now < degradeUntil) rate = Math.max(rate, DSC_BODY_SMOOTH.finishCps);
     let budget = rate * delta / 1000;
     let guard = 0;
     for (;;) {
@@ -940,6 +1554,17 @@ function mountBodySmoothing(bus) {
     if (isReduced() || isHidden()) { releaseAll(); return; }
     const now = typeof timestamp === 'number' && Number.isFinite(timestamp) ? timestamp : performance.now();
     if (!states.size) return;
+    const stepGap = lastStepAt ? now - lastStepAt : 0;
+    lastStepAt = now;
+    if (stepGap > DSC_BODY_HIGHLIGHT.slowFrameMs && stepGap < 1000) {
+      slowFrames += 1;
+      if (slowFrames >= DSC_BODY_HIGHLIGHT.slowFrameRun) {
+        slowFrames = 0;
+        degradeUntil = now + DSC_BODY_HIGHLIGHT.yieldMs;
+      }
+    } else if (stepGap < 1000) {
+      slowFrames = 0;
+    }
     // 保留到期点的相位，让 240 Hz 等刷新率也能按 144 Hz 的预算推进。
     if (now + 0.5 < nextFrameAt) { schedule(); return; }
     const { frameMs } = DSC_BODY_SMOOTH;
@@ -975,6 +1600,7 @@ function mountBodySmoothing(bus) {
   // 样式与 class 不在观察范围，避免自己写入的变化触发新一轮揭示。
   const onRecords = records => {
     if (disposed) return;
+    textIndexCache.clear();
     let elementsRemoved = false;
     let structure = false;
     let streaming = false;
@@ -1066,7 +1692,10 @@ function mountBodySmoothing(bus) {
 
   const suspend = () => {
     releaseAll();
-    if (frame) { cancelAnimationFrame(frame); frame = 0; }
+    unschedule();
+    lastStepAt = 0;
+    slowFrames = 0;
+    degradeUntil = 0;
     cancelWake();
   };
   const resume = () => {
@@ -1084,7 +1713,10 @@ function mountBodySmoothing(bus) {
   const onReduce = () => {
     if (isReduced()) {
       releaseAll();
-      if (frame) { cancelAnimationFrame(frame); frame = 0; }
+      unschedule();
+      lastStepAt = 0;
+      slowFrames = 0;
+      degradeUntil = 0;
       cancelWake();
       return;
     }
@@ -1104,8 +1736,7 @@ function mountBodySmoothing(bus) {
 
   return () => {
     disposed = true;
-    if (frame) cancelAnimationFrame(frame);
-    frame = 0;
+    unschedule();
     cancelWake();
     offBus();
     if (!bus) ownBus.dispose();
@@ -1114,6 +1745,395 @@ function mountBodySmoothing(bus) {
     if (reduce && reduce.removeEventListener) reduce.removeEventListener('change', onReduce);
     window.removeEventListener('resize', onGeometry);
     releaseAll();
+  };
+}
+
+function mountBodyHighlightReveal(bus, scheduler = null) {
+  if (typeof MutationObserver !== 'function' || typeof requestAnimationFrame !== 'function'
+      || !dscBodyHighlightSupported()) return null;
+  const ownBus = bus ?? createMutationBus(document.body);
+  if (!ownBus) return null;
+  const config = DSC_BODY_HIGHLIGHT;
+  const reduce = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+  const style = document.createElement('style');
+  style.dataset.dscRevealHighlight = '';
+  style.textContent = dscBodyHighlightCss();
+  document.head.appendChild(style);
+  const highlights = dscBodyCreateHighlightRegistry();
+  const colors = dscBodyCreateRevealColors();
+  const roots = new Map();
+  const seenRoots = new WeakSet();
+  const seenViews = new WeakMap();
+  const fadedBlocks = new Set();
+  const blockTimers = new Map();
+  let frame = 0;
+  let cancelFrame = null;
+  let lastPaintAt = 0;
+  let slowFrames = 0;
+  let yieldUntil = 0;
+  let disposed = false;
+
+  const isReduced = () => !!(reduce && reduce.matches);
+  const isHidden = () => document.visibilityState === 'hidden';
+  const hasRuns = () => {
+    for (const state of roots.values()) if (state.runs.length > 0) return true;
+    return false;
+  };
+
+  function clearBlockFade(element) {
+    const timer = blockTimers.get(element);
+    if (timer !== undefined) clearTimeout(timer);
+    blockTimers.delete(element);
+    fadedBlocks.delete(element);
+    element.classList.remove('dsc-body-smooth-fade');
+    element.removeAttribute(DSC_BODY_REVEAL_BLOCK_ATTR);
+  }
+
+  function markBlockFade(element) {
+    if (isReduced() || blockTimers.has(element)) return;
+    element.classList.add('dsc-body-smooth-fade');
+    element.setAttribute(DSC_BODY_REVEAL_BLOCK_ATTR, '');
+    fadedBlocks.add(element);
+    const timer = setTimeout(() => {
+      blockTimers.delete(element);
+      fadedBlocks.delete(element);
+      element.classList.remove('dsc-body-smooth-fade');
+      element.removeAttribute(DSC_BODY_REVEAL_BLOCK_ATTR);
+    }, config.blockFadeMs);
+    blockTimers.set(element, timer);
+  }
+
+  function dropRoot(root) {
+    const state = roots.get(root);
+    if (!state) return;
+    state.runs.length = 0;
+    for (const element of state.blocks) {
+      if (fadedBlocks.has(element)) clearBlockFade(element);
+    }
+    roots.delete(root);
+  }
+
+  function clearRuns() {
+    for (const state of roots.values()) state.runs.length = 0;
+    highlights.clear();
+    colors.remove();
+    lastPaintAt = 0;
+    slowFrames = 0;
+  }
+
+  function afterRunChange() {
+    if (hasRuns()) schedule();
+    else clearRuns();
+  }
+
+  function scanText(state, animate) {
+    if (!state.container?.isConnected) { dropRoot(state.root); return; }
+    const next = dscBodyHighlightState(state.container);
+    const previous = state.snapshot;
+    const animateBlocks = animate && !isReduced();
+    if (animateBlocks) {
+      for (const element of next.blocks) if (!state.blocks.has(element)) markBlockFade(element);
+    }
+    state.blocks = next.blocks;
+    if (!previous) {
+      state.snapshot = next.snapshot;
+      return;
+    }
+    if (previous.text === next.snapshot.text) {
+      state.snapshot = next.snapshot;
+      return;
+    }
+    const prefix = dscBodyCommonPrefix(previous.text, next.snapshot.text);
+    const rewrite = prefix < Math.min(previous.text.length, next.snapshot.text.length);
+    if (rewrite) state.runs.length = 0;
+    else state.runs = state.runs.filter(run => run.start + run.length <= next.snapshot.text.length);
+    state.snapshot = next.snapshot;
+    const added = next.snapshot.text.length - prefix;
+    const pureAppend = prefix === previous.text.length && added > 0;
+    if (animate && !isReduced() && pureAppend && added <= config.burstLimit
+        && state.runs.length < config.maxActiveRuns && performance.now() >= yieldUntil) {
+      state.runs.push({ start: prefix, length: added, bornAt: performance.now() });
+    }
+    afterRunChange();
+  }
+
+  function addRoot(root, baseline) {
+    const container = root.firstElementChild;
+    if (!container) return null;
+    const next = dscBodyHighlightState(container);
+    const state = { root, container, snapshot: next.snapshot, runs: [], blocks: new Set(next.blocks) };
+    roots.set(root, state);
+    const known = baseline || seenRoots.has(root);
+    seenRoots.add(root);
+    if (!known && next.snapshot.text.length > 0 && next.snapshot.text.length <= config.firstSightLimit
+        && !isReduced() && performance.now() >= yieldUntil) {
+      state.runs.push({ start: 0, length: next.snapshot.text.length, bornAt: performance.now() });
+      schedule();
+    }
+    return state;
+  }
+
+  function syncRoots(structural, baseline) {
+    if (disposed) return;
+    const live = new Set();
+    for (const root of document.querySelectorAll('[data-streaming]')) {
+      if (!dscBodyIsRoot(root)) continue;
+      const view = root.closest('[data-conversation-session]');
+      if (!view || !view.getClientRects().length) continue;
+      const session = view.getAttribute('data-conversation-session');
+      const entering = seenViews.get(view) !== session;
+      live.add(root);
+      const container = root.firstElementChild;
+      let state = roots.get(root);
+      if (!state || state.container !== container) {
+        if (state) dropRoot(root);
+        state = addRoot(root, baseline || entering);
+        if (!state) continue;
+        continue;
+      }
+      if (!structural) continue;
+      if (baseline || entering) {
+        const next = dscBodyHighlightState(container);
+        state.runs.length = 0;
+        state.snapshot = next.snapshot;
+        state.blocks = new Set(next.blocks);
+      } else {
+        scanText(state, !isReduced());
+      }
+    }
+    for (const root of [...roots.keys()]) {
+      if (!live.has(root) || !root.isConnected) dropRoot(root);
+    }
+    for (const view of document.querySelectorAll('[data-conversation-session]')) {
+      if (view.getClientRects().length) seenViews.set(view, view.getAttribute('data-conversation-session'));
+    }
+    afterRunChange();
+  }
+
+  function paint(timestamp) {
+    frame = 0;
+    if (disposed) return;
+    if (isHidden() || isReduced()) { clearRuns(); return; }
+    const now = typeof timestamp === 'number' && Number.isFinite(timestamp) ? timestamp : performance.now();
+    const gap = lastPaintAt ? now - lastPaintAt : 0;
+    lastPaintAt = now;
+    if (gap > config.slowFrameMs && gap < 1000) {
+      slowFrames += 1;
+      if (slowFrames >= config.slowFrameRun) {
+        slowFrames = 0;
+        yieldUntil = now + config.yieldMs;
+        clearRuns();
+        return;
+      }
+    } else if (gap < 1000) {
+      slowFrames = 0;
+    }
+    const buckets = Array.from({ length: config.steps }, () => []);
+    const colorElements = new Set();
+    let remaining = false;
+    for (const state of roots.values()) {
+      if (state.runs.length === 0) continue;
+      const textLength = state.snapshot.text.length;
+      let kept = 0;
+      for (const run of state.runs) {
+        const end = run.start + run.length;
+        if (end > textLength) continue;
+        const age = now - run.bornAt;
+        if (age >= config.fadeMs) continue;
+        state.runs[kept] = run;
+        kept += 1;
+        remaining = true;
+        const step = age <= 0 ? 0 : Math.min(config.steps - 1, Math.floor((age / config.fadeMs) * config.steps));
+        const range = dscBodySnapshotRange(state.snapshot, run.start, end);
+        if (range) buckets[step].push(range);
+        dscBodyRangeElements(state.snapshot, run.start, end, colorElements);
+      }
+      state.runs.length = kept;
+    }
+    colors.publish(colorElements);
+    for (let step = 0; step < config.steps; step += 1) highlights.setStep(step, buckets[step]);
+    if (remaining) schedule();
+    else clearRuns();
+  }
+
+  function unschedule() {
+    cancelFrame?.();
+    cancelFrame = null;
+    if (frame) { cancelAnimationFrame(frame); frame = 0; }
+  }
+  function schedule() {
+    if (cancelFrame || disposed || isHidden() || isReduced() || !hasRuns()) return;
+    if (scheduler) {
+      cancelFrame = scheduler.request({
+        write: now => {
+          cancelFrame = null;
+          paint(now);
+        }
+      });
+    } else {
+      frame = requestAnimationFrame(now => {
+        frame = 0;
+        cancelFrame = null;
+        paint(now);
+      });
+      cancelFrame = () => { cancelAnimationFrame(frame); frame = 0; };
+    }
+  }
+
+  function onRecords(records) {
+    if (disposed) return;
+    let structural = false;
+    let baselineStructure = false;
+    let themeChanged = false;
+    const touched = new Set();
+    for (const record of records) {
+      const target = record.target;
+      if (record.type === 'attributes') {
+        if (record.attributeName === 'data-ds-dark-theme') { themeChanged = true; continue; }
+        if (record.attributeName === 'data-conversation-session' || record.attributeName === 'hidden') {
+          structural = true;
+          baselineStructure = true;
+          continue;
+        }
+        if (record.attributeName === 'data-streaming') { structural = true; continue; }
+      }
+      if (record.type === 'childList') {
+        for (const node of record.addedNodes) {
+          if (node.nodeType === 1 && (node.matches?.('[data-streaming]') || node.querySelector?.('[data-streaming]'))) {
+            structural = true;
+            break;
+          }
+        }
+        for (const node of record.removedNodes) {
+          if (node.nodeType !== 1) continue;
+          for (const root of roots.keys()) {
+            if (root === node || node.contains?.(root)) { structural = true; break; }
+          }
+          if (structural) break;
+        }
+      }
+      if (roots.has(target)) structural = true;
+      const element = target.nodeType === 1 ? target : target.parentElement;
+      const streamRoot = element?.closest?.('[data-streaming]');
+      const state = streamRoot ? roots.get(streamRoot) : undefined;
+      if (state && state.container?.contains(target)) touched.add(streamRoot);
+    }
+    if (structural) syncRoots(true, baselineStructure || isReduced());
+    else {
+      for (const root of touched) {
+        const state = roots.get(root);
+        if (state) scanText(state, !isReduced());
+      }
+    }
+    if (themeChanged) schedule();
+  }
+
+  const onSuspend = () => {
+    unschedule();
+    clearRuns();
+  };
+  const onResume = () => {
+    syncRoots(true, true);
+  };
+  const onReduce = () => {
+    if (isReduced()) {
+      unschedule();
+      clearRuns();
+    } else {
+      syncRoots(true, true);
+    }
+  };
+
+  const offBus = ownBus.subscribe({
+    types: ['childList', 'characterData', 'attributes'],
+    attributes: ['data-streaming', 'data-conversation-session', 'data-ds-dark-theme', 'hidden'],
+    onRecords,
+    onSuspend,
+    onResume
+  });
+  if (reduce?.addEventListener) reduce.addEventListener('change', onReduce);
+  syncRoots(true, true);
+
+  return () => {
+    disposed = true;
+    unschedule();
+    offBus();
+    if (!bus) ownBus.dispose();
+    if (reduce?.removeEventListener) reduce.removeEventListener('change', onReduce);
+    for (const element of [...fadedBlocks]) clearBlockFade(element);
+    for (const timer of blockTimers.values()) clearTimeout(timer);
+    blockTimers.clear();
+    for (const root of [...roots.keys()]) dropRoot(root);
+    highlights.remove();
+    colors.remove();
+    style.remove();
+  };
+}
+
+function mountStreamingRevealController(bus, source, scheduler = null) {
+  const body = document.body;
+  const previousMode = typeof body?.getAttribute === 'function'
+    ? body.getAttribute(DSC_BODY_REVEAL_MODE_ATTR)
+    : null;
+  let activeMode = null;
+  let stopEngine = null;
+  let disposed = false;
+
+  const apply = () => {
+    if (disposed) return;
+    let next = source?.getSnapshot?.() === 'highlight' ? 'highlight' : 'smooth';
+    if (next === activeMode) return;
+    if (stopEngine) {
+      try { stopEngine(); } catch (error) { console.error('codex-style: reveal engine dispose failed', error); }
+      stopEngine = null;
+    }
+    activeMode = null;
+    if (next === 'highlight') {
+      const stop = typeof mountBodyHighlightReveal === 'function'
+        ? mountBodyHighlightReveal(bus, scheduler)
+        : null;
+      if (typeof stop === 'function') {
+        stopEngine = stop;
+        activeMode = 'highlight';
+      } else {
+        next = 'smooth';
+      }
+    }
+    if (next === 'smooth') {
+      const stop = typeof mountBodySmoothing === 'function'
+        ? mountBodySmoothing(bus, scheduler)
+        : null;
+      if (typeof stop === 'function') {
+        stopEngine = stop;
+        activeMode = 'smooth';
+      }
+    }
+    if (body) {
+      if (activeMode) body.setAttribute(DSC_BODY_REVEAL_MODE_ATTR, activeMode);
+      else if (typeof body.removeAttribute === 'function') body.removeAttribute(DSC_BODY_REVEAL_MODE_ATTR);
+    }
+  };
+
+  const off = typeof source?.subscribe === 'function' ? source.subscribe(apply) : () => {};
+  apply();
+  return {
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      off?.();
+      if (stopEngine) {
+        try { stopEngine(); } catch (error) { console.error('codex-style: reveal engine dispose failed', error); }
+        stopEngine = null;
+      }
+      activeMode = null;
+      if (body) {
+        if (previousMode === null) {
+          if (typeof body.removeAttribute === 'function') body.removeAttribute(DSC_BODY_REVEAL_MODE_ATTR);
+        } else {
+          body.setAttribute(DSC_BODY_REVEAL_MODE_ATTR, previousMode);
+        }
+      }
+    }
   };
 }
 
@@ -1708,7 +2728,9 @@ function mountBodyMessageFold(bus) {
 
 function mountCodexBody(ctx) {
   const bus = createMutationBus(document.body);
+  const frameScheduler = createBodyFrameScheduler();
   ctx.effect(() => () => bus?.dispose(), 'codex-style: body mutation bus');
+  ctx.effect(() => () => frameScheduler.dispose(), 'codex-style: body frame scheduler');
   ctx.effect(() => {
     document.body.setAttribute('data-dsc-codex-body', '');
     const style = document.createElement('style');
@@ -1717,11 +2739,19 @@ function mountCodexBody(ctx) {
     document.head.appendChild(style);
     return () => { style.remove(); document.body.removeAttribute('data-dsc-codex-body'); };
   }, 'codex-style: body stylesheet');
-  ctx.effect(() => mountBodySmoothing(bus), 'codex-style: streaming text smoothing');
+  ctx.effect(() => {
+    const revealMode = createStreamingRevealModeSource(ctx);
+    const controller = mountStreamingRevealController(bus, revealMode, frameScheduler);
+    return () => {
+      controller.dispose();
+      revealMode.dispose();
+    };
+  }, 'codex-style: streaming text reveal');
   ctx.effect(() => mountBodyExpansion(), 'codex-style: process expansion');
   ctx.effect(() => mountBodyThinkingHeader(ctx, bus), 'codex-style: thinking header summary');
   ctx.effect(() => mountBodyToolEntrance(ctx, bus), 'codex-style: tool title entrance');
   ctx.effect(() => mountBodyMessageFold(bus), 'codex-style: user message folding');
+  ctx.effect(() => mountChatRowSkip(bus, frameScheduler), 'codex-style: chat offscreen row skip');
   ctx.slots.inject('conversation.chat.node', () => {
     const priorities = ctx.slots.entries('conversation.chat.node').filter(entry => entry.options.key === 'turn-process').map(entry => entry.options.priority ?? 0);
     return ctx.slots.register({ name: 'conversation.chat.node', key: 'turn-process', priority: Math.min(0, ...priorities) - 1 }, CodexTurnProcess);

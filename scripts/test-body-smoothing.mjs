@@ -443,3 +443,409 @@ test('the reveal edge moves with text when host auto-scrolls during ResizeObserv
   assert.deepEqual(errors, []);
 });
 
+test('reveal mode source follows form readiness, value, and disposal', { skip }, async t => {
+  const { page, errors } = await fixture(t);
+  const result = await page.evaluate(() => {
+    let snapshot = { status: 'loading', value: undefined, writable: false };
+    const listeners = new Set();
+    let formListeners = 0;
+    const form = {
+      getSnapshot: () => snapshot,
+      subscribe(listener) {
+        formListeners += 1;
+        listeners.add(listener);
+        return () => { formListeners -= 1; listeners.delete(listener); };
+      }
+    };
+    let effectCleanup = null;
+    let fiberDisposed = false;
+    const ctx = {
+      inject(names, bind) {
+        if (names.length !== 1 || names[0] !== 'configForms') return;
+        bind({
+          configForms: { get: () => form },
+          effect(fn) { effectCleanup = fn(); return effectCleanup; }
+        });
+        return () => {
+          fiberDisposed = true;
+          const cleanup = effectCleanup;
+          effectCleanup = null;
+          if (typeof cleanup === 'function') cleanup();
+        };
+      }
+    };
+    const source = createStreamingRevealModeSource(ctx);
+    const seen = [source.getSnapshot()];
+    const off = source.subscribe(() => seen.push(source.getSnapshot()));
+    const set = next => { snapshot = next; for (const listener of [...listeners]) listener(); };
+    set({ status: 'ready', value: { streamingHighlightReveal: true }, writable: true });
+    set({ status: 'ready', value: { streamingHighlightReveal: false }, writable: true });
+    set({ status: 'ready', value: {}, writable: true });
+    set({ status: 'unavailable', value: undefined, writable: false });
+    set({ status: 'ready', value: { streamingHighlightReveal: true }, writable: true });
+    off();
+    source.dispose();
+    return { seen, formListeners, fiberDisposed };
+  });
+  assert.deepEqual(result.seen, ['smooth', 'highlight', 'smooth', 'highlight']);
+  assert.equal(result.formListeners, 0, 'dispose must remove the configForms subscription');
+  assert.equal(result.fiberDisposed, true, 'dispose must release the injected configForms scope');
+  assert.deepEqual(errors, []);
+});
+
+test('pure highlight reveal keeps text laid out and creates highlight ranges without clipping', { skip }, async t => {
+  const { page, errors } = await fixture(t);
+  await page.evaluate(() => {
+    stop();
+    const listeners = new Set();
+    let mode = 'highlight';
+    window.revealSource = {
+      getSnapshot: () => mode,
+      subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); }
+    };
+    window.setRevealMode = next => { mode = next; for (const listener of [...listeners]) listener(); };
+    window.revealController = mountStreamingRevealController(undefined, window.revealSource);
+    CSS.highlights.set('foreign-plugin-test', new Highlight());
+  });
+  await page.evaluate(() => add('<p>流式开始</p>'));
+  await page.waitForTimeout(320);
+  await page.evaluate(() => {
+    window.rangeReads = 0;
+    const original = Range.prototype.getClientRects;
+    window.restoreRangeReads = () => { Range.prototype.getClientRects = original; };
+    Range.prototype.getClientRects = function () { window.rangeReads += 1; return original.call(this); };
+    current.wrapper.querySelector('p').firstChild.data += ' 这是新追加的文字';
+  });
+  await page.waitForFunction(() => [...CSS.highlights.keys()]
+    .some(name => name.startsWith('dsc-reveal-step-') && CSS.highlights.get(name)?.size > 0));
+  const state = await page.evaluate(() => {
+    window.restoreRangeReads();
+    return {
+      text: current.wrapper.textContent,
+      maxHeight: current.body.style.maxHeight,
+      clip: current.body.classList.contains('dsc-body-smooth-clip'),
+      edges: document.querySelectorAll('.dsc-body-edge-viewport').length,
+      rangeReads: window.rangeReads,
+      mode: document.body.getAttribute('data-dsc-stream-reveal'),
+      highlightStyle: Boolean(document.querySelector('style[data-dsc-reveal-highlight]')),
+      runMarked: document.querySelectorAll('[data-dsc-reveal-run]').length,
+      foreign: CSS.highlights.has('foreign-plugin-test')
+    };
+  });
+  assert.ok(state.text.includes('这是新追加的文字'));
+  assert.equal(state.maxHeight, '');
+  assert.equal(state.clip, false);
+  assert.equal(state.edges, 0);
+  assert.equal(state.rangeReads, 0);
+  assert.equal(state.mode, 'highlight');
+  assert.equal(state.highlightStyle, true);
+  assert.ok(state.runMarked > 0);
+  assert.equal(state.foreign, true);
+  await page.waitForFunction(() => document.querySelectorAll('[data-dsc-reveal-run]').length === 0);
+  assert.deepEqual(errors, []);
+});
+
+test('reveal mode switching keeps engines exclusive, restores content, and preserves foreign highlights', { skip }, async t => {
+  const { page, errors } = await fixture(t);
+  await page.evaluate(() => {
+    stop();
+    const listeners = new Set();
+    let mode = 'highlight';
+    window.revealSource = {
+      getSnapshot: () => mode,
+      subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); }
+    };
+    window.setRevealMode = next => { mode = next; for (const listener of [...listeners]) listener(); };
+    window.revealController = mountStreamingRevealController(undefined, window.revealSource);
+    CSS.highlights.set('foreign-plugin-test', new Highlight());
+  });
+  await page.evaluate(() => add('<p>已存在内容</p>'));
+  await page.waitForTimeout(320);
+  await page.evaluate(() => { current.wrapper.querySelector('p').firstChild.data += ' 高亮追加文字'; });
+  await page.waitForFunction(() => [...CSS.highlights.keys()]
+    .some(name => name.startsWith('dsc-reveal-step-') && CSS.highlights.get(name)?.size > 0));
+
+  await page.evaluate(() => setRevealMode('smooth'));
+  await page.waitForFunction(() => document.body.getAttribute('data-dsc-stream-reveal') === 'smooth');
+  const smooth = await page.evaluate(() => ({
+    ownHighlights: [...CSS.highlights.keys()].filter(name => name.startsWith('dsc-reveal-step-')),
+    foreign: CSS.highlights.has('foreign-plugin-test'),
+    highlightStyle: Boolean(document.querySelector('style[data-dsc-reveal-highlight]')),
+    runs: document.querySelectorAll('[data-dsc-reveal-run]').length,
+    text: current.wrapper.textContent
+  }));
+  assert.deepEqual(smooth.ownHighlights, []);
+  assert.equal(smooth.foreign, true);
+  assert.equal(smooth.highlightStyle, false);
+  assert.equal(smooth.runs, 0);
+  assert.ok(smooth.text.includes('高亮追加文字'));
+  await page.waitForFunction(() => !current.body.classList.contains('dsc-body-smooth-clip')
+    && !current.body.style.maxHeight
+    && [...document.querySelectorAll('.dsc-body-edge-viewport')]
+      .every(edge => getComputedStyle(edge).display === 'none'));
+  const settledSmooth = await page.evaluate(() => ({
+    clip: current.body.classList.contains('dsc-body-smooth-clip'),
+    maxHeight: current.body.style.maxHeight,
+    visibleEdges: [...document.querySelectorAll('.dsc-body-edge-viewport')]
+      .filter(edge => getComputedStyle(edge).display !== 'none').length
+  }));
+  assert.deepEqual(settledSmooth, { clip: false, maxHeight: '', visibleEdges: 0 });
+
+  await page.evaluate(() => { current.wrapper.querySelector('p').firstChild.data += ' 裁剪追加更多文字'; });
+  await page.waitForFunction(() => current.body.classList.contains('dsc-body-smooth-clip'));
+  assert.deepEqual(
+    await page.evaluate(() => [...CSS.highlights.keys()].filter(name => name.startsWith('dsc-reveal-step-'))),
+    []
+  );
+
+  await page.evaluate(() => setRevealMode('highlight'));
+  await page.waitForFunction(() => document.body.getAttribute('data-dsc-stream-reveal') === 'highlight');
+  await page.waitForTimeout(120);
+  const restoredHighlight = await page.evaluate(() => ({
+    clip: current.body.classList.contains('dsc-body-smooth-clip'),
+    maxHeight: current.body.style.maxHeight,
+    edges: document.querySelectorAll('.dsc-body-edge-viewport').length,
+    highlightStyle: Boolean(document.querySelector('style[data-dsc-reveal-highlight]'))
+  }));
+  assert.deepEqual(restoredHighlight, { clip: false, maxHeight: '', edges: 0, highlightStyle: true });
+
+  await page.evaluate(() => {
+    for (let index = 0; index < 20; index += 1) {
+      setRevealMode('smooth');
+      setRevealMode('highlight');
+    }
+  });
+  await page.waitForTimeout(80);
+  await page.evaluate(() => setRevealMode('smooth'));
+  await page.waitForFunction(() => document.body.getAttribute('data-dsc-stream-reveal') === 'smooth');
+  await page.waitForFunction(() => !current.body.classList.contains('dsc-body-smooth-clip')
+    && !current.body.style.maxHeight
+    && [...document.querySelectorAll('.dsc-body-edge-viewport')]
+      .every(edge => getComputedStyle(edge).display === 'none'));
+  const clean = await page.evaluate(() => ({
+    ownHighlights: [...CSS.highlights.keys()].filter(name => name.startsWith('dsc-reveal-step-')),
+    foreign: CSS.highlights.has('foreign-plugin-test'),
+    highlightStyle: Boolean(document.querySelector('style[data-dsc-reveal-highlight]')),
+    runs: document.querySelectorAll('[data-dsc-reveal-run]').length,
+    clip: current.body.classList.contains('dsc-body-smooth-clip'),
+    visibleEdges: [...document.querySelectorAll('.dsc-body-edge-viewport')]
+      .filter(edge => getComputedStyle(edge).display !== 'none').length
+  }));
+  assert.deepEqual(clean, {
+    ownHighlights: [], foreign: true, highlightStyle: false, runs: 0, clip: false, visibleEdges: 0
+  });
+
+  await page.evaluate(() => window.revealController.dispose());
+  const disposed = await page.evaluate(() => ({
+    mode: document.body.getAttribute('data-dsc-stream-reveal'),
+    foreign: CSS.highlights.has('foreign-plugin-test')
+  }));
+  assert.deepEqual(disposed, { mode: null, foreign: true });
+  assert.deepEqual(errors, []);
+});
+
+test('pure highlight reveal stops under reduced motion and resumes with a new baseline', { skip }, async t => {
+  const { page, errors } = await fixture(t);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.evaluate(() => {
+    stop();
+    const listeners = new Set();
+    let mode = 'highlight';
+    window.revealSource = {
+      getSnapshot: () => mode,
+      subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); }
+    };
+    window.setRevealMode = next => { mode = next; for (const listener of [...listeners]) listener(); };
+    window.revealController = mountStreamingRevealController(undefined, window.revealSource);
+  });
+  await page.evaluate(() => add('<p>减少动效</p>'));
+  await page.evaluate(() => { current.wrapper.querySelector('p').firstChild.data += ' 不应淡入'; });
+  await page.waitForTimeout(120);
+  const reduced = await page.evaluate(() => ({
+    ownHighlights: [...CSS.highlights.keys()].filter(name => name.startsWith('dsc-reveal-step-')),
+    clip: current.body.classList.contains('dsc-body-smooth-clip'),
+    edges: document.querySelectorAll('.dsc-body-edge-viewport').length
+  }));
+  assert.deepEqual(reduced, { ownHighlights: [], clip: false, edges: 0 });
+
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.waitForTimeout(80);
+  await page.evaluate(() => { current.wrapper.querySelector('p').firstChild.data += ' 恢复后新字符'; });
+  await page.waitForFunction(() => [...CSS.highlights.keys()]
+    .some(name => name.startsWith('dsc-reveal-step-') && CSS.highlights.get(name)?.size > 0));
+  assert.deepEqual(errors, []);
+});
+
+test('pure highlight reveal baselines a newly entered session and releases run colors after fade', { skip }, async t => {
+  const { page, errors } = await fixture(t);
+  await page.evaluate(() => {
+    stop();
+    const listeners = new Set();
+    let mode = 'highlight';
+    window.revealSource = {
+      getSnapshot: () => mode,
+      subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); }
+    };
+    window.setRevealMode = next => { mode = next; for (const listener of [...listeners]) listener(); };
+    window.revealController = mountStreamingRevealController(undefined, window.revealSource);
+  });
+  await page.evaluate(() => add('<p>第一会话</p>'));
+  await page.waitForTimeout(320);
+  await page.evaluate(() => {
+    document.querySelector('[data-conversation-session]').setAttribute('data-conversation-session', 'second-session');
+    current.wrapper.querySelector('p').firstChild.data += ' 换会话后的历史文本';
+  });
+  await page.waitForTimeout(80);
+  const switched = await page.evaluate(() => ({
+    activeRanges: [...CSS.highlights.entries()]
+      .filter(([name, highlight]) => name.startsWith('dsc-reveal-step-') && highlight.size > 0).length,
+    runs: document.querySelectorAll('[data-dsc-reveal-run]').length,
+    text: current.wrapper.textContent
+  }));
+  assert.equal(switched.activeRanges, 0, 'entering another session must not replay historical text');
+  assert.equal(switched.runs, 0);
+  assert.ok(switched.text.includes('换会话后的历史文本'));
+
+  await page.evaluate(() => { current.wrapper.querySelector('p').firstChild.data += ' 新会话追加'; });
+  await page.waitForFunction(() => [...CSS.highlights.keys()]
+    .some(name => name.startsWith('dsc-reveal-step-') && CSS.highlights.get(name)?.size > 0));
+  await page.waitForFunction(() => document.querySelectorAll('[data-dsc-reveal-run]').length === 0);
+  assert.deepEqual(errors, []);
+});
+
+test('shared frame scheduler runs reads before writes, cancels, and isolates errors', { skip }, async t => {
+  const { page, errors } = await fixture(t);
+  const order = await page.evaluate(async () => {
+    const scheduler = createBodyFrameScheduler();
+    const order = [];
+    const cancel = scheduler.request({
+      read() { order.push('a:read'); },
+      write() { order.push('a:write'); }
+    });
+    scheduler.request({
+      read() { order.push('b:read'); throw new Error('fixture read failure'); },
+      write() { order.push('b:write'); }
+    });
+    const nextFrame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    await nextFrame();
+    cancel();
+    scheduler.request({
+      read() { order.push('c:read'); },
+      write() { order.push('c:write'); }
+    });
+    await nextFrame();
+    scheduler.dispose();
+    return order;
+  });
+  assert.deepEqual(order, ['a:read', 'b:read', 'a:write', 'b:write', 'c:read', 'c:write']);
+  assert.deepEqual(errors, []);
+});
+
+test('clip reveal caches the text-node index across frames of one mutation batch', { skip }, async t => {
+  const { page, errors } = await fixture(t);
+  const result = await page.evaluate(() => {
+    let walkers = 0;
+    const original = document.createTreeWalker.bind(document);
+    document.createTreeWalker = (...args) => { walkers += 1; return original(...args); };
+    try {
+      const paragraph = document.createElement('p');
+      paragraph.textContent = '缓存文本'.repeat(200);
+      document.body.appendChild(paragraph);
+      const cache = new Map();
+      const before = walkers;
+      dscBodyCharRect(paragraph, 10, cache);
+      dscBodyCharRect(paragraph, 30, cache);
+      dscBodyCharRect(paragraph, 50, cache);
+      paragraph.remove();
+      return walkers - before;
+    } finally {
+      document.createTreeWalker = original;
+    }
+  });
+  assert.equal(result, 1, 'one mutation should build the text index at most once');
+  assert.deepEqual(errors, []);
+});
+
+test('chat row skipping caches measured heights, preserves exclusions, and relays after width settle', { skip }, async t => {
+  const { page, errors } = await fixture(t);
+  await page.evaluate(() => {
+    stop();
+    window.rowScheduler = createBodyFrameScheduler();
+    window.rowStop = mountChatRowSkip(undefined, window.rowScheduler);
+    const scroller = document.querySelector('[data-conversation-scroll]');
+    const host = document.createElement('div');
+    host.id = 'row-host';
+    host.style.width = '440px';
+    scroller.insertBefore(host, scroller.firstChild);
+    const makeRow = (key, kind = 'assistant-step', options = {}) => {
+      const row = document.createElement('div');
+      row.setAttribute('data-chat-flow-kind', kind);
+      row.setAttribute('data-chat-node-key', key);
+      row.style.height = (options.height || 40) + 'px';
+      if (options.streaming) {
+        const stream = document.createElement('div');
+        stream.setAttribute('data-streaming', '');
+        row.appendChild(stream);
+      }
+      if (options.hidden) row.setAttribute('hidden', '');
+      host.appendChild(row);
+      return row;
+    };
+    window.rowFixtures = {
+      answer: makeRow('answer', 'assistant-step', { height: 44 }),
+      user: makeRow('user', 'user', { height: 48 }),
+      streaming: makeRow('streaming', 'assistant-step', { streaming: true, height: 52 }),
+      hidden: makeRow('hidden', 'assistant-step', { hidden: true, height: 56 }),
+      outer: makeRow('outer', 'turn-process', { height: 60 })
+    };
+    const nested = makeRow('nested', 'assistant-step', { height: 40 });
+    window.rowFixtures.outer.appendChild(nested);
+    window.rowFixtures.nested = nested;
+  });
+  await page.waitForFunction(() => window.rowFixtures.answer.hasAttribute('data-dsc-chat-laid-out'), null, { timeout: 2000 });
+  const initial = await page.evaluate(() => {
+    const f = window.rowFixtures;
+    return {
+      answerMarked: f.answer.hasAttribute('data-dsc-chat-laid-out'),
+      answerIntrinsic: f.answer.style.getPropertyValue('contain-intrinsic-size'),
+      answerVisibility: getComputedStyle(f.answer).contentVisibility,
+      userMarked: f.user.hasAttribute('data-dsc-chat-laid-out'),
+      streamingMarked: f.streaming.hasAttribute('data-dsc-chat-laid-out'),
+      hiddenMarked: f.hidden.hasAttribute('data-dsc-chat-laid-out'),
+      nestedMarked: f.nested.hasAttribute('data-dsc-chat-laid-out')
+    };
+  });
+  assert.equal(initial.answerMarked, true);
+  assert.equal(initial.answerIntrinsic, 'auto 44px');
+  assert.equal(initial.answerVisibility, 'auto');
+  assert.equal(initial.userMarked, false);
+  assert.equal(initial.streamingMarked, false);
+  assert.equal(initial.hiddenMarked, false);
+  assert.equal(initial.nestedMarked, false);
+
+  await page.evaluate(() => {
+    const f = window.rowFixtures;
+    f.answer.remove();
+    const replacement = document.createElement('div');
+    replacement.setAttribute('data-chat-flow-kind', 'assistant-step');
+    replacement.setAttribute('data-chat-node-key', 'answer');
+    replacement.style.height = '44px';
+    f.answer = replacement;
+    document.getElementById('row-host').prepend(replacement);
+  });
+  await page.waitForFunction(() => window.rowFixtures.answer.hasAttribute('data-dsc-chat-laid-out'));
+  assert.equal(await page.evaluate(() => window.rowFixtures.answer.style.getPropertyValue('contain-intrinsic-size')), 'auto 44px');
+
+  await page.evaluate(() => {
+    const f = window.rowFixtures;
+    f.answer.style.height = '60px';
+    document.querySelector('[data-conversation-scroll]').style.width = '300px';
+  });
+  await page.waitForFunction(() => window.rowFixtures.answer.getAttribute('data-dsc-chat-row-height') === '60', null, { timeout: 2000 });
+  await page.evaluate(() => window.rowStop());
+  assert.deepEqual(await page.evaluate(() => ({
+    marked: document.querySelectorAll('[data-dsc-chat-laid-out]').length,
+    intrinsic: window.rowFixtures.answer.style.getPropertyValue('contain-intrinsic-size')
+  })), { marked: 0, intrinsic: '' });
+  assert.deepEqual(errors, []);
+});

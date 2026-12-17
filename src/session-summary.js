@@ -3058,6 +3058,119 @@ function summaryLegacyAgentGroups(subagents, sessions) {
   return groups;
 }
 
+const SUMMARY_PROJECTION_REFRESH_TTL_MS = 10000;
+const summaryProjectionRefreshers = new WeakMap();
+
+function createSummaryProjectionRefresher(ctx, ttlMs = SUMMARY_PROJECTION_REFRESH_TTL_MS) {
+  const cache = new WeakMap();
+  return {
+    refresh(sessionId, binding) {
+      if (!sessionId || !binding) return Promise.resolve(false);
+      let bySession = cache.get(binding);
+      if (!bySession) {
+        bySession = new Map();
+        cache.set(binding, bySession);
+      }
+      const now = Date.now();
+      const current = bySession.get(sessionId);
+      if (current) {
+        if (current.promise) return current.promise;
+        if (current.at && now - current.at < ttlMs) return Promise.resolve(true);
+      }
+      const entry = { sessionId, at: 0, promise: null };
+      bySession.set(sessionId, entry);
+      let request;
+      try {
+        request = ctx.sessions.refreshProjections(sessionId);
+      } catch (error) {
+        if (bySession.get(sessionId) === entry) bySession.delete(sessionId);
+        if (!bySession.size && cache.get(binding) === bySession) cache.delete(binding);
+        return Promise.reject(error);
+      }
+      entry.promise = Promise.resolve(request).then(() => {
+          entry.promise = null;
+          entry.at = Date.now();
+          // If invalidated while in flight, do not resurrect a stale entry.
+          return true;
+        }, error => {
+          if (bySession.get(sessionId) === entry) bySession.delete(sessionId);
+          if (!bySession.size && cache.get(binding) === bySession) cache.delete(binding);
+          throw error;
+        });
+      return entry.promise;
+    },
+    invalidate(binding, sessionId) {
+      if (!binding) return;
+      const bySession = cache.get(binding);
+      if (!bySession) return;
+      if (sessionId === undefined) {
+        cache.delete(binding);
+        return;
+      }
+      bySession.delete(sessionId);
+      if (!bySession.size && cache.get(binding) === bySession) cache.delete(binding);
+    }
+  };
+}
+
+function summaryProjectionRefresher(ctx) {
+  const sessions = ctx?.sessions;
+  if (!sessions) return null;
+  let refresher = summaryProjectionRefreshers.get(sessions);
+  if (!refresher) {
+    refresher = createSummaryProjectionRefresher(ctx);
+    summaryProjectionRefreshers.set(sessions, refresher);
+  }
+  return refresher;
+}
+
+function useSummaryProjectionRefresh(ctx, scope, binding, sessionId) {
+  const [projectionFailed, setProjectionFailed] = useState(false);
+  useEffect(() => {
+    if (!binding || !scope?.isCurrent?.()) return undefined;
+    setProjectionFailed(false);
+    let live = true;
+    let offEvent = null;
+    const releaseEvent = () => {
+      if (typeof offEvent === 'function') offEvent();
+      else offEvent?.dispose?.();
+      offEvent = null;
+    };
+    const abort = () => {
+      live = false;
+      releaseEvent();
+    };
+    const refresher = summaryProjectionRefresher(ctx);
+    if (!refresher) return undefined;
+    scope.signal?.addEventListener?.('abort', abort, { once: true });
+    const eventSource = binding.eventSource;
+    if (typeof eventSource?.subscribe === 'function') {
+      let previous = typeof eventSource.getSnapshot === 'function' ? eventSource.getSnapshot() : undefined;
+      offEvent = eventSource.subscribe(() => {
+        if (!live || !scope.isCurrent()) return;
+        const next = typeof eventSource.getSnapshot === 'function' ? eventSource.getSnapshot() : undefined;
+        if (next === previous) return;
+        previous = next;
+        const change = next?.change;
+        const invalidates = change?.kind === 'replace'
+          || (change?.kind === 'append' && Array.isArray(change.entries) && change.entries.some(entry =>
+            entry?.type === 'event'
+            && ['tool/result', 'working-directory/change', 'sandbox/mode'].includes(entry.event?.type)));
+        if (invalidates) refresher.invalidate(binding, sessionId);
+      });
+    }
+    refresher.refresh(sessionId, binding).catch(() => {
+      if (live && scope.isCurrent()) setProjectionFailed(true);
+    });
+    return () => {
+      live = false;
+      scope.signal?.removeEventListener?.('abort', abort);
+      releaseEvent();
+    };
+  }, [ctx, scope, binding, sessionId]);
+  return projectionFailed;
+}
+
 function LegacySummaryData({ ctx, scope, marker, panelRef, t, useSessionStatus, editable, changesCapabilities,
   renderPanel, onPanelPresence, native, nativeSnapshot, source, facts, deliverables, chatPresent }) {
   const { binding, sessionId } = scope;
@@ -3066,16 +3179,7 @@ function LegacySummaryData({ ctx, scope, marker, panelRef, t, useSessionStatus, 
   const sessions = useSource(ctx.sessions.list);
   const changes = summaryLegacyChanges(facts, changesCapabilities, forgeChanges, workspaceChanges, sessions, sessionId);
   const statuses = useSessionStatus(value => value);
-  const [projectionFailed, setProjectionFailed] = useState(false);
-  const projectionStarted = useRef(false);
-  useEffect(() => {
-    if (!binding || !scope.isCurrent() || projectionStarted.current) return;
-    projectionStarted.current = true;
-    void (async () => {
-      try { await ctx.sessions.refreshProjections(sessionId); }
-      catch { if (scope.isCurrent()) setProjectionFailed(true); }
-    })();
-  }, [ctx, binding, scope, sessionId]);
+  const projectionFailed = useSummaryProjectionRefresh(ctx, scope, binding, sessionId);
   const session = useSource(binding?.session ?? SUMMARY_ABSENT);
   const catalog = binding && !session?.removed ? summaryCatalogCoverage(sessions.projectionsBySession?.[sessionId], projectionFailed) : 'unavailable';
   const subagents = useMemo(() => binding ? selectSummarySubagents(sessionId, sessions, statuses) : [],
@@ -3124,16 +3228,7 @@ function NativeForgeLegacyActivityData({ ctx, scope, marker, panelRef, t, useSes
   const { binding, sessionId } = scope;
   const sessions = useSource(ctx.sessions.list);
   const statuses = useSessionStatus(value => value);
-  const [projectionFailed, setProjectionFailed] = useState(false);
-  const projectionStarted = useRef(false);
-  useEffect(() => {
-    if (!binding || !scope.isCurrent() || projectionStarted.current) return;
-    projectionStarted.current = true;
-    void (async () => {
-      try { await ctx.sessions.refreshProjections(sessionId); }
-      catch { if (scope.isCurrent()) setProjectionFailed(true); }
-    })();
-  }, [ctx, binding, scope, sessionId]);
+  const projectionFailed = useSummaryProjectionRefresh(ctx, scope, binding, sessionId);
   const session = useSource(binding?.session ?? SUMMARY_ABSENT);
   const catalog = binding && !session?.removed ? summaryCatalogCoverage(sessions.projectionsBySession?.[sessionId], projectionFailed) : 'unavailable';
   const subagents = useMemo(() => binding ? selectSummarySubagents(sessionId, sessions, statuses) : [],

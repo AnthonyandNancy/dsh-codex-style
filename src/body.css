@@ -371,3 +371,8 @@ body[data-dsh-codex-style][data-dsc-codex-body]
   [data-chat-group-part="response"] .md-code-block:has(> [data-code-block-content]):has(> * > [data-code-block-banner]):not([data-conversation-content] [data-conversation-content] *) {
   --dsl-code-block-border-radius: var(--dsc-conversation-card-radius);
 }
+
+/* 只跳过已完成真实布局的离屏行；未标记、流式、折叠和活动行仍按正常流布局。 */
+body[data-dsc-codex-body] [data-chat-flow-kind][data-dsc-chat-laid-out] {
+  content-visibility: auto;
+}

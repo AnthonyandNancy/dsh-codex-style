@@ -1638,6 +1638,110 @@ function SessionRowStatus({ source, sessionId, active, render }) {
   return render(status);
 }
 
+function createSidebarProjectionCache() {
+  let membershipKey = null;
+  let memberships = new Map();
+  const rowKeys = new Map();
+  const rows = new Map();
+  const orderKeys = new Map();
+  const orders = new Map();
+  return {
+    memberships(workspaces) {
+      const key = workspaces.map(workspace => [
+        workspace.workspaceId,
+        workspace.title || '',
+        workspace.path || '',
+        workspace.sessionIds.join(',')
+      ].join('\u0001')).join('\u0002');
+      if (key === membershipKey) return memberships;
+      membershipKey = key;
+      const next = new Map();
+      for (const workspace of workspaces) {
+        for (const id of new Set(workspace.sessionIds)) {
+          if (!next.has(id)) next.set(id, []);
+          next.get(id).push(workspace);
+        }
+      }
+      memberships = next;
+      return memberships;
+    },
+    row(session, workspaceId) {
+      const id = session.id;
+      const title = session.title || session.displayTitle;
+      const signature = [
+        title ?? '',
+        session.updatedAt ?? '',
+        workspaceId ?? '',
+        session.origin ?? '',
+        session.blank ? '1' : '0',
+        session.running ? '1' : '0',
+        session.status ?? ''
+      ].join('\u0000');
+      const cacheKey = id + '\u0000' + (workspaceId ?? '');
+      if (rowKeys.get(cacheKey) === signature) return rows.get(cacheKey);
+      const row = {
+        ...session,
+        sessionId: id,
+        title,
+        workspaceId,
+        updatedAtNumber: sessionUpdatedAt(session)
+      };
+      rowKeys.set(cacheKey, signature);
+      rows.set(cacheKey, row);
+      return row;
+    },
+    ordered(catalog, memberIndex) {
+      const next = [];
+      for (const id of catalog.ids) {
+        const session = catalog.byId[id];
+        if (!session || session.origin === 'subagent' || session.blank) continue;
+        next.push(this.row(session, memberIndex.get(id)?.[0]?.workspaceId));
+      }
+      const signature = next.map(row => row.sessionId + ':' + row.updatedAtNumber).join('|');
+      if (orderKeys.get('ordered') === signature) {
+        const previous = orders.get('ordered') ?? [];
+        const byId = new Map(next.map(row => [row.sessionId, row]));
+        if (previous.length === next.length && previous.every(row => byId.has(row.sessionId))) {
+          const updated = previous.map(row => byId.get(row.sessionId));
+          orders.set('ordered', updated);
+          return updated;
+        }
+      }
+      next.sort((a, b) => (b.updatedAtNumber || 0) - (a.updatedAtNumber || 0));
+      orderKeys.set('ordered', signature);
+      orders.set('ordered', next);
+      return next;
+    },
+    projectOrders(workspaceId, members, saved, pinnedOrder, archived, manual) {
+      const signature = [
+        manual ? '1' : '0',
+        saved?.join(',') ?? '',
+        [...pinnedOrder.keys()].join(','),
+        [...archived].sort().join(','),
+        members.map(row => row.sessionId + ':' + row.updatedAtNumber).join(',')
+      ].join('|');
+      const memberById = new Map(members.map(row => [row.sessionId, row]));
+      const sameSignature = orderKeys.get(workspaceId) === signature;
+      const cached = orders.get(workspaceId);
+      if (sameSignature && cached && cached.rows.length === members.length
+          && cached.rows.every(row => memberById.get(row.sessionId) === cached.byId.get(row.sessionId))) {
+        return cached.rows;
+      }
+      let ids = sameSignature && cached ? cached.ids : null;
+      if (!ids) {
+        const sorted = sortProjectMembers(
+          members.slice(), saved, pinnedOrder, archived, row => row.updatedAtNumber, manual
+        );
+        ids = sorted.map(row => row.sessionId);
+        orderKeys.set(workspaceId, signature);
+      }
+      const nextRows = ids.map(id => memberById.get(id)).filter(Boolean);
+      orders.set(workspaceId, { ids, rows: nextRows, byId: memberById });
+      return nextRows;
+    }
+  };
+}
+
 function makeWorkspaceTree(ctx, completionStore, archive) {
   // 浮动侧栏隐藏会卸载确认视图，不会撤回宿主请求；两个入口共用尚未完成的请求。
   const pendingRemovals = new Map();
@@ -1881,19 +1985,18 @@ function makeWorkspaceTree(ctx, completionStore, archive) {
     const manual = view?.orderBy === 'manual';
     const flatGrouping = view?.groupBy === 'flat';
     // 一次建立归属索引；保留多项目引用时的旧呈现，以及搜索/详情使用首个项目的语义。
-    const memberships = useMemo(() => {
-      const index = new Map();
-      for (const workspace of workspaces.items) for (const id of new Set(workspace.sessionIds)) {
-        if (!index.has(id)) index.set(id, []);
-        index.get(id).push(workspace);
-      }
-      return index;
-    }, [workspaces.items]);
+    const projectionCacheRef = useRef(null);
+    if (!projectionCacheRef.current) projectionCacheRef.current = createSidebarProjectionCache();
+    const projectionCache = projectionCacheRef.current;
+    const memberships = useMemo(
+      () => projectionCache.memberships(workspaces.items),
+      [workspaces.items, projectionCache]
+    );
     const workspaceOf = id => memberships.get(id)?.[0];
-    const ordered = useMemo(() => catalog.ids.map(id => catalog.byId[id])
-      .filter(s => s && s.origin !== 'subagent' && !s.blank)
-      .map(s => ({ ...s, sessionId: s.id, title: s.title || s.displayTitle, workspaceId: memberships.get(s.id)?.[0]?.workspaceId }))
-      .sort((a, b) => sessionUpdatedAt(b) - sessionUpdatedAt(a)), [catalog.ids, catalog.byId, memberships]);
+    const ordered = useMemo(
+      () => projectionCache.ordered(catalog, memberships),
+      [catalog, memberships, projectionCache]
+    );
     const currentId = useMemo(() => catalog.ids.find(id => (catalog.byId[id]?.retainedBy?.mainView ?? 0) > 0), [catalog.ids, catalog.byId]);
     const searchText = query.trim().toLowerCase();
     const visible = useMemo(() => ordered.filter(s => {
@@ -1908,27 +2011,22 @@ function makeWorkspaceTree(ctx, completionStore, archive) {
         const members = workspace.sessionIds
           .map(id => catalog.byId[id])
           .filter(session => session && session.origin !== 'subagent' && !session.blank)
-          .map(session => ({
-            ...session,
-            sessionId: session.id,
-            title: session.title || session.displayTitle,
-            workspaceId: workspace.workspaceId
-          }));
+          .map(session => projectionCache.row(session, workspace.workspaceId));
         index.set(workspace.workspaceId, members);
       }
       return index;
-    }, [catalog.byId, workspaces.items]);
+    }, [catalog.byId, workspaces.items, projectionCache]);
     const activeProjectOrders = useMemo(() => {
       const orders = new Map();
       const pinnedOrder = new Map(workspaces.pinnedSessionIds.map((id, index) => [id, index]));
       for (const [workspaceId, members] of projectMembers) {
         const saved = view?.sessionOrderByAccount?.[workspaceId];
-        orders.set(workspaceId, sortProjectMembers(
-          members, saved, pinnedOrder, archived, sessionUpdatedAt, manual
+        orders.set(workspaceId, projectionCache.projectOrders(
+          workspaceId, members, saved, pinnedOrder, archived, manual
         ));
       }
       return orders;
-    }, [projectMembers, view?.sessionOrderByAccount, workspaces.pinnedSessionIds, archived, manual]);
+    }, [projectMembers, view?.sessionOrderByAccount, workspaces.pinnedSessionIds, archived, manual, projectionCache]);
     const groups = useMemo(() => {
       const projects = new Map(), pins = [];
       for (const session of visible) if (pinned.has(session.sessionId)) pins.push(session);

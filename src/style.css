@@ -1884,3 +1884,10 @@ body[data-dsh-codex-style] [data-conversation-scroll] :has(> button:is([aria-lab
 .dsc-thread[data-session-drop-after]::after { content: ''; position: absolute; z-index: 1; left: 8px; right: 8px; height: 2px; border-radius: 1px; background: var(--cx-accent); pointer-events: none; }
 .dsc-thread[data-session-drop-before]::before { top: -1px; }
 .dsc-thread[data-session-drop-after]::after { bottom: -1px; }
+
+/* 仅跳过滚动树中离屏行的布局/绘制；不卸载节点，保留焦点/拖拽/菜单语义。 */
+body[data-dsh-codex-style] .dsc-workspaces .dsc-tree-scroll .dsc-thread,
+body[data-dsh-codex-style] .dsc-workspaces .dsc-tree-scroll .dsc-project {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 30px;
+}

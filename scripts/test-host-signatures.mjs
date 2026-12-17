@@ -459,3 +459,9 @@ test('host window signatures: installed exact CSS classes are bound to package o
     assertStyleOwner(records.get(owner), owner, path, classes);
   }
 });
+
+test('host Config projects streamingHighlightReveal as volatile boolean default true', async () => {
+  const source = await readFile(new URL('../src/host.mjs', import.meta.url), 'utf8');
+  assert.match(source, /streamingHighlightReveal\s*=\s*schema\?\.boolean\?\.\(\)\.default\(true\)/);
+  assert.match(source, /streamingHighlightReveal\s*:\s*streamingHighlightReveal\.volatile\(\)/);
+});

@@ -7183,6 +7183,55 @@ test('notification retention selector writes allowed day values and reports fail
   assert.deepEqual(errors, []);
 });
 
+test('streaming highlight reveal setting writes accepted Host values and reports failures', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await archiveSettingsBrowser(t);
+  const control = page.getByRole('switch', { name: '流式正文纯高亮揭示', exact: true });
+  const state = (checked, disabled) => page.waitForFunction(({ checked, disabled }) => {
+    const node = document.querySelector('[role="switch"][aria-label="流式正文纯高亮揭示"]');
+    return node?.getAttribute('aria-checked') === String(checked) && node.disabled === disabled;
+  }, { checked, disabled });
+  const configure = (value, writable = true, revision = 1) => page.evaluate(
+    ({ value, writable, revision }) => setNotificationSnapshot({
+      status: 'ready',
+      value: { notifications: true, notificationRetentionDays: 3, streamingHighlightReveal: value },
+      writable,
+      revision
+    }),
+    { value, writable, revision }
+  );
+
+  await control.waitFor();
+  await state(false, true);
+  await configure(true, false);
+  await state(true, true);
+  await configure(true, true);
+  await state(true, false);
+  assert.equal(await control.evaluate(node => getComputedStyle(node).width), '28px');
+  await page.getByText('开启后新到文字立即占位并以淡入显示，减少逐帧布局测量；关闭后恢复原来的裁剪式逐字平滑。切换立即生效，不会重放当前内容。').waitFor();
+
+  await control.click();
+  await state(true, true);
+  assert.deepEqual(await page.evaluate(() => notificationWrites), [['streamingHighlightReveal', false]]);
+  await page.evaluate(() => finishNotificationWrite(false));
+  await state(true, false);
+  await page.getByRole('alert').filter({ hasText: '无法更改流式正文纯高亮揭示' }).waitFor();
+
+  await control.click();
+  await page.evaluate(() => finishNotificationWrite('throw'));
+  await state(true, false);
+  await page.getByRole('alert').filter({ hasText: 'fixture write refused' }).waitFor();
+
+  await control.click();
+  await state(true, true);
+  await configure(false, true, 2);
+  await page.evaluate(() => finishNotificationWrite(true));
+  await state(false, false);
+  assert.equal(await page.getByRole('alert').count(), 0);
+
+  await page.evaluate(() => unmountArchiveFixture());
+  assert.deepEqual(errors, []);
+});
+
 test('pending notification rows render status copy without requesting history', { skip: modelPickerBrowserSkip }, async t => {
   const { page, errors } = await archiveSettingsBrowser(t);
   await page.evaluate(() => pushNotifications([
@@ -9383,7 +9432,8 @@ test('summary detaches its panel until data is renderable', { skip: modelPickerB
   await toggle.press('Enter');
   await visibleRow.waitFor();
   await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'dialog');
-  assert.deepEqual(await page.evaluate(() => window.refreshes), ['a', 'a']);
+  assert.deepEqual(await page.evaluate(() => window.refreshes), ['a'],
+    'reopening within the projection cache TTL must not repeat refreshProjections');
   assert.deepEqual([changeRequests, errors], [[], []]);
 });
 
@@ -9989,7 +10039,9 @@ test('summary toggle remembers manual visibility independently of the default an
   await page.evaluate(() => window.selectSession('b'));
   await panel.getByRole('button', { name: 'other.md' }).waitFor();
   await page.evaluate(() => window.resetSummary());
-  await page.waitForFunction(() => window.refreshes.join(',') === 'a,b,b,b,b');
+  await panel.getByRole('button', { name: 'other.md' }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.refreshes), ['a', 'b'],
+    'reopen/reset within the same binding and TTL must reuse the cached projection refresh');
   assert.deepEqual(await page.evaluate(() => window.summaryChatReaders()), ['b']);
 
   await page.evaluate(() => { window.selectSession('a'); window.disable(); });
@@ -10184,9 +10236,11 @@ test('summary follows only the visible session and recovers after binding change
   await file('replacement.md').waitFor();
   assert.equal(await file('report.md').count(), 0);
   assert.deepEqual(await page.evaluate(() => window.summaryChatReaders()), ['a']);
-  await page.waitForFunction(() => window.refreshes.join(',') === 'a,b,a,a');
+  await page.waitForFunction(() => window.refreshes.join(',') === 'a,b,a');
   await page.evaluate(() => window.resetSummary());
-  await page.waitForFunction(() => window.refreshes.join(',') === 'a,b,a,a,a');
+  await file('replacement.md').waitFor();
+  assert.deepEqual(await page.evaluate(() => window.refreshes), ['a', 'b', 'a'],
+    'resetSummary on the same binding must not re-request projections');
   assert.equal(await file('replacement.md').count(), 1);
 
   await page.evaluate(() => window.replaceSummaryBinding('a'));
@@ -10534,7 +10588,8 @@ test('summary subagents keeps navigation and focus scoped during live changes', 
   await page.evaluate(() => window.resetSummary());
   await count(4).waitFor();
   assert.equal(await details.count(), 0);
-  assert.deepEqual(await page.evaluate(() => window.refreshes), ['a', 'b', 'a', 'a']);
+  assert.deepEqual(await page.evaluate(() => window.refreshes), ['a', 'b'],
+    'switching back to a cached session/binding must not repeat refreshProjections');
   await page.evaluate(() => window.disable());
   await panel.waitFor({ state: 'detached' });
   await page.waitForFunction(() => window.summarySubscribers().every(count => !count));
@@ -18595,3 +18650,83 @@ window.ready = true;
       .evaluate(el => getComputedStyle(el).animationName), 'dsc-title-scroll');
     assert.deepEqual([...errors, ...consoleErrors, ...failedRequests], []);
   });
+
+test('sidebar rows use CSS offscreen skipping while preserving 30px row geometry', { skip: modelPickerBrowserSkip }, async t => {
+  const { page } = await workspaceOverlayFixture(t);
+  await page.waitForSelector('.dsc-thread');
+  const styles = await page.evaluate(() => {
+    const thread = document.querySelector('.dsc-thread');
+    const project = document.querySelector('.dsc-project');
+    return {
+      threadVisibility: getComputedStyle(thread).contentVisibility,
+      projectVisibility: project ? getComputedStyle(project).contentVisibility : '',
+      threadHeight: thread.getBoundingClientRect().height,
+      threadCount: document.querySelectorAll('.dsc-thread').length,
+      projectCount: document.querySelectorAll('.dsc-project').length
+    };
+  });
+  assert.equal(styles.threadVisibility, 'auto');
+  assert.equal(styles.projectVisibility, 'auto');
+  assert.equal(styles.threadHeight, 30);
+  assert.ok(styles.threadCount > 0, 'CSS skipping must not unmount rows');
+  assert.ok(styles.projectCount > 0, 'project rows must be present for CSS verification');
+});
+
+test('summary projection refresh is single-flight, cached per (binding, session), invalidates, and retries after failure', async () => {
+  const { createSummaryProjectionRefresher } = await loadClientExports(
+    'createSummaryProjectionRefresher: typeof createSummaryProjectionRefresher === "function" ? createSummaryProjectionRefresher : undefined'
+  );
+  assert.equal(typeof createSummaryProjectionRefresher, 'function');
+  const calls = [];
+  const pending = [];
+  const ctx = { sessions: {
+    refreshProjections(sessionId) {
+      calls.push(sessionId);
+      return new Promise((resolve, reject) => pending.push({ resolve, reject }));
+    }
+  } };
+  const refresher = createSummaryProjectionRefresher(ctx, 50);
+  const bindingA = {};
+  const bindingB = {};
+  const first = refresher.refresh('s1', bindingA);
+  const same = refresher.refresh('s1', bindingA);
+  assert.equal(first, same, 'in-flight refresh must be shared');
+  assert.deepEqual(calls, ['s1']);
+  const secondSession = refresher.refresh('s2', bindingA);
+  assert.deepEqual(calls, ['s1', 's2'], 'same binding must keep separate entries per session');
+  pending.shift().resolve();
+  assert.equal(await first, true);
+  pending.shift().resolve();
+  assert.equal(await secondSession, true);
+  assert.equal(await refresher.refresh('s1', bindingA), true);
+  assert.equal(await refresher.refresh('s2', bindingA), true);
+  assert.deepEqual(calls, ['s1', 's2'], 'TTL hits must not call Host again');
+
+  refresher.invalidate(bindingA, 's1');
+  const invalidated = refresher.refresh('s1', bindingA);
+  assert.deepEqual(calls, ['s1', 's2', 's1'], 'per-session invalidation must force refresh');
+  refresher.invalidate(bindingA, 's1');
+  pending.shift().resolve();
+  await invalidated;
+  const afterInvalidated = refresher.refresh('s1', bindingA);
+  assert.deepEqual(calls, ['s1', 's2', 's1', 's1'], 'in-flight invalidation must not resurrect a cached entry');
+  pending.shift().resolve();
+  await afterInvalidated;
+  assert.equal(await refresher.refresh('s1', bindingA), true);
+
+  const failed = refresher.refresh('s1', bindingB);
+  assert.deepEqual(calls, ['s1', 's2', 's1', 's1', 's1'], 'different binding must not share cache');
+  pending.shift().reject(new Error('fixture refresh failed'));
+  await assert.rejects(failed, /fixture refresh failed/);
+  const retried = refresher.refresh('s1', bindingB);
+  assert.deepEqual(calls, ['s1', 's2', 's1', 's1', 's1', 's1'], 'failure must clear cache for retry');
+  pending.shift().resolve();
+  await retried;
+
+  await new Promise(resolve => setTimeout(resolve, 70));
+  const expired = refresher.refresh('s1', bindingA);
+  assert.deepEqual(calls, ['s1', 's2', 's1', 's1', 's1', 's1', 's1'], 'TTL expiry must refresh');
+  pending.shift().resolve();
+  await expired;
+  refresher.invalidate(bindingA);
+});

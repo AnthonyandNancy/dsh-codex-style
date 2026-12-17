@@ -42,6 +42,7 @@ function SystemNotificationsRow({ source, binding }) {
   const selectButton = useRef(null);
   const description = useId();
   const retentionDescription = useId();
+  const highlightDescription = useId();
   useLayoutEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
@@ -50,12 +51,15 @@ function SystemNotificationsRow({ source, binding }) {
   const notifications = value?.notifications;
   const ready = snapshot.status === 'ready' && snapshot.writable;
   const configuredRetention = value?.notificationRetentionDays;
+  const highlightValue = value?.streamingHighlightReveal;
+  const highlightSupported = dscBodyHighlightSupported();
   const retention = configuredRetention === undefined
     ? (ready ? 3 : undefined)
     : RETENTION_VALUES.has(configuredRetention) ? configuredRetention : undefined;
   const retentionLabel = RETENTION_OPTIONS.find(([days]) => days === retention)?.[1] ?? '不可用';
   const notificationWritable = ready && typeof notifications === 'boolean';
   const retentionWritable = ready && retention !== undefined;
+  const highlightWritable = ready && typeof highlightValue === 'boolean' && highlightSupported;
   const change = async (field, next) => {
     if (busy.current || !ready || source.getSnapshot() !== binding) return;
     busy.current = true;
@@ -66,7 +70,12 @@ function SystemNotificationsRow({ source, binding }) {
       if (!await binding.form.set(field, next)) throw new Error('宿主未接受更改');
     } catch (error) {
       if (current()) {
-        setMessage((field === 'notifications' ? '无法更改系统通知：' : '无法更改通知保留期限：') + errorText(error));
+        const label = field === 'notifications'
+          ? '系统通知'
+          : field === 'notificationRetentionDays'
+            ? '通知保留期限'
+            : '流式正文纯高亮揭示';
+        setMessage('无法更改' + label + '：' + errorText(error));
       }
     } finally {
       busy.current = false;
@@ -115,6 +124,20 @@ function SystemNotificationsRow({ source, binding }) {
             if (days !== retention) void change('notificationRetentionDays', days);
           }
         }))))),
+    h('div', { className: 'dsc-archive-settings__row dsc-archive-settings__row--divided' },
+      h('div', { className: 'dsc-archive-settings__label' },
+        h('div', null, '流式正文纯高亮揭示'),
+        h('small', { id: highlightDescription }, highlightSupported
+          ? '开启后新到文字立即占位并以淡入显示，减少逐帧布局测量；关闭后恢复原来的裁剪式逐字平滑。切换立即生效，不会重放当前内容。'
+          : '当前宿主浏览器不支持 CSS 高亮 API，使用兼容揭示方式。')),
+      h(Switch, {
+        label: '流式正文纯高亮揭示',
+        checked: highlightValue === true,
+        disabled: !highlightWritable || pending,
+        className: 'dsc-archive-settings__switch',
+        'aria-describedby': highlightDescription,
+        onChange: next => change('streamingHighlightReveal', next)
+      })),
     h(ErrorLine, { text: message }));
 }
 
