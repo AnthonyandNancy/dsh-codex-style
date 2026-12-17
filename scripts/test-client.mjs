@@ -1396,6 +1396,272 @@ async function summaryPanelAdapter() {
   return { decodeForgeSummaryPanel, summaryForgePanelSource };
 }
 
+test('summary native activity selection and grouping keep stable references', async () => {
+  const { selectSummaryActivityItems, groupSummaryActivityItems } = await loadClientExports(
+    'selectSummaryActivityItems: typeof selectSummaryActivityItems === "function" ? selectSummaryActivityItems : undefined, ' +
+    'groupSummaryActivityItems: typeof groupSummaryActivityItems === "function" ? groupSummaryActivityItems : undefined'
+  );
+  assert.equal(typeof selectSummaryActivityItems, 'function', 'the shipped client exposes the native activity selector');
+  const rows = Object.freeze([{ id: 'child', status: 'running', text: 'Task', time: 10 }]);
+  const current = new Map([['subagents', rows]]);
+  const before = new Map([['a', current], ['b', new Map()]]);
+  const after = new Map([['a', current], ['b', new Map([['subagents', []]])]]);
+  assert.equal(selectSummaryActivityItems(before, 'a', 'subagents'), rows);
+  assert.equal(selectSummaryActivityItems(after, 'a', 'subagents'), rows, 'another session publishing must keep the current array');
+  assert.equal(selectSummaryActivityItems(after, 'missing', 'subagents'), selectSummaryActivityItems(after, 'a', 'jobs'),
+    'every missing selection shares one stable empty array');
+  assert.ok(Object.isFrozen(selectSummaryActivityItems(after, 'missing', 'subagents')));
+
+  assert.equal(typeof groupSummaryActivityItems, 'function');
+  const items = [
+    { id: 'done-old', status: 'done', time: 10 },
+    { id: 'waiting', status: 'waiting', time: 50 },
+    { id: 'done-untimed', status: 'done' },
+    { id: 'running', status: 'running', time: 20 },
+    { id: 'attention', status: 'attention', time: 'just now' },
+    { id: 'failed', status: 'failed', time: 40 },
+    { id: 'canceled', status: 'canceled', time: null },
+    { id: 'inactive', status: 'inactive', time: 5 },
+    { id: 'done-new', status: 'done', time: 30 }
+  ];
+  const grouped = groupSummaryActivityItems(items);
+  assert.deepEqual(Array.from(grouped.ongoing, item => item.id), ['attention', 'running', 'waiting']);
+  assert.deepEqual(Array.from(grouped.settled, item => item.id), ['failed', 'done-new', 'done-old', 'inactive', 'done-untimed', 'canceled']);
+  assert.ok(grouped.ongoing[0] === items[4] && grouped.settled[0] === items[5], 'grouping must preserve original item references');
+});
+
+function summaryNativeSlotsFixture() {
+  const records = new Map(), versions = new Map(), listeners = new Map();
+  const record = key => {
+    if (!records.has(key)) records.set(key, []);
+    if (!listeners.has(key)) listeners.set(key, new Set());
+    return records.get(key);
+  };
+  return {
+    slots: {
+      entriesOfSlot: key => [...(records.get(key) ?? [])],
+      getVersion: key => versions.get(key) ?? 0,
+      subscribe(key, listener) {
+        record(key);
+        const set = listeners.get(key);
+        set.add(listener);
+        return () => set.delete(listener);
+      }
+    },
+    listenerCount: () => [...listeners.values()].reduce((count, set) => count + set.size, 0),
+    set(key, entries) {
+      records.set(key, [...entries]);
+      versions.set(key, (versions.get(key) ?? 0) + 1);
+      for (const listener of [...(listeners.get(key) ?? [])]) listener();
+    }
+  };
+}
+
+function summaryNativeSource(value) {
+  let current = value;
+  const listeners = new Set();
+  return {
+    getSnapshot: () => current,
+    subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+    set(next) { current = next; for (const listener of [...listeners]) listener(); },
+    count: () => listeners.size
+  };
+}
+
+test('summary native capabilities follow official winners and coalesce repeated notifications', async () => {
+  const f = summaryNativeSlotsFixture();
+  const moduleOf = {
+    activity: '@deepseek-ai/dsh-client-ui-session-panel',
+    forge: '@deepseek-ai/dsh-experimental-client-ui-forge',
+    jobs: '@deepseek-ai/dsh-client-ui-jobs'
+  };
+  const makeEntries = () => {
+    const activityItems = summaryNativeSource(new Map()), sections = summaryNativeSource([]);
+    const panel = summaryNativeSource({ state: null, disconnected: false });
+    const jobs = summaryNativeSource({ rows: {}, observed: {} });
+    const activity = { module: moduleOf.activity, options: {}, inject: () => ({
+      hooks: { activityItems, sections }, watchActivityItems: () => () => {}
+    }) };
+    const changeRequests = { module: moduleOf.forge, options: { id: 'change-requests' }, inject: () => ({
+      hooks: { panel }, markReady: () => {}, refresh: () => {}, openLink: () => {}
+    }) };
+    const local = { module: moduleOf.forge, options: { id: 'forge.local' }, inject: () => ({ hooks: { panel } }) };
+    const checkout = { module: moduleOf.forge, options: { id: 'forge.checkout' }, inject: () => ({ hooks: { panel } }) };
+    const connection = { module: moduleOf.forge, options: { id: 'forge.connection' }, inject: () => ({ hooks: { panel } }) };
+    const jobOutput = { module: moduleOf.jobs, options: { key: 'background-jobs' }, inject: () => ({
+      hooks: { jobs }, observe: () => () => {}
+    }) };
+    return { activity, changeRequests, local, checkout, connection, jobOutput };
+  };
+  const install = entries => {
+    f.set('conversation.chat.aside', entries.activity ? [entries.activity] : []);
+    f.set('conversation.session.panel.section', entries.changeRequests ? [entries.changeRequests] : []);
+    f.set('conversation.session.panel.environment.row', [entries.local, entries.checkout, entries.connection].filter(Boolean));
+    f.set('conversation.session.panel.activity.item.content', entries.jobOutput ? [entries.jobOutput] : []);
+  };
+  const initial = makeEntries();
+  install(initial);
+  const lifetime = new AbortController();
+  const { createSummaryNativeCapabilities } = await loadClientExports(
+    'createSummaryNativeCapabilities: typeof createSummaryNativeCapabilities === "function" ? createSummaryNativeCapabilities : undefined'
+  );
+  assert.equal(typeof createSummaryNativeCapabilities, 'function', 'the shipped client exposes native capability discovery');
+  const capabilities = createSummaryNativeCapabilities({ slots: f.slots }, lifetime.signal);
+  const snap = capabilities.getSnapshot();
+  assert.equal(snap.activityEntry, initial.activity);
+  assert.equal(snap.changeRequestsEntry, initial.changeRequests);
+  assert.equal(snap.forgeLocalEntry, initial.local);
+  assert.equal(snap.forgeCheckoutEntry, initial.checkout);
+  assert.equal(snap.forgeConnectionEntry, initial.connection);
+  assert.equal(snap.jobOutputEntry, initial.jobOutput);
+
+  let published = 0;
+  const off = capabilities.subscribe(() => { published++; });
+  for (let index = 0; index < 4; index++) install(initial);
+  await Promise.resolve();
+  assert.equal(published, 0);
+  assert.equal(capabilities.getSnapshot(), snap, 'an unchanged winner set keeps one snapshot object');
+
+  const foreign = { module: '@fixture/foreign-forge', options: { id: 'change-requests' }, inject: () => ({ hooks: { panel: summaryNativeSource({}) } }) };
+  f.set('conversation.session.panel.section', [foreign]);
+  await Promise.resolve();
+  assert.equal(published, 1);
+  assert.equal(capabilities.getSnapshot().changeRequestsEntry, undefined);
+  f.set('conversation.session.panel.section', [initial.changeRequests]);
+  await Promise.resolve();
+  assert.equal(published, 2);
+  assert.equal(capabilities.getSnapshot().changeRequestsEntry, initial.changeRequests);
+
+  const brokenJobs = { module: moduleOf.jobs, options: { key: 'background-jobs' } };
+  f.set('conversation.session.panel.activity.item.content', [brokenJobs]);
+  await Promise.resolve();
+  assert.equal(capabilities.getSnapshot().jobOutputEntry, undefined);
+  f.set('conversation.session.panel.activity.item.content', [initial.jobOutput]);
+  await Promise.resolve();
+
+  published = 0;
+  const replacement = { ...initial.activity, options: {} };
+  f.set('conversation.chat.aside', [replacement]);
+  f.set('conversation.chat.aside', [initial.activity]);
+  await Promise.resolve();
+  assert.equal(published, 0, 'the winner returned to the same identity before the microtask');
+  f.set('conversation.chat.aside', [replacement]);
+  await Promise.resolve();
+  assert.equal(published, 1);
+
+  off();
+  capabilities.dispose();
+  assert.equal(f.listenerCount(), 0, 'capability disposal releases every slot subscription');
+  f.set('conversation.chat.aside', [initial.activity]);
+  await Promise.resolve();
+  assert.equal(published, 1, 'disposed capabilities never publish again');
+});
+
+test('summary native scope binds faces, holds activity once, and releases on domain change or abort', async () => {
+  const moduleOf = {
+    activity: '@deepseek-ai/dsh-client-ui-session-panel',
+    forge: '@deepseek-ai/dsh-experimental-client-ui-forge',
+    jobs: '@deepseek-ai/dsh-client-ui-jobs'
+  };
+  const injections = [], holds = [];
+  const activityItems = summaryNativeSource(new Map()), sections = summaryNativeSource([]);
+  const panel = summaryNativeSource({ state: null, disconnected: false });
+  const jobs = summaryNativeSource({ rows: {}, observed: {} });
+  const activityEntry = { module: moduleOf.activity, options: {}, inject(...args) {
+    injections.push(['activity', args]);
+    return { hooks: { activityItems, sections }, watchActivityItems: sessionId => {
+      holds.push(['acquire', sessionId]);
+      return () => holds.push(['release', sessionId]);
+    } };
+  } };
+  const changeRequestsEntry = { module: moduleOf.forge, options: { id: 'change-requests' }, inject(sessionId) {
+    injections.push(['change-requests', sessionId]);
+    return { hooks: { panel }, markReady: () => 'ready', merge: () => 'merged', refresh: () => {}, openLink: () => {}, copyText: () => {}, viewChanges: () => {} };
+  } };
+  const localEntry = { module: moduleOf.forge, options: { id: 'forge.local' }, inject(sessionId) {
+    injections.push(['forge.local', sessionId]);
+    return { hooks: { panel }, viewLocalChanges: () => {}, createChangeRequest: () => {} };
+  } };
+  const jobOutputEntry = { module: moduleOf.jobs, options: { key: 'background-jobs' }, inject(sessionId) {
+    injections.push(['jobs', sessionId]);
+    return { hooks: { jobs }, observe: () => () => {} };
+  } };
+  const changedJobOutputEntry = { module: moduleOf.jobs, options: { key: 'background-jobs' }, inject(sessionId) {
+    injections.push(['jobs-2', sessionId]);
+    return { hooks: { jobs: summaryNativeSource({ rows: {}, observed: {} }) }, observe: () => () => {} };
+  } };
+  const changedActivityEntry = { module: moduleOf.activity, options: {}, inject(...args) {
+    injections.push(['activity-2', args]);
+    return { hooks: { activityItems, sections }, watchActivityItems: sessionId => {
+      holds.push(['acquire-2', sessionId]);
+      return () => holds.push(['release-2', sessionId]);
+    } };
+  } };
+  const caps = summaryNativeSource({
+    activityEntry, changeRequestsEntry, forgeLocalEntry: localEntry,
+    forgeCheckoutEntry: undefined, forgeConnectionEntry: undefined, jobOutputEntry
+  });
+  const signal = new AbortController();
+  const scope = { sessionId: 'a', binding: {}, signal: signal.signal, isCurrent: () => !signal.signal.aborted };
+  const { createSummaryNativeScope, isCurrentSummaryNativeAction, SUMMARY_ABSENT } = await loadClientExports(
+    'createSummaryNativeScope: typeof createSummaryNativeScope === "function" ? createSummaryNativeScope : undefined, ' +
+    'isCurrentSummaryNativeAction: typeof isCurrentSummaryNativeAction === "function" ? isCurrentSummaryNativeAction : undefined, ' +
+    'SUMMARY_ABSENT: typeof SUMMARY_ABSENT !== "undefined" ? SUMMARY_ABSENT : undefined'
+  );
+  assert.equal(typeof createSummaryNativeScope, 'function');
+  assert.equal(typeof isCurrentSummaryNativeAction, 'function');
+  const native = createSummaryNativeScope(scope, caps);
+  const first = native.getSnapshot();
+  assert.equal(first.activityItems, activityItems);
+  assert.equal(first.sections, sections);
+  assert.equal(first.panel, panel);
+  assert.equal(first.jobs, jobs);
+  assert.equal(typeof first.actions?.forge?.markReady, 'function');
+  assert.equal(typeof first.actions?.jobs?.observe, 'function');
+  assert.deepEqual(JSON.parse(JSON.stringify(injections)), [['activity', []], ['change-requests', 'a'], ['forge.local', 'a'], ['jobs', 'a']],
+    'root activity inject takes no session; session-scoped Forge and jobs faces take the current session');
+  assert.deepEqual(JSON.parse(JSON.stringify(holds)), [['acquire', 'a']], 'the scope acquires one official activity hold');
+
+  injections.length = 0;
+  caps.set({ ...caps.getSnapshot(), jobOutputEntry: changedJobOutputEntry });
+  assert.deepEqual(JSON.parse(JSON.stringify(injections)), [['jobs-2', 'a']]);
+  assert.deepEqual(JSON.parse(JSON.stringify(holds)), [['acquire', 'a']], 'jobs capability changes never touch the activity hold');
+  assert.notEqual(native.getSnapshot().jobs, jobs);
+  assert.equal(native.getSnapshot().panel, panel, 'unchanged Forge faces keep the same observable');
+
+  injections.length = 0;
+  caps.set({ ...caps.getSnapshot(), activityEntry: changedActivityEntry });
+  assert.deepEqual(JSON.parse(JSON.stringify(injections)), [['activity-2', []]]);
+  assert.deepEqual(JSON.parse(JSON.stringify(holds)), [['acquire', 'a'], ['release', 'a'], ['acquire-2', 'a']]);
+
+  const mismatchedLocal = { module: moduleOf.forge, options: { id: 'forge.local' }, inject() {
+    return { hooks: { panel: summaryNativeSource({ state: null, disconnected: false }) } };
+  } };
+  caps.set({ ...caps.getSnapshot(), forgeLocalEntry: mismatchedLocal });
+  assert.equal(native.getSnapshot().panel, SUMMARY_ABSENT);
+  assert.equal(native.getSnapshot().actions?.forge, undefined);
+
+  const rows = Object.freeze([{ id: 'child', status: 'running', text: 'Task', action: { kind: 'goto', onClick() {} } }]);
+  const bySession = summaryNativeSource(new Map([['a', new Map([['subagents', rows]])]]));
+  caps.set({ ...caps.getSnapshot(), activityEntry: { ...changedActivityEntry, inject: () => ({
+    hooks: { activityItems: bySession, sections }, watchActivityItems: () => () => {}
+  }) } });
+  assert.equal(isCurrentSummaryNativeAction(scope, native, 'subagents', 'child'), rows[0]);
+  assert.equal(isCurrentSummaryNativeAction(scope, native, 'subagents', 'removed'), undefined);
+  assert.equal(isCurrentSummaryNativeAction({ ...scope, isCurrent: () => false }, native, 'subagents', 'child'), undefined);
+
+  caps.set({ ...caps.getSnapshot(), activityEntry: changedActivityEntry });
+  const beforeAbort = holds.length;
+  signal.abort();
+  assert.equal(holds.length, beforeAbort + 1, 'scope abort releases the current hold');
+  assert.equal(isCurrentSummaryNativeAction(scope, native, 'subagents', 'child'), undefined);
+  const callsAfterAbort = injections.length;
+  caps.set({ ...caps.getSnapshot(), jobOutputEntry });
+  assert.equal(injections.length, callsAfterAbort, 'an aborted scope never rebuilds faces');
+  native.dispose();
+  native.dispose();
+});
+
 test('summary panel decoder selects branch and worktree sources internally', async () => {
   const { decodeForgeSummaryPanel, summaryForgePanelSource } = await summaryPanelAdapter();
   for (const [linked, source] of [[false, 'branch'], [true, 'worktree']]) {
@@ -1422,6 +1688,44 @@ test('summary panel decoder selects branch and worktree sources internally', asy
   assert.equal(summaryForgePanelSource({ state: 'pending' }), null);
   assert.equal(summaryForgePanelSource({ state: 'none' }), null);
   assert.equal(summaryForgePanelSource({ state: 'failed', message: 'no git' }), null);
+});
+
+test('summary native Forge snapshot decodes shared panel state without workspace fallback', async () => {
+  const { decodeSummaryNativeForgePanel, hasRenderableSummaryNativeChanges } = await loadClientExports(
+    'decodeSummaryNativeForgePanel: typeof decodeSummaryNativeForgePanel === "function" ? decodeSummaryNativeForgePanel : undefined, ' +
+    'hasRenderableSummaryNativeChanges: typeof hasRenderableSummaryNativeChanges === "function" ? hasRenderableSummaryNativeChanges : undefined'
+  );
+  assert.equal(typeof decodeSummaryNativeForgePanel, 'function', 'shared panel snapshots decode through a dedicated adapter');
+  assert.equal(typeof hasRenderableSummaryNativeChanges, 'function', 'branch context renders independently from diff files');
+
+  // `{ state: null, disconnected: false }` is a legal initial snapshot and stays "loading", never an empty diff.
+  const initial = decodeSummaryNativeForgePanel({ state: null, disconnected: false });
+  assert.deepEqual(JSON.parse(JSON.stringify(initial)), {
+    state: 'loading', source: null, data: null, context: null, disconnected: false, changeRequests: [], readiness: null, repository: null
+  });
+  // A disconnect keeps the last valid state and only adds the disconnected mark.
+  const disconnected = decodeSummaryNativeForgePanel({
+    state: { ...summaryPanel({ local: { base: 'origin/main', files: [] } }),
+      readiness: { state: 'ready', message: null, signIn: null },
+      changeRequests: [] },
+    disconnected: true
+  });
+  assert.equal(disconnected.state, 'ready');
+  assert.equal(disconnected.disconnected, true);
+  assert.deepEqual(JSON.parse(JSON.stringify(disconnected.context)), { kind: 'branch', title: 'factoryHR · main' });
+  // A disconnected panel with no previous state remains disconnected-loading, not an empty diff.
+  const lost = decodeSummaryNativeForgePanel({ state: null, disconnected: true });
+  assert.equal(lost.state, 'loading');
+  assert.equal(lost.disconnected, true);
+  assert.equal(hasRenderableSummaryNativeChanges(disconnected, { disconnected: true }), true,
+    'checkout context renders even when the panel has zero files');
+  assert.equal(hasRenderableSummaryNativeChanges(initial, { disconnected: false }), false,
+    'loading state alone does not create a section');
+  const bare = decodeSummaryNativeForgePanel({ state: summaryPanel({ local: null }), disconnected: false });
+  assert.equal(bare.state, 'ready');
+  assert.equal(bare.data, null);
+  assert.equal(hasRenderableSummaryNativeChanges(bare, { disconnected: false }), true,
+    'a ready checkout with null local still renders the branch row, never fake zero stats');
 });
 
 test('summary panel decodes only host-reported diff data', async () => {
@@ -8563,7 +8867,7 @@ test('conversation header aligns folder ink with the current title', {
   assert.deepEqual(errors, []);
 });
 
-async function summaryBrowser(t, { deviceScaleFactor = 1, forgeResponse, defaultOpen = true, liveForge = false, livePanelResponse, changesResponse } = {}) {
+async function summaryBrowser(t, { deviceScaleFactor = 1, forgeResponse, defaultOpen = true, liveForge = false, livePanelResponse, changesResponse, nativeFace = false } = {}) {
   const fixtureHost = createDsh03Host(asarPath, { packages: ['@deepseek-ai/dsh-client-ui-primitives'] });
   let browser, routes;
   t.after(async () => { try { await browser?.close(); } finally { routes?.clear(); fixtureHost.close(); } });
@@ -8574,9 +8878,10 @@ async function summaryBrowser(t, { deviceScaleFactor = 1, forgeResponse, default
   assert.ok(sourceComposer, 'the summary fixture must exercise the current source composer lookup and observer');
   const generatedBundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
   assert.match(generatedBundle, composerBlock);
+  const nativeMode = nativeFace === true || typeof nativeFace === 'object';
   const bundle = generatedBundle.replace(composerBlock, () => sourceComposer).replace(
     '    return module.exports;',
-    'module.exports.fixture = { makeSessionSummaryEntry, summaryComposerSeat, summaryEditableComposer, createConversationHeaderPresenter, CSS_TEXT, SESSION_SUMMARY_CSS_TEXT, SESSION_SUMMARY_MESSAGES }; return module.exports;'
+    'module.exports.fixture = { makeSessionSummaryEntry, makeSessionSummaryEntryWithNative, summaryComposerSeat, summaryEditableComposer, createConversationHeaderPresenter, CSS_TEXT, SESSION_SUMMARY_CSS_TEXT, SESSION_SUMMARY_MESSAGES }; return module.exports;'
   );
   const html = `<!doctype html><html lang="zh"><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/host.css"></head>
 <body data-dsh-codex-style="fixture" data-dsc-codex-header="" data-dsc-color-scheme="light"><main id="fixture"></main><script type="module">
@@ -8590,6 +8895,7 @@ document.head.append(style);
 const makeStore=value=>{const listeners=new Set();return {getSnapshot:()=>value,subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},set(next){value=next;for(const listener of [...listeners])listener()},count:()=>listeners.size}};
 const summaryDefault=makeStore(${defaultOpen});
 const forgeCapability=makeStore(undefined), changeTabs=makeStore(undefined), reviewClaim=makeStore(undefined);
+const nativeCaps=${nativeMode ? 'createFixtureNativeCapabilities()' : 'undefined'};
 const fileClaim=makeStore(false), fileDefinition={kind:'text-preview'};
 const candidateSnapshots=[[],[fileDefinition]];
 const reviewRegistry={
@@ -8631,6 +8937,34 @@ const forgePanel={localDiff:async(sessionId,scope,signal)=>{
   window.forgeCalls.push(call);window.forgeSignals.push(signal);
   return window.fixtureForgeResponse(call);
 },${liveForge ? 'follow:followPanel' : ''}};
+const fixtureNativeSources={
+  panel:makeStore({state:null,disconnected:false}),
+  activityItems:makeStore(new Map()),
+  sections:makeStore(${nativeMode ? "[{kind:'activity',id:'subagents',title:'子智能体'},{kind:'activity',id:'background-jobs',title:'后台任务'}]" : '[]'}),
+  jobs:makeStore({rows:{},observed:{}})
+};
+window.fixtureNative={sources:fixtureNativeSources,observations:[],actions:[]};
+function createFixtureNativeCapabilities(){
+  const listeners=new Set();
+  const value={
+    getSnapshot:()=>({
+      activityEntry:${nativeMode ? "{ module: '@deepseek-ai/dsh-client-ui-session-panel', options: {}, inject: () => ({ hooks: { activityItems: fixtureNativeSources.activityItems, sections: fixtureNativeSources.sections }, watchActivityItems: () => () => {} }) }" : 'undefined'},
+      changeRequestsEntry:${nativeMode ? "{ module: '@deepseek-ai/dsh-experimental-client-ui-forge', options: { id: 'change-requests' }, inject: sessionId => ({ hooks: { panel: fixtureNativeSources.panel }, markReady: entry => { window.fixtureNative.actions.push(['markReady', entry]); return Promise.resolve(); }, merge: (entry, request) => { window.fixtureNative.actions.push(['merge', entry, request]); return Promise.resolve(); }, autoMerge: (entry, request) => { window.fixtureNative.actions.push(['autoMerge', entry, request]); return Promise.resolve(); }, rerunChecks: (entry, request) => { window.fixtureNative.actions.push(['rerunChecks', entry, request]); return Promise.resolve(); }, requestReviews: (entry, reviewers) => { window.fixtureNative.actions.push(['requestReviews', entry, reviewers]); return Promise.resolve(); }, updateBranch: (entry, request) => { window.fixtureNative.actions.push(['updateBranch', entry, request]); return Promise.resolve(); }, readChecks: (url, headSha, signal) => { window.fixtureNative.actions.push(['readChecks', url, headSha]); window.fixtureNative.lastChecksSignal = signal; return Promise.resolve(window.fixtureNative.checks || { checks: [], checksTruncated: false, checksRollup: 'success' }); }, reviewerCandidates: (url, query, signal) => { window.fixtureNative.actions.push(['reviewerCandidates', url, query]); window.fixtureNative.lastCandidatesSignal = signal; return Promise.resolve(window.fixtureNative.candidates || []); }, refresh: () => { window.fixtureNative.actions.push(['refresh']); return Promise.resolve(); }, remove: entry => { window.fixtureNative.actions.push(['remove', entry]); }, openLink: url => { window.fixtureNative.actions.push(['openLink', url]); }, copyText: text => { window.fixtureNative.actions.push(['copyText', text]); }, viewChanges: entry => { window.fixtureNative.actions.push(['viewChanges', entry]); } }) }" : 'undefined'},
+      forgeLocalEntry:${nativeMode ? "{ module: '@deepseek-ai/dsh-experimental-client-ui-forge', options: { id: 'forge.local' }, inject: () => ({ hooks: { panel: fixtureNativeSources.panel } }) }" : 'undefined'},
+      forgeCheckoutEntry:undefined,forgeConnectionEntry:undefined,
+      jobOutputEntry:${nativeMode ? "{ module: '@deepseek-ai/dsh-client-ui-jobs', options: { key: 'background-jobs' }, inject: () => ({ hooks: { jobs: fixtureNativeSources.jobs }, observe: (sessionId, jobId) => { window.fixtureNative.observations.push(['observe', sessionId, jobId]); return () => window.fixtureNative.observations.push(['release', sessionId, jobId]); } }) }" : 'undefined'}
+    }),
+    subscribe(listener){listeners.add(listener);return()=>listeners.delete(listener)}
+  };
+  const getSnapshot=value.getSnapshot;
+  value.getSnapshot=()=>getSnapshot();
+  window.fixtureNative = window.fixtureNative || {};
+  window.fixtureNative.capabilities = value;
+  return value;
+}
+window.setFixtureNativePanel=panel=>fixtureNativeSources.panel.set(panel);
+window.setFixtureNativeActivity=(sessionId,activityId,rows)=>fixtureNativeSources.activityItems.set(new Map([[sessionId,new Map([[activityId,rows]])]]));
+window.setFixtureNativeJobs=(rows,observed={})=>fixtureNativeSources.jobs.set({rows,observed});
 const mounted=makeStore('a'), list=makeStore({
   projectionsBySession:{a:{state:'ready',values:{subagentCatalog:[{id:'child',mode:'continuable',label:'Poincare'},{id:'remote',mode:'external',name:'Ramanujan'}]}}},
   byId:{a:{cwd:'D:/repo'},child:{projectionValues:{subagentTiming:{lastTurnCompleted:true}}}}
@@ -8677,7 +9011,9 @@ const ctx={
 };
 const makeEntry=()=>{
   const lifetime=new AbortController();
-  return {lifetime,Entry:P.makeSessionSummaryEntry(ctx,lifetime.signal,{forge:forgeCapability,tabs:changeTabs},summaryDefault)};
+  return {lifetime,Entry:${nativeMode
+    ? 'P.makeSessionSummaryEntryWithNative(ctx,lifetime.signal,{forge:forgeCapability,tabs:changeTabs},summaryDefault,nativeCaps)'
+    : 'P.makeSessionSummaryEntry(ctx,lifetime.signal,{forge:forgeCapability,tabs:changeTabs},summaryDefault)'}};
 };
 const status=makeStore(new Map());
 const t=key=>P.SESSION_SUMMARY_MESSAGES.zh[key];
@@ -10202,6 +10538,632 @@ test('summary subagents keeps navigation and focus scoped during live changes', 
   await page.evaluate(() => window.disable());
   await panel.waitFor({ state: 'detached' });
   await page.waitForFunction(() => window.summarySubscribers().every(count => !count));
+  assert.deepEqual(errors, []);
+});
+
+test('summary native forge panel renders branch and change requests without legacy reads', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, panel, waitForPanel, errors, forgeRequests, changeRequests } = await summaryBrowser(t, {
+    nativeFace: true,
+    forgeResponse: () => summaryForgeResult()
+  });
+  await waitForPanel();
+  await page.evaluate(() => {
+    window.setFixtureNativePanel({
+      state: {
+        directory: 'D:/repo',
+        checkout: { state: 'ready', checkout: { root: 'D:/repo', branch: 'main', linked: false, commit: 'abc1234' } },
+        repository: { forge: 'github', host: 'github.com', owner: 'owner', name: 'factoryHR' },
+        readiness: { state: 'ready', message: null, signIn: null },
+        local: { base: 'origin/main', files: [] },
+        changeRequests: [{
+          url: 'https://github.com/owner/factoryHR/pull/12',
+          ref: { repository: { forge: 'github', host: 'github.com', owner: 'owner', name: 'factoryHR' }, number: 12 },
+          forge: { forge: 'github', label: 'GitHub', noun: 'pull-request' },
+          snapshot: {
+            ref: { repository: { forge: 'github', host: 'github.com', owner: 'owner', name: 'factoryHR' }, number: 12 },
+            url: 'https://github.com/owner/factoryHR/pull/12', title: 'Add summary', state: 'open',
+            draft: false, headSha: 'deadbeef', headBranch: 'feature/summary', baseBranch: 'main',
+            additions: 5, deletions: 2, mergeability: 'clean', mergeReady: false, mergeMethods: ['squash'],
+            branchUpdates: [], reviewDecision: 'none', reviewers: [], canRequestReviews: true,
+            checks: [], checksRollup: 'none', checksTruncated: false, canRerunChecks: false,
+            unresolvedThreads: 0, updatedAt: '2026-12-17T00:00:00Z', closedAt: null
+          },
+          reviewRevision: 0,
+          update: null
+        }]
+      },
+      disconnected: false
+    });
+  });
+  const changes = panel.getByRole('region', { name: '变更', exact: true });
+  await changes.waitFor();
+  assert.match(await changes.innerText(), /factoryHR · main/);
+  const requests = panel.getByRole('region', { name: '变更请求', exact: true });
+  await requests.waitFor();
+  assert.match(await requests.innerText(), /Add summary/);
+  assert.deepEqual(await page.evaluate(() => ({
+    forgeRequests: window.forgeCalls.length,
+    follow: window.forgeFollowCalls
+  })), { forgeRequests: 0, follow: 0 });
+  assert.deepEqual([changeRequests, forgeRequests, errors], [[], [], []]);
+});
+
+test('summary native jobs render, confirm stop once, and observe output only while expanded', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, panel, waitForPanel, errors } = await summaryBrowser(t, { nativeFace: true });
+  await waitForPanel();
+  await page.evaluate(() => {
+    window.fixtureNative.jobs = null;
+    window.fixtureNative.stopCalls = 0;
+    window.setFixtureNativeJobs({
+      a: [{ id: 7, label: 'npm test', status: 'running', exitCode: undefined, startedAt: Date.now(), output: { total: 2 } }]
+    }, { 7: { text: 'line one\\nline two', gapBefore: true } });
+    window.setFixtureNativeActivity('a', 'background-jobs', [{
+      id: '7', status: 'running', text: 'npm test', time: Date.now(),
+      action: { kind: 'expand' },
+      onStop: () => { window.fixtureNative.stopCalls++; return Promise.resolve(); }
+    }]);
+  });
+  const jobs = panel.getByRole('region', { name: '后台任务', exact: true });
+  await jobs.waitFor();
+  assert.equal(await page.evaluate(() => window.fixtureNative.observations.length), 0, 'collapsed output must not observe');
+  const stop = jobs.getByRole('button', { name: '停止', exact: true });
+  await stop.click();
+  assert.equal(await page.evaluate(() => window.fixtureNative.stopCalls), 0, 'first press only arms');
+  await jobs.getByRole('button', { name: '再次点击停止', exact: true }).click();
+  await page.waitForFunction(() => window.fixtureNative.stopCalls === 1);
+  assert.equal(await page.evaluate(() => window.fixtureNative.stopCalls), 1, 'second press executes exactly once');
+  await page.evaluate(() => window.setFixtureNativeActivity('a', 'background-jobs', [{
+    id: '7', status: 'running', text: 'npm test', time: Date.now(),
+    action: { kind: 'expand' },
+    onStop: () => Promise.resolve()
+  }]));
+  await jobs.getByRole('button', { name: 'npm test', exact: true }).click();
+  await page.waitForFunction(() => window.fixtureNative.observations.some(row => row[0] === 'observe'));
+  assert.equal(await page.evaluate(() => window.fixtureNative.observations.filter(row => row[0] === 'observe').length), 1);
+  await jobs.getByRole('button', { name: 'npm test', exact: true }).click();
+  await page.waitForFunction(() => window.fixtureNative.observations.some(row => row[0] === 'release'));
+  // Switching between two expanded jobs releases the previous observation before starting the next.
+  await page.evaluate(() => {
+    window.setFixtureNativeJobs({
+      a: [
+        { id: 7, label: 'npm test', status: 'running', output: { total: 2 } },
+        { id: 8, label: 'npm run build', status: 'running', output: { total: 1 } }
+      ]
+    }, { 7: { text: 'job7' }, 8: { text: 'job8' } });
+    window.setFixtureNativeActivity('a', 'background-jobs', [
+      { id: '7', status: 'running', text: 'npm test', action: { kind: 'expand' } },
+      { id: '8', status: 'running', text: 'npm run build', action: { kind: 'expand' } }
+    ]);
+  });
+  await jobs.getByRole('button', { name: 'npm test', exact: true }).click();
+  await page.waitForFunction(() => window.fixtureNative.observations.some(row => row[0] === 'observe' && row[2] === 7));
+  await jobs.getByRole('button', { name: 'npm run build', exact: true }).click();
+  await page.waitForFunction(() => window.fixtureNative.observations.some(row => row[0] === 'release' && row[2] === 7));
+  assert.equal(await page.evaluate(() => window.fixtureNative.observations.some(row => row[0] === 'observe' && row[2] === 8)), true);
+  await jobs.getByRole('button', { name: 'npm run build', exact: true }).click();
+  await page.waitForFunction(() => window.fixtureNative.observations.some(row => row[0] === 'release' && row[2] === 8));
+  // An item without permission (no onStop) never offers Stop.
+  await page.evaluate(() => window.setFixtureNativeActivity('a', 'background-jobs', [
+    { id: '7', status: 'running', text: 'npm test', action: { kind: 'expand' } }
+  ]));
+  await jobs.getByText('npm test', { exact: true }).waitFor();
+  assert.equal(await jobs.getByRole('button', { name: '停止', exact: true }).count(), 0, 'onStop is the permission gate');
+  // Promise false is reported as failure and never optimistically turns the item into canceled.
+  await page.evaluate(() => window.setFixtureNativeActivity('a', 'background-jobs', [{
+    id: '7', status: 'running', text: 'npm test', action: { kind: 'expand' },
+    onStop: () => Promise.resolve(false)
+  }]));
+  await jobs.getByRole('button', { name: '停止', exact: true }).click();
+  await jobs.getByRole('button', { name: '再次点击停止', exact: true }).click();
+  await jobs.getByText('停止失败，请重试', { exact: true }).waitFor();
+  assert.equal(await jobs.getByText('运行中', { exact: true }).count(), 1, 'failure never pretends cancellation');
+  assert.deepEqual(errors, []);
+});
+
+test('summary native scope keeps current activity selections stable across unrelated session publishes', async () => {
+  const { createDerivedSource, createSummaryNativeScope, SUMMARY_ABSENT } = await loadClientExports(
+    'createDerivedSource: typeof createDerivedSource === "function" ? createDerivedSource : undefined, ' +
+    'createSummaryNativeScope: typeof createSummaryNativeScope === "function" ? createSummaryNativeScope : undefined, ' +
+    'SUMMARY_ABSENT: typeof SUMMARY_ABSENT !== "undefined" ? SUMMARY_ABSENT : undefined'
+  );
+  const makeSource = value => {
+    const listeners = new Set();
+    let current = value;
+    return {
+      getSnapshot: () => current,
+      subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+      set(next) { current = next; for (const listener of [...listeners]) listener(); }
+    };
+  };
+  const rows = Object.freeze([Object.freeze({ id: 'child', status: 'running', text: 'Task', time: 10 })]);
+  const otherRows = Object.freeze([Object.freeze({ id: 'other', status: 'done', text: 'Other', time: 20 })]);
+  const inner = new Map([['subagents', rows]]);
+  const bySession = makeSource(new Map([['a', inner], ['b', new Map()]]));
+  const activityItems = bySession;
+  const sections = makeSource([{ kind: 'activity', id: 'subagents' }]);
+  const jobs = makeSource({ rows: {}, observed: {} });
+  const panel = makeSource({ state: null, disconnected: false });
+  const activityItemsSource = {
+    getSnapshot: () => activityItems.getSnapshot(),
+    subscribe: listener => activityItems.subscribe(listener)
+  };
+  const caps = makeSource({
+    activityEntry: { module: '@deepseek-ai/dsh-client-ui-session-panel', options: {}, inject: () => ({
+      hooks: { activityItems: activityItemsSource, sections }, watchActivityItems: () => () => {}
+    }) },
+    jobOutputEntry: { module: '@deepseek-ai/dsh-client-ui-jobs', options: { key: 'background-jobs' }, inject: () => ({
+      hooks: { jobs }, observe: () => () => {}
+    }) },
+    changeRequestsEntry: undefined, forgeLocalEntry: undefined, forgeCheckoutEntry: undefined, forgeConnectionEntry: undefined
+  });
+  const signal = new AbortController();
+  const scope = { sessionId: 'a', binding: {}, signal: signal.signal, isCurrent: () => !signal.signal.aborted };
+  const native = createSummaryNativeScope(scope, caps);
+  const snapshot = native.getSnapshot();
+  const selected = createDerivedSource(snapshot.activityItems, value =>
+    value?.get('a')?.get('subagents'));
+  let notifications = 0;
+  const off = selected.subscribe(() => { notifications++; });
+  const initial = selected.getSnapshot();
+  assert.equal(initial, rows);
+  // 1000 publishes for another session keep the current session's inner Map and array identity.
+  for (let i = 0; i < 1000; i++) {
+    activityItems.set(new Map([['a', inner], ['b', new Map([['subagents', otherRows]])]]));
+  }
+  assert.equal(selected.getSnapshot(), initial, 'the current activity selection keeps its array reference');
+  assert.equal(notifications, 0, 'unrelated session publishes must not notify the current selection');
+  // A real current-session change updates once and preserves item references.
+  const nextRows = Object.freeze([rows[0]]);
+  activityItems.set(new Map([['a', new Map([['subagents', nextRows]])], ['b', new Map()]]));
+  assert.equal(notifications, 1);
+  assert.equal(selected.getSnapshot(), nextRows);
+  assert.equal(selected.getSnapshot()[0], rows[0]);
+  off();
+  native.dispose();
+});
+
+test('summary jobs clock uses one second timer only for numeric visible activity time', async () => {
+  const { summaryNativeTimeIsLive } = await loadClientExports(
+    'summaryNativeTimeIsLive: typeof summaryNativeTimeIsLive === "function" ? summaryNativeTimeIsLive : undefined'
+  );
+  assert.equal(typeof summaryNativeTimeIsLive, 'function');
+  assert.equal(summaryNativeTimeIsLive(1000), true);
+  assert.equal(summaryNativeTimeIsLive(Number.NaN), false);
+  assert.equal(summaryNativeTimeIsLive('just now'), false);
+  assert.equal(summaryNativeTimeIsLive(null), false);
+  assert.equal(summaryNativeTimeIsLive(undefined), false);
+});
+
+test('summary lifecycle survives 50 provider withdraw and restore cycles without leaked subscriptions', async t => {
+  const { page, panel, waitForPanel, errors } = await summaryBrowser(t, { nativeFace: true });
+  await waitForPanel();
+  await page.evaluate(() => {
+    window.setFixtureNativePanel({
+      state: {
+        directory: 'D:/repo',
+        checkout: { state: 'ready', checkout: { root: 'D:/repo', branch: 'main', linked: false, commit: 'abc1234' } },
+        repository: null, readiness: null, local: null, changeRequests: []
+      },
+      disconnected: false
+    });
+  });
+  const before = await page.evaluate(() => window.summarySubscribers());
+  for (let i = 0; i < 50; i++) {
+    await page.evaluate(() => window.setFixtureNativePanel({ state: null, disconnected: false }));
+    await page.evaluate(() => window.setFixtureNativePanel({
+      state: {
+        directory: 'D:/repo',
+        checkout: { state: 'ready', checkout: { root: 'D:/repo', branch: 'main', linked: false, commit: 'abc1234' } },
+        repository: null, readiness: null, local: null, changeRequests: []
+      },
+      disconnected: false
+    }));
+  }
+  const after = await page.evaluate(() => window.summarySubscribers());
+  assert.deepEqual(after, before, 'repeated provider updates keep plugin-owned subscription counts at baseline');
+  await panel.waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test('summary source keeps legacy change hooks inside a mutually exclusive subtree and uses one activity upstream', async () => {
+  const source = await readFile(new URL('../src/session-summary.js', import.meta.url), 'utf8');
+  const start = source.indexOf('function SessionSummaryContent(');
+  const end = source.indexOf('\nfunction makeSessionSummaryEntry(', start);
+  assert.ok(start >= 0 && end > start, 'SessionSummaryContent body is present');
+  const content = source.slice(start, end);
+  assert.ok(content.includes('SessionSummaryContent'));
+  // Legacy data hooks must live only in a component mounted when native Forge is absent.
+  assert.doesNotMatch(content, /useSummaryChanges\(/, 'legacy Forge hook must not run in the native content body');
+  assert.doesNotMatch(content, /useSummaryWorkspaceChanges\(/, 'legacy workspace hook must not run in the native content body');
+  assert.doesNotMatch(content, /useSessionStatus\(/, 'legacy status subscription must stay in the legacy activity subtree');
+  assert.match(source, /function NativeSummaryData|function LegacySummaryData/);
+  const legacy = source.slice(source.indexOf('function LegacySummaryData('), source.indexOf('function NativeSummaryData('));
+  assert.match(legacy, /useSummaryChanges\(/);
+  assert.match(legacy, /useSummaryWorkspaceChanges\(/);
+  assert.match(legacy, /useSessionStatus\(/);
+  // At most one combined activity derived source for the content.
+  assert.ok((content.match(/createDerivedSource\(/g) ?? []).length <= 0, 'activity selection must be shared from the native scope or a single combined upstream');
+});
+
+test('summary clock mode is live for running numeric times and settled for stopped numeric times only', async () => {
+  const { summaryNativeClockInterval } = await loadClientExports(
+    'summaryNativeClockInterval: typeof summaryNativeClockInterval === "function" ? summaryNativeClockInterval : undefined'
+  );
+  assert.equal(typeof summaryNativeClockInterval, 'function');
+  assert.equal(summaryNativeClockInterval([{ status: 'running', time: 1000 }]), 1000);
+  assert.equal(summaryNativeClockInterval([{ status: 'attention', time: 1000 }]), 1000);
+  assert.equal(summaryNativeClockInterval([{ status: 'done', time: 1000 }]), 30000);
+  assert.equal(summaryNativeClockInterval([{ status: 'failed', time: 1000 }]), 30000);
+  assert.equal(summaryNativeClockInterval([{ status: 'running', time: 'just now' }]), null);
+  assert.equal(summaryNativeClockInterval([{ status: 'running', time: null }]), null);
+  assert.equal(summaryNativeClockInterval([{ status: 'done' }]), null);
+  assert.equal(summaryNativeClockInterval([]), null);
+});
+
+test('summary native change file guard compares stable decoded file fields instead of decoder identity', async () => {
+  const { summaryNativeChangeStillCurrent, decodeSummaryNativeForgePanel } = await loadClientExports(
+    'summaryNativeChangeStillCurrent: typeof summaryNativeChangeStillCurrent === "function" ? summaryNativeChangeStillCurrent : undefined, ' +
+    'decodeSummaryNativeForgePanel: typeof decodeSummaryNativeForgePanel === "function" ? decodeSummaryNativeForgePanel : undefined'
+  );
+  assert.equal(typeof summaryNativeChangeStillCurrent, 'function');
+  assert.equal(typeof decodeSummaryNativeForgePanel, 'function');
+  const snapshot = {
+    state: {
+      directory: 'D:/repo',
+      checkout: { state: 'ready', checkout: { root: 'D:/repo', branch: 'main', linked: false, commit: 'a' } },
+      repository: null, readiness: null,
+      local: { base: 'origin/main', files: [{ path: 'src/a.js', additions: 2, deletions: 1, binary: false }] }
+    },
+    disconnected: false
+  };
+  const panel = { getSnapshot: () => snapshot };
+  const native = {
+    isCurrent: () => true,
+    getSnapshot: () => ({ panel })
+  };
+  const scope = { isCurrent: () => true };
+  const request = { kind: 'native', scope, panel, snapshot };
+  const decoded = decodeSummaryNativeForgePanel(snapshot);
+  const file = decoded.data.files[0];
+  assert.equal(summaryNativeChangeStillCurrent(native, request, decoded.data, file), true,
+    'a fresh decode with identical file facts must remain clickable');
+  const changed = { ...snapshot, state: { ...snapshot.state, local: { base: 'origin/main', files: [{ path: 'src/a.js', additions: 9, deletions: 1, binary: false }] } } };
+  const changedPanel = { getSnapshot: () => changed };
+  const changedNative = { isCurrent: () => true, getSnapshot: () => ({ panel: changedPanel }) };
+  assert.equal(summaryNativeChangeStillCurrent(changedNative, { ...request, panel: changedPanel, snapshot: changed }, decoded.data, file), false);
+});
+
+test('summary source keeps one jobs upstream listener with output derived from section', async () => {
+  const source = await readFile(new URL('../src/session-summary.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /function SummaryJobOutput[\s\S]*?createDerivedSource/,
+    'output must not create its own jobs subscription');
+  assert.match(source, /function SummaryJobsSection[\s\S]*?useSource\(/);
+});
+
+test('summary native jobs stop is reentrancy-safe and clears armed state when the item ends', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, panel, waitForPanel, errors } = await summaryBrowser(t, { nativeFace: true });
+  await waitForPanel();
+  await page.evaluate(() => {
+    window.fixtureNative.pendingStops = 0;
+    window.fixtureNative.resolveStop = null;
+    window.setFixtureNativeJobs({ a: [{ id: 9, label: 'long task', status: 'running', output: { total: 0 } }] });
+    window.setFixtureNativeActivity('a', 'background-jobs', [{
+      id: '9', status: 'running', text: 'long task', action: { kind: 'expand' },
+      onStop: () => new Promise(resolve => { window.fixtureNative.pendingStops++; window.fixtureNative.resolveStop = resolve; })
+    }]);
+  });
+  const jobs = panel.getByRole('region', { name: '后台任务', exact: true });
+  await jobs.waitFor();
+  await jobs.getByRole('button', { name: '停止', exact: true }).click();
+  await jobs.getByRole('button', { name: '再次点击停止', exact: true }).click();
+  await page.waitForFunction(() => window.fixtureNative.pendingStops === 1);
+  assert.equal(await jobs.getByText('正在停止…', { exact: true }).count(), 1);
+  // Item ends while the stop promise is still pending.
+  await page.evaluate(() => window.setFixtureNativeActivity('a', 'background-jobs', [{
+    id: '9', status: 'done', text: 'long task', action: { kind: 'expand' }
+  }]));
+  await jobs.getByText('long task', { exact: true }).waitFor();
+  assert.equal(await jobs.getByText('正在停止…', { exact: true }).count(), 0, 'settled item clears the stopping state');
+  await page.evaluate(() => window.fixtureNative.resolveStop(true));
+  assert.deepEqual(errors, []);
+});
+
+test('summary native sign-in state is specific and copy feedback stays local', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, panel, waitForPanel, errors } = await summaryBrowser(t, { nativeFace: true });
+  await waitForPanel();
+  await page.evaluate(() => {
+    window.setFixtureNativePanel({ state: {
+      directory: 'D:/repo', checkout: { state: 'ready', checkout: { root: 'D:/repo', branch: 'main', linked: false, commit: 'a' } },
+      repository: { forge: 'github', host: 'github.com', owner: 'o', name: 'r' },
+      readiness: { state: 'tool-missing', message: 'gh not found', signIn: { command: 'gh auth login' } },
+      local: null, changeRequests: []
+    }, disconnected: false });
+  });
+  const requests = panel.getByRole('region', { name: '变更请求', exact: true });
+  await requests.waitFor();
+  assert.match(await requests.innerText(), /缺少 github 工具/i);
+  await requests.getByRole('button', { name: '复制登录命令', exact: true }).click();
+  assert.equal(await requests.getByRole('button', { name: '已复制', exact: true }).count(), 1);
+  assert.deepEqual(errors, []);
+});
+
+test('summary native jobs release output observation while the document is hidden and resume when visible', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, panel, waitForPanel, errors } = await summaryBrowser(t, { nativeFace: true });
+  await waitForPanel();
+  await page.evaluate(() => {
+    window.fixtureNative.observations.length = 0;
+    window.setFixtureNativeJobs({ a: [{ id: 21, label: 'tail -f', status: 'running', output: { total: 1 } }] }, { 21: { text: 'hello' } });
+    window.setFixtureNativeActivity('a', 'background-jobs', [{ id: '21', status: 'running', text: 'tail -f', action: { kind: 'expand' } }]);
+  });
+  const jobs = panel.getByRole('region', { name: '后台任务', exact: true });
+  await jobs.waitFor();
+  await jobs.getByRole('button', { name: 'tail -f', exact: true }).click();
+  await page.waitForFunction(() => window.fixtureNative.observations.some(row => row[0] === 'observe'));
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.waitForFunction(() => window.fixtureNative.observations.some(row => row[0] === 'release'));
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.waitForFunction(() => window.fixtureNative.observations.filter(row => row[0] === 'observe').length === 2);
+  assert.deepEqual(errors, []);
+});
+
+test('summary native reviewer search debounces non-empty queries and aborts on close', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, panel, waitForPanel, errors } = await summaryBrowser(t, { nativeFace: true });
+  await waitForPanel();
+  await page.evaluate(() => {
+    window.fixtureNative.actions.length = 0;
+    window.fixtureNative.candidates = [{ kind: 'user', login: 'octocat', name: 'Octo', avatarUrl: null, suggested: true }];
+    window.setFixtureNativePanel({ state: {
+      directory: 'D:/repo', checkout: { state: 'ready', checkout: { root: 'D:/repo', branch: 'main', linked: false, commit: 'a' } },
+      repository: { forge: 'github', host: 'github.com', owner: 'o', name: 'r' }, readiness: null, local: null,
+      changeRequests: [{
+        url: 'https://github.com/o/r/pull/1', ref: { forge: 'github', host: 'github.com', owner: 'o', name: 'r', number: 1 },
+        forge: { forge: 'github', label: 'GitHub', noun: 'pull-request' },
+        snapshot: { url: 'https://github.com/o/r/pull/1', title: 'Review me', state: 'open', draft: false, headSha: 'h1', mergeMethods: [], branchUpdates: [],
+          checks: [], checksTruncated: false, canRequestReviews: true, reviewers: [], mergeReady: false },
+        reviewRevision: 0, update: null
+      }]
+    }, disconnected: false });
+  });
+  const requests = panel.getByRole('region', { name: '变更请求', exact: true });
+  await requests.waitFor();
+  await requests.getByRole('button', { name: '展开变更请求详情', exact: true }).click();
+  await requests.getByRole('button', { name: '搜索评审人', exact: true }).click();
+  await page.waitForFunction(() => window.fixtureNative.actions.some(row => row[0] === 'reviewerCandidates' && row[2] === ''));
+  const input = requests.getByRole('searchbox');
+  await input.fill('a');
+  await input.fill('ab');
+  await input.fill('abc');
+  const before = await page.evaluate(() => window.fixtureNative.actions.filter(row => row[0] === 'reviewerCandidates').length);
+  await page.waitForFunction(() => window.fixtureNative.actions.some(row => row[0] === 'reviewerCandidates' && row[2] === 'abc'));
+  const calls = await page.evaluate(() => window.fixtureNative.actions.filter(row => row[0] === 'reviewerCandidates').map(row => row[2]));
+  assert.equal(calls.includes('a'), false, 'short-lived queries are coalesced by debounce');
+  assert.equal(calls.includes('ab'), false);
+  assert.equal(calls[calls.length - 1], 'abc');
+  await requests.getByRole('button', { name: '取消', exact: true }).click();
+  assert.equal(await requests.getByRole('searchbox').count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+test('summary native job observability follows official running/stopping/output.total rules', async () => {
+  const { summaryNativeJobObservable } = await loadClientExports(
+    'summaryNativeJobObservable: typeof summaryNativeJobObservable === "function" ? summaryNativeJobObservable : undefined'
+  );
+  assert.equal(typeof summaryNativeJobObservable, 'function');
+  assert.equal(summaryNativeJobObservable({ status: 'running', output: { total: 0 } }), true);
+  assert.equal(summaryNativeJobObservable({ status: 'stopping', output: { total: 0 } }), true);
+  assert.equal(summaryNativeJobObservable({ status: 'completed', output: { total: 1 } }), true);
+  assert.equal(summaryNativeJobObservable({ status: 'completed', output: { total: 0 } }), false);
+  assert.equal(summaryNativeJobObservable({ status: 'failed', output: { total: 0 } }), false);
+  assert.equal(summaryNativeJobObservable({ status: 'killed' }), false);
+  assert.equal(summaryNativeJobObservable(null), false);
+});
+
+test('summary native change request reads pass AbortSignal and stay alive for same-head updates', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, panel, waitForPanel, errors } = await summaryBrowser(t, { nativeFace: true });
+  await waitForPanel();
+  const panelValue = headSha => ({
+    state: {
+      directory: 'D:/repo', checkout: { state: 'ready', checkout: { root: 'D:/repo', branch: 'main', linked: false, commit: 'a' } },
+      repository: { forge: 'github', host: 'github.com', owner: 'o', name: 'r' }, readiness: null, local: null,
+      changeRequests: [{
+        url: 'https://github.com/o/r/pull/1', ref: { forge: 'github', host: 'github.com', owner: 'o', name: 'r', number: 1 },
+        forge: { forge: 'github', label: 'GitHub', noun: 'pull-request' },
+        snapshot: { url: 'https://github.com/o/r/pull/1', title: 'Checks', state: 'open', draft: false, headSha, mergeMethods: [], branchUpdates: [],
+          checks: [{ name: 'ci', state: 'failure', rerun: 'ci' }], checksTruncated: true, checksRollup: 'failure', canRerunChecks: true },
+        reviewRevision: 0, update: null
+      }]
+    }, disconnected: false
+  });
+  await page.evaluate(value => { window.fixtureNative.checks = { checks: [{ name: 'ci', state: 'success' }], checksTruncated: false, checksRollup: 'success' }; window.setFixtureNativePanel(value); }, panelValue('headA'));
+  const requests = panel.getByRole('region', { name: '变更请求', exact: true });
+  await requests.waitFor();
+  await requests.getByRole('button', { name: '展开变更请求详情', exact: true }).click();
+  await requests.getByRole('button', { name: '读取完整检查', exact: true }).click();
+  await page.waitForFunction(() => window.fixtureNative.actions.some(row => row[0] === 'readChecks'));
+  assert.equal(await page.evaluate(() => typeof window.fixtureNative.lastChecksSignal), 'object');
+  assert.equal(await page.evaluate(() => window.fixtureNative.lastChecksSignal.aborted), false);
+  // Same-head panel publication must not abort the in-flight check read.
+  await page.evaluate(value => window.setFixtureNativePanel(value), panelValue('headA'));
+  await page.waitForTimeout(80);
+  assert.equal(await page.evaluate(() => window.fixtureNative.lastChecksSignal.aborted), false,
+    'same-head panel updates keep the detail read alive');
+  assert.deepEqual(errors, []);
+});
+
+test('summary native subagents render official recursive items with stable navigation guard', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, panel, waitForPanel, errors, changeRequests, forgeRequests } = await summaryBrowser(t, { nativeFace: true });
+  await waitForPanel();
+  await page.evaluate(() => {
+    window.fixtureNative.opened = [];
+    window.fixtureNative.goto = 0;
+    window.setFixtureNativeActivity('a', 'subagents', [
+      { id: 'child', status: 'running', text: 'Poincare', action: { kind: 'goto', onClick: () => { window.fixtureNative.goto++; } } },
+      { id: 'grandchild', status: 'done', text: 'Ramanujan', time: 'just now' }
+    ]);
+  });
+  const agents = panel.getByRole('region', { name: '子智能体', exact: true });
+  await agents.waitFor();
+  assert.equal(await agents.getByText('Poincare', { exact: true }).count(), 1);
+  assert.equal(await agents.locator('[data-dsc-summary-agent-status="running"]').count(), 1);
+  const done = agents.getByRole('button', { name: /^1 完成/ });
+  await done.waitFor();
+  await done.click();
+  const details = panel.getByRole('region', { name: '子智能体详情', exact: true });
+  await details.waitFor();
+  assert.equal(await details.getByText('Ramanujan', { exact: true }).count(), 1);
+  assert.equal(await details.locator('[data-dsc-summary-agent-status="done"]').count(), 1);
+  assert.deepEqual(await page.evaluate(() => ({
+    refreshes: window.refreshes, forgeFollow: window.forgeFollowCalls
+  })), { refreshes: [], forgeFollow: 0 });
+  // Removing the current activity before a click must not invoke the removed item's closure.
+  await page.evaluate(() => window.setFixtureNativeActivity('a', 'subagents', []));
+  await agents.waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => window.fixtureNative.goto), 0);
+  assert.deepEqual([changeRequests, forgeRequests, errors], [[], [], []]);
+});
+
+test('summary native change request sections stay distinct, copy auth command, and retry explicitly', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, panel, waitForPanel, errors } = await summaryBrowser(t, { nativeFace: true });
+  await waitForPanel();
+  await page.evaluate(() => {
+    window.setFixtureNativePanel({
+      state: {
+        directory: 'D:/repo',
+        checkout: { state: 'ready', checkout: { root: 'D:/repo', branch: 'main', linked: false, commit: 'abc1234' } },
+        repository: { forge: 'github', host: 'github.com', owner: 'owner', name: 'factoryHR' },
+        readiness: { state: 'unauthenticated', message: 'Sign in to GitHub', signIn: { command: 'gh auth login' } },
+        local: null,
+        changeRequests: [{
+          url: 'https://github.com/owner/factoryHR/pull/9',
+          ref: { repository: { forge: 'github', host: 'github.com', owner: 'owner', name: 'factoryHR' }, number: 9 },
+          forge: { forge: 'github', label: 'GitHub', noun: 'pull-request' },
+          snapshot: null,
+          reviewRevision: 0,
+          update: { key: 'x', fetchedAt: 1, failure: { code: 'tool-missing', message: 'gh missing' } }
+        }]
+      },
+      disconnected: false
+    });
+  });
+  const requests = panel.getByRole('region', { name: '变更请求', exact: true });
+  await requests.waitFor();
+  assert.match(await requests.innerText(), /gh auth login/);
+  assert.match(await requests.innerText(), /读取失败/);
+  await requests.getByRole('button', { name: '复制登录命令', exact: true }).click();
+  await requests.getByRole('button', { name: '展开变更请求详情', exact: true }).click();
+  assert.match(await requests.innerText(), /gh missing|读取失败/);
+  await requests.getByRole('button', { name: '重试', exact: true }).click();
+  assert.deepEqual(await page.evaluate(() => window.fixtureNative.actions.map(row => row[0])), ['copyText', 'refresh']);
+  assert.deepEqual(errors, []);
+});
+
+test('summary native change request list separates preview folding from detail expansion', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, panel, waitForPanel, errors } = await summaryBrowser(t, { nativeFace: true });
+  await waitForPanel();
+  await page.evaluate(() => {
+    const make = n => ({
+      url: 'https://github.com/o/r/pull/' + n,
+      ref: { repository: { forge: 'github', host: 'github.com', owner: 'o', name: 'r' }, number: n },
+      forge: { forge: 'github', label: 'GitHub', noun: 'pull-request' },
+      snapshot: { title: 'Request ' + n, state: 'open', draft: false, headSha: 'h' + n, mergeMethods: [], branchUpdates: [], checks: [], checksTruncated: false },
+      reviewRevision: 0, update: null
+    });
+    window.setFixtureNativePanel({ state: {
+      directory: 'D:/repo', checkout: { state: 'ready', checkout: { root: 'D:/repo', branch: 'main', linked: false, commit: 'a' } },
+      repository: { forge: 'github', host: 'github.com', owner: 'o', name: 'r' }, readiness: null, local: null,
+      changeRequests: [make(1), make(2), make(3), make(4)]
+    }, disconnected: false });
+  });
+  const requests = panel.getByRole('region', { name: '变更请求', exact: true });
+  await requests.waitFor();
+  assert.equal(await requests.locator('button.dsc-summary-request-main').count(), 3, 'default preview is 3');
+  await requests.getByRole('button', { name: /再显示 1 个请求/ }).click();
+  assert.equal(await requests.locator('button.dsc-summary-request-main').count(), 4);
+  assert.equal(await requests.getByRole('button', { name: '展开变更请求详情', exact: true }).count(), 4,
+    'showing more requests must not expand their details');
+  assert.deepEqual(errors, []);
+});
+
+test('summary native change request removes optimistic success and keeps read action busy guards', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, panel, waitForPanel, errors } = await summaryBrowser(t, { nativeFace: true });
+  await waitForPanel();
+  await page.evaluate(() => {
+    window.fixtureNative.actions.length = 0;
+    window.fixtureNative.candidates = [{ kind: 'user', login: 'octocat', name: 'Octo', avatarUrl: null, suggested: true }];
+    window.setFixtureNativePanel({ state: {
+      directory: 'D:/repo', checkout: { state: 'ready', checkout: { root: 'D:/repo', branch: 'main', linked: false, commit: 'a' } },
+      repository: { forge: 'github', host: 'github.com', owner: 'o', name: 'r' }, readiness: null, local: null,
+      changeRequests: [{
+        url: 'https://github.com/o/r/pull/1', ref: { repository: { forge: 'github', host: 'github.com', owner: 'o', name: 'r' }, number: 1 },
+        forge: { forge: 'github', label: 'GitHub', noun: 'pull-request' },
+        snapshot: { url: 'https://github.com/o/r/pull/1', title: 'Draft', state: 'open', draft: true, headSha: 'h1', mergeMethods: ['merge'], branchUpdates: [],
+          checks: [{ name: 'ci', state: 'failure', rerun: 'ci' }], checksTruncated: true, checksRollup: 'failure', canRerunChecks: true, canRequestReviews: true, reviewers: [], mergeReady: false },
+        reviewRevision: 0, update: null
+      }]
+    }, disconnected: false });
+  });
+  const requests = panel.getByRole('region', { name: '变更请求', exact: true });
+  await requests.waitFor();
+  assert.equal(await page.evaluate(() => window.fixtureNative.actions.length), 0, 'collapsed render performs no read or write actions');
+  await requests.getByRole('button', { name: '展开变更请求详情', exact: true }).click();
+  assert.equal(await page.evaluate(() => window.fixtureNative.actions.length), 0,
+    'expanding details does not prefetch checks or reviewers');
+  await requests.getByRole('button', { name: '搜索评审人', exact: true }).click();
+  await page.waitForFunction(() => window.fixtureNative.actions.some(row => row[0] === 'reviewerCandidates'));
+  assert.equal(await page.evaluate(() => window.fixtureNative.actions.some(row => row[0] === 'reviewerCandidates')), true);
+  await requests.getByRole('button', { name: '标记为可审阅', exact: true }).click();
+  await page.waitForFunction(() => window.fixtureNative.actions.some(row => row[0] === 'markReady'));
+  await page.waitForTimeout(50);
+  assert.equal(await requests.getByText('已标记为可审阅', { exact: true }).count(), 0,
+    'a resolved write promise is transport completion, not claimed business success');
+  assert.deepEqual(errors, []);
+});
+
+test('summary native change request actions require current head confirmation', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, panel, waitForPanel, errors } = await summaryBrowser(t, { nativeFace: true });
+  const baseSnapshot = {
+    ref: { repository: { forge: 'github', host: 'github.com', owner: 'owner', name: 'factoryHR' }, number: 3 },
+    url: 'https://github.com/owner/factoryHR/pull/3', title: 'Ready PR', state: 'open', draft: false,
+    headSha: 'head000', headBranch: 'feature', baseBranch: 'main', additions: 1, deletions: 1,
+    mergeability: 'clean', mergeReady: true, mergeMethods: ['squash', 'merge'], branchUpdates: [],
+    reviewDecision: 'none', reviewers: [], canRequestReviews: true, checks: [], checksRollup: 'none',
+    checksTruncated: true, canRerunChecks: false, unresolvedThreads: 0, updatedAt: '2026-12-17T00:00:00Z', closedAt: null
+  };
+  const panelValue = (headSha, extras = {}) => ({
+    state: {
+      directory: 'D:/repo',
+      checkout: { state: 'ready', checkout: { root: 'D:/repo', branch: 'main', linked: false, commit: 'abc1234' } },
+      repository: { forge: 'github', host: 'github.com', owner: 'owner', name: 'factoryHR' },
+      readiness: { state: 'ready', message: null, signIn: null }, local: null,
+      changeRequests: [{
+        url: baseSnapshot.url, ref: baseSnapshot.ref, forge: { forge: 'github', label: 'GitHub', noun: 'pull-request' },
+        snapshot: { ...baseSnapshot, ...extras, headSha }, reviewRevision: 0, update: null
+      }]
+    },
+    disconnected: false
+  });
+  await waitForPanel();
+  await page.evaluate(panel => window.setFixtureNativePanel(panel), panelValue('head000'));
+  const requests = panel.getByRole('region', { name: '变更请求', exact: true });
+  await requests.waitFor();
+  await requests.getByRole('button', { name: '展开变更请求详情', exact: true }).click();
+  await requests.getByRole('button', { name: /合并（压缩合并）/ }).click();
+  await page.evaluate(panel => window.setFixtureNativePanel(panel), panelValue('head111'));
+  await requests.getByRole('button', { name: '确认', exact: true }).click();
+  assert.deepEqual(await page.evaluate(() => window.fixtureNative.actions), []);
+  assert.match(await requests.innerText(), /提交已更新/);
+  await requests.getByRole('button', { name: /合并（压缩合并）/ }).click();
+  await requests.getByRole('button', { name: '确认', exact: true }).click();
+  await page.waitForFunction(() => window.fixtureNative.actions.some(row => row[0] === 'merge'));
+  const merge = await page.evaluate(() => window.fixtureNative.actions.find(row => row[0] === 'merge'));
+  assert.equal(merge[2].method, 'squash');
+  assert.equal(merge[2].headSha, 'head111');
   assert.deepEqual(errors, []);
 });
 

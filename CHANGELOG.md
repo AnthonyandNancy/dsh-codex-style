@@ -1,5 +1,14 @@
 # 更新记录
 
+## Unreleased
+
+- 会话摘要优先复用 DSH 官方共享数据与动作：Forge panel、变更请求 face、子智能体与后台任务 activity；官方共享源可用时旧 Forge follow/localDiff、workspace fallback 与子智能体 projection refresh 增量为 0，能力缺失时保留原兼容路径。
+- 摘要新增独立「变更请求」分区：展示官方绑定/状态/认证/读取反馈，按需展开详情并安全调用 markReady/merge/autoMerge/rerunChecks/readChecks/requestReviews/updateBranch/remove/open/copy 等公开回调；merge/autoMerge/updateBranch 需确认 head 未变化。
+- 摘要新增「后台任务」分区与按需输出：默认六条预览、两次确认停止、`onStop` 权限门、失败反馈与仅展开时观察的公开输出流。
+- 保持现有 Codex 外观、默认显隐、时长/焦点与输出/来源合同；既有 facts projector 优化仍处 HOLD，本次不宣称解除或全量实测。
+- 摘要定向回归最终 88/88 通过（rc.2 ASAR + Chromium fixture）；完整 `npm test` 结果为 816 tests / 780 pass / 36 fail / 0 skip，失败集中在缺少 Edge 的 body smoothing 用例与已安装 rc.3 宿主对 rc.2 门禁/几何的既有差异，摘要用例无失败；未修改计划外文件。
+- 摘要时钟/输出观察增加页面隐藏与不可见停止：任务输出在文档隐藏时释放 `observe`、恢复可见且仍展开时重新取得；时钟只在当前可见的数值活动时间存在时运行一个摘要级 interval（running 1s、已结束 30s）。
+
 ## 0.6.0 · 2026-12-14
 
 - 左侧栏固定扩展项（包括 Forge「代码评审」）移到「更多」上方，按原生扩展行数保留可收缩的导航槽；无扩展项时不占额外间距。

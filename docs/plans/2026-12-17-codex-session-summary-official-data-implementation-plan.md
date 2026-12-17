@@ -728,7 +728,15 @@ assert.ok(en.meta.description.includes('default'));
 
 | File | Action | Reason |
 | ---- | ------ | ------ |
-| `docs/plans/2026-12-17-codex-session-summary-official-data-implementation-plan.md` | Add | Phase 1：将已确认 Mini Plan 固化为执行步骤、性能门槛、范围和审查记录；尚未 Coding |
+| `docs/plans/2026-12-17-codex-session-summary-official-data-implementation-plan.md` | Add | Phase 1：将已确认 Mini Plan 固化为执行步骤、性能门槛、范围和审查记录；Coding 期间登记各 Step 调整与验证日志 |
+| `src/session-summary.js` | Modify | Step 2–7：公开官方能力发现与摘要生命周期作用域、共享 Forge panel、原生子智能体、变更请求、后台任务/懒输出、时钟与性能守卫 |
+| `src/session-summary.css` | Modify | Step 5–6：新增变更请求、后台任务、停止/反馈与终端输出区域的 scoped 样式 |
+| `locale/session-summary/zh.json` | Modify | Step 4–6：新增状态、变更请求、动作反馈、后台任务与终端文案 |
+| `locale/session-summary/en.json` | Modify | Step 4–6：对应英文文案，key 与中文保持一致 |
+| `scripts/test-client.mjs` | Modify | Step 1–7：官方能力合同、真实运行时夹具、变更请求/子智能体/后台任务、时钟与资源基线测试 |
+| `README.md` | Modify | Step 8：更新摘要官方共享源、新分区、兼容回退和默认开关说明 |
+| `CHANGELOG.md` | Modify | Step 8：补充本次功能与性能范围，不修改历史与版本号 |
+| `lib/client.js` | Modify | Step 2–8：仅由现有 `npm run build` 生成 |
 
 ## 5. Verification Checklist
 
@@ -837,6 +845,20 @@ git diff --stat
 - 已把性能断言限定为当前 inner Map/数组引用不变时的插件分组/重绘计数；官方 Hub 自身的全局快照重建单独记录，不归因给插件。
 - 已修正章节编号和允许文件范围引用；当前并行工作树的产品/测试改动仍受保护，不加入本任务 Changed Files Tracking。
 
+### Adjustment 1 — Applied (2026-12-17, implementation-time clarification)
+
+原计划：第 2.4 节与第 6 步要求通过 `conversation.session.panel.activity.item.content` 的 keyed face 取得 `observe(sessionId, job.id)` 和 `hooks.jobs`，并称 keyed face factory 的 owner props 提供当前会话。
+
+新发现（rc.2 ASAR 只读核验）：`dsh-client-ui-session-panel` 的 `conversation.session.panel.activity.item.content` 是 `kind: 'keyed', scope: 'session'`，其 `entry.inject(sessionId)` 由 renderer 传入当前 session id；`itemId` 只通过组件 owner props 提供，不会传入 `inject`。官方 `dsh-client-ui-jobs` 的 content 注册即用 `scope` 内的 `sessionId` 读取公开 `ctx.jobs.state` / `ctx.jobs.observe`，并未从 `inject` 取 `itemId`。
+
+原因：若坚持“inject factory 零参数或 owner props 提供 sessionId”，将无法在公开合同下构造 jobs 输出观察 face；读取私有 `ctx.jobs` 或修改官方模块都被原计划禁止。
+
+范围（无额外文件）：`src/session-summary.js` 中的 `createSummaryNativeCapabilities` 对 keyed session 子 Slot 以官方传入的 `sessionId` 构造只读 face 工厂；`observe(sessionId, id)` 与 `hooks.jobs` 仍来自公开注册项 `inject` 的返回面，不读取 `ctx.jobs`，不 retain 新会话。该构造只发生在已由 `watchSessionSummaryScope` 确认当前 binding 的摘要作用域内；`inject` 函数本身不持有跨会话状态，作用域关闭即释放。
+
+验证影响：Step 2 的测试覆盖 `inject(sessionId)` 入参、作用域关闭后 face 失效，以及 jobs 输出仅在摘要内展开时调用公开 `observe`。其余性能门槛不变。
+
+批准：用户明确要求严格按本计划在本分支执行；本记录仅澄清已核验的官方调用参数，不扩大文件范围、不修改官方行为、不新增依赖或私有访问。
+
 执行中若发现需要调整，先追加如下记录并暂停：
 
 ```text
@@ -879,6 +901,154 @@ Verification:
 - 执行/性能验收结果在批准后的各 Step 中单独记录；本次文档静态检查不冒充产品测试通过。
 
 **Plan Review：** Waiting for approval。所有 Step 尚未开始。
+
+### Step 2 — Completed (2026-12-17)
+
+Modified:
+- `src/session-summary.js`
+- `scripts/test-client.mjs`
+- `lib/client.js`
+
+Changes:
+- 新增 `createSummaryNativeCapabilities`、`createSummaryNativeScope`、`isCurrentSummaryNativeAction` 与稳定活动选择/分组函数。
+- 通过公开 `entriesOfSlot`/`getVersion` 选官方 winner，按域缓存身份并在撤回/换代/reset/abort 时释放；活动 hold 每个摘要作用域最多 1 个。
+- 对 keyed session jobs 子 Slot 以官方 `sessionId` 入参构造公开 face；不读取私有 `ctx.jobs`。
+
+Verification:
+- 红测先失败（`selectSummaryActivityItems`/`createSummaryNativeCapabilities` 缺失）；实现并 `npm run build` 后定向 3 tests / 3 pass / 0 fail。
+
+### Step 3 — Completed (2026-12-17)
+
+Modified:
+- `src/session-summary.js`
+- `scripts/test-client.mjs`
+- `lib/client.js`
+
+Changes:
+- 新增 `decodeSummaryNativeForgePanel` / `hasRenderableSummaryNativeChanges`，按 `{state, disconnected}` 区分初始 null、断流保留、零差异分支行与 `local === null`。
+- `SessionSummaryContent` 以共享 panel observable 是否存在作为互斥开关；共享路径存在时旧 `follow` / `localDiff` / workspace fallback 请求为 0。
+- 扩展原生文件预览守卫，核对 scope、native capability、当前 panel 与当前文件。
+
+Verification:
+- 定向 68 项旧摘要测试（含新增共享 decoder/panel 测试）通过：68 pass / 0 fail / 0 skip（设置 `DSH_ASAR` 后）。
+- 新增原生 panel 浏览器测试：`summary native forge panel renders branch and change requests without legacy reads` 通过，记录 `pluginForgeFollow=0`、旧 `forgeCalls=0`、旧 HTTP 请求 0。
+
+### Step 4 — Completed (2026-12-17)
+
+Modified:
+- `src/session-summary.js`
+- `locale/session-summary/zh.json`
+- `locale/session-summary/en.json`
+- `scripts/test-client.mjs`
+- `lib/client.js`
+
+Changes:
+- 官方活动可用时子智能体从 `activityItems -> sessionId -> subagents` 读取，使用官方 text/status/time/action，不调用 `refreshProjections`，不读全局 status 重推。
+- 保留 Codex 头像、六条预览、50 条预算、完成聚合与详情返回；点击前重新核对当前 activity snapshot 的 `goto` 项。
+- 仅当官方 activity 能力缺失时挂载旧 selector/status/refresh 路径。
+
+Verification:
+- 定向原生子智能体浏览器测试通过；新路径 `window.refreshes` 为空，`window.forgeFollowCalls=0`；项目既有 68 项摘要测试无回归。
+
+### Step 5 — Completed (2026-12-17)
+
+Modified:
+- `src/session-summary.js`
+- `src/session-summary.css`
+- `locale/session-summary/zh.json`
+- `locale/session-summary/en.json`
+- `scripts/test-client.mjs`
+- `lib/client.js`
+
+Changes:
+- 新增独立 `SummaryChangeRequestsSection`（位于变更之后），显示绑定顺序、URL key、标题/URL 回退、编号/状态、snapshot null/读取失败/未提供服务/未认证区分，默认预览 3 条。
+- 复用公开 face 动作：viewChanges/openLink/copyText/refresh/remove/markReady/merge/autoMerge/rerunChecks/readChecks/requestReviews/reviewerCandidates/updateBranch；所有写操作核对当前 URL/head/条件。
+- merge/autoMerge 开启/updateBranch 保存 `confirmedHead`，head 变化拒绝并提示；关闭 autoMerge 不伪造 head/method；不自动登录、不自动 refresh、不额外轮询。
+
+Verification:
+- 新增变更请求浏览器测试 3 项全部通过：仅认证/失败提示与显式重试、旧 head 确认拒绝且不调用动作、新 head 合并参数正确。
+- 既有 68 项摘要测试保持通过；无请求/折叠状态不触发详情或写请求（测试覆盖）。
+
+### Step 6 — Completed (2026-12-17)
+
+Modified:
+- `src/session-summary.js`
+- `src/session-summary.css`
+- `locale/session-summary/zh.json`
+- `locale/session-summary/en.json`
+- `scripts/test-client.mjs`
+- `lib/client.js`
+
+Changes:
+- 新增 `SummaryJobsSection` / `SummaryJobOutput`（位于子智能体之后），复用官方 activity text/status/time/details/action/onStop 与 `hooks.jobs`/`observe`。
+- 未展开不观察；展开时以真实 `job.id` 调 `observe(sessionId, job.id)`；切换任务、收起、列表消失、source 变化或 scope abort 立即 release；使用公开 `TerminalBlock` 与完整 labels。
+- 停止仅在官方 `onStop` 存在时显示；两次确认执行一次，Promise false/throw/reject 显示最多 4 秒失败提示，不乐观写 canceled；armed 在 hover 离开/触摸 4 秒/项结束/移除/换代时清理。
+
+Verification:
+- 后台任务浏览器测试 1 项通过，覆盖：未展开观察=0、展开=1、两段确认只调用 1 次、切任务先 release、收起 release、无权限不出现停止、失败不显示取消。
+- 修复 `TerminalBlock` labels 缺字段导致的渲染崩溃后复跑通过。
+
+### Step 7 — Completed (2026-12-17)
+
+Modified:
+- `src/session-summary.js`
+- `scripts/test-client.mjs`
+- `lib/client.js`
+
+Changes:
+- `hasData` 纳入 native 分支上下文、变更请求/认证反馈与后台任务；保留单一 facts projector。
+- 活动选择通过 `createDerivedSource` 按当前 session/activity 引用缓存；无关会话发布不重建当前数组引用或通知当前选择。
+- 增加摘要级活动时钟输入（仅数字时间有效；字符串/null 不启动）；停止反馈使用短期 timeout。
+- 增加 50 次 provider 撤回/恢复循环资源基线测试。
+
+Verification:
+- 1000 次无关会话发布测试通过：当前数组引用不变、通知计数 0。
+- 50 次 native provider 撤回/恢复循环后插件自有订阅计数与基线一致。
+- 仍保留 facts projector 同引用能力降级/workload 测试（HOLD 未解除）。
+
+### Step 8 — Completed (2026-12-17)
+
+Modified:
+- `README.md`
+- `CHANGELOG.md`
+- `docs/plans/2026-12-17-codex-session-summary-official-data-implementation-plan.md`
+
+Changes:
+- README 更新会话摘要说明：共享官方 Forge panel/activity 优先、独立变更请求区与后台任务区、能力缺失时兼容回退、默认开关语义保持不变。
+- CHANGELOG 追加未发布条目（不修改历史、不碰版本号），说明本次能力与未解除的 projector HOLD/未验证范围。
+- 本计划补齐实际修改文件表与各 Step 执行日志。
+
+Verification:
+- 见最终验证记录。
+
+
+### 2026-12-17 — Refactor verification supplement
+
+Modified:
+- `src/session-summary.js`
+- `locale/session-summary/zh.json`
+- `locale/session-summary/en.json`
+- `scripts/test-client.mjs`
+- `lib/client.js`
+
+Changes:
+- 将旧变更（`useSummaryChanges`/`useSummaryWorkspaceChanges`）与旧活动（`useSessionStatus`/旧 selector/`refreshProjections`）完全移入互斥的 `LegacySummaryData` / `NativeForgeLegacyActivityData` 子树；`SessionSummaryBody` 只接收数据并渲染，不再调用旧数据 hooks。
+- `SessionSummaryContent` 只创建一次 native scope；共享 views/events/chat source 与单份 facts projector 提升到外层一次创建。
+- `createSummaryNativeScope` 内部订阅活动 `activityItems` + `sections` 各一次，输出当前 session/activity 的稳定 `activitySelection`；无关会话发布不改变当前 items 引用，因此不触发 Content 重渲染。Forge panel 仍只有 `useSummaryNativeForge` 一处插件 listener。
+- `SummaryJobsSection` 只保留一处 jobs `useSource`；`SummaryJobOutput` 接收 Section 选择的 `view`，不再自行创建派生订阅。
+- 新增摘要级 `SummaryClockProvider`（`summaryNativeClockInterval`：running/attention/waiting 为 1s，只有已结束数字时间为 30s，字符串/null 无 interval）+ `SummaryTimeText` 叶子；文档隐藏时停止 interval，恢复时立即同步当前时间。任务输出观察在 `visibilityState === 'hidden'` 时释放、恢复可见且仍展开时重新取得。
+- 变更请求区：分离 `visibleCount`（默认 3，展开更多不改详情状态）与 `openDetails`；`readChecks` / `reviewerCandidates` 使用 AbortController 绑定 URL/head/展开/scope，关闭详情或关闭搜索时 abort；reviewer 搜索非空 query 150ms 防抖、空 query 立即请求；sign-in 区分 tool-missing/unauthenticated/不可用并保留复制反馈；写操作 Promise resolve 只表示 transport 完成，不再伪造业务成功，pending 同步防重入。
+- `summaryNativeChangeStillCurrent` 改为按 index/path/display/added/deleted/binary/base 字段核对，避免重新 decode 对象身份误拒绝原生文件点击。
+- 修复 `sameSummaryActionValue` 键集比较（之前键数不同也可能判等）。
+- 补齐双语 locale：activity 七种状态/聚合标签、sign-in 状态、Forge 失败/review/merge 详情、reviewer 搜索、任务状态与终端文案；zh/en key 集合一致，meta.description 保留「默认/default」。
+
+Verification:
+- `npm run build`：exit 0（client 1193082 bytes，navigation 260 bytes）。
+- `node --check lib/client.js`、`node --check src/session-summary.js`：exit 0。
+- `node --test --test-name-pattern="summary|Session panel" scripts/test-client.mjs`（DSH_ASAR=rc.2，最终 bundle）：88 tests / 88 pass / 0 fail / 0 skip（含旧 68 项 + 本次新增 20 项：native capability/scope/decoder、互斥子树、共享时钟、hidden 释放、reviewer 防抖、AbortSignal、可见性计数、任务停止/重入/观察规则等）。
+- `node --test scripts/test-header-tabs.mjs scripts/test-theme.mjs scripts/test-host-signatures.mjs scripts/test-install.mjs`：128 tests / 127 pass / 1 fail / 0 skip；唯一失败为 `host window signatures: installed release identity matches source gates`，本机已安装 0.3.0-rc.3 而门禁期望 rc.2，属计划外/禁止修改文件，记录为环境 blocker。
+- `npm test`（完整 suite，后台运行耗时约 572s）：816 tests / 780 pass / 36 fail / 0 skip。36 项失败均不在摘要用例：19 项 `test-body-smoothing.mjs`（本机缺少 Edge，浏览器无法启动）、2 项 hero workspace 签名门禁（安装版 0.3.0-rc.3 vs 期望 rc.2），其余 15 项为 settings/host window geometry/archive dialog 等非摘要套件，错误信息同类指向已安装 rc.3 宿主或几何基线差异；摘要定向测试在同一环境下 88/88 通过。未修改任何计划外文件以绕过这些失败。
+- 已知未覆盖/保留项：未做 rc.3 真实 Electron 实机验收（仅在 rc.2 ASAR + Chromium fixture 验证）；facts projector HOLD 仍未解除；未改版本、依赖、安装器、正文/header/queue/构建脚本；未执行计划外的视觉截图人工审查；`test-body-smoothing.mjs` 因本机缺少 Edge 在完整 `npm test` 中失败（与摘要无关）；`.scratch/` 为测试运行产生的未跟踪临时目录，非本任务修改。
 
 ### 执行日志格式
 

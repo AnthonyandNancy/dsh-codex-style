@@ -158,3 +158,140 @@ body[data-dsh-codex-style] .dsc-menu.dsc-session-summary {
 .dsc-summary-change-row .dsc-summary-label { flex-basis: 80px; }
 .dsc-summary-change-row .dsc-summary-meta { max-width: 100%; overflow-wrap: anywhere; }
 .dsc-summary-change-row .dsc-summary-change-stats { flex-wrap: wrap; max-width: 100%; }
+
+.dsc-session-summary .dsc-summary-request-item,
+.dsc-session-summary .dsc-summary-job-item {
+  min-width: 0;
+}
+.dsc-session-summary .dsc-summary-request-row,
+.dsc-session-summary .dsc-summary-job-row {
+  padding: 2px 0;
+  min-height: 28px;
+  gap: 4px;
+}
+.dsc-session-summary .dsc-summary-request-main,
+.dsc-session-summary .dsc-summary-row-main {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  gap: 8px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+.dsc-session-summary div.dsc-summary-row-main { cursor: default; }
+.dsc-session-summary :is(button.dsc-summary-request-main, button.dsc-summary-row-main):hover { background: var(--cx-hover); }
+.dsc-session-summary :is(button.dsc-summary-request-main, button.dsc-summary-row-main):active { background: var(--cx-active); }
+.dsc-session-summary .dsc-summary-request-disclosure { margin: 0; }
+.dsc-session-summary .dsc-summary-request-status,
+.dsc-session-summary .dsc-summary-job-state {
+  flex: none;
+  max-width: 44%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dsc-session-summary .dsc-summary-job-time { flex: none; font-variant-numeric: tabular-nums; }
+.dsc-session-summary .dsc-summary-job-attention { color: var(--cx-warning); }
+.dsc-session-summary .dsc-summary-request-detail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px 4px 30px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--cx-text-2);
+  overflow-wrap: anywhere;
+}
+.dsc-session-summary .dsc-summary-request-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 2px 8px 4px 30px;
+}
+.dsc-session-summary .dsc-summary-inline-action {
+  max-width: 100%;
+  padding: 2px 8px;
+  border: 1px solid var(--cx-border-l1);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cx-text-2);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+.dsc-session-summary .dsc-summary-inline-action:hover { background: var(--cx-hover); color: var(--cx-text); }
+.dsc-session-summary .dsc-summary-inline-action:disabled { color: var(--cx-text-3); cursor: default; }
+.dsc-session-summary .dsc-summary-command {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--cx-code-bg, var(--cx-hover));
+  font-family: var(--cx-font-mono, ui-monospace, monospace);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.dsc-session-summary .dsc-summary-request-confirm {
+  margin: 4px 0;
+  padding: 4px 0 6px;
+  border-radius: 8px;
+  background: var(--cx-hover);
+}
+.dsc-session-summary .dsc-summary-request-notice { padding-inline-start: 30px; }
+.dsc-session-summary .dsc-summary-reviewer + .dsc-summary-reviewer::before { content: ' · '; }
+.dsc-session-summary .dsc-summary-job-output {
+  margin: 0 6px 6px 30px;
+}
+.dsc-session-summary .dsc-summary-job-output [data-terminal] {
+  max-height: 288px;
+  overflow: auto;
+  border: 0.5px solid var(--cx-border-l1);
+  border-radius: 8px;
+  font-family: var(--cx-font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  line-height: 18px;
+}
+.dsc-session-summary .dsc-summary-job-terminal-fallback {
+  max-height: 288px;
+  overflow: auto;
+  margin: 0;
+  padding: 6px 8px;
+  border: 0.5px solid var(--cx-border-l1);
+  border-radius: 8px;
+  font: 12px/18px var(--cx-font-mono, ui-monospace, monospace);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.dsc-session-summary .dsc-summary-job-error { color: var(--cx-danger, var(--cx-warning)); }
+
+.dsc-session-summary .dsc-summary-request-input {
+  flex: 1 1 120px;
+  min-width: 0;
+  height: 24px;
+  padding: 2px 8px;
+  border: 1px solid var(--cx-border-l1);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cx-text);
+  font: inherit;
+  font-size: 12px;
+}
+.dsc-session-summary .dsc-summary-request-input:focus-visible {
+  outline: 1px solid var(--cx-border-l3);
+  outline-offset: 1px;
+}
