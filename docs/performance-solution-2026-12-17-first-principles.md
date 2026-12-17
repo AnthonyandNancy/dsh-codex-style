@@ -5,6 +5,8 @@
 > **目标插件：** `@anthony/dsh-codex-style` `0.6.0`。  
 > **宿主基线：** 仓库已有正式性能门禁固定在 DSH `0.3.0-rc.2`；本次同时只读核查了本机安装的 DSH `0.3.0-rc.3` ASAR 源码。**不同宿主版本的结果不能混比。**  
 > **范围：** 汇总六个调研方向、第一性原理归因、纯高亮式流式揭示的已确认实现与设置页开关设计、外部仓库核实、跨领域对照、二/三阶影响、已确认的分阶段方案与验收门槛。本文不修改产品源码、构建产物、CSS、测试、profile 或已安装宿主。
+>
+> **本次修订（2026-12-17）：** 将原“推荐方案”改为“已确认方案”；将纯高亮式流式揭示改为已确认并设为默认模式（`streamingHighlightReveal` 默认 `true`），新增插件设置页开关、DSH volatile 配置持久化、双引擎互斥热切换、旧宿主/浏览器能力回退，以及 ON/OFF 性能差量验收合同；裁剪式平滑转为 OFF 兼容路径。
 
 ---
 
@@ -353,7 +355,7 @@ configForms 表单快照
   - 挂载高亮专属样式表（8 档步进规则，带 `data-dsc-reveal-highlight-steps`）；
   - 创建 `CSS.highlights` 条目、文本快照/范围状态、流式根观察与帧任务；
   - 在 `document.body` 写入模式标记 `data-dsc-stream-reveal="highlight"`；
-  - 返回幂等 `dispose()`：取消帧/定时器、断开观察器与监听、清空并移除所有 `CSS.highlights` 条目、移除专属样式、清除自身写入的属性/类/内联样式。
+  - 使用带插件命名空间的高亮名（例如 `dsc-reveal-step-0..7`）；返回幂等 `dispose()`：取消帧/定时器、断开观察器与监听、**只清空并移除自己注册的 `CSS.highlights` 条目（绝不触碰其他插件的高亮名）**、移除专属样式、清除自身写入的属性/类/内联样式。
 - `mountBodySmoothing(bus)` 仅在 OFF 时创建，保留优化后的裁剪引擎；返回幂等 `dispose()`：取消 rAF/唤醒定时器、移除裁剪层与裁剪类、恢复容器原 `max-height`/内联样式、移除观察器/监听并删除状态。
 - 其他正文效果（展开动画、思考标题、工具入场、消息折叠）不随该开关停用。
 
@@ -381,7 +383,7 @@ configForms 表单快照
 | `body[data-dsc-stream-reveal]` | `highlight` | `smooth` |
 | 高亮专属样式表/`CSS.highlights` 条目 | 存在，随流式段更新；切 OFF 后全部消失 | 不存在；条目数为 0 |
 | 流式裁剪层 / `.dsc-body-smooth-clip` / `max-height` 写入 | 不存在、写入为 0 | 按裁剪引擎路径存在/写入 |
-| 流式文本 Range/`getClientRects` 几何定位调用 | 0（高亮只看文本快照/高亮范围） | >0（按需定位光标） |
+| 用于光标定位的 `Range.getClientRects`/`getBoundingClientRect` 布局测量调用 | 0（高亮只用文本快照与范围） | >0（按需定位光标） |
 | 活跃 rAF/观察器/监听 | 仅高亮引擎一套 | 仅裁剪引擎一套 |
 | 切换后的旧引擎活动 | 立即为 0 | 立即为 0 |
 
@@ -970,37 +972,41 @@ configForms 表单快照
 
 ## 6. 系统级二阶、三阶影响与取舍
 
-| 候选 | 直接效果 | 二阶影响（跨模块/用户行为） | 三阶影响（复杂度/长期维护） | 决策 |
+| 机制/方案 | 直接效果 | 二阶影响（跨模块/用户行为） | 三阶影响（复杂度/长期维护） | 决策 |
 |---|---|---|---|---|
 | 左侧树全量真虚拟化 | DOM 行数恒定 | 拖拽跨窗口、Tab/焦点、右键菜单锚定、滚动恢复、展开/编辑/重命名状态都要 pin；可访问性语义变化 | 多模式（树/平铺/搜索/置顶）长期维护成本高 | **不做默认**；仅无界模式分块窗口化 |
-| 左侧树 CSS 跳过 + 增量数据 | 降低布局/绘制/渲染 | 不影响 Tab/焦点/拖拽；不减少 DOM/内存；相对时间/完成未读仍须更新 | 低到中；需行高与 containment 回归 | **优先** |
-| 宿主聊天行 CSS 跳过 + 高度缓存 | 长会话回看/切会话省布局与绘制 | 与正文平滑、消息折叠、tooltip、页内查找、焦点互有边界；估错高度会跳滚动条 | 中；耦合宿主行键/高度决定因素；宿主虚拟化后需退场 | **推荐先做，严格排除/门控** |
+| 左侧树 CSS 跳过 + 增量数据 | 降低布局/绘制/渲染 | 不影响 Tab/焦点/拖拽；不减少 DOM/内存；相对时间/完成未读仍须更新 | 低到中；需行高与 containment 回归 | **已确认（Phase 3）** |
+| 宿主聊天行 CSS 跳过 + 高度缓存 | 长会话回看/切会话省布局与绘制 | 与正文平滑、消息折叠、tooltip、页内查找、焦点互有边界；估错高度会跳滚动条 | 中；耦合宿主行键/高度决定因素；宿主虚拟化后需退场 | **已确认（Phase 3），严格排除/门控** |
 | 插件卸载/池化宿主 React 聊天行 | 看似最省 DOM | 破坏 React reconciliation、事件、焦点、选区、IME、portal | 极高且不可控 | **明确禁止** |
-| 共享帧调度 + 增量几何 + 慢帧降级 | 降低每帧测量/强制布局/长任务 | 调度器成为公共依赖；读写阶段必须严格；离屏补全体验需定义 | 中高；需统一注册/取消/虚拟时钟测试 | **推荐分步落地** |
-| 纯高亮式流式揭示 | 移除布局写入和 Range 测量 | 改变揭示节奏、滚动跟随、块级动画、视觉标识；选区/查找/辅助技术需重验 | 中；双路径/API/色彩发布/范围管理 | **独立 UX 决策，不作为默认优化** |
-| 图片视口懒加载 + 有界租约缓存 | 降网络/解码/内存/首屏 | 快滚可能短暂占位；缓存失效、URL 所有权错误会导致裂图或泄漏 | 中；需滚动轨迹和泄漏测试 | **高优先级** |
-| 右侧缓存 + 单飞刷新 + 能力缓存 | 减重复 RPC、降流式期间开销 | 可能短期显示旧摘要；需事件失效与连接代次校验 | 中；引用计数与资源账本要长期执行 | **推荐** |
+| 共享帧调度 + 增量几何 + 慢帧降级 | 降低每帧测量/强制布局/长任务 | 调度器成为公共依赖；读写阶段必须严格；离屏补全体验需定义 | 中高；需统一注册/取消/虚拟时钟测试 | **已确认（Phase 2）**；同时服务 ON/OFF 两套揭示引擎 |
+| 纯高亮式流式揭示 | 移除裁剪布局写入与 Range 测量；默认 ON | 改变揭示节奏、滚动跟随、块级动画、视觉标识；选区/查找/辅助技术需重验；关闭开关保留原动画 | 中；双引擎/API/色彩发布/范围管理/两套回归 | **已确认（Phase 2，默认 ON）**；由设置页开关控制，OFF 回退裁剪平滑 |
+| 设置页开关 + 双引擎热切换 | 用户持久化选择 ON/OFF，无刷新生效；两条真实性能路径互斥 | 保存失败/旧宿主/浏览器不支持必须明确回退；切换不能重放、闪烁或丢滚动位置 | 中；需 revision 保护、幂等 disposer、性能差量合同与多状态测试 | **已确认（Phase 1 配置/UI + Phase 2 引擎绑定）** |
+| 图片视口懒加载 + 有界租约缓存 | 降网络/解码/内存/首屏 | 快滚可能短暂占位；缓存失效、URL 所有权错误会导致裂图或泄漏 | 中；需滚动轨迹和泄漏测试 | **已确认（Phase 1）** |
+| 右侧缓存 + 单飞刷新 + 能力缓存 | 减重复 RPC、降流式期间开销 | 可能短期显示旧摘要；需事件失效与连接代次校验 | 中；引用计数与资源账本要长期执行 | **已确认（Phase 1）** |
 | 整体移植外部 engine/选择器编译器 | 一次获得成熟设施 | 构建/宿主版本/行为契约冲突，行为面扩大 | 极高；上游演进 + 本地适配双重负担 | **不采用** |
 
 ### 跨模块关键联动
 
-- **正文平滑 × 聊天行跳过：** 流式根必须排除在跳过外；行从流式结束到可跳过需要等待状态稳定（如平滑释放/无未揭示缓冲）。
+- **流式揭示引擎（ON 高亮 / OFF 裁剪）× 聊天行跳过：** 流式根必须排除在跳过外；行从流式结束到可跳过需要等待状态稳定（如平滑释放/无未揭示缓冲）。
 - **消息折叠 × 聊天行跳过：** 用户行依赖 `scrollHeight` 判断折叠；不能标记跳过；折叠动画期间不能切换 containment。
 - **图片槽位 × 行跳过/懒加载：** 图片必须在离屏行不加载；行恢复时按视口触发；占位框不能依赖已加载图片尺寸。
 - **右侧摘要 × 流式更新：** 摘要打开时 Projector/Composer 观察器不得成为另一个全量消费者；能力校验 O(1)，数据刷新单飞/节流。
+- **揭示模式开关 × 设置表单/运行时：** 配置值以 Host 接受并回流的 form snapshot 为唯一事实来源；ON/OFF 引擎必须原子切换且互斥；保存失败不切引擎；旧宿主或无 Highlight API 时回退 OFF。
 - **侧栏标题测量 × 共享帧调度：** 标题测量批处理必须保留当前溢出阈值和动画时点，不能被“统一调度”延后到可见交互之后。
 - **宿主升级：** 所有对宿主 DOM 标记/结构的假设都要通过版本/签名门控；未知宿主版本 fail-closed，不启用高风险优化。
 
 ---
 
-## 7. 汇总方案：所有权分层的工作集治理
+## 7. 已确认方案：所有权分层的工作集治理
+
+以下方案、优先级与阶段均已确认；Phase 0–4 是实施顺序与质量门，不再作为待批准候选。只有“宿主侧 React 虚拟化/块级虚拟化”需按宿主排期协同推进。
 
 ### 7.1 五根支柱
 
 1. **所有权分层**：宿主 React 聊天行不卸载；插件自有树/菜单/浮层才可真窗口化；图片和 URL 按资源所有权释放。
 2. **增量派生**：侧栏索引、摘要 facts/能力校验、图片 key 状态按变化 key 维护，成本 O(delta)。
 3. **视口有界渲染**：宿主聊天行先做 CSS 布局/绘制跳过 + 精确高度缓存；插件无界列表做分块窗口化；图片按视口懒加载。
-4. **单帧预算调度**：共享观察总线和 read→scroll→write 帧管线；流式平滑改为增量几何、可见性驱动和慢帧降级；语义事件不延迟。
+4. **单帧预算调度与双揭示模式**：共享观察总线和 read→scroll→write 帧管线；**默认 ON 纯高亮揭示**，**OFF 裁剪兼容路径**保持增量几何/可见性/慢帧降级；设置页开关持久化并热切换两套互斥引擎；语义事件不延迟。
 5. **最窄生命周期与有界缓存**：插件代/会话/面板/行四级作用域；单飞刷新、事件失效、代次校验、LRU 与确定性释放，资源账本测试守住。
 
 ### 7.2 分阶段路线
@@ -1008,19 +1014,20 @@ configForms 表单快照
 | 阶段 | 内容 | 为什么现在做/不做 | 退出条件 |
 |---|---|---|---|
 | **Phase 0：基线与门禁** | 分别固定 rc.2 与 rc.3；补齐长会话流式、侧栏平铺/搜索、图片长会话、摘要反复开关/切会话、100 次开关资源计数；沿用动作级 marks、随机顺序、A/A、冷/热分层 | 过去负对照和 HOLD 证明测量协议本身会制造假信号 | 原始 JSONL 可复核、环境指纹完整、场景稳定；未达基线不改产品 |
-| **Phase 1：插件自有热路径治理** | 摘要 projector 能力缓存；收窄 composer 观察器；`refreshProjections` 单飞/TTL/事件失效；Jobs 清理拆分；图片懒加载、去重、会话有界缓存、`baseBytes`/URL 释放、recall 索引、手绘线性化 | 全部归插件所有、根因明确、跨模块风险低；源码已证明存在无界/重复工作 | 关闭面板/切会话资源回基线；流式期间摘要额外读取 O(1)；长会话未滚动时图片请求≈0；无视觉/交互回归 |
-| **Phase 2：共享运行时脊柱** | 观察总线按目标预筛选；统一 rAF read→scroll→write；平滑改为文本增量偏移/行盒缓存；可见性驱动、活跃根/每帧预算、慢帧降级；不增加 token 延迟 | 解决流式测量/读写放大，但需本地 trace 证明收益并保护现有动画 | 流式帧 p95/p99、长任务、强制布局、脚本时间改善；揭示/跟随/折叠/减少动效不退化 |
+| **Phase 1：插件自有热路径治理与设置通道** | 摘要 projector 能力缓存；收窄 composer 观察器；`refreshProjections` 单飞/TTL/事件失效；Jobs 清理拆分；图片懒加载、去重、会话有界缓存、`baseBytes`/URL 释放、recall 索引、手绘线性化；Host `Config.streamingHighlightReveal`（volatile，默认 true）、`plugins.bundle.config` 设置卡开关、`configForms` 订阅源与引擎控制器接口 | 全部归插件所有、根因明确、跨模块风险低；先建立真实持久化热更新通道，避免把开关做成纯 UI 假状态 | 关闭面板/切会话资源回基线；长会话未滚动时图片请求≈0；设置写入/失败/持久化用例通过；`form.set` 值能实时送达模式源；无视觉/交互回归 |
+| **Phase 2：共享运行时脊柱与已确认双揭示模式** | 观察总线按目标预筛选；统一 rAF read→scroll→write；**已确认纯高亮引擎（默认 ON）** + **OFF 裁剪兼容路径**（文本增量偏移/行盒缓存）；ON/OFF 双引擎原子热切换；可见性驱动、活跃根/每帧预算、慢帧降级；不增加 token 延迟 | 纯高亮已确认为默认揭示实现且由设置开关控制；共享调度解决流式测量/读写放大；必须同时保护 ON 新语义与 OFF 旧语义 | ON 流式路径裁剪写入/`Range` 测量为 0；OFF 高亮规则/注册表为 0；设置页开关无需重载即切换且在流式中不重放/不闪；流式帧 p95/p99、长任务、强制布局、脚本时间有可复核改善；揭示/跟随/折叠/减少动效回归通过 |
 | **Phase 3：有界渲染与局部窗口化** | 聊天行 `content-visibility` + 高度缓存（D90 思路）；侧栏增量索引/状态分片/CSS 跳过；模型选择器分块自然流窗口化；仅无界树模式启用真窗口化 | 在降低单位工作后，再看离屏 DOM/布局成本是否仍为主瓶颈 | 长会话切换/回看，1k–5k 会话平铺/搜索有稳定改善；焦点、拖拽、菜单、查找、滚动锚点全部通过 |
-| **Phase 4：上游与独立 UX 决策** | 推动宿主 React 级聊天行/块虚拟化；检测到后插件自动退场；另行评估纯高亮式揭示、巨型 Diff 分片、块级虚拟化 | 真正解决 DOM/React 内存与超大块成本需要宿主所有权；纯高亮属于行为变化 | 宿主契约、UX 批准、独立回退方案齐备后再推进 |
+| **Phase 4：上游宿主能力与超大内容治理** | 推动宿主 React 级聊天行/块虚拟化；检测到后插件自动退场；巨型 Diff 分片、超长回答块级虚拟化、代码字体度量稳定性 | 真正解决 DOM/React 内存与超大块成本需要宿主所有权；纯高亮已不再属于待决策项 | 宿主契约、独立回退方案齐备后按宿主排期推进；插件检测到宿主虚拟化会自动退出自己的跳过逻辑 |
 
-### 7.3 建议的第一批切口
+### 7.3 已确认的第一批实施切口
 
 按“确定性 × 低风险 × 所有权清晰”排序：
 
 1. **右侧摘要：** Projector 能力扫描缓存、Composer 观察器收窄、`refreshProjections` 单飞/TTL/事件失效、Jobs 清理拆分。
 2. **图片：** 视口懒加载、加载去重、会话有界缓存、`baseBytes`/object URL 释放、recall 反向索引/按需、手绘缓冲线性化。
-3. **流式总线与帧调度：** 观察目标预筛选、单帧读写阶段、`dscBodyCharRect` 增量替代、可见性与慢帧降级。
-4. **随后根据 trace：** 聊天行 CSS 跳过 + 高度缓存；侧栏增量索引/状态边界 + CSS 跳过；模型选择器窗口化；无界侧栏模式窗口化。
+3. **设置与双引擎控制骨架：** `streamingHighlightReveal` volatile 配置、设置页 Switch、`configForms` 单源订阅、幂等引擎控制器与模式标记。
+4. **流式揭示与调度（Phase 2）：** 纯高亮默认引擎（文本差异/高亮范围/慢帧让步）、OFF 裁剪兼容路径、ON/OFF 原子热切换与性能差量测试；共享观察总线与单帧读写管线。
+5. **随后按 Phase 3 门禁：** 聊天行 CSS 跳过 + 高度缓存；侧栏增量索引/状态边界 + CSS 跳过；模型选择器窗口化；无界侧栏模式窗口化。
 
 ### 7.4 明确不做
 
@@ -1031,6 +1038,8 @@ configForms 表单快照
 - 不用累计 CDP `TaskDuration` 或单次合成帧裁决产品取舍。
 - 不重复已 HOLD 且无稳定证据的 B1/B2/D2 式微优化。
 - 不在后台轮询已关闭的右侧面板，不让缓存绕过失效与连接代次校验。
+- 不把纯高亮开关做成只改 UI/样式而不切换引擎的假开关；不允许 ON/OFF 两套引擎同时运行。
+- 不用 `localStorage`、刷新页面或重启插件代替 DSH `configForms` 的持久化与热更新。
 
 ### 7.5 回退与开关策略
 
@@ -1039,7 +1048,7 @@ configForms 表单快照
   - 行跳过与高度缓存；
   - 侧栏窗口化；
   - 共享帧调度；
-  - 纯高亮揭示（如评审）。
+  - 纯高亮揭示：由插件设置页开关控制，ON 纯高亮（默认）/ OFF 裁剪兼容；Host 保存失败保持当前模式；无 Highlight API 或旧宿主自动回退 OFF。
 - 失败时恢复上一路径，不用额外固定等待或降级动画掩盖回归。
 - 不把回退依赖放入全局共享状态；缓存结构不应成为其他模块硬依赖。
 
@@ -1055,14 +1064,33 @@ configForms 表单快照
   - 每 10 秒 >50ms 长任务总时长与最大长任务；
   - 强制样式/布局次数（CDP trace / PerformanceObserver 归因）；
   - 每帧脚本时间、RAF 回调数；
-  - 正常负载下揭示节奏、跟随偏移、滚动锚定和动画时点不变；
+  - 分别验收两种已确认模式：ON（纯高亮）新揭示语义稳定，无历史重放/闪烁/选区问题；OFF（裁剪兼容）原揭示节奏、跟随偏移、滚动锚定和动画时点不变；
+  - ON/OFF 切换后实际引擎与配置一致，切换不重载、不重放、不闪、不丢滚动位置；
   - 过载时降级规则可预测，无累积队列导致的持续落后。
 - **长会话与列表：**
   - 切换会话可交互时间、离屏布局耗时；
   - 1k/5k 会话平铺/搜索的提交数、DOM 行数、长任务；
   - 滚动条锚定误差、离屏回滚、焦点/拖拽/菜单/页内查找可达性。
 
-### 8.2 图片与面板资源指标
+### 8.2 揭示模式开关与性能差量
+
+- **设置页链路：**
+  - 开关位于现有插件设置卡，值直接来自 `configForms.get('ui-skin-codex-style')` 快照；
+  - 安装版夹具先确认真实表单快照 `value` 中出现 `streamingHighlightReveal`，并与 `notifications`/`notificationRetentionDays` 同表单、可独立写入；
+  - 仅在 `ready && writable`、无同字段 pending、浏览器能力可用时可操作；
+  - `form.set('streamingHighlightReveal', next)` 成功后才切换实际引擎；`false`/抛错时显示错误且不切引擎；
+  - 重启/重载后持久化值保持；不使用 `localStorage`；旧宿主无配置表单时明确回退 OFF。
+- **引擎互斥与热切换：**
+- ON 时：活跃揭示引擎为 `highlight`，存在高亮专属样式与 `CSS.highlights` 条目；裁剪层、裁剪类、`max-height` 写入、用于光标定位的 `Range.getClientRects`/`getBoundingClientRect` 布局测量调用均为 0；高亮引擎的 rAF/观察器/监听仅一套；
+  - OFF 时：活跃揭示引擎为 `smooth`；`CSS.highlights` 条目、高亮专属样式、高亮观察器/帧任务均为 0；仅裁剪引擎一套；
+  - 流式进行中 OFF→ON、ON→OFF、连续切换 100 次：旧引擎调用立即停止、新引擎下一次追加生效；当前文本不重放、不闪、不丢滚动位置；无残留 rAF/观察器/监听/样式/裁剪 DOM；
+  - 快速连续切换与迟到回调由 generation/幂等 disposer 丢弃，不能修改新引擎状态。
+- **性能差量：**
+  - 同一构建、同一 fixture、同一内容与视口，用 ON/OFF 两个独立浏览器上下文/进程分别采样；空闲无流式时不作为性能差证据；
+  - ON 相对 OFF 必须体现布局耦合减少：流式期间裁剪/几何调用为 0，强制布局/长任务/帧 p95/p99 按预期方向改善且不出现回归；
+  - 若 ON 无可重复净收益、或反而更差，视为该纯高亮实现未达验收，必须修复或回退，不得保留“名义性能开关”。
+
+### 8.3 图片与面板资源指标
 
 - 含 N 张图片长会话，在未滚动前：
   - `loadImage` / fetch 请求数接近 0（仅有视口缓冲范围）；
@@ -1078,32 +1106,35 @@ configForms 表单快照
   - 流式期间 Projector 能力扫描为 O(1) 或仅在结构变化时发生；
   - 同一 session 并发刷新为 1，旧代次响应不落地。
 
-### 8.3 行为不变量
+### 8.4 行为不变量
 
 必须保持：
 
 - 可见 DOM 顺序、class、文案、ARIA、焦点顺序、快捷键、Escape 关闭；
 - 宿主 `openSession`、归档、置顶、排序、拖放、重命名、分叉等调用次数/参数/顺序；
-- 消息折叠、思考/工具展开、正文揭示与减少动效语义；
+- 消息折叠、思考/工具展开语义；OFF 模式保留原裁剪揭示与动画时点；ON 模式符合已确认的“立即占位 + 新字符淡入 + 块级 CSS 淡入”语义；两种模式均保持减少动效、隐藏停帧；
+- 插件设置页开关、Host 持久化配置、运行时实际引擎三者一致；写入失败不改变实际引擎；
 - 图片批注准备、恢复、同步、清除、重试与 token 快照行为；
 - 侧栏滚动位置、悬浮/菜单锚点、键盘/读屏可达性；
 - 聊天区滚动跟随、选区、复制、IME 与页内查找（尤其行跳过上线后）。
 
-### 8.4 测量协议
+### 8.5 测量协议
 
 - 每个动作独立记录 marks：`click/pointerdown → stateUpdate → commit → firstDomVisible → firstVisibleFrame → animationSettled`；
 - 至少 20 个配对样本用于最终裁决；5 个样本只做 smoke；
 - 随机化 arm 顺序、记录 seed；A/A 至少占 25%；
 - 冷启动与热状态分开，共享浏览器与独立 browser process 分开；
+- ON/OFF 性能对照必须使用同一构建、同一 fixture、独立上下文/进程，不跨构建比较；
+- 揭示引擎、裁剪层、高亮范围等资源计数只存在于测试夹具插桩，不向生产代码暴露调试 getter；
 - 使用中位数、MAD 或 bootstrap 95% 区间；不使用固定 4/5 方向作为唯一门槛；
 - 保存原始 JSONL、环境/ASAR/bundle SHA、fixture 规模与 arm 顺序；
 - 禁止将累计 CDP 指标当主要用户指标，禁止从大量指标中挑选最负的一项。
 
-### 8.5 GO / HOLD / REJECT
+### 8.6 GO / HOLD / REJECT
 
 - **GO：** 主要指标方向稳定、与 A/A 噪声分离；至少一个归因指标同方向；行为/焦点/动画/滚动/资源全通过；负对照无稳定退化。
 - **HOLD：** 仅累计任务下降但用户主指标无变化；A/A 覆盖差值；缺少动作级 trace；无稳定因果信号。
-- **REJECT：** 焦点/滚动/动画/选择/输入/挂载行为差异，或资源泄漏、错误语义、跨模块回归。
+- **REJECT：** 焦点/滚动/动画/选择/输入/挂载行为差异，资源泄漏、错误语义、跨模块回归；ON/OFF 引擎重叠、开关未改变真实性能路径、切换重放/闪烁，或设置保存失败却切换了引擎。
 
 ---
 
@@ -1113,7 +1144,8 @@ configForms 表单快照
 |---|---|---|---|
 | 宿主 DOM/行结构或键语义变化 | 行高缓存错误、跳过规则失效、tooltip/折叠被裁剪 | 版本/签名门控；未知宿主 fail-closed；规则数据驱动 | 宿主升级、行键/分组属性变化、宿主引入虚拟化 |
 | 宿主聊天窗口化 | 插件行跳过重复/冲突 | 检测原生虚拟化标记后自动停用插件跳过 | 宿主发布原生窗口化或行卸载能力 |
-| 纯高亮揭示的 UX/API 风险 | 动画节奏、滚动、选区、查找、屏幕阅读器变化；浏览器 API 差异 | 独立开关/实验；保留裁剪式回退；窄选择器与预算 | 产品接受新揭示语义且本地 trace 证明收益；浏览器 API 变更 |
+| 纯高亮揭示的 UX/API 风险 | 动画节奏、滚动、选区、查找、屏幕阅读器变化；浏览器 API 差异 | 设置页开关（默认 ON / OFF 裁剪兼容）；按需挂载/卸载高亮规则；窄选择器 + 活跃段/慢帧预算；能力回退 OFF | 浏览器 API 变更；ON/OFF A/B 无可重复净收益或回归；默认值或设置文案调整 |
+| 揭示模式开关与双引擎切换 | 假开关、半切换、引擎重叠、保存失败状态不一致、切换闪烁/重放 | Host volatile `Config` + `configForms` revision 保护；以接受值为唯一事实来源；单控制器 + 幂等 disposer + generation；原子拆除/安装与基线；专项测试 | 宿主 `configForms`/loader 契约变化；新增配置窗口或多端同步需求；引擎生命周期变化 |
 | 缓存与引用计数 | 旧数据、裂图、泄漏或误释放共享 host 资源 | 事件失效 + 代次 + 有界 LRU + 租约 + 资源账本测试 | 新缓存消费者、连接/绑定生命周期变化 |
 | 共享帧调度成为公共依赖 | 单任务拖慢全页；延迟影响交互 | 读/写阶段、时间片、取消、错误隔离、`beforePaint` 约束 | 任务预算/阈值调整；新增需同帧语义的功能 |
 | 外部仓库跟进 | 机制演进快、版本假设迁移 | 只借机制并写本地契约测试；保留 MIT 声明 | 外部仓库相关 ADR/模块变化或宿主版本迁移 |
@@ -1131,13 +1163,18 @@ configForms 表单快照
 - [`2026-12-15-codex-local-rendering-design.md`](superpowers/specs/2026-12-15-codex-local-rendering-design.md)：非流式局部渲染与换序设计。
 - [`2026-12-17-codex-local-rendering-root-cause-solution-design.md`](superpowers/specs/2026-12-17-codex-local-rendering-root-cause-solution-design.md)：rc.2 负对照、动作级测量、条件产品方案。
 - [`2026-12-15-codex-local-rendering-index.md`](superpowers/plans/2026-12-15-codex-local-rendering-index.md)：执行记录与 GO/HOLD 判定。
+- [`2026-12-09-codex-session-notifications-implementation-plan.md`](plans/2026-12-09-codex-session-notifications-implementation-plan.md)：`plugins.bundle.config` 设置卡、可选 `configForms` 订阅与 `.volatile()` 热更新的既有实现先例。
+- [`2026-12-11-codex-notification-coverage-read-all-retention-implementation-plan.md`](plans/2026-12-11-codex-notification-coverage-read-all-retention-implementation-plan.md)：新增 volatile 配置字段、`form.set` revision 保护与持久化/热更新验收先例。
 
 ### 10.2 本地源码索引
 
 | 文件 | 关键点 |
 |---|---|
-| `src/body.js` | `createMutationBus`（约 356 行）、`mountBodySmoothing`（约 463 行）、`dscBodyCharRect`（约 295 行）、`paintClipUnit`（约 620 行）、`frameMs`（约 188 行）、`syncStates` 全文查询（约 806 行） |
-| `src/client.js` | `createTitleMeasurementBus`（约 1139 行）、`SessionRowStatus`（约 1635 行）、`makeWorkspaceTree`（约 1641 行）、全量派生（约 1884–1940 行）、`visible.map`/`children.slice`（约 2246、2358–2380 行）、模型全量渲染（约 2842–2846 行） |
+| `src/body.js` | `createMutationBus`（约 356 行）、`mountBodySmoothing`（约 463 行）、`dscBodyCharRect`（约 295 行）、`paintClipUnit`（约 620 行）、`frameMs`（约 188 行）、`syncStates` 全文查询（约 806 行）、`mountCodexBody`（约 1709 行）；双引擎控制器将接管此处静态 `mountBodySmoothing` 挂载 |
+| `src/client.js` | `createTitleMeasurementBus`（约 1139 行）、`SessionRowStatus`（约 1635 行）、`makeWorkspaceTree`（约 1641 行）、全量派生（约 1884–1940 行）、`visible.map`/`children.slice`（约 2246、2358–2380 行）、模型全量渲染（约 2842–2846 行）、`registerArchiveSettings`（约 50 行）与 `mountCodexBody` 调用边界 |
+| `src/host.mjs` | 导出 `Config`；现有 `notifications`/`notificationRetentionDays` 使用 `.volatile()`；新增 `streamingHighlightReveal: boolean.default(true).volatile()` 的位置 |
+| `src/notifications.js` | `createSystemNotificationsFormSource`（约 12 行）通过可选 `ctx.inject(['configForms'])` 获取 `configForms.get('ui-skin-codex-style')`；`SystemNotificationsRow` 演示 `form.set`、pending/error 与订阅快照模式 |
+| `cordis.patch.yml` | 插件 bundle 条目 id 为 `ui-skin-codex-style`，与 `configForms.get('ui-skin-codex-style')` 命名空间一致 |
 | `src/chrome.js` | `reuseActiveOrders`（约 712 行）、`makeSidebarChrome`（约 726 行）、`receiveActiveOrders`（约 891 行）、`h(Tree, ...)`（约 999 行） |
 | `src/session-summary.js` | `createSummaryFactsProjector`（约 472 行）、能力扫描（约 714–723 行）、`createSummaryNativeCapabilities`（约 911 行）、`watchSessionSummaryScope`（约 1686 行）、`useSummaryComposer`（约 1774 行）、`SummaryJobsSection`（约 2860 行）、`refreshProjections` 调用（约 3075、3133 行） |
 | `src/image-annotations-integration.js` | runtime targets/recall 状态（约 300 行）、全表 hydrate（约 494 行）、recall 调度（约 507 行）、原图读取与 `baseBytes`（约 885–932 行）、历史图片挂载加载（约 1436–1483 行） |
@@ -1149,6 +1186,7 @@ configForms 表单快照
 - `@deepseek-ai/dsh-client-ui-chat/lib/client.js`：`ChatView` 对全部已加载 `entries` 做 `entries.map(...)`；仅 `TurnNavigatorRail` 使用 `useVirtualizer`；无转写行 `content-visibility`。
 - `@deepseek-ai/dsh-client-ui-primitives/lib/client.js`：`IncrementalMarkdownParser`、`StreamingRenderer`、`StreamingHighlightSession`、`useViewportHighlighting`、`FenceCodeBlock`、Diff 围栏解析/高亮。
 - `@deepseek-ai/dsh-client-ui-workspace/lib/client.js`、`dsh-client-ui-sidebar`、`dsh-client-ui-sidebar-right`：核查宿主侧栏/右侧面实现边界。
+- `@deepseek-ai/dsh-client-ui-plugin-manager/lib/client.js`：`plugins.bundle.config` 页面槽位与 `configForms` 注入；`@deepseek-ai/dsh-client-ui-settings/lib/client.js`：`ConfigFormController.set` 经 `remote.settings.mutate` + `mirror.acceptView` 更新订阅快照；`@deepseek-ai/cordis-plugin-loader`：`.volatile()` 字段变化发 `loader/volatile-update` 而不重载插件。
 
 ### 10.4 外部仓库参考（`Nwflower/dsh-claude-style`，HEAD `ad9523f`）
 
@@ -1165,6 +1203,7 @@ configForms 表单快照
   - `packages/engine/src/{bus,frame,scheduler,size-bus}.ts`
   - `packages/client/src/features/row-skip/{row-skip.ts,row-heights.ts,row-skip.css}`
   - `packages/client/src/features/chat-reveal/{chat-reveal,reveal-engine,reveal-diff,reveal-paint,reveal-params}.ts`
+  - `packages/client/src/features/chat-reveal/{chat-reveal.settings.ts,motion-engine.ts}`：偏好驱动的引擎挂载/卸载先例
   - `packages/client/src/features/chat-follow/{stream-arrival,stream-slide}.ts`
   - `packages/client/src/features/model/sub-menu-list.ts`
   - `packages/client/src/features/session-panel/{panel-poller,wake-throttle}.ts`
