@@ -823,6 +823,23 @@ test('chat row skipping caches measured heights, preserves exclusions, and relay
   assert.equal(initial.hiddenMarked, false);
   assert.equal(initial.nestedMarked, false);
 
+  const hiddenStyles = await page.evaluate(() => {
+    const row = window.rowFixtures.answer;
+    const visible = getComputedStyle(row).contentVisibility;
+    row.setAttribute('data-turn-process-hidden', '');
+    const processHidden = getComputedStyle(row).contentVisibility;
+    row.removeAttribute('data-turn-process-hidden');
+    row.setAttribute('hidden', 'until-found');
+    const untilFound = getComputedStyle(row).contentVisibility;
+    row.removeAttribute('hidden');
+    return { visible, processHidden, untilFound };
+  });
+  assert.equal(hiddenStyles.visible, 'auto', 'visible laid-out row keeps row-skip optimization');
+  assert.notEqual(hiddenStyles.processHidden, 'auto', 'row skip must not apply while whole-turn process hiding is requested');
+  assert.equal(hiddenStyles.untilFound, 'hidden', 'row skip must not override searchable hidden rows');
+  await page.waitForTimeout(50);
+  await page.waitForFunction(() => window.rowFixtures.answer.hasAttribute('data-dsc-chat-laid-out'));
+
   await page.evaluate(() => {
     const f = window.rowFixtures;
     f.answer.remove();

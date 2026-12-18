@@ -640,3 +640,63 @@ test('native conversation cards: adjacent disclosures and typed tool output stay
   assert.equal(await prompt.locator('[data-context-text]').textContent(),promptText,'unmount retains native content and state');
   assert.deepEqual(errors,[]);
 });
+
+test('external content-visibility optimization cannot defeat whole-turn fold', { skip }, async t => {
+  const { page, errors } = await workStepsFixture(t);
+  await page.evaluate(() => { finish('completed'); });
+  await page.waitForFunction(() => document.querySelector('.dsc-body-turn__label')?.getAttribute('aria-expanded') === 'false');
+  const header = page.locator('.dsc-body-turn__label');
+  assert.equal(await header.getAttribute('aria-expanded'), 'false');
+
+  // 模拟 dsh-perf-boost 的长列表内容可见性优化：直接子项 auto/固定占位，
+  // 末尾 4 项 visible；两者都是作者规则，会覆盖 UA hidden="until-found" 的隐藏。
+  await page.evaluate(() => {
+    const style = document.createElement('style');
+    style.id = 'fixture-external-content-visibility';
+    style.textContent = [
+      '[data-slot="conversation.chat.flow"] > * { content-visibility: auto; contain-intrinsic-size: auto 40px; }',
+      '[data-slot="conversation.chat.flow"] > :nth-last-child(-n+4) { content-visibility: visible; }'
+    ].join('\n');
+    document.head.appendChild(style);
+  });
+  await page.waitForTimeout(100);
+
+  const readGroups = async () => page.evaluate(() =>
+    ['g', 'g2'].map(key => {
+      const group = document.querySelector(`[data-chat-group-key="${key}"]`);
+      const style = getComputedStyle(group);
+      return {
+        key,
+        hidden: group.getAttribute('hidden'),
+        visibility: style.contentVisibility,
+        height: group.getBoundingClientRect().height
+      };
+    })
+  );
+
+  for (const group of await readGroups()) {
+    assert.equal(group.hidden, 'until-found', `${group.key} keeps searchable hidden state`);
+    assert.equal(group.visibility, 'hidden', `${group.key} ignores external content-visibility while folded`);
+    assert.equal(group.height, 0, `${group.key} occupies no folded height`);
+  }
+
+  const finalAnswer = page.locator('[data-chat-node-key="a2"][data-chat-group-part="response"]');
+  assert.equal(await finalAnswer.isVisible(), true, 'external optimization cannot hide the final answer');
+
+  await header.click();
+  await page.waitForFunction(() => document.querySelector('.dsc-body-turn__label')?.getAttribute('aria-expanded') === 'true');
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('[data-chat-group-key="g"]').isVisible(), true, 'whole-turn expansion restores process group g');
+  assert.equal(await page.locator('[data-chat-group-key="g2"]').isVisible(), true, 'whole-turn expansion restores process group g2');
+
+  await header.click();
+  await page.waitForFunction(() => document.querySelector('[data-chat-group-key="g"]')?.getAttribute('hidden') === 'until-found');
+  await page.waitForTimeout(50);
+  for (const group of await readGroups()) {
+    assert.equal(group.hidden, 'until-found', `${group.key} returns to searchable hidden state`);
+    assert.equal(group.visibility, 'hidden', `${group.key} remains hidden under external optimization after refold`);
+    assert.equal(group.height, 0, `${group.key} occupies no height after refold`);
+  }
+  assert.equal(await finalAnswer.isVisible(), true, 'final answer remains visible after refold');
+  assert.deepEqual(errors, []);
+});
