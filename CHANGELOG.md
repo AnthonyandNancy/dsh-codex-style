@@ -2,18 +2,15 @@
 
 ## Unreleased
 
+- 删除插件摘要面板及其数据投影、Forge/activity/jobs 订阅和入口 Popover；摘要入口改为打开 DSH 原生 Session Panel，只转发同一会话头内的原生 toggle，并处理 overlay pointerdown 防双触发与焦点桥。旧 `/session-summary` 保留为空 Host 兼容入口，不再是默认可选组件。
+- DSH 原生 Session Panel 采用 Codex elevated surface、紧凑行、次要文字、HoverCard 详情、Forge 卡片表面、终端输出与焦点/悬停样式；不改变宿主宽度、停靠/让位、滚动条槽、空区段规则与 enter/exit 动画。
+- 删除最左侧独立导航轨、旧二级侧栏与空白「更多」主页面；一级宿主导航保留在常驻主侧栏，未固定面板、`技能` 与浏览/创建插件动作进入 Codex 右侧「更多」弹窗，支持首项对齐、视口夹取、键盘导航与宿主 pin/unpin 状态。
+- 移除浮动侧栏预览状态；品牌/通知/搜索、新聊天、一级导航与项目树在任意主面板下常驻，齿轮与 DSH 本体更新入口固定于侧栏底部并在侧栏折叠时隐藏。
 - 新增「流式正文纯高亮揭示」设置（默认开启，Host volatile 配置持久化）：开启时使用 CSS Custom Highlight 逐字淡入，正文立即占位且不进行裁剪/逐帧布局测量；关闭时恢复原裁剪式平滑。切换由互斥双引擎即时完成，OFF 移除高亮样式与注册表，其他插件 `CSS.highlights` 条目不受影响。
 - 流式正文新增共享帧调度器（read→write 两阶段、可取消、错误隔离）；OFF 裁剪路径缓存每单元文本节点索引，并在连续慢帧后进入降级加速排空。
 - 聊天转写离屏行采用 CSS `content-visibility: auto` 与 4096 LRU 精确高度缓存：仅已完成真实布局的非流式/非隐藏/非嵌套/非活动行参与；宽度稳定 140ms 后清缓存重排；不从 DOM 卸载宿主 React 节点。
 - 左侧会话树新增增量投影缓存（成员索引、行对象、排序/项目顺序按输入签名复用）与固定 30px 行的 CSS 跳过；不改变拖拽、置顶、归档、搜索、折叠和菜单语义。
 - 图片批注集成新增视口懒加载与有界租约缓存：历史图片在接近视口时才 `loadImage`/recall，同 key 加载 Promise 复用，targets/baseBytes/token 索引有界；宿主所有 URL 不被插件 revoke。
-- 右侧会话摘要的 `refreshProjections` 增加按绑定/会话的 10s TTL 成功缓存与单飞 Promise：并发消费者和面板关闭重开不重复请求；失败清除可重试，无后台轮询。
-- 会话摘要优先复用 DSH 官方共享数据与动作：Forge panel、变更请求 face、子智能体与后台任务 activity；官方共享源可用时旧 Forge follow/localDiff、workspace fallback 与子智能体 projection refresh 增量为 0，能力缺失时保留原兼容路径。
-- 摘要新增独立「变更请求」分区：展示官方绑定/状态/认证/读取反馈，按需展开详情并安全调用 markReady/merge/autoMerge/rerunChecks/readChecks/requestReviews/updateBranch/remove/open/copy 等公开回调；merge/autoMerge/updateBranch 需确认 head 未变化。
-- 摘要新增「后台任务」分区与按需输出：默认六条预览、两次确认停止、`onStop` 权限门、失败反馈与仅展开时观察的公开输出流。
-- 保持现有 Codex 外观、默认显隐、时长/焦点与输出/来源合同；既有 facts projector 优化仍处 HOLD，本次不宣称解除或全量实测。
-- 摘要定向回归最终 88/88 通过（rc.2 ASAR + Chromium fixture）；完整 `npm test` 结果为 816 tests / 780 pass / 36 fail / 0 skip，失败集中在缺少 Edge 的 body smoothing 用例与已安装 rc.3 宿主对 rc.2 门禁/几何的既有差异，摘要用例无失败；未修改计划外文件。
-- 摘要时钟/输出观察增加页面隐藏与不可见停止：任务输出在文档隐藏时释放 `observe`、恢复可见且仍展开时重新取得；时钟只在当前可见的数值活动时间存在时运行一个摘要级 interval（running 1s、已结束 30s）。
 
 ## 0.6.0 · 2026-12-14
 

@@ -139,8 +139,8 @@ test('session pin and archive consumers use sprite assets', () => {
 test('plugins and more have no invented filled variants', () => {
   assert.equal(icons.sitePluginsFill, undefined);
   assert.equal(icons.siteMoreFill, undefined);
-  assert.match(sources.chrome, /'sitePlugins', 'sitePlugins'/);
-  assert.match(sources.chrome, /'siteMore', 'siteMore'/);
+  assert.match(sources.chrome, /'sitePlugins'/);
+  assert.match(sources.chrome, /'siteMore'/);
 });
 
 test('Todo status icons use local currentColor artwork on the 16px grid', () => {

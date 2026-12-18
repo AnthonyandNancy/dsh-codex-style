@@ -4,14 +4,14 @@
 >
 > **Feature:** 删除插件摘要面板；摘要入口改指 DSH 原生 Session Panel；原生 Session Panel Codex 化；删除左轨、保留一级导航、二级入口改为 Codex 右侧弹窗。
 > **Date:** 2026-12-18（Asia/Singapore）
-> **Status:** Self-reviewed Draft — Waiting for approval。本文件创建本身不构成 Coding 授权。
+> **Status:** Implementation Complete — Pending Review。Coding 已按用户授权执行，定向验证通过；完整回归含已安装宿主 `0.3.0-rc.3` 的环境基线失败。
 > **Goal:** 用 DSH 公开能力替代插件重复实现，让会话面板、侧栏一级导航和二级入口在行为上归宿主所有、在视觉上对齐 Codex。
 > **Architecture:** 保持现有 React `h()` + Cordis slot/factory + 单一 `src/client.js` bundle 架构。删除 `/session-summary` 的客户端实现并通过主 header 入口转发原生 `[data-session-panel-toggle]`；通过稳定 `data-*` 属性在 `src/style.css` 为原生 Session Panel 添加 Codex 视觉；保留 `sidebar-pins.js` 真实 pin 状态，将左轨一级目的地迁入常驻侧栏，原二级入口放进复用现有 `Popover` 的 `更多` 右侧菜单。
 > **Tech Stack:** JavaScript（ESM/浏览器 IIFE bundle）、React `h()`、DSH Cordis slot/factory/observable、CSS custom properties、`node:test`、Playwright + DSH 0.3 ASAR 夹具；不新增运行时依赖。
 
 ## Global Constraints
 
-- 当前授权只包括生成和审查本计划；Phase 1/2 不执行 Coding、不运行 build/test、不修改 profile、安装包和 DSH 宿主。
+- 本次 Coding 已获用户授权，按本计划修改源码与测试；不自动 commit、merge、push、publish 或安装到日常配置。
 - 只修改本文件 `Changed Files Tracking` 中列出的文件；执行中发现影响范围扩大、接口不成立或需要额外文件时，先暂停并更新 `Plan Adjustment`，等待确认后再继续。
 - 不修改宿主 `app.asar`、`@deepseek-ai/*` 源码、用户日常 profile、安装包、依赖版本号、`package.json` 版本或发布配置。
 - 不进行与需求无关的重构、不提前抽象未来能力、不改变现有正文/输入区/主题/权限/附件/归档架构。
@@ -1473,9 +1473,9 @@ conversation.session.header.utilities
 
 ## 4. Changed Files Tracking
 
-| File | Action | Reason |
+| File | Action | Change |
 | ---- | ------ | ------ |
-| `docs/plans/2026-12-18-codex-native-session-panel-and-sidebar-more-menu-implementation-plan.md` | Add | 本 Implementation Plan 执行文档 |
+| `docs/plans/2026-12-18-codex-native-session-panel-and-sidebar-more-menu-implementation-plan.md` | Add | 本 Implementation Plan 执行文档；自检修正与最终执行记录 |
 | `src/session-summary.js` | Delete | 删除插件摘要面板、数据投影、订阅与入口实现 |
 | `src/session-summary.css` | Delete | 删除插件摘要面板与入口样式 |
 | `src/session-summary.mjs` | Modify | 更新为已退役的兼容空 Host 注释 |
@@ -1491,11 +1491,11 @@ conversation.session.header.utilities
 | `assets/chrome.css` | Modify | 删除已无消费者的 `.rail*` 基类规则 |
 | `assets/tokens.css` | Modify | 移除不再使用的 `--cx-rail-w` |
 | `scripts/build.mjs` | Modify | 停止打包摘要 JS/CSS/locale；保留空 Host 构建产物 |
-| `scripts/test-client.mjs` | Modify | 删除摘要/左轨/旧扩展导航用例；新增原生入口、导航模型、首项对齐与 More 弹窗测试 |
+| `scripts/test-client.mjs` | Modify | 删除摘要/左轨/旧扩展导航与浮动预览用例；新增原生入口、导航模型、首项对齐与 More 弹窗测试；更新常驻侧栏/通知/排序/页脚断言 |
 | `scripts/test-sidebar-pins.mjs` | Modify | 保留适配器测试，改掉旧 rail/More 渲染断言 |
 | `scripts/test-theme.mjs` | Modify | 删除 rail/floating/summary 断言，新增一级导航/More 弹窗/原生 Panel CSS 契约 |
 | `scripts/test-header-tabs.mjs` | Modify | 更新 `panelEntryWidth`、原生面板入口锚点、隐藏桥接断言 |
-| `scripts/test-icon-assets.mjs` | Modify | 摘要图标引用改检查 `src/header.js` |
+| `scripts/test-icon-assets.mjs` | Modify | 摘要图标引用改检查 `src/header.js`；更新无填充图标变体的源码断言 |
 | `scripts/test-install.mjs` | Modify | 断言摘要不再是默认组件，兼容导出/文件仍保留 |
 | `scripts/test-retirement.mjs` | Modify | 断言摘要实现不再进入 bundle、兼容入口仍可解析 |
 | `scripts/fixtures/local-rendering.mjs` | Modify | 模拟组件清单移除 `session-summary` |
@@ -1563,4 +1563,39 @@ conversation.session.header.utilities
 
 ## Execution Log
 
-尚未开始（等待批准）。
+### 2026-12-18 · Step 1
+
+- 新增 `scripts/test-retirement.mjs` 摘要退役断言，并更新 `scripts/test-install.mjs` 默认组件与 package identity 断言；首次运行确认失败。
+- 删除 `src/session-summary.js`、`src/session-summary.css`；移除 `src/body.js` 的 `/session-summary` 特殊挂载与 `summaryDefaultOpen`；移除 `cordis.patch.yml` 默认摘要行；将 `src/session-summary.mjs` 与 `locale/session-summary/{zh,en}.json` 收缩为兼容空入口/meta；`scripts/build.mjs` 停止打包摘要 JS/CSS/locale，继续输出 `lib/session-summary.js`。
+- 清理 `scripts/test-client.mjs` 的摘要测试/fixture、`scripts/test-icon-assets.mjs`、`scripts/test-theme.mjs` 与 `scripts/fixtures/local-rendering.mjs` 引用。退役 bundle 标记使用面板专属 `dsc-summary-section`（`dsc-session-summary` 在 Step 2 前仍会命中 `data-dsc-session-summary-trigger`）。
+- 验证：`npm run build` 通过；`node --test scripts/test-retirement.mjs scripts/test-install.mjs scripts/test-icon-assets.mjs scripts/test-theme.mjs` = 123 pass / 0 fail / 1 skip。
+
+### 2026-12-18 · Step 2
+
+- 先更新 `scripts/test-header-tabs.mjs`、`scripts/test-icon-assets.mjs` 与 `scripts/test-client.mjs` 原生入口浏览器测试，确认失败。
+- 新增 `makeNativeSessionPanelEntry(scope)`：主会话 `sidebarRight.mounted` 匹配时，通过 MutationObserver 发现同一主 header 的 `[data-session-panel-toggle]` 并 portal 28px 入口到 `[data-dsc-header-view-row]`；点击只转发原生 toggle 一次；`onPointerDown` 阻断 overlay 外部关闭监听；视觉隐藏 1px 原生 toggle 并将聚焦重定向到可见入口；镜像 `aria-expanded`/`aria-controls`/`aria-disabled`/`disabled`。
+- 更新 `src/header.css` 的隐藏桥接与入口样式；`src/chrome.js` 的 `viewRowPlan` 与 presenter 改用 `panelEntryWidth` / `[data-dsc-session-panel-trigger]`。
+- 验证：`npm run build` 通过；header/icon 测试 22/22 pass；设置 `DSH_ASAR` 后 `node --test --test-name-pattern="native Session panel entry" scripts/test-client.mjs` = 1 pass。
+
+### 2026-12-18 · Step 3
+
+- 在 `scripts/test-theme.mjs` 增加原生 Session Panel CSS 契约测试，先确认失败。
+- 在 `src/style.css` 末尾增加作用域样式：Codex elevated surface/blur、圆角/阴影、分区标题、30px 行、14px 正文/12px 次要信息、fold 12px 弱化样式、Hover/Focus、Forge 上源令牌 `--dsw-alias-bg-module-platform`、终端输出与 HoverCard 详情；未覆盖宿主宽度/定位/`max-height`/滚动条槽/`--panel-*`/动画。
+- 验证：`npm run build` 通过；`node --test --test-name-pattern="native Session Panel is Codex-themed" scripts/test-theme.mjs` = 1 pass。
+
+### 2026-12-18 · Step 4
+
+- 扩展 `scripts/test-client.mjs` 导航模型与 `fitSideMenuPosition` 纯函数测试、`SidebarMoreMenu` 浏览器测试；重写 `scripts/test-sidebar-pins.mjs` 为 pin 分组模型与 context operation 测试；移除旧 rail/More/扩展导航用例并改写浮动预览用例为常驻侧栏场景。
+- `src/client.js`：`fitSideMenuPosition` 与 `Popover` 增加 opt-in `alignFirstItem`，首项中心对齐触发行并保持原有菜单默认定位。
+- `src/chrome.js`：新增 `buildSidebarNavigation`、`useSidebarNavigation`、`SidebarMoreMenu`；`makeSidebarChrome` 改为常驻侧栏 + 一级导航 + 更多弹窗，品牌/通知/搜索/新聊天/项目树不再按页面替换；删除 `makeNavigationRail`、`useNativeExtensionNavigation`、`useNavigationDirectory`、`openMorePanel`、`MoreMain`、`registerMorePage`、`MORE_PANEL_ID`、`navigationCategoryOf`、`sidebarSectionOf`、`EXTENSION_RAIL_*` 与浮动 preview API；`makeShellChrome` 继续挂载 `SidebarPinContextMenu`；清理 footer presenter 的 rail clear/hitblock 逻辑；保留通知面板 window blur 关闭行为且不依赖 preview。
+- `src/style.css` / `assets/chrome.css` / `assets/tokens.css`：删除 frame 左缩进、独立轨、扩展导航锚点、浮动侧栏、旧二级导航/More 页面与 footer rail 规则；新增共享侧栏行、primary nav、More 弹窗、底部齿轮/更新按钮定位与折叠隐藏；保留 legacy proto icon fill 规则与 `--cx-rail-w` 移除。
+- 验证：`npm run build` 通过；`node --test scripts/test-sidebar-pins.mjs scripts/test-theme.mjs` = 46/46 pass；`DSH_ASAR=... node --test --test-name-pattern="first-level navigation|fitSideMenuPosition|More secondary menu" scripts/test-client.mjs` = 3/3 pass；改写后的 archive/sidebar 浏览器用例 9/9 pass；同步更新 `scripts/test-icon-assets.mjs` 的无填充图标源码断言。
+
+### 2026-12-18 · Step 5
+
+- 更新 `README.md`（摘要入口、原生面板、侧栏一级导航/More、技能页位置、包含组件）与 `CHANGELOG.md` 的 `Unreleased`（四项变更与旧 `/session-summary` 兼容说明），未升版本号。
+- 最终构建：`npm run build` 成功（`lib/client.js` 1,032,636 bytes；`lib/session-summary.js` 为空 Host 兼容文件）；bundle 与源码静态检查无 `SESSION_SUMMARY_CSS_TEXT`、`SESSION_SUMMARY_MESSAGES`、`mountCodexSessionSummary`、`dsc-session-summary`、`dsc-summary-section`、`dsc-independent-rail`、`dsc-secondary-nav`、`dsc-more-page`、`makeNavigationRail`、`useNativeExtensionNavigation`；`--cx-rail-w` 已移除。
+- 定向回归：`node --test scripts/test-retirement.mjs scripts/test-install.mjs scripts/test-icon-assets.mjs scripts/test-theme.mjs scripts/test-header-tabs.mjs scripts/test-sidebar-pins.mjs` = 138 pass / 0 fail / 1 skip；8 个 presentation/footer/native-entry/navigation/More 定向用例 = 8/8 pass。
+- 完整回归：`DSH_ASAR=D:/Program Files/DeepSeekHarness/resources/app.asar DSC_PLAYWRIGHT_PATH=... npm test` = 742 tests / 695 pass / 47 fail / 0 skip。47 个失败均为环境/宿主机基线：27 个 `test-body-smoothing` 因本机无 Playwright `msedge` 浏览器；20 个既有 host window/geometry/signature/settings/hero 用例因已安装宿主为 `0.3.0-rc.3` 而测试仍按 `0.3.0-rc.2` 门禁/几何断言。本计划新增与修改的测试无失败。
+- Lint / Typecheck：`package.json` 无 `lint` 与 `typecheck` 脚本，按仓库现状以 build 内 `vm.Script` 语法校验 + 测试为准。
+- 工作树备注：执行期间观察到外部自动提交 `247907a`、`3a1c89c`（非本代理执行）；自动提交还带入一份非本任务计划文件 `docs/plans/2026-12-18-codex-session-switch-style-equivalence-implementation-plan.md`，未修改。本任务实际修改文件见 `Changed Files Tracking`。

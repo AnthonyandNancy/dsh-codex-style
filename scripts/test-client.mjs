@@ -1252,7 +1252,7 @@ test('header and body mount before inventory and ignore legacy switches; navigat
     assert.deepEqual(f.state(), {
       header: true, body: true, navigation, headerStore: true,
       styles: 2 + Number(navigation),
-      slots: 1 + Number(navigation)
+      slots: 2 + Number(navigation)
     }, `header=${header}, body=${body}, navigation=${navigation}`);
   }
   await f.stop(); await f.flush();
@@ -1274,7 +1274,7 @@ test('inventory errors and stale replies leave core effects mounted and optional
   const old = refresh(), latest = refresh();
   replies[1]({ ok: true, value: { entries: [] } }); await latest;
   replies[0]({ ok: true, value: { entries: ['header', 'body', 'navigation'].map(name => ({ moduleName: '@anthony/dsh-codex-style/' + name, enabled: true, fiberPhase: 'active' })) } }); await old; await f.flush();
-  assert.deepEqual(f.state(), { header: true, body: true, navigation: false, headerStore: true, styles: 2, slots: 1 });
+  assert.deepEqual(f.state(), { header: true, body: true, navigation: false, headerStore: true, styles: 2, slots: 2 });
 });
 
 // 社区版提醒：真实发行 bundle + 宿主生命周期桩，验证每次主 apply 至多一次、官方不显示、异步卸载安全。
@@ -1632,8 +1632,8 @@ test('gear third-party group uses only the public footer slot and no Remote spec
   assert.equal(footer.includes('sidebar.footer.action'), true);
   assert.equal(footer.includes('entry.component'), false, 'the gear footer reuses the native footer instead of reading slot entries');
   assert.equal(bundle.includes('data-dsc-app-footer'), true);
-  assert.equal(bundle.includes('data-dsc-app-footer-clear'), true);
-  assert.equal(bundle.includes('dsc-rail-hitblock'), true);
+  assert.equal(bundle.includes('data-dsc-app-footer-clear'), false);
+  assert.equal(bundle.includes('dsc-rail-hitblock'), false);
   assert.equal(bundle.includes('var(--dsc-app-footer-max-height'), true);
   assert.equal(bundle.includes('100vh - var(--dsc-app-footer-bottom) - 8px'), true);
   assert.equal(bundle.includes('calc(var(--dsc-app-footer-bottom) - 16px)'), false);
@@ -1666,14 +1666,10 @@ test('footer group presenter marks the native footer, restores it and follows dy
   const first = fakeNode('div', { class: 'first' });
   const firstButton = fakeNode('button');
   first.appendChild(firstButton); slot.appendChild(first);
-  const rail = fakeNode('nav', { class: 'dsc-independent-rail' }, { left: 0, right: 52, top: 0, bottom: 900, width: 52, height: 900 });
-  const topItem = fakeNode('button', { class: 'dsc-rail__item' }, { left: 0, right: 52, top: 20, bottom: 56, width: 52, height: 36 });
-  const bottomItem = fakeNode('button', { class: 'dsc-rail__item' }, { left: 0, right: 52, top: 520, bottom: 556, width: 52, height: 36 });
-  rail.appendChild(topItem); rail.appendChild(bottomItem);
   let menuRect = { left: 12, top: 400, width: 240, height: 120 };
   let clicks = 0;
   firstButton.addEventListener('click', () => { clicks += 1; });
-  const documentRef = { querySelector: selector => (selector.includes('sidebar.footer.action') ? slot : selector === '.dsc-independent-rail' ? rail : null) };
+  const documentRef = { querySelector: selector => (selector.includes('sidebar.footer.action') ? slot : null) };
   const root = footerActionRoot(documentRef);
   assert.equal(root.host, host);
   assert.equal(root.base, base);
@@ -1704,24 +1700,11 @@ test('footer group presenter marks the native footer, restores it and follows dy
   first.textContent = '';
   presenter.sync();
   assert.equal(firstButton.getAttribute('data-dsc-app-footer-label'), '远程连接');
-  // 与分组竖向重叠的 rail 区段放行；上方按钮保持原样。
-  assert.equal(rail.getAttribute('data-dsc-app-footer-clear'), '');
-  assert.equal(rail.style.getPropertyValue('--dsc-app-footer-clear-top'), '500px');
-  assert.equal(bottomItem.getAttribute('data-dsc-app-footer-clear-item'), '');
-  assert.equal(topItem.hasAttribute('data-dsc-app-footer-clear-item'), false);
   // 原生 click handler 仍由第三方节点自持：呈现器不注册、也不代发 click。
   assert.equal(host.listeners.size, 0);
   firstButton.dispatch('click');
   assert.equal(clicks, 1);
   assert.equal(host.getAttribute('data-dsc-app-footer-host'), '');
-  // 面板不再与 rail 横向重叠时，rail 放行标记和变量恢复。
-  menuRect = { left: 60, top: 400, width: 240, height: 120 };
-  presenter.sync();
-  assert.equal(rail.hasAttribute('data-dsc-app-footer-clear'), false);
-  assert.equal(rail.style.getPropertyValue('--dsc-app-footer-clear-top'), '');
-  assert.equal(bottomItem.hasAttribute('data-dsc-app-footer-clear-item'), false);
-  menuRect = { left: 12, top: 400, width: 240, height: 120 };
-  presenter.sync();
   // 动态新增入口：下一次 sync 标记新节点，旧节点保持。
   const second = fakeNode('div', { class: 'second' });
   second.appendChild(fakeNode('button')); slot.appendChild(second);
@@ -1737,7 +1720,6 @@ test('footer group presenter marks the native footer, restores it and follows dy
   assert.equal(host.style.getPropertyValue('--dsc-app-footer-left'), '7px');
   assert.equal(host.style.getPropertyValue('--dsc-app-footer-max-height'), '');
   assert.equal(firstButton.tabIndex, 0);
-  assert.equal(rail.hasAttribute('data-dsc-app-footer-clear'), false);
   assert.equal(published.at(-1), null);
   assert.equal(host.getAttribute('data-keep'), 'host');
   presenter.dispose();
@@ -1752,11 +1734,10 @@ test('footer group stays dormant until a registration renders visible content', 
   base.appendChild(host);
   const slot = fakeNode('div', { 'data-slot': 'sidebar.footer.action' });
   host.appendChild(slot);
-  const rail = fakeNode('nav', { class: 'dsc-independent-rail' }, { left: 0, right: 52, top: 0, bottom: 900, width: 52, height: 900 });
   const zero = { left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 };
   const buttonRect = { left: 12, right: 252, top: 500, width: 240, height: 36, bottom: 536 };
   const documentRef = {
-    querySelector: selector => (selector.includes('sidebar.footer.action') ? slot : selector === '.dsc-independent-rail' ? rail : null)
+    querySelector: selector => (selector.includes('sidebar.footer.action') ? slot : null)
   };
   let entries = 2;
   const presenter = createFooterActionPresenter({

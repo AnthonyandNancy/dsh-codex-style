@@ -1,25 +1,33 @@
 # Implementation Plan
 
-**Feature:** Codex Style 会话切换性能治理（样式等价方案）  
-**日期：** 2026-12-18（Asia/Singapore）  
-**状态：** Draft — Waiting for approval（尚未获得 Coding 授权）  
-**基线：** `codex-local-rendering`，HEAD `67d5304`；当前 `lib/client.js` 与仓库构建一致。  
+**Feature:** Codex Style 会话切换性能治理（样式等价方案，适配 HEAD `3a1c89c`）
+**日期：** 2026-12-18（Asia/Singapore）
+**状态：** Draft — Waiting for approval（自检修正版；尚未获得 Coding 授权）
+**代码基线：** `codex-local-rendering`，HEAD `3a1c89c`（`feat: 移除独立导航轨与自有会话摘要面板`）。
+**工作区状态：** 工作区当前存在并行未提交改动（不属于本计划，以 `git status` 为准）；执行 Coding 前必须确认这些改动已提交或稳定，不得修改或回退，并重新捕获基线 bundle。
 **宿主环境：** 本机安装 DSH Desktop `0.3.0-rc.3`；仓库正式门禁与旧夹具目标为 `0.3.0-rc.2`。两者结果必须分开记录。
+**需求与方案依据：**
+- 用户已确认需求：定位并解决“原版 DSH 会话切换不卡、本插件会话切换严重卡顿”，且只要求**样式等价**。
+- 主分支 `main`（`70213ad`）中的已确认方案文档：
+  - `docs/performance-addendum-2026-12-17-css-invalidation-and-sodium.md`（P0/P1/P3/P4）；
+  - `docs/performance-solution-2026-12-17-first-principles.md`（工作集治理与第一性原理）。
+- 当前分支 `3a1c89c` 实际代码（独立导航轨与自有会话摘要已退役，新增原生会话面板入口与侧栏收起规则）。
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use `superpowers:executing-plans` after this plan is approved. Steps use checkbox (`- [ ]`) syntax for tracking. Do not modify product code before approval. Update `## 4. Changed Files Tracking` for every file actually changed, and append an `## Execution Log` entry after each Step.
 
 ## Global Constraints
 
-- 本计划唯一目标是**样式等价**前提下的会话切换性能治理。样式等价指：同一 DOM/状态输入下，受影响元素的计算样式、可见布局几何、滚动几何、动画/过渡结果一致，且不出现可见闪变或首帧错位。
+- 本计划目标是**样式等价**前提下的会话切换性能治理。样式等价指：同一 DOM/状态输入下，受影响元素的计算样式、可见布局几何、滚动几何、动画/过渡结果一致，且不出现可见闪变或首帧错位。
 - 允许改变内部实现路径：`data-dsc-*` 标记、CSSOM/样式表组织、观察器数量、布局读取时序。不要求 DOM/CSSOM 结构、选择器文本或特异性数值字面一致。
 - 不修改宿主 DSH、React、Cordis、slots、session controller、宿主 CSS 或安装包；不读取/写入用户真实会话。
 - 不新增功能、设置项、依赖或构建工具；不改变动画、过渡、视觉尺寸、颜色、主题 token、焦点顺序、滚动锚定和 ARIA。
+- 不恢复、不修改已退役的自有会话摘要面板：`src/session-summary.mjs` 兼容 Host 入口、`lib/session-summary.js` 构建输出、locale 与 `scripts/test-retirement.mjs` 退役契约保持原样。
 - 不删除 `content-visibility` / `mountChatRowSkip` 机制，不卸载宿主 React 聊天行，不做虚拟化。
 - 不增加全局 React/rAF/MutationObserver monkey patch，不新增宿主 CSS Sodium 改写层。
 - `lib/client.js` 等构建产物只允许由 `npm run build` 生成，禁止手改。
 - 不修改 `HOST_WINDOWS_RELEASE` 的 rc.2 版本门；rc.3 上不启用 rc.2 窗口样式。
 - 只修改本计划列出的文件。若执行中发现需要额外文件、接口变化或原计划与真实宿主不符，暂停并追加 `## Plan Adjustment`，等待确认后再继续。
-- 不处理仓库中已有的无关未跟踪文件 `docs/plans/2026-12-18-codex-native-session-panel-and-sidebar-more-menu-implementation-plan.md`。
+- 不处理当前工作区中与本计划无关的并行未提交改动（以 `git status` 为准）；开始 Coding 前先确认其稳定状态并重新捕获基线。若并行改动仍存在于同一文件，先暂停确认基线，不在混合状态下编码。
 
 ---
 
@@ -27,17 +35,16 @@
 
 ### 1.1 本次修改目标
 
-1. 消除会话切换时由插件 CSS `:has()` 造成的整树/大子树样式失效：
-   - `src/body.css` thinking/shimmer/running 等规则；
-   - `src/style.css` 4 条 `body:has()` 与 composer/hero/dock、滚动、侧栏、通知、frame/center、header 等热路径规则；
-   - `src/header.css` 3 条 relation selector。
-2. 用现有 owner 状态和共享 `MutationBus` 维护窄标记，替代会话切换热路径上的关系选择器；复用现有 `composer-context`、header presenter、shell/hero 逻辑与 JSX owner，不新增按规则拆分的观察器。
+1. 消除会话切换热路径上的插件 CSS `:has()` 整树/大子树失效（以当前源码为准）：
+   - `src/style.css` 当前 51 行含 `:has(`，其中 **5 条**以 `body` 为主语（深/浅色 tooltip、归档提示、侧栏收起隐藏 launcher、桌面更新入口下侧栏滚动留白），以及 composer/hero/dock、滚动回底、侧栏/通知/菜单、frame/center、hero brand、原生会话面板行 focus；
+   - `src/body.css` 当前 18 行含 `:has(`（thinking、shimmer/运行态、running turn、compaction、代码块、disclosure focus）；
+   - `src/header.css` 当前 3 条（header leading、conversation content chat flow）。
+2. 用现有 owner 状态和共享 `MutationBus` 维护窄标记，替代会话切换热路径关系选择器；复用现有 `composer-context`、header presenter、shell/hero 逻辑与 JSX owner，不新增按规则拆分的观察器。
 3. 移除 `CodexTurnProcess` 每回合注入的带 `:has()` 的 `<style>`，改为静态规则 + 同回合回复标记投影，消除 O(turns) 动态样式装卸。
-4. 把 `host-windows.css` 从主 `CSS_TEXT` 拆出，只在宿主版本标记匹配时挂载；rc.2 保持原行为和顺序，rc.3 不注入死规则。
+4. 把 `src/host-windows.css`（当前 34 行含 `:has(`）从主 `CSS_TEXT` 拆出，只在宿主版本标记匹配时挂载；rc.2 保持原行为和顺序，rc.3 不注入死规则。
 5. 减少会话切换关键帧中的强制布局读取：
-   - 摘要 `summaryEditableComposer()` 不再在提交期调用 `input.getClientRects()`；
-   - 流式平滑/高亮控制器在无流式根时不在 MutationBus 微任务里遍历全部 `[data-conversation-session]` 读取 `getClientRects()`；
-   - composer-context 与 header presenter 减少无谓的读写往返，并保持首帧可见状态不变。
+   - `mountBodySmoothing.syncStates()` 与 `mountBodyHighlightReveal.syncRoots()` 在没有流式根时不再于 MutationBus 微任务里遍历全部 `[data-conversation-session]` 调用 `getClientRects()`；
+   - 对消息折叠、composer-context、header presenter 先做切换 trace 归因；仅在证明进入关键帧且能保持样式等价时做安全的读写收敛，禁止破坏现有测量顺序/首帧结果。
 6. 建立并执行：
    - 样式等价 oracle（旧/新实现同状态计算样式、几何、动画差分）；
    - 真实 `retainedBy` 会话切换夹具和性能 trace；
@@ -47,22 +54,26 @@
 ### 1.2 不包含的内容
 
 - 不改变任何可见样式、动画、布局、颜色、主题或组件行为。
-- 不修改宿主 CSS 中的 `:has()`；不实现宿主 Sodium 桥接。
+- 不修改宿主 CSS 中的 `:has()`；不实现宿主 Sodium 桥接（方案文档 P5 条件项）。
+- 不恢复自有会话摘要面板，不修改 `src/session-summary.mjs`、locale、package export 或退休兼容测试。
+- 不做 tooltip portal 稳定层（方案文档 P2，主要影响会话换序，不是本次会话绑定切换的根因）。
 - 不新增聊天行虚拟化、不卸载宿主 React 节点、不删除 `content-visibility`。
-- 不处理会话换序的 tooltip portal 集中化、消息折叠算法重写、标题测量重构、图片批注/摘要 projection 逻辑、通知业务逻辑和导航历史模型。
-- 不修改摘要 `refreshProjections` TTL/单飞语义、不新增摘要缓存。
+- 不做消息折叠/标题测量的全量重写；消息折叠只在 Step 4.3 的 trace 门禁通过后做安全批次，标题测量在普通会话切换中不触发（标题未变），本轮不改。
+- 不做摘要能力扫描缓存、排序时间戳、图片 recall 索引、完成跟踪器、共享时钟（方案文档 P4 中已被退役或不属于会话切换关键路径的项）。
 - 不修改 `package.json` 版本号、`engines.dsh`、安装器、`cordis.patch.yml`、`skin.json`、profile 或宿主 ASAR。
 - 不提交、合并、推送、发布或安装。
 
 ### 1.3 成功标准
 
 1. **样式等价：**
-   - 会话切换、运行/流式、thinking、工具、代码块、折叠/展开回合、composer/hero/dock、摘要打开/关闭、侧栏/通知/菜单 hover/focus/disabled、tooltip、归档提示/失败 Toast、桌面更新入口、明暗主题、减少动效、窄窗口等状态矩阵下，旧实现与新实现的受影响元素计算样式、几何和 `getAnimations()` 差异为 0。
+   - 会话切换、运行/流式、thinking、工具、代码块、折叠/展开回合、composer/hero/dock、侧栏/通知/菜单 hover/focus/disabled、tooltip、归档提示/失败 Toast、桌面更新入口及侧栏滚动留白、原生会话面板行 focus、明暗主题、减少动效、窄窗口等状态矩阵下，旧实现与新实现的受影响元素计算样式、几何和 `getAnimations()` 差异为 0。
    - 不出现可见闪变、错色、错位或最后一帧状态不同。
 2. **样式失效：**
    - 真实会话绑定切换的单次动作 trace 中，由插件选择器产生的 `Invalidation set invalidates subtree BODY` 为 0；`UpdateLayoutTree` 元素数/耗时接近仅宿主 CSS 基线。
+   - 正常无 tooltip 的流式/切换期间主样式表中不含活跃的 `body:has()` 规则；`host-windows.css` 在 rc.3 不进入样式系统。
 3. **布局读取：**
-   - 会话切换提交/MutationObserver 微任务中，不再由 `summaryEditableComposer`、`syncStates`/`syncRoots` 非流式路径、composer-context 或 header presenter 触发整页强制布局。
+   - 会话切换提交/MutationObserver 微任务中，不再由 `mountBodySmoothing.syncStates()` 或 `mountBodyHighlightReveal.syncRoots()` 的非流式视图遍历触发全页强制布局。
+   - Message fold / composer-context / header presenter 只在 trace 证明是关键帧成本时做风格等价的安全收敛，否则保留原实现并记录 HOLD。
 4. **用户感知性能：**
    - 会话切换 `click → firstVisibleFrame`、帧间隔 P95/P99、长任务数相对基线显著改善，改善超过 A/A 噪声；负对照（空闲、输入、滚动、搜索、通知）无稳定退化。
 5. **回归与构建：**
@@ -78,63 +89,76 @@
 
 1. 用户在侧栏点击会话（`src/client.js:2207` 调用 `ctx.uiWorkspace.openSession(sessionId)`），或通过搜索/前进后退进入会话。
 2. 宿主更新 `sessions.list` 中的 `retainedBy.mainView` 与 `uiSession` 当前绑定。
-3. 宿主 `ConversationMainPanel` / `ConversationContent` 保留外框，卸载旧 `conversation.session` 并挂载新会话内容；侧栏选中行变化；默认展开的 `SessionSummarySeat` 以 `sessionId` 为 key 重挂。
-4. 会话数据权威在宿主；插件通过公开 slot 与 `data-*` 锚点装饰 DOM，自身状态主要是 DOM 标记、观察器、`content-visibility` 行跳过缓存、摘要 projection TTL、图片租约缓存等。
+3. 宿主 `ConversationMainPanel` / `ConversationContent` 保留外框，卸载旧 `conversation.session` 并挂载新会话内容；侧栏选中行变化；header 内 `data-dsc-session-panel-trigger`（`src/header.js` 的原生会话面板入口）随当前会话更新。
+4. 自有会话摘要面板与服务已由 `3a1c89c` 退役，`src/session-summary.js`、`src/session-summary.css` 已删除，`cordis.patch.yml` 不再注册；不再存在“摘要默认打开、切换时重挂并读 `getClientRects()`”的路径。
+5. 会话数据权威在宿主；插件通过公开 slot 与 `data-*` 锚点装饰 DOM，自身状态主要是 DOM 标记、观察器、`content-visibility` 行跳过缓存、图片租约缓存等。
 
 ### 2.2 已确认的根因与证据
 
 #### 根因一：插件 `:has()` 把局部会话替换放大为整树样式重算
 
-- 隔离 DSH `0.3.0-rc.3` + Chrome 158 夹具（180 会话、40 轮）中以面板切换代理会话子树替换：
+- 早前隔离夹具（安装版 DSH `0.3.0-rc.3` + Chrome 158，180 会话、40 轮；以 `selectPanel` 作为子树替换代理）中：
   - 原实现 4 次切换 `RecalcStyleDuration` 中位数约 460–650 ms；仅宿主/无插件 CSS 时约 90 ms；移除插件全部 CSS `:has()` 后约 115–185 ms。
-  - Trace 的 `StyleInvalidatorInvalidationTracking` 直接捕获到 `src/body.css:103`：
+  - Trace 的 `StyleInvalidatorInvalidationTracking` 直接捕获到当前仍存在的 `src/body.css:103`：
     `body[data-dsc-codex-body] [data-process-activity="thinking"]:has(> [data-shimmer]) > [data-shimmer] > :first-child`
     在单次切换对中产生 9 次 `Invalidation set invalidates subtree BODY`，并出现多次约 1,900–2,135 元素的 `UpdateLayoutTree`。
-  - 仅改写 `body.css:103` 后，同一 8 次切换夹具的样式时间约从 1,049 ms 降到 556 ms，但尚未到原版水平，说明仍有其他热路径 `:has()` 与同步布局成本。
-- 当前插件仍有大量活跃 `:has()`：
-  - `src/body.css`：thinking/shimmer/running、flow running turn、disclosure focus、compaction、代码块；
-  - `src/style.css`：4 条 `body:has()`、composer/hero/dock 嵌套选择器、回到底部、侧栏/通知/菜单焦点、frame/center、hero brand；
-  - `src/header.css`：leading 与 content 的深链 `:has()`；
-  - `src/host-windows.css`：32 条 rc.2 专用 `:has()` 规则被始终拼入主 CSS，但 rc.3 中永不匹配。
-- 宿主的 `ChatView.module.css`、`MarkdownText.module.css` 本身有大量 `:has()`。插件一旦把 BODY 标脏，浏览器会在整棵会话树上重新匹配宿主规则，形成二阶放大。
-- 原版 DSH 不卡的关键原因：只替换当前会话子树，没有 `body:has()`；宿主 `ConversationSession.tsx` 还明确避免在 session switch 提交期同步读取布局。
+  - 仅改写 `body.css:103` 后，同一 8 次切换夹具的样式时间约从 1,049 ms 降到 556 ms；仍需清理其余热路径规则。
+- 当前源码（HEAD `3a1c89c`）中 `:has(` 出现情况：
+  - `src/style.css`：51 行；`src/body.css`：18 行；`src/header.css`：3 行；`src/host-windows.css`：34 行（同一规则可跨多行，行数不等于规则数）。
+  - 当前 **5 条 `body:has()`**：
+    1. `style.css:352`（深色 tooltip 配色）；
+    2. `style.css:568–569`（归档提示 + 失败 Toast 定位，同时含 `[role="alert"]:has(...)`）；
+    3. `style.css:713–714`（侧栏收起时隐藏 `.dsc-gear-launcher` / `.dsc-desktop-update-launcher`，`3a1c89c` 新增）；
+    4. `style.css:716`（桌面更新入口存在时 `.dsc-sidebar .dsc-tree-scroll` 增加 88px 底部留白）；
+    5. `style.css:1846`（浅色 tooltip 配色）。
+  - 其余活跃热路径：
+    - `src/body.css`：`76`、`98`、`102–114`、`130`、`144–149`、`188–189`、`306`、`354–371`；
+    - `src/style.css`：composer/hero/dock `246–474` 等 21 行；侧栏/通知/菜单 focus 与结构 `831–847`、`1009–1017`、`1088`；frame/center `1746–1784`；回到底部 `1848–1849`；hero brand `772`；**原生会话面板行 focus `1947`（`3a1c89c` 新增）**；
+    - `src/header.css`：`120`、`125`、`139`；
+    - `src/host-windows.css`：34 行全部带 `data-dsc-host-windows="0.3.0-rc.2"` 门控。
+  - 冷门 allowlist 候选：`style.css:72`（changes hover preview）、`118`（goal bar textarea）、`241`（approval/question/plan review 浮层）、`440`/`458`（hero more panel 内部 label/branch 包装）。
+- 宿主 `ChatView.module.css`、`MarkdownText.module.css` 本身有大量 `:has()`；插件一旦把 BODY 标脏，浏览器会在整棵会话树上重新匹配宿主规则，形成二阶放大。
+- 原版 DSH 不卡的关键原因：只替换当前会话子树，没有插件级 `body:has()`；宿主 `ConversationSession.tsx` 还明确避免在 session switch 提交期同步读取布局。
 
 #### 根因二：插件在提交/微任务阶段强制兑现样式与布局
 
-- `src/body.js:1411` `mountBodySmoothing.syncStates()` 和 `src/body.js:1876` `mountBodyHighlightReveal.syncRoots()` 在 MutationBus 回调中遍历 `[data-conversation-session]` 并调用 `getClientRects()`；即使没有流式根也执行。
-- `src/session-summary.js:1769–1785`：摘要默认打开，切换时重挂，`useSummaryComposer` 的 `useLayoutEffect` 调用 `input.getClientRects()`。
-- `src/chrome.js:1223–1332`：header presenter 在 `sync()` 中交错执行标记写入、`getBoundingClientRect`、`getComputedStyle` 与 CSS 变量写入。
-- `src/composer-context.js:276`：`queueMicrotask(sync)` 中读取 `getClientRects` / `getBoundingClientRect` / `checkVisibility`。
-- `src/body.js:2459` 消息折叠与 `src/body.js:700` 聊天行跳过会对新挂载内容执行批量扫描/测量。
+- `src/body.js:1411` `mountBodySmoothing.syncStates()` 与 `src/body.js:1876` `mountBodyHighlightReveal.syncRoots()` 在 MutationBus 回调中遍历 `[data-conversation-session]` 并调用 `getClientRects()`；即使没有流式根也执行。
+- `src/chrome.js:894` `createConversationHeaderPresenter()`，其 `sync()`（`:1003`）在当前实现中按“读取初始 header → 写结构标记 → 读取 actions/panelEntry → 写行宽变量 → 读取 tabs → 写滑块变量”顺序交错读写；必须保持计算顺序才能保持样式结果。
+- `src/composer-context.js:229` `useComposerContextTakeover()` 通过 `queueMicrotask(sync)` 读取 `composerContextLayout`/`composerContextRingFits` 并写回接管标记。
+- `src/body.js:2459` `mountBodyMessageFold()` 在结构变化 rAF 中逐行 `getComputedStyle`/`scrollHeight` 与写按钮/属性交错；`src/body.js:700` `mountChatRowSkip()` 对新挂载行执行批量测量与 `contain-intrinsic-size`/`content-visibility` 写入。
+- 自有会话摘要及其 `summaryEditableComposer()` 已在 `3a1c89c` 退役，不再属于本问题路径。
 
 #### 结构性放大点
 
-- `src/body.js:5–10` 的 `bodyCollapsedReplyCss()` 让 `CodexTurnProcess` 为每个折叠回合渲染一个包含 `:has()` 的 `<style>`；长会话切换时 O(turns) 样式表和规则整体装卸。
-- `src/host-windows.css` 的 32 条 `:has()` 规则一直随主 CSS 加载，但 rc.3 上 `data-dsc-host-windows` 不存在，规则全不匹配。
-- 当前 HEAD `67d5304` 的 `mountChatRowSkip` + `content-visibility` 不是本次严重卡顿根因；消融显示删掉 `content-visibility` 反而使样式重算变差。它保留，但需要验证跨会话高度缓存 key 与切换时的 O(rows) 成本。
+- `src/body.js:5–10` 的 `bodyCollapsedReplyCss()` 让 `CodexTurnProcess` 在 `:52` 为每个折叠回合渲染一个包含 `:has()` 的 `<style>`；长会话切换时 O(turns) 样式表和规则整体装卸。
+- `src/host-windows.css` 的窗口专用规则一直随主 CSS 加载，但 rc.3 上 `data-dsc-host-windows` 不存在，规则全不匹配。
+- 当前 HEAD `67d5304` 引入的 `mountChatRowSkip` + `content-visibility` 不是本次严重卡顿根因；消融显示删掉 `content-visibility` 反而使样式重算变差。它保留，但需要验证跨会话高度缓存 key 与切换时的 O(rows) 成本。
 
 ### 2.3 涉及模块与复用能力
 
 | 模块/文件 | 当前职责 | 可复用的能力 |
 | --- | --- | --- |
-| `src/body.js` | 正文样式/效果、共享 `MutationBus`、`createBodyFrameScheduler()`、流式揭示、行跳过、折叠 | `createMutationBus`、`createBodyFrameScheduler`、`mountBodyThinkingHeader`、`mountBodyToolEntrance`、`CodexTurnProcess`、`dscBodyTurnRows` |
+| `src/body.js` | 正文样式/效果、共享 `MutationBus`、`createBodyFrameScheduler()`、流式揭示、行跳过、折叠、正文投影 | `createMutationBus`、`createBodyFrameScheduler`、`mountBodyThinkingHeader`、`dscBodyTurnRows`、`mountBodySmoothing`、`mountBodyHighlightReveal`、`mountChatRowSkip`、`mountBodyMessageFold` |
 | `src/body.css` | 正文规则与 thinking/工具/代码块外观 | 已存在的稳定 `data-*` 锚点 |
-| `src/style.css` / `src/header.css` | 主样式、composer/hero、侧栏、通知、frame、header | 位置固定，只改选择器状态来源，声明不变 |
-| `src/client.js` | 主插件注入、菜单/侧栏、归档提示、Popover、composer 宽度 | `ArchiveNotice`、`ArchiveConfirmation`、`Option`、`WorkspaceTree`、`Popover` |
+| `src/style.css` / `src/header.css` | 主样式、composer/hero、侧栏、通知、frame、header、原生会话面板行 focus | 位置固定，只改选择器状态来源，声明不变 |
+| `src/client.js` | 主插件注入、风格/主题、SidebarChrome、菜单/侧栏、归档提示、Popover、composer 宽度 | `ArchiveNotice`（`:232`）、`ArchiveConfirmation`（`:504`）、`Option`（`:542`）、`Popover`（`:604`）、`apply`（`:2992`） |
 | `src/notifications.js` | 通知列表/条目的 DOM | JSX 静态属性与现有按钮结构 |
-| `src/update.js` | 桌面更新入口 | 源码状态 `view` 可推导 body 标记 |
-| `src/chrome.js` | shell 标记、hero 绑定、header presenter | `setHeroAttribute`、`createConversationHeaderPresenter`、已有 MutationObserver/ResizeObserver |
-| `src/composer-context.js` | composer 布局检测与圆环接管 | `composerContextLayout`、`composerContextTargets`、现有 composer observer |
-| `src/session-summary.js` | 摘要入口/内容/编辑态检测 | `summaryComposerSeat`、现有 MutationObserver |
-| `scripts/build.mjs` | 构建 bundle 与 CSS 常量 | 现有 `CSS_TEXT`/`BODY_CSS_TEXT` 输出流程 |
+| `src/update.js` | 桌面更新入口（`DesktopUpdateRailButton`） | 源码状态 `view` 可推导 body 标记 |
+| `src/chrome.js` | shell 标记、hero 绑定、header presenter、视图行宽度/滑块 | `ShellChrome`（`:816`）、`createConversationHeaderPresenter`（`:894`）、`sync`（`:1003`）、`useConversationHeaderChrome`（`:1116`）、`makeCollapsedNewChat`（`:1159`）、`setHeroAttribute`（`:1587`）、`makeHeroWorkspace`（`:1866`） |
+| `src/header.js` | 原生会话面板入口（`data-dsc-session-panel-trigger`） | 当前 `makeNativeSessionPanelEntry`，与自有摘要无关 |
+| `src/composer-context.js` | composer 布局检测与圆环接管 | `composerContextLayout`（`:156`）、`composerContextTargets`（`:190`）、`useComposerContextTakeover`（`:229`）、`mountComposerContext`（`:554`） |
+| `scripts/build.mjs` | 构建 bundle 与 CSS 常量（当前 `CSS_TEXT` 拼接含 `hostWindowsCss`） | 现有 `CSS_TEXT`/`BODY_CSS_TEXT` 输出流程；`summaryHost` 兼容输出必须保留 |
 
-### 2.4 已确认影响范围与不变量
+### 2.4 需求方案文档对齐与裁切
 
-- **样式等价范围：** 所有被改写的规则必须在原位置保持相同声明、规则顺序、`@media`/`@supports` 条件和最终计算样式；特异性只作为实现手段，最终由样式等价测试判定。
-- **DOM 行为不变量：** 不改变宿主 React 所有权、事件处理器、焦点顺序、滚动锚点、菜单/拖拽/点击命中、ARIA 和可见 DOM 顺序。
-- **动效不变量：** 不改变动画关键帧、持续时间、缓动、延迟、减少动效分支和过渡触发条件。
-- **生命周期不变量：** 所有标记、观察器、事件监听器、样式节点在卸载、会话切换、节点替换、页面隐藏/恢复时正确清理或重建。
-- **版本不变量：** `HOST_WINDOWS_RELEASE` 仍为 `0.3.0-rc.2`；不支持版本不应用窗口样式。
+| 方案文档项 | 本计划处理 | 说明 |
+| --- | --- | --- |
+| P0：`body:has()` 消除 | **完整覆盖，并扩展到当前 5 条** | 方案文档统计 4 条；`3a1c89c` 新增侧栏收起隐藏 launcher 的 `body:has()`，并改了桌面更新规则目标。本计划按当前 5 条处理，tooltip 采用方案 A（按需原规则），其余用 owner 标记。 |
+| P1：`body.css`/`style.css`/`header.css` 热 `:has()` 清零 + CSS 守卫 + `host-windows` 条件加载 | **完整覆盖** | 采用代数化简、共享 MutationBus 投影、JSX 静态属性、focus 委托、构建拆分；冷门规则显式 allowlist。新增原生会话面板行 focus `:has()` 一并处理。 |
+| P2：tooltip portal 稳定层 | **不纳入本次** | 主要收益在会话换序/重挂，不是 `retainedBy` 会话切换根因；用户本次只要求会话切换样式等价。 |
+| P3：消息折叠/标题测量读写批处理 | **部分、按 trace 门禁** | `mountBodyMessageFold` 在会话切换结构变化时会运行，列入 Step 4.3 门禁；标题测量仅在标题挂载/改名/侧栏恢复触发，普通会话切换不改变标题，本轮不改。禁止在未证明收益/样式等价时引入复杂批次。 |
+| P4：每轮 `<style>` 改静态规则；`host-windows` 条件加载；摘要扫描缓存等 | **采用前两项；摘要项已退役** | 每轮 `<style>` 与 `host-windows` 直接进入 Step 2/3；`src/session-summary.js` 已删除、`cordis.patch.yml` 已退役摘要，不恢复、不修改 `session-summary.mjs` 兼容输出。排序/图片/跟踪器/共享时钟不属于会话切换关键路径，本轮不做。 |
+| P5：Host Sodium | **不做** | 先完成插件自身失效图治理；只有最终真实 trace 证明宿主 CSS 仍占主导且收益大于维护成本时，另立方案。 |
 
 ### 2.5 样式等价判定口径
 
@@ -146,13 +170,13 @@
 4. `getAnimations()` 的名称、时长、延迟、缓动及阶段一致。
 5. 不出现会改变用户可见状态的过渡帧/闪烁。
 
-### 2.6 环境与仓库不一致（执行时不得自行改变）
+### 2.6 环境、版本与工作区注意事项
 
-- 当前工作区为 `codex-local-rendering`，HEAD `67d5304`；另有未跟踪的 `docs/plans/2026-12-18-codex-native-session-panel-and-sidebar-more-menu-implementation-plan.md`，与本任务无关，不修改。
-- 本机安装 ASAR 为 DSH `0.3.0-rc.3`；`scripts/fixtures/local-rendering.mjs` 的 `assertRenderingHostVersion` 与正式验证目标为 `0.3.0-rc.2`。因此：
-  - 正式 rc.2 结果与 rc.3 诊断结果必须分别记录；
-  - 不修改夹具版本门以“消除”差异。
+- 当前 HEAD 为 `3a1c89c`，自有会话摘要与独立导航轨已退役；原生会话面板入口位于 `src/header.js`，`chrome.js` 的 header presenter 使用 `data-dsc-session-panel-trigger`（`panelEntry`）而不是 summary。
+- 当前工作区存在并行未提交修改（以 `git status` 为准）；它们不属于本计划。开始 Coding 前需确认这些改动稳定/提交，并在干净基线重新捕获样式/性能基线；不得回退或把它们登记为本计划改动。
+- 本机安装 ASAR 为 DSH `0.3.0-rc.3`；`scripts/fixtures/local-rendering.mjs` 的 `assertRenderingHostVersion` 与正式验证目标为 `0.3.0-rc.2`。正式 rc.2 结果与 rc.3 诊断结果必须分别记录；不修改夹具版本门。
 - 仓库另一份性能文档对宿主聊天行 `content-visibility` 的结论与当前 HEAD 已实现该机制存在不一致；本计划以当前代码、样式等价门禁和实际 trace 为准，保留该机制并验证其副作用。
+- 方案补充文档基于较早基线（0.6.0 / `67d5304`），其中 4 条 `body:has()`、`.dsc-independent-rail`、摘要条目已与 `3a1c89c` 不一致；本计划采用其原则与门禁，但以当前代码选择器为准。
 
 ---
 
@@ -162,7 +186,7 @@
 
 #### Target
 
-修改/新增测试与夹具基础：
+建立真实会话切换夹具、样式等价 oracle 与性能 trace 工具：
 
 - 修改：`scripts/fixtures/local-rendering.mjs`
 - 新增：`scripts/test-session-switch-style.mjs`
@@ -171,32 +195,33 @@
 
 #### Current Behavior
 
-- `local-rendering.mjs` 的 `lab.open()` 通过 `seed()` 挂载一个静态 `Chat` 组件；`panel` 场景切换 `ctx.layout.selectPanel('other')`，只是主面板装卸代理，不是真实的 `retainedBy` 会话绑定切换。
-- 没有自动比较旧/新实现计算样式、几何、动画的样式等价 oracle。
+- `local-rendering.mjs` 的 `lab.open(code, { long, count, video, lifetime })` 通过 `seed()` 挂载静态 `Chat` 组件；`panel` 场景切换 `ctx.layout.selectPanel('other')`，只是主面板装卸代理，不是真实的 `retainedBy` 会话绑定切换。
+- fixture 的 `pluginInventory/list` 仅启用 `navigation`、`image-annotations`（会话摘要已退役）；没有会话切换模式，也没有比较旧/新实现计算样式、几何、动画的自动 oracle。
 - 没有针对真实会话绑定切换的 CDP 失效/布局指标脚本。
+- 当前工作区存在并行未提交改动；基线必须在确认这些改动稳定后捕获。
 
 #### Change
 
 - [ ] **Step 1.1：在 fixture 中增加真实会话切换模式。**
-  - 给 `local-rendering.mjs` 的 `lab.open(code, { long, lifetime, sessionSwitch })` 增加可选 `sessionSwitch` 参数，默认关闭以保持现有测试/基准行为不变。
-  - 在 `seed()` 中保留现有 180 个会话和 12 个项目数据；当 `sessionSwitch` 开启时：
+  - 给 `local-rendering.mjs` 的 `lab.open` 增加可选 `sessionSwitch` 参数（默认 `false`，不改变现有基准与测试行为）。
+  - 在 `seed({ id, long, sessionSwitch })` 中保留现有 180 个会话、12 个项目与静态 `Chat` 结构；`sessionSwitch` 开启时：
     - 准备两个可切换会话（如 `session-0`、`session-1`），两者有不同内容与不同高度，初始 `retainedBy.mainView` 仅由 `session-0` 持有；
     - 暴露 `lr.switchSession(id)`：更新 `ctx.sessions.list` 快照中两个会话的 `retainedBy.mainView`，并通知 fixture 内部 active-session store；
-    - 让 `Chat` 订阅 active-session store，以当前会话 id 为 key 重挂转录子树，外层保留 conversation/content/scroll/composer 结构，确保 DOM 体量与真实切换一致；
-    - 暴露只读 `lr.activeSessionId` 与 `lr.switchSession`，不在产品代码中增加任何测试后门。
-  - 保留现有 `Chat` 结构中的用户气泡、40 轮历史、composer bar、`#typing` 输入框和侧栏，确保原有测试的 DOM 断言不变化。
+    - 让 `Chat` 订阅 active-session store，以当前会话 id 为 key 重挂转录子树；外层保留 `conversation.content` / `conversation.scroll` / composer bar 结构，使 DOM 替换量与真实切换一致；
+    - 暴露只读 `lr.activeSessionId`，不在产品代码中增加测试后门。
+  - 保留现有 `Chat` 的用户气泡、40 轮历史、composer bar、`#typing` 输入框和侧栏，确保原有测试的 DOM 断言不变化。
 - [ ] **Step 1.2：新增 `scripts/test-session-switch-style.mjs`。**
   - 使用现有 `lab()`/host fixture 入口，复用 `test-client.mjs` 中 Playwright 路径解析、ASAR 缺失跳过逻辑和浏览器启动方式。
   - 实现样式快照函数，对状态矩阵中的目标元素记录：
-    - 选定/扩展后的 `getComputedStyle()` 属性（覆盖插件所有声明涉及的长属性；至少包括颜色、背景、边框、圆角、字体、间距、display/visibility/opacity、transform、content、CSS 变量）；
+    - 选定/扩展后的 `getComputedStyle()`（覆盖插件 CSS 声明涉及的长属性：颜色、背景、边框、圆角、字体、间距、display/visibility/opacity、transform、content、CSS 变量等）；
     - `getBoundingClientRect()` 与 `scrollWidth/scrollHeight/clientWidth/clientHeight`；
     - `getAnimations()` 的 `animationName`、时长、延迟、缓动与当前阶段。
   - 状态矩阵必须覆盖本计划更改的规则族：
     1. 会话切换 A→B→A；空白/hero 会话；运行/流式会话切换；thinking（有/无 detail）；工具 running/ok/error；代码块（有/无 banner、line numbers、wrap）；折叠/展开 turn-process（有/无 answer、异常/停止）；长消息折叠。
     2. composer：hero/active、输入可编辑/禁用/工作区菜单、context ring 接管、dock 为空/被其他插件项占用、host stats 存在、模型单一/双控件；窗口窄宽。
-    3. 侧栏项目/会话行 hover、`:focus-visible`、active、archive、pin；通知条目有/无操作、单操作/双操作、focus/hover。
-    4. header leading 存在/不存在、conversation content 有/无 chat flow（含嵌套 conversation content）、panel 切换导致 frame/center 活跃状态变化。
-    5. tooltip 展示/关闭、归档提示与失败 Toast、桌面更新入口出现/消失。
+    3. 侧栏项目/会话行 hover、`:focus-visible`、active、archive、pin；通知条目有/无操作、单操作/双操作、focus/hover；命令菜单 option trailing；**原生会话面板行 `[data-session-panel] [data-session-panel-row] > button[data-row-part="body"]:focus-visible`**。
+    4. header leading 存在/不存在、conversation content 有/无 chat flow（含嵌套 conversation content）、panel 切换导致 frame/center 活跃状态变化；**侧栏收起时 `.dsc-gear-launcher`/`.dsc-desktop-update-launcher` 隐藏**；**桌面更新入口出现时 `.dsc-sidebar .dsc-tree-scroll` 底部留白**。
+    5. tooltip 展示/关闭/hover/focus-visible/disabled；归档提示与失败 Toast；桌面更新入口出现/消失。
     6. light/dark、`prefers-reduced-motion: reduce`、Windows titlebar 标记与 `data-dsc-host-windows="0.3.0-rc.2"` / 缺失版本标记两种状态。
   - 支持可选环境变量 `DSC_STYLE_BASELINE_BUNDLE`：设置时在第二个页面加载基线 bundle，对同一状态矩阵执行完整旧/新差分；未设置时执行固定样式/标记断言，保证 `npm test` 可独立运行。
   - 文件不存在/未安装宿主依赖时按仓库现有方式明确 skip，不伪装通过。
@@ -207,12 +232,12 @@
     - `UpdateLayoutTree` 的 `elementCount` 与耗时；
     - `RecalcStyleDuration`、`LayoutDuration`、`TaskDuration`、`ScriptDuration`；
     - `click → firstVisibleFrame`、rAF 帧间隔 P95/P99、>25 ms/>50 ms 帧数；
-    - 强制布局调用栈采样（在 console/trace 侧记录发生强制布局的插件函数）。
+    - 强制布局调用栈采样（记录发生强制布局的插件函数）。
   - 脚本仅用于诊断/对照，不把易波动的耗时阈值写成 CI 硬断言。
-- [ ] **Step 1.4：在改动任何产品源码前捕获 rc.3 基线与基线 bundle。**
-  - 记录当前 `lib/client.js` 为基线产物（临时路径，不提交用户会话数据）。
+- [ ] **Step 1.4：在改动任何产品源码前捕获基线与基线 bundle。**
+  - 先确认并处理当前工作区并行未提交改动（以 `git status` 为准）：若仍存在，先暂停请求确认，不在混合状态编码；确认稳定后，以当时构建产物 `lib/client.js` 作为基线。
   - 运行 `node scripts/bench-session-switch.mjs --candidate lib/client.js`，保存基线结果供后续对照。
-  - 记录基线 `body.css:103` 的 `BODY` 子树失效次数和 `UpdateLayoutTree` 规模。
+  - 记录基线中 `body.css:103` 的 `BODY` 子树失效次数、`style.css:352/1846` tooltip 条件规则、`style.css:713/716` 新规则和 `1947` 原生会话面板行 focus 的当前状态。
 - [ ] **Step 1.5：登记新测试。**
   - 在 `package.json` 的 `scripts.test` 末尾加入 `scripts/test-session-switch-style.mjs`（不改变其他脚本、版本或依赖）。
 
@@ -220,18 +245,18 @@
 
 - 用户已明确只要求样式等价；必须先有可复核的旧/新样式差分 oracle，才能安全地把 `:has()` 替换为标记。
 - 原 benchmark 的 `panel` 场景不是真实会话绑定切换；必须新增对照，避免用错误场景证明修复。
-- 基线必须在改 CSS 前采集，否则无法区分“等价改写”和“无意样式变化”。
+- 基线必须在稳定工作树上采集，否则并行未提交改动会污染结果。
 
 #### Risk
 
-- 夹具不是完整 Electron 桌面环境；若夹具中缺少某个宿主 DOM 状态，样式等价测试会产生盲区。
+- 夹具不是完整 Electron 桌面环境；若缺少某个宿主 DOM 状态，样式等价测试会出现盲区。
 - 绝对像素几何可能受字体/浏览器版本影响；测试应优先记录受影响元素的计算样式和相对几何，并对必要绝对几何固定浏览器/字体环境。
-- `test-session-switch-style.mjs` 使用 Playwright，在缺少 `DSH_ASAR`/浏览器时按仓库规则跳过，必须在最终报告中单列 skip。
+- `test-session-switch-style.mjs` 使用 Playwright，在缺少 `DSH_ASAR`/浏览器时按规则跳过，最终报告单列 skip。
 
 #### Verification
 
-- `node --test scripts/test-session-switch-style.mjs`（带宿主/Playwright 环境）：基线对基线自检应 0 样式差异；测试不修改产品文件。
-- `DSC_STYLE_BASELINE_BUNDLE=<基线bundle> node --test scripts/test-session-switch-style.mjs`：对未修改候选应 0 差异。
+- `node --test scripts/test-session-switch-style.mjs`（带宿主/Playwright 环境）：基线自检 0 样式差异；不修改产品文件。
+- `DSC_STYLE_BASELINE_BUNDLE=<基线bundle> node --test scripts/test-session-switch-style.mjs`：对未修改候选 0 差异。
 - `node scripts/bench-session-switch.mjs --baseline <基线bundle> --candidate <基线bundle> --switches 8`：记录 A/A 噪声与基线失效事件。
 - `git diff --check`：PASS。
 
@@ -241,21 +266,25 @@
 
 #### Target
 
-修改正文失效图、每回合动态样式和正文布局读取：
+消除正文失效图、每回合动态样式和正文/侧栏焦点标记：
 
 - 修改：`src/body.css`
 - 修改：`src/body.js`
-- 修改/扩展测试：`scripts/test-body-reasoning.mjs`、`scripts/test-body-work-steps.mjs`、`scripts/test-body-smoothing.mjs`、`scripts/test-session-switch-style.mjs`
+- 修改/扩展测试：`scripts/test-body-reasoning.mjs`、`scripts/test-body-work-steps.mjs`、`scripts/test-body-smoothing.mjs`、`scripts/test-body-message-fold.mjs`、`scripts/test-session-switch-style.mjs`
 
 #### Current Behavior
 
-- `src/body.css:102,103,104,114,306` 的 thinking 规则以 `[data-process-activity="thinking"]:has(> [data-shimmer])` 开头；其中 `103` 已被 trace 证实触发 `Invalidation set invalidates subtree BODY`。
-- `src/body.css:130` 用 `:has(> [data-shimmer] > :first-child > :first-child[data-dsc-body-thinking-detail])` 隐藏宿主重复 shimmer。
-- `src/body.css:144,146,148,149` 用 `:has([data-shimmer])` 决定运行态颜色；`src/body.css:98` 用 flow `:has(.dsc-body-turn[data-dsc-body-running])` 隐藏重复 running 提示。
-- `src/body.css:76` 用 `button:has([data-compaction-icon="context"])`；`src/body.css:354–371` 用 `.md-code-block:has(> [data-code-block-content]):has(> * > [data-code-block-banner])`；`src/body.css:188–189` 用 `:has(:focus-visible)`。
-- `src/body.js:5–10` `bodyCollapsedReplyCss()` 为每个折叠回合生成一条带 `:has()` 的规则，`CodexTurnProcess` 在 JSX 中渲染 `<style>`。
-- `src/body.js:1411` `mountBodySmoothing.syncStates()` 与 `src/body.js:1876` `mountBodyHighlightReveal.syncRoots()` 在结构变化时对 `[data-conversation-session]` 同步调用 `getClientRects()`。
-- `mountBodyThinkingHeader()` 只设置 `[data-dsc-body-thinking-detail]`，没有 header 级标记；`CodexTurnProcess` 没有 flow-running 或 reply-hidden 标记。
+- `src/body.css` 当前有 18 行含 `:has(`：
+  - `102,103,104,114,306`：thinking 规则以 `[data-process-activity="thinking"]:has(> [data-shimmer])` 开头；其中 `103` 已被 trace 证实触发 `Invalidation set invalidates subtree BODY`；
+  - `130`：依赖 `:has(> [data-shimmer] > :first-child > :first-child[data-dsc-body-thinking-detail])` 隐藏宿主重复 shimmer；
+  - `144,146,148,149`：用 `:has([data-shimmer])` 决定运行态颜色；
+  - `98`：用 flow `:has(.dsc-body-turn[data-dsc-body-running])` 隐藏重复 running 提示；
+  - `76`：`button:has([data-compaction-icon="context"])`；
+  - `188–189`：disclosure 行 `:has(:focus-visible)`；
+  - `354,360,365,371`：`.md-code-block:has(> [data-code-block-content]):has(> * > [data-code-block-banner])`。
+- `src/body.js:5–10` `bodyCollapsedReplyCss()` 为每个折叠回合生成带 `:has()` 的规则，`CodexTurnProcess`（`:18–52`）在 JSX 中渲染 `<style>`。
+- `src/body.js` 当前 `BODY_MUTATION_ATTRIBUTES`（`:930`）不包含 `aria-haspopup`、`contenteditable`、`aria-disabled`、`inert`、`aria-hidden`、`disabled`、`data-sidebar-collapsed`、`data-global-panel`、`data-phase`、`data-chat-turn` 等后续投影所需属性。
+- `src/style.css:831–847`、`1015–1017` 以及 **`1947`** 使用 `:has(:focus-visible)` / `:has(> button[data-row-part="body"]:focus-visible)`；当前没有统一的键盘焦点标记。
 
 #### Change
 
@@ -267,15 +296,15 @@
     - `src/body.css:114`
     - `src/body.css:306`（`@media (prefers-reduced-motion: reduce)` 内）
     替换为 `[data-process-activity="thinking"][data-process-activity]`。
-  - 说明：后续的 `> [data-shimmer]` 已经保证直接子元素存在，匹配集合完全不变；重复属性精确补回 `:has(> [data-shimmer])` 的 `(0,1,0)` 特异性。
+  - 原因：后续的 `> [data-shimmer]` 已经保证直接子元素存在，匹配集合不变；重复属性精确补回 `:has(> [data-shimmer])` 的 `(0,1,0)` 特异性。
   - 不改声明、顺序、`@media` 包裹与动画。
 - [ ] **Step 2.2：为 thinking header 添加 owner 标记，去掉 `body.css:130` 的 `:has()`。**
   - 在 `src/body.js` 增加常量 `const DSC_BODY_THINKING_DECORATED = 'data-dsc-body-thinking-decorated';`。
   - 在 `mountBodyThinkingHeader().decorate(header)` 中，当找到 `DSC_BODY_THINKING_TEXT` 并写入 `DSC_BODY_THINKING_DETAIL` 时，同步 `header.setAttribute(DSC_BODY_THINKING_DECORATED, '')`；在 `forget(header)` 中移除该属性。
   - 将 `src/body.css:130` 改为基于 `[data-dsc-body-thinking-decorated]` 的属性选择器，并补齐与原先 `:has(...)` 相同的特异性；保留 `> [data-shimmer] > [aria-hidden="true"]` 结构和 `display: none`。
 - [ ] **Step 2.3：添加正文标记投影器并接入共享 `MutationBus`。**
-  - 在 `src/body.js` 新增 `function mountBodyDomProjection(bus)`，返回清理函数；在 `mountCodexBody(ctx)` 中通过 `ctx.effect(() => mountBodyDomProjection(bus), 'codex-style: body DOM state projection')` 注册。
-  - 只使用现有 `createMutationBus(document.body)`，不新建全局观察器；为 projector 增加所需 attributes 订阅（不改变其他 subscriber 的过滤结果）。
+  - 在 `src/body.js` 新增 `function mountBodyDomProjection(bus)`，返回清理函数；在 `mountCodexBody(ctx)`（当前 `:2729`）中通过 `ctx.effect(() => mountBodyDomProjection(bus), 'codex-style: body DOM state projection')` 注册。
+  - 只使用现有 `createMutationBus(document.body)`，不新建全局观察器；为 projector 扩展 `BODY_MUTATION_ATTRIBUTES` 所需状态属性（至少按后续步骤需要加入 `aria-haspopup`、`contenteditable`、`aria-disabled`、`inert`、`aria-hidden`、`disabled`、`data-sidebar-collapsed`、`data-global-panel`、`data-phase`、`data-chat-turn`；现有 subscriber 各自按自身 `attributes` 过滤，不改变它们的接收集合）。
   - 投影器负责以下窄标记（每个标记都必须等价于原 `:has()` 条件）：
 
     | 目标元素 | 标记 | 等价条件 / 更新方式 |
@@ -287,34 +316,38 @@
     | flow 元素 | `data-dsc-body-flow-running` | flow 内存在 `.dsc-body-turn[data-dsc-body-running]`；由 `CodexTurnProcess` 的 layout effect 维护引用计数，并在 projector 中重算兜底 |
 
   - 在 `onRecords` 中只处理与目标节点相关的 added/removed/target：
-    - 新增/替换子树时，对 `[data-shimmer]`、`[data-process-activity]`、`[data-variant]`、`[data-tool]`、`.md-code-block`、`[data-compaction-icon="context"]`、`.dsc-body-turn` 做限定查询，不全树扫描。
-    - 移除节点时更新仍连接的最近 owner；对已脱离节点不保留强引用。
+    - 新增/替换子树时，对 `[data-shimmer]`、`[data-process-activity]`、`[data-variant]`、`[data-tool]`、`.md-code-block`、`[data-compaction-icon="context"]`、`.dsc-body-turn` 做限定查询，不全树扫描；
+    - 移除节点时更新仍连接的最近 owner；对已脱离节点不保留强引用；
     - `onResume` 时重算已记录/已标记节点，清理断开节点的标记。
   - 更新 `src/body.css` 的对应选择器为标记选择器：
     - `body.css:98`：`:is([data-chat-flow], [data-slot="conversation.chat.flow"])[data-dsc-body-flow-running] > [data-chat-running]`；
     - `body.css:144,146`：使用 `[data-dsc-shimmer-present]`；
     - `body.css:148,149`：`:not([data-state="running"]):not([data-dsc-shimmer-present])`；
     - `body.css:76`：`button[data-dsc-compaction-context]`；
-    - `body.css:354–371`：`.md-code-block[data-dsc-code-block-content][data-dsc-code-block-banner]`。
+    - `body.css:354,360,365,371`：`.md-code-block[data-dsc-code-block-content][data-dsc-code-block-banner]`。
   - 每条改写都保持原声明、顺序、媒体条件，并补足因去掉 `:has()` 损失的特异性；具体由样式等价测试验证。
-- [ ] **Step 2.4：添加键盘焦点委托标记，替换 disclosure/sidebar/notification 的 `:has(:focus-visible)`。**
+- [ ] **Step 2.4：添加键盘焦点委托标记，替换 disclosure/sidebar/notification/原生会话面板 focus 的 `:has()`。**
   - 在 `src/body.js` 新增 `function mountKeyboardFocusMarker()`（或在 `mountCodexBody` 中内联安装）：
-    - 目标 owner 集合：`[data-disclosure-row][data-expandable]`、`.dsc-thread`、`.dsc-project`、`.dsc-notification-entry`。
+    - owner 集合：
+      - `[data-disclosure-row][data-expandable]`（`body.css:188–189`）；
+      - `.dsc-thread` / `.dsc-project`（`style.css:831–847`）；
+      - `.dsc-notification-entry`（`style.css:1015–1017`）；
+      - `[data-session-panel-row]`（`style.css:1947`）：仅在直接子元素 `button[data-row-part="body"]` 是当前 `:focus-visible` 目标时标记（不是任意后代）。
     - 监听 `document` 捕获阶段的 `focusin`、`focusout`、`pointerdown`、`keydown`；在 `focusout`/`pointerdown`/`keydown` 后用微任务同步 `document.activeElement`。
-    - 仅当当前活跃元素 `matches(':focus-visible')` 时，给其最近的 owner 设置 `data-dsc-keyboard-focus`，并清除此前其他 owner 的标记。
-    - 清理时移除事件监听和所有已标记属性。
+    - 给满足条件的最近 owner 设置 `data-dsc-keyboard-focus`，清除此前其他 owner 的标记；清理时移除事件监听和所有已标记属性。
   - 在 `src/style.css` 与 `src/body.css` 中将对应 `:has(:focus-visible)` 替换为 `[data-dsc-keyboard-focus]`：
-    - `style.css:861–877` 的 `.dsc-thread` / `.dsc-project`；
-    - `style.css:1045–1047` 的 `.dsc-notification-entry`；
+    - `style.css:831,832,833,836,847` 的 `.dsc-thread` / `.dsc-project`；
+    - `style.css:1015–1017` 的 `.dsc-notification-entry`；
+    - `style.css:1947` 的 `[data-session-panel-row][data-dsc-keyboard-focus]`（保留第二个选择器 `[data-activity-row]:focus-visible`，补齐特异性）；
     - `body.css:188–189` 的 `[data-disclosure-row][data-expandable]`。
   - 保留规则中已有的 `:hover`、`:focus-visible` 分支；不把 `:has(:focus-visible)` 简单替换成 `:focus-within`，以保持鼠标聚焦与键盘 `:focus-visible` 的视觉差异。
 - [ ] **Step 2.5：移除 per-turn `<style>`，改用静态回复隐藏规则与投影。**
-  - 删除 `src/body.js:5–10` 的 `bodyCollapsedReplyCss()` 和 `CodexTurnProcess` 中的 `<style>` 子节点。
-  - 在 `src/body.js` 保留/扩展 `dscBodyTurnRows(header)`，新增 `function dscBodySyncTurnReplies(turnProcessRow)`：
+  - 删除 `src/body.js:5–10` 的 `bodyCollapsedReplyCss()` 和 `CodexTurnProcess` 中的 `<style>` 子节点（当前 `:52`）。
+  - 在 `src/body.js` 保留/扩展 `dscBodyTurnRows(header)`（`:62`），新增 `function dscBodySyncTurnReplies(turnProcessRow)`：
     - 从 turn-process 行读取 `data-chat-turn` 和 `.dsc-body-turn__label[aria-expanded]`；
     - 收集同 `data-chat-turn` 的后续兄弟行中匹配 `[data-chat-flow-kind="assistant-step"]:not([data-chat-group-part="reasoning"])` 的行；
     - 若 `aria-expanded === 'false'`：
-      - `hasAnswer`（由 `CodexTurnProcess` 在 label/root 上写入插件属性 `data-dsc-turn-has-answer`）：给除最后一条外的所有匹配回复设置 `data-dsc-turn-reply-hidden` 与 `data-dsc-turn-reply-earlier`；
+      - `hasAnswer`（由 `CodexTurnProcess` 写入插件属性 `data-dsc-turn-has-answer`）：给除最后一条外的所有匹配回复设置 `data-dsc-turn-reply-hidden` 与 `data-dsc-turn-reply-earlier`；
       - 无 answer：给所有匹配回复设置 `data-dsc-turn-reply-hidden`；
     - 否则清除这些回复上的两个标记。
   - 在 `CodexTurnProcess` 中：
@@ -325,46 +358,30 @@
     - `body[data-dsc-codex-body] [data-dsc-turn-reply-hidden] { display: none; }`（对应无 answer / 普通优先级）；
     - `body[data-dsc-codex-body] [data-dsc-turn-reply-hidden][data-dsc-turn-reply-earlier] { display: none; }`（对应 `hasAnswer` 原始 `:has(~ reply)` 更高特异性）。
   - 保留 reasoning 排除条件，避免隐藏思考行、工具行和最终回答。
-- [ ] **Step 2.6：移除无流式内容时对 conversation view 的同步 `getClientRects()`。**
-  - 在 `mountBodySmoothing.syncStates()` 与 `mountBodyHighlightReveal.syncRoots()` 中：
-    - 当 `states.size === 0`（平滑）或 `roots.size === 0`（高亮）且当前没有 `[data-streaming]` 根时，不在 MutationBus 回调/微任务中遍历所有 `[data-conversation-session]` 调用 `getClientRects()`。
-    - 将“建立空会话基线/更新 `seenViews`”迁移到现有 `scheduler.request({ read, write })` 的 rAF 读阶段；在 `read` 中读取视图可见性，在 `write` 中更新 `seenViews` / `watchedViews`，不产生可见样式写入。
-    - `watchView(view)` 增加延迟可见性选项：在非流式结构变化路径不立即 `getClientRects()`，由 rAF 读阶段和既有 `ResizeObserver` 更新；活跃 `[data-streaming]` 根的首帧遮蔽路径保持原有同步测量，确保不改变流式揭示视觉时序。
-    - 若同一批 MutationObserver records 中已经出现 `[data-streaming]` 根，仍走原同步路径，避免切回运行中会话时首块被误判。
-  - 新增/扩展测试：
-    - 在 session switch 场景注入 `getClientRects` 计数 spy（仅测试夹具局部包装，不写入产品）；无流式内容的切换中该路径调用次数为 0。
-    - 切换回已有流式输出的会话时，裁剪/高亮行为与旧实现一致（不重放、不丢首块）。
 
 #### Reason
 
 - 直接移除已由 trace 证实的 `BODY` 子树失效源，并清理正文热路径的关系选择器。
 - `bodyCollapsedReplyCss` 使长会话在每次切换时装卸 O(turns) 样式表；静态规则 + 投影器将这部分成本从浏览器样式引擎移到一次轻量 DOM 标记更新。
-- 去掉无流式内容时的同步 `getClientRects()`，避免浏览器在会话切换微任务中被迫计算新会话整页布局。
+- 焦点标记统一维护可覆盖 `3a1c89c` 新增的原生会话面板行 focus 规则，避免后续遗漏。
 
 #### Risk
 
 - thinking/shimmer/turn 标记若在宿主节点复用或宿主属性异步变化时未更新，会导致颜色或 `display` 与旧实现不同。
-- 焦点委托若只监听 `focusin` 不处理 `focusout`/指针模态切换，可能在鼠标点击后残留 `data-dsc-keyboard-focus`。
-- per-turn 回复投影必须覆盖：
-  - `hasAnswer=true` 时最后一条回复保持可见；
-  - `hasAnswer=false` 时全部匹配回复隐藏；
-  - 展开、折叠、异常/中断回合不折叠；
-  - host 替换同回合回复节点、切会话重挂；
-  - reasoning 行、工具行、末轮回答不被误标。
+- 焦点委托若只监听 `focusin` 不处理 `focusout`/指针模态切换，可能在鼠标点击后残留 `data-dsc-keyboard-focus`；原生会话面板行要求仅直接子 body 按钮 focus-visible，不能用普通 closest 放宽。
+- per-turn 回复投影必须覆盖：`hasAnswer=true` 保留最后一条；`hasAnswer=false` 隐藏全部；展开、折叠、异常/中断回合不折叠；host 替换同回合回复节点、切会话重挂；reasoning 行、工具行、末轮回答不被误标。
 - 规则特异性若未补齐，可能被宿主或插件的更高权重规则覆盖，造成样式差异。
-- 延迟视图可见性检查若时序处理不当，可能让切回运行中会话的首块流式内容重放或漏掉揭示。
 
 #### Verification
 
 - `node --test scripts/test-body-reasoning.mjs scripts/test-body-work-steps.mjs scripts/test-body-smoothing.mjs scripts/test-body-message-fold.mjs`（按环境要求设置 `DSH_ASAR`、`DSC_PLAYWRIGHT_PATH`、`DSH_BROWSER_EXECUTABLE`）。
 - 新测试断言：
   - `src/body.css` 不再含 thinking 规则中的 `:has(> [data-shimmer])` 与 `bodyCollapsedReplyCss` 动态规则；
-  - 运行/完成 thinking 与 tool 的颜色与旧实现一致；
+  - 运行/完成 thinking 与 tool 的颜色、compaction、代码块、disclosure focus、原生会话面板行 focus 的样式与旧实现一致；
   - 折叠回合隐藏目标回复、保留最终回答、展开恢复、切会话/节点替换后状态正确；
   - `CodexTurnProcess` 输出中不存在 `<style>`；
-  - 非流式会话切换的 `getClientRects` 调用次数为 0，流式揭示测试与高亮测试无回归；
   - `DSC_STYLE_BASELINE_BUNDLE` 差分中 thinking/tool/disclosure/code-block/turn 状态样式差异为 0。
-- 运行 `scripts/bench-session-switch.mjs` 对比 `body.css` 改动前后的插件 `BODY` 子树失效次数，确认 `body.css:103` 不再出现且整体失效显著下降。
+- 运行 `scripts/bench-session-switch.mjs` 对比改动前后，确认 `body.css:103` 不再产生插件 `BODY` 子树失效。
 
 ---
 
@@ -372,7 +389,7 @@
 
 #### Target
 
-替换 `body:has()`、composer/hero/dock、scroll、侧栏/通知/菜单、frame/center、header 等热路径关系选择器，并条件注入 `host-windows.css`：
+替换其余会话切换热路径 `:has()`（含 `3a1c89c` 新增规则），并条件注入 `host-windows.css`：
 
 - 修改：`src/style.css`
 - 修改：`src/header.css`
@@ -381,64 +398,71 @@
 - 修改：`src/update.js`
 - 修改：`src/chrome.js`
 - 修改：`src/composer-context.js`
-- 修改：`src/body.js`
+- 修改：`src/body.js`（投影器扩展）
 - 修改：`scripts/build.mjs`
+- 新增：`src/tooltip-tint.css`（仅当采用 P0 方案 A 时；见 Step 3.1）
 - 修改/扩展测试：`scripts/test-client.mjs`、`scripts/test-theme.mjs`、`scripts/test-host-signatures.mjs`、`scripts/test-session-switch-style.mjs`
 
 #### Current Behavior
 
-- `src/style.css` 中 4 条 `body:has()`：
-  - `355`、`1878`：composer model listbox 按钮 hover/focus-visible 时给 `[role="tooltip"]` 上色；
-  - `571–572`：归档提示存在且 `[role="alert"]` 内含失败图标时调整 Toast 位置；
-  - `738`：桌面更新入口存在时给 `.dsc-independent-rail` 增加底部留白。
-- `src/style.css` 其余热路径规则：
-  - `249`、`260`、`263`、`267`、`271`、`282`、`292`、`299`、`304`、`313`、`316`、`325`、`328`、`384`、`394`、`402`、`411`、`413`、`430`、`476`、`477`：composer/hero/dock 的嵌套 `:has()`；
-  - `1880–1881`：回到底部按钮的父容器 `:has()`；
-  - `861–877`、`1039–1047`、`1118`：侧栏/通知/命令菜单的 focus 与结构 `:has()`；
-  - `1776`、`1799`、`1804`、`1814`：frame/center 列的会话页 `:has()`；
-  - `802`：hero brand mark 隐藏相邻 span 的 `:has()`。
-- `src/header.css:84,89,103` 用 `:has()` 判断 header leading 与 content 内 chat flow。
-- `scripts/build.mjs` 把 `host-windows.css` 拼入主 `CSS_TEXT`；rc.3 上 32 条 `:has()` 规则永不匹配却持续加载。
-- 冷门但非会话切换主路径的规则：`style.css:75`、`121`、`244`、`443`、`461`。
-- `scripts/test-client.mjs:10302` 的 host-shell fixture 通过 `CSS_TEXT` 内拼接 `host-windows.css` 工作；拆分后需调整测试装配。
+- `src/style.css` 当前 5 条 `body:has()`：
+  - `352`、`1846`：composer model listbox 按钮 hover/focus-visible 时给 `[role="tooltip"]` 上深/浅色；
+  - `568–569`：归档提示存在且失败 `[role="alert"]` 含 `[data-dsc-archive-confirm-failure]` 时定位到底部；
+  - `713–714`：侧栏收起（`[data-dsc-frame][data-sidebar-collapsed]`）时隐藏 `.dsc-gear-launcher` / `.dsc-desktop-update-launcher`；
+  - `716`：`.dsc-desktop-update` 存在时给 `.dsc-sidebar .dsc-tree-scroll` 增加 `padding-bottom: 88px`。
+- `src/style.css` 其余热路径：
+  - composer/hero/dock：`246,257,260,264,268,279,289,296,301,310,313,322,325,381,391,399,408,410,427,473,474`；
+  - 侧栏/通知/菜单：焦点 `831–847`、`1015–1017` 已在 Step 2.4 处理；结构 `1009–1010`（通知操作）和 `1088`（菜单 option trailing）待处理；
+  - 回到底部：`1848–1849`；
+  - hero brand：`772`；
+  - frame/center：`1746,1769,1774,1784`；
+  - 原生会话面板行 focus `1947` 已在 Step 2.4 处理；
+  - 冷门 allowlist：`72,118,241,440,458`。
+- `src/header.css:120,125,139` 用 `:has()` 判断 header leading 与 content 内 chat flow。
+- `scripts/build.mjs` 当前第 32 行把 `hostWindowsCss` 拼入主 `CSS_TEXT`；`summaryHost` 与 `lib/session-summary.js` 兼容输出需保留。
+- `src/host-windows.css` 当前 34 行含 `:has(`，全部带 `data-dsc-host-windows="0.3.0-rc.2"` 门控；rc.3 上永不匹配。
+- `scripts/test-host-signatures.mjs:89–97` 断言主 `CSS_TEXT` 末尾包含完整 `host-windows.css`；`scripts/test-client.mjs:10014` 附近 hostShellFixture 也依赖主 `CSS_TEXT` 中拼接 `host-windows.css`。
+- `src/chrome.js` 当前 header presenter 变量为 `panelEntry`（`:1045`），不再有 summary；`src/header.js` 使用 `data-dsc-session-panel-trigger` 原生会话面板入口。
+- `src/client.js` 当前 `ArchiveNotice`（`:232`）、`ArchiveConfirmation`（`:504`）、`Option`（`:542`）、`apply` 样式 effect（`:3045–3053`）；`src/update.js` `DesktopUpdateRailButton`；`src/notifications.js` 通知条目 `:659` 起。
 
 #### Change
 
-- [ ] **Step 3.1：处理 4 条 `body:has()`。**
-  - **Tooltip 配色（`style.css:355/1878`）**
-    - 在 `mountComposerDomProjection` 或独立 `mountComposerListboxTintMarker()` 中维护 body 属性 `data-dsc-composer-listbox-tint`：
-      - 判定条件等价于原规则：存在 `[data-slot="conversation.composer.bar"] [data-composer-card] button[aria-haspopup="listbox"]` 且该按钮 `matches(':hover, :focus-visible')` 且 `:not(:disabled)`；
-      - 通过 `document.querySelector(...)` 在边界事件后检查（仅 `pointerover/pointerout`、`focusin/focusout`、`pointerdown`、`keydown/keyup`、窗口焦点变化，以及按钮增删/`disabled`/`aria-haspopup` 变化时执行）；
-      - 条件为真时 `document.body.setAttribute('data-dsc-composer-listbox-tint', '')`，否则移除；清理时移除监听与属性。
-    - 将两条规则改写为：
-      - `body[data-dsh-codex-style][data-dsc-composer-listbox-tint] [role="tooltip"]:not(:where(.dsc-composer-context-preview))`（深色规则）；
-      - 浅色规则保留 `body[data-dsh-codex-style][data-dsc-color-scheme="light"][data-dsc-composer-listbox-tint] ...`；
-      - 补足原 `:has(...)` 特异性，保持规则原位和声明不变。
-  - **归档提示与失败 Toast（`style.css:571–572`）**
+- [ ] **Step 3.1：处理 5 条 `body:has()`（优先采用方案文档 P0 的首选思路）。**
+  - **Tooltip 配色（`style.css:352/1846`）——优先方案 A：按需挂载原规则**
+    - 将两条规则**原文不动**地移到新文件 `src/tooltip-tint.css`（选择器、声明、特异性均不变；从 `style.css` 删除对应规则）。
+    - `scripts/build.mjs` 读取 `src/tooltip-tint.css`，在 bundle 中输出独立常量 `TOOLTIP_TINT_CSS_TEXT`，不把它并入主 `CSS_TEXT`。
+    - `src/client.js` 样式 effect 启动时插入 `<style data-dsc-tooltip-tint>`（初始 `sheet.disabled = true`），不要每次 tooltip 开合都增删 `<head>` DOM（避免触发宿主 `ThemePresenter` 的 head 样式观察器）。
+    - 在 `mountBodyDomProjection(bus)`（Step 2.3 的共享 bus）中增加一个轻量 childList 订阅：跟踪页面中是否存在 `[role="tooltip"]:not(:where(.dsc-composer-context-preview))`（含 inline 与 body portal；只检查 added/removed/target 节点，不做全树扫描），以此为唯一条件切换 `style.sheet.disabled`；初始挂载时扫描一次。
+    - 规则文本与级联：必须验证独立样式表放在主样式之后时，tooltip 的背景/文字/边框计算样式与旧 `style.css` 中段完全一致。若存在同特异性顺序冲突，使用构建期 CSS 分段保持原相对位置，或回退方案 B（见下），但不得带着未验证的级联差异上线。
+    - 方案 B 回退（仅当 A 无法保持级联/时序等价时）：在 composer 投影器中通过边界事件（pointerover/out、focusin/out、pointerdown、keydown/keyup、按钮挂载/disabled/aria-haspopup 变化）维护 body `data-dsc-composer-listbox-tint`，在原位置改写规则并补齐原 `:has()` 特异性；必须通过 hover/focus-visible/disabled/窗口失焦状态矩阵。
+  - **归档提示与失败 Toast（`style.css:568–569`）**
     - `ArchiveNotice` 在 `useLayoutEffect` 中根据当前 `notice.current` 设置/清理 `document.body` 的 `data-dsc-archive-notice`。
     - `ArchiveConfirmation` 在失败 `error` 存在时，于布局阶段查找 `[data-dsc-archive-confirm-failure]` 最近的 `[role="alert"]`，设置 `data-dsc-archive-failure-alert`；清理或 Toast 卸载时移除。
     - 将规则改为 `body[data-dsh-codex-style][data-dsc-archive-notice] [role="alert"][data-dsc-archive-failure-alert] { top: auto; bottom: 24px; }`，补齐特异性。
-  - **桌面更新入口（`style.css:738`）**
-    - `DesktopUpdateRailButton` 在 `useLayoutEffect` 中根据 `view` 是否存在设置/清理 `document.body` 的 `data-dsc-desktop-update`（hook 必须在提前 `return null` 前无条件调用）。
-    - 将规则改为 `body[data-dsh-codex-chrome][data-dsc-desktop-update] .dsc-independent-rail { padding-bottom: 96px; }`（保留 `data-dsh-codex-style` 前缀如原规则需要），补齐特异性。
+  - **侧栏收起隐藏 launcher（`style.css:713–714`，`3a1c89c` 新增）**
+    - 在 `mountBodyDomProjection` 中监听 `[data-dsc-frame]` 的 `data-sidebar-collapsed` 属性（加入 `BODY_MUTATION_ATTRIBUTES`）与 frame 节点增删；据此维护 `document.body` 的 `data-dsc-sidebar-collapsed`。
+    - 将规则改写为 `body[data-dsh-codex-chrome][data-dsc-sidebar-collapsed] :is(.dsc-gear-launcher, .dsc-desktop-update-launcher) { display: none; }`，补齐原 `:has([data-dsc-frame][data-sidebar-collapsed])` 的特异性；清理/onResume 时重算。
+  - **桌面更新侧栏留白（`style.css:716`）**
+    - `DesktopUpdateRailButton`（`src/update.js`）在 `useLayoutEffect` 中根据 `view` 是否存在设置/清理 `document.body` 的 `data-dsc-desktop-update`（hook 必须在提前 `return null` 前无条件调用）。
+    - 将规则改写为 `body[data-dsh-codex-chrome][data-dsc-desktop-update] .dsc-sidebar .dsc-tree-scroll { padding-bottom: 88px; }`，补齐特异性。
 - [ ] **Step 3.2：实现 composer/hero DOM 状态投影器。**
   - 在 `src/composer-context.js` 新增 `function mountComposerDomProjection(bus)`（不依赖 `configForms`，可在 composer-context 功能未启用时独立工作），在 `mountCodexBody(ctx)` 中无条件以共享 `bus` 注册。
   - Projector 只在相关变化时更新：mutation target/added/removed 位于 `[data-slot="conversation.composer.bar"]`、`[data-composer-card]`、`[data-composer-dock]`、`[data-conversation-region="composer"]`、`[data-dsc-hero-workspace-row]`、`[data-conversation-content][data-content-phase="hero"]` 内，或相关属性（`hidden`、`inert`、`aria-hidden`、`aria-disabled`、`aria-haspopup`、`contenteditable`、`disabled`、`data-dsc-context-empty`、`data-dsc-context-retired`、`data-content-phase`）变化；不能对每次 token 变更全页扫描。
-  - 按原规则条件计算并在目标元素上设置/清理以下标记（实现时直接在 JS 中使用与原选择器等价的结构判断；如使用 `.matches(':has(...)')` 只发生在局部候选元素上，不写入 CSS）：
+  - 按原规则条件计算并在目标元素上设置/清理以下标记（实现时在 JS 中对局部候选元素做与原选择器等价的结构判断；如使用 `.matches(':has(...)')` 仅针对局部候选，不写入 CSS）：
 
-    | 原规则（`src/style.css`） | 目标元素 | 新标记 |
+    | 原规则（`src/style.css` 当前行） | 目标元素 | 新标记 |
     | --- | --- | --- |
-    | `249` | `conversation.composer.bar` 直接子包装器 | `data-dsc-composer-slot` |
-    | `260` | `[data-composer-card]` | `data-dsc-composer-menu-input` |
-    | `263` | `[data-composer-card]` | `data-dsc-composer-editable` |
-    | `267`/`271` | `[data-composer-dock]` | `data-dsc-dock-empty` |
-    | `282`/`292` | composer bar 直接子包装器 | `data-dsc-composer-tuck` |
-    | `299`/`304` | composer bar 直接子包装器 | `data-dsc-composer-host-stats` |
-    | `313`/`316`/`325`/`328` | 命中的 `[data-composer-card]` 后代控件行 | `data-dsc-composer-compact` |
-    | `384` | `[data-slot="conversation.composer.bar"]` 的直接父容器 | `data-dsc-composer-bar-parent` |
-    | `394`/`402`/`411`/`413` | `[data-dsc-hero-workspace-row]` | `data-dsc-hero-has-context` |
-    | `430` | `[data-dsc-hero-workspace-row]` 的直接子包装器 | `data-dsc-hero-options-only` |
-    | `476`/`477` | `[data-composer-card]` | `data-dsc-composer-placeholder-free` |
+    | `246` | `conversation.composer.bar` 直接子包装器 | `data-dsc-composer-slot` |
+    | `257` | `[data-composer-card]` | `data-dsc-composer-menu-input` |
+    | `260` | `[data-composer-card]` | `data-dsc-composer-editable` |
+    | `264`/`268` | `[data-composer-dock]` | `data-dsc-dock-empty` |
+    | `279`/`289` | composer bar 直接子包装器 | `data-dsc-composer-tuck` |
+    | `296`/`301` | composer bar 直接子包装器 | `data-dsc-composer-host-stats` |
+    | `310`/`313`/`322`/`325` | 命中的 `[data-composer-card]` 后代控件行 | `data-dsc-composer-compact` |
+    | `381` | `[data-slot="conversation.composer.bar"]` 的直接父容器 | `data-dsc-composer-bar-parent` |
+    | `391`/`399`/`408`/`410` | `[data-dsc-hero-workspace-row]` | `data-dsc-hero-has-context` |
+    | `427` | `[data-dsc-hero-workspace-row]` 的直接子包装器 | `data-dsc-hero-options-only` |
+    | `473`/`474` | `[data-composer-card]` | `data-dsc-composer-placeholder-free` |
 
   - `data-dsc-context-empty` / `data-dsc-context-retired` 由现有 `composer-context` 代码维护；projector 需在它们的属性变化时重新评估 `data-dsc-dock-empty`/`data-dsc-composer-tuck`。
   - 将 `src/style.css` 中对应规则中的 `:has(...)` 部分替换为标记选择器，保留原结构路径、声明、规则顺序与媒体条件，并补齐特异性。例如：
@@ -455,75 +479,77 @@
     - `[data-composer-card][data-dsc-composer-placeholder-free] [data-composer-placeholder]`
   - `mountComposerDomProjection` 的 `onResume` 重新计算已跟踪/已标记节点；清理时移除所有由它设置的标记、事件监听和内部 Map/Set。
 - [ ] **Step 3.3：替换滚动、侧栏/通知/菜单和 hero brand 关系选择器。**
-  - **回到底部（`style.css:1880–1881`）**
+  - **回到底部（`style.css:1848–1849`）**
     - 在 `mountBodyDomProjection(bus)` 中，当带 `aria-label="回到底部"` 或 `"Back to bottom"` 的按钮增删/属性变化时，给其 `parentElement` 设置/清理 `data-dsc-back-to-bottom-slot`（必须位于 `[data-conversation-scroll]` 内）。
     - 改写两条规则为 `[data-conversation-scroll] [data-dsc-back-to-bottom-slot]` 及 `... > button`，补齐原 `:has(> button:is(...))` 的特异性。
-  - **侧栏/通知/菜单（`style.css:861–877,1039–1047,1118`）**
-    - 焦点相关规则使用 Step 2 的统一 `data-dsc-keyboard-focus` 标记：
-      - `.dsc-thread[data-dsc-keyboard-focus]`、`.dsc-project[data-dsc-keyboard-focus]`、`.dsc-notification-entry[data-dsc-keyboard-focus]`；
-      - 保留 `:hover` 与行自身 `:focus-visible` 分支。
-    - 通知条目结构：在 `src/notifications.js` 计算 `actionCount = Number(canPin) + Number(canArchive)`：
+  - **通知条目结构（`style.css:1009–1010`）**
+    - 在 `src/notifications.js` 的通知条目 JSX 计算 `actionCount = Number(canPin) + Number(canArchive)`：
       - 给 `.dsc-notification-entry` 加 `data-dsc-notification-actions`（`actionCount > 0`）和 `data-dsc-notification-single-action`（`actionCount === 1`）；
       - 将两条 padding-inline-end 规则改为属性选择器并补齐特异性。
-    - 命令菜单 option：在 `src/client.js` 的 `Option` 组件中，当 `menuKey` 存在时设置 `data-dsc-option-trailing`；在 copy-trigger 按钮（渲染 `.dsc-sidebar-copy-chevron` 时）同样设置 `data-dsc-option-trailing`；将 `:has(> :is(.dsc-menu-key, .dsc-sidebar-copy-chevron))` 改为 `.dsc-option[data-dsc-option-trailing]`。
-  - **Hero brand（`style.css:802`）**
+    - 通知 focus 规则（`1015–1017`）已由 Step 2.4 的 `data-dsc-keyboard-focus` 覆盖。
+  - **命令菜单 option（`style.css:1088`）**
+    - 在 `src/client.js` 的 `Option` 组件中，当 `menuKey` 存在时设置 `data-dsc-option-trailing`；在 copy-trigger 按钮（渲染 `.dsc-sidebar-copy-chevron` 时）同样设置 `data-dsc-option-trailing`；将 `:has(> :is(.dsc-menu-key, .dsc-sidebar-copy-chevron))` 改为 `.dsc-option[data-dsc-option-trailing]`。
+  - **Hero brand（`style.css:772`）**
     - 在 composer/hero projector 或 `src/chrome.js` 现有 hero 绑定中，当 `span` 存在直接子 `[data-slot="conversation.hero.brand.mark"]` 时，给其后一个兄弟 `span` 设置 `data-dsc-hero-brand-dup`，条件变化时清理。
     - 将规则改写为 `... span[data-dsc-hero-brand-dup] { display: none; }`（保留前置 `hero` 与 `.dsc-hero` 条件），补齐特异性。
+  - **原生会话面板行 focus（`style.css:1947`）** 已在 Step 2.4 覆盖，不在本步重复改写。
 - [ ] **Step 3.4：替换 frame/center 与 header 的 `:has()`。**
-  - **Frame/center（`style.css:1776,1799,1804,1814`）**
+  - **Frame/center（`style.css:1746,1769,1774,1784`）**
     - 在 `mountBodyDomProjection(bus)` 中，当 `[data-slot="main.conversation"]`、`[data-phase]`、`[data-global-panel]`、`[data-dsc-frame]`、`[data-dsc-center-column]` 发生结构/属性变化时，基于原条件分别计算并设置/清理：
       - `frame[data-dsc-conversation-active]`（等价原 `frame:has(> center > :not([data-global-panel]) [data-slot="main.conversation"] > [data-phase])`）；
       - `center[data-dsc-conversation-active]`（等价原 `center:has(> :not([data-global-panel]) [data-slot="main.conversation"] > [data-phase])`）。
     - 将四条规则中的 `:has(...)` 替换为 `[data-dsc-conversation-active]`；使用 JS 条件求值确保与原条件一致，并补齐特异性。
-  - **Header（`header.css:84,89,103`）**
-    - `header.css:84`：`createConversationHeaderPresenter.sync()` 在结构阶段检测 `header` 是否直接拥有 `[data-conversation-header-leading]`，设置/清理 `data-dsc-header-has-leading`；规则改为 `header[data-window-drag][data-dsc-header-has-leading]`。
-    - `header.css:89/103`：在 `mountBodyDomProjection(bus)` 中，当 `[data-chat-flow]`/`[data-slot="conversation.session"]`/`[data-slot="conversation.view"]`/`[data-conversation-content]` 结构或 `data-content-phase` 变化时，对受影响的 `[data-conversation-content]` 计算与原选择器等价的条件（注意排除嵌套 `[data-conversation-content] [data-conversation-content] *`），设置/清理 `data-dsc-content-has-flow`；两条规则改为 `[data-conversation-content][data-content-phase="active"][data-dsc-content-has-flow]::before`，保留原路径并补齐特异性。
-    - 在 `header.css` 和对应 JS 中只保留 `data-*` 标记判断；header leading/content 样式结果不变。
+  - **Header（`header.css:120,125,139`）**
+    - `header.css:120`：`createConversationHeaderPresenter.sync()`（当前 `src/chrome.js:1003`）在结构阶段检测 `header` 是否直接拥有 `[data-conversation-header-leading]`，设置/清理 `data-dsc-header-has-leading`；规则改为 `header[data-window-drag][data-dsc-header-has-leading]`。
+    - `header.css:125,139`：在 `mountBodyDomProjection(bus)` 中，当 `[data-chat-flow]`/`[data-slot="conversation.session"]`/`[data-slot="conversation.view"]`/`[data-conversation-content]` 结构或 `data-content-phase` 变化时，对受影响的 `[data-conversation-content]` 计算与原选择器等价的条件（注意排除嵌套 `[data-conversation-content] [data-conversation-content] *`），设置/清理 `data-dsc-content-has-flow`；两条规则改为 `[data-conversation-content][data-content-phase="active"][data-dsc-content-has-flow]::before`，保留原路径并补齐特异性。
+    - `src/chrome.js` 当前 header presenter 使用 `panelEntry`（`:1045`，选择 `[data-dsc-session-panel-trigger]`），不得引入已退役的 summary 变量或引用。
 - [ ] **Step 3.5：冷门规则显式 allowlist，不强行改写。**
-  - 以下规则不进入本步改写，列入 Step 5 静态 allowlist，并要求在真实会话切换 trace 中确认未触发插件 `BODY` 子树失效：
-    - `src/style.css:75`（changes hover preview）；
-    - `src/style.css:121`（goal bar textarea）；
-    - `src/style.css:244`（approval/question/plan review 浮层）；
-    - `src/style.css:443,461`（hero more panel 内部 label/branch 包装）。
+  - 以下当前规则不进入本步改写，列入 Step 5 静态 allowlist，并要求在真实会话切换 trace 中确认未触发插件 `BODY` 子树失效：
+    - `src/style.css:72`（changes hover preview）；
+    - `src/style.css:118`（goal bar textarea）；
+    - `src/style.css:241`（approval/question/plan review 浮层）；
+    - `src/style.css:440,458`（hero more panel 内部 label/branch 包装）。
   - 若 Step 5 的 trace 发现其中任何一条在会话切换中产生插件失效，再按相同 owner/标记模式处理，不提前扩大范围。
 - [ ] **Step 3.6：将 `host-windows.css` 拆出主 CSS 并按宿主标记注入。**
   - `scripts/build.mjs`：
-    - 当前 `const css = tokens... + ownCss + '\n' + hostWindowsCss;` 改为 `const css = tokens... + ownCss;`；
+    - 当前：`const css = tokens.replace(':root', 'body[data-dsh-codex-style]') + '\n' + chromeCss + '\n' + ownCss + '\n' + hostWindowsCss;`
+    - 改为：`const css = tokens.replace(':root', 'body[data-dsh-codex-style]') + '\n' + chromeCss + '\n' + ownCss;`
     - 模板输出增加 `const HOST_WINDOWS_CSS_TEXT = ${JSON.stringify(hostWindowsCss)};`；
-    - 其余 CSS 常量（`SKILLS_CSS_TEXT`、`BODY_CSS_TEXT`、`HEADER_CSS_TEXT` 等）不变。
-  - `src/client.js` 的 `apply(ctx)` 样式 effect：
+    - 若 Step 3.1 采用方案 A，同时输出 `TOOLTIP_TINT_CSS_TEXT`；
+    - **保留** `summaryHost` 读取与 `writeFile(lib/session-summary.js, summaryHost)`，不要因会话摘要 UI 退役而删除该兼容 Host 输出。
+  - `src/client.js` `apply(ctx)` 样式 effect（当前 `:3045–3053`）：
     - 保留主 `<style data-dsh-codex-style>` 文本为 `CSS_TEXT`；
     - 当 `ctx.get('modules')?.manifest?.release?.version === HOST_WINDOWS_RELEASE` 时，创建 `<style data-dsc-host-windows>` 并设置 `textContent = HOST_WINDOWS_CSS_TEXT`，在主样式之后、skills 样式之前插入；
     - 清理时移除该 style 节点；不支持的宿主不创建该节点；
     - 不修改 `mountCodexTheme` 的版本门和属性恢复语义。
-  - 更新受影响的测试装配：
-    - `scripts/test-client.mjs` 的 host window shell fixture（约 `10302` 行）不再假定 `host-windows.css` 在主 `CSS_TEXT` 内；改为将 `HOST_WINDOWS_CSS_TEXT` 注入独立 style 或使用对应源码文本，仅测试装配变化，不改变断言意图；
-    - `scripts/test-theme.mjs` 若从 bundle 读取 `CSS_TEXT` 验证 host-windows 规则，改为同时检查 `HOST_WINDOWS_CSS_TEXT`；
-    - `scripts/test-host-signatures.mjs` 中读取 `src/host-windows.css` 的独立测试保持原样。
+  - 更新受影响的测试装配（仅测试装配变化，不改变断言意图）：
+    - `scripts/test-host-signatures.mjs` 中“generated CSS includes the complete scoped override”测试改为断言 `HOST_WINDOWS_CSS_TEXT` 常量包含完整 `src/host-windows.css`，且主 `CSS_TEXT` 不再拼接它；
+    - `scripts/test-client.mjs` 的 hostShellFixture（当前 `host-windows.css` 注入处理位于约 `:10014` 起）改为使用独立 `HOST_WINDOWS_CSS_TEXT`/独立 `<style>` 注入，不假定主 `CSS_TEXT` 内含 host-windows 规则；
+    - `scripts/test-theme.mjs` 中只检查 `CSS_TEXT` 的静态断言按需要补查 `TOOLTIP_TINT_CSS_TEXT`；不删除原 tooltip 视觉断言。
 
 #### Reason
 
-- 移除所有会话切换热路径上以 `body`/祖先为主语的关系选择器，避免局部 DOM 更新让浏览器全树试探。
-- 把工具提示、归档提示、桌面更新、composer、侧栏/通知、header/frame 等状态继续由原有 owner 计算，只把结果以窄属性交给 CSS，保持样式等价。
-- 按需加载 `host-windows.css` 消除 rc.3 上 32 条永不匹配的 `:has()` 规则；rc.2 下顺序与样式保持一致。
-- 避免为了追求“全 CSS 零 `:has()`”而改写无证据的冷门浮层规则，控制维护成本。
+- 移除当前全部 5 条 `body:has()` 及会话切换热路径关系选择器，避免局部 DOM 更新让浏览器全树试探。
+- 把 tooltip、归档提示、桌面更新、侧栏收起、composer、侧栏/通知、header/frame 等状态继续由原有 owner 计算，只把结果以窄属性或按需原规则交给 CSS，保持样式等价。
+- 按需加载 `host-windows.css` 消除 rc.3 上全部不匹配的窗口规则；rc.2 下顺序与样式保持一致。
+- 原生会话面板行 focus 规则已在 Step 2.4 覆盖，避免 `3a1c89c` 新规则遗漏。
 
 #### Risk
 
-- `body:has()` → body 标记改变了样式的失效路径，但标记更新必须与按钮 hover/focus-visible/disabled 状态同步；事件边界处理错误会造成 tooltip 配色不切换或残留。
+- Tooltip 方案 A 或 B 的错误选择会影响 hover/focus-visible/disabled/级联顺序；方案 A 必须验证独立样式表位置不改变计算样式，方案 B 必须验证状态转移无残留。
+- `body:has()` → body 标记改变了样式的失效路径，但标记更新必须与对应状态同步；侧栏收起/桌面更新等标记若在卸载后残留会造成错误显隐/留白。
 - composer/hero 规则嵌套深且存在重复选择器（直接 content 与 slot-factory 路径）；改写必须逐条对照原条件，不能只改其中一条。
 - 新增标记属性可能被宿主或其他插件的无过滤观察器看到；统一使用 `data-dsc-*` 命名，并在卸载/切会话时清理。
 - `host-windows.css` 拆分后若样式插入位置不在主样式之后、skills 之前，rc.2 的层叠结果可能变化。
-- header presenter、main panel 或 hero 节点在宿主不同版本（rc.2/rc.3）结构不同；必须用已安装宿主与夹具分别验证。
+- 当前并行未提交改动可能在执行时仍在变化；涉及共享文件（如 `src/chrome.js`）的修改必须基于已确认的稳定版本。
 
 #### Verification
 
 - `DSC_STYLE_BASELINE_BUNDLE=<基线bundle> node --test scripts/test-session-switch-style.mjs`：所有 Step 3 对应状态样式/几何/动画差异为 0。
-- 对 composer/hero、tooltip、归档提示/失败 Toast、桌面更新、回到底部、侧栏/通知/菜单焦点、frame/center、header 做交互状态测试；断言标记在有/无状态间正确切换与清理。
-- `node --test scripts/test-theme.mjs scripts/test-host-signatures.mjs`：宿主版本标记、窗口样式和主题契约测试通过；rc.3 不创建窗口样式，rc.2 保持原行为。
-- `node --test scripts/test-session-switch-style.mjs`：light/dark、hero/active、窄宽、reduced-motion 状态全部通过。
-- `npm run build`：成功，`lib/client.js` 包含 `HOST_WINDOWS_CSS_TEXT` 且主 `CSS_TEXT` 不再包含 `data-dsc-host-windows` 规则。
-- `scripts/bench-session-switch.mjs`：插件导致的 `BODY` 子树失效为 0 或仅剩显式 allowlist 之外未发现的异常（若出现则 STOP 并走 Plan Adjustment）。
+- 对 composer/hero、tooltip（A/B 方案对应状态）、归档提示/失败 Toast、桌面更新与侧栏留白、侧栏收起 launcher、回到底部、侧栏/通知/菜单焦点、原生会话面板行焦点、frame/center、header 做交互状态测试；断言标记在有/无状态间正确切换与清理。
+- `node --test scripts/test-theme.mjs scripts/test-host-signatures.mjs`：宿主版本标记、窗口样式、tooltip 静态规则和主题契约测试通过；rc.3 不创建窗口样式，rc.2 保持原行为。
+- `npm run build`：成功，`lib/client.js` 包含 `HOST_WINDOWS_CSS_TEXT`，主 `CSS_TEXT` 不再包含 host-windows 规则（以及方案 A 下的 `TOOLTIP_TINT_CSS_TEXT`）。
+- `scripts/bench-session-switch.mjs`：插件导致的 `BODY` 子树失效为 0 或仅剩 allowlist 之外未发现的异常（若出现则 STOP 并走 Plan Adjustment）。
 
 ---
 
@@ -531,87 +557,73 @@
 
 #### Target
 
-移除会话切换关键路径中的同步布局读取与读写交错，并核对最新性能改动的跨会话影响：
+减少会话切换关键帧的强制布局读取，并对方案文档 P3 的残余路径做 trace 门禁：
 
-- 修改：`src/session-summary.js`
-- 修改：`src/chrome.js`
-- 修改：`src/composer-context.js`
-- 检查/必要时修改：`src/body.js`（`mountChatRowSkip` 高度缓存 key）
-- 修改/扩展测试：`scripts/test-client.mjs`、`scripts/test-session-switch-style.mjs`、`scripts/test-body-smoothing.mjs`
+- 修改：`src/body.js`
+- 条件修改（仅 trace 证明时）：`src/chrome.js`、`src/composer-context.js`
+- 修改/扩展测试：`scripts/test-body-smoothing.mjs`、`scripts/test-client.mjs`、`scripts/test-session-switch-style.mjs`
 
 #### Current Behavior
 
-- `src/session-summary.js:1769–1775`：
-  ```js
-  function summaryEditableComposer(marker, sessionId, seat = summaryComposerSeat(marker, sessionId)) {
-    const input = seat?.querySelector('[data-composer-input][contenteditable="true"]');
-    return input?.getClientRects().length && !input.closest('[inert], [hidden], [aria-disabled="true"]') ? input : null;
-  }
-  ```
-  `useSummaryComposer` 在 `useLayoutEffect` 中同步调用它；摘要默认打开，会话切换时以 `sessionId` 为 key 重挂，因此每次都强制读取新会话布局。
-- `src/chrome.js:1223–1332` 的 header presenter `sync()` 在 `mark()` 写属性与 `getBoundingClientRect`/`getStyle`/`applyProperty` 之间多次交错；`sync()` 还在构造时同步执行一次。
-- `src/composer-context.js:229–332` 的 `useComposerContextTakeover` 通过 `queueMicrotask(sync)` 调用布局读取，随后写 `hidden`/标记/属性。
-- `src/body.js:700` `mountChatRowSkip` 使用 `dscChatRowKey(row)`（`data-chat-node-key|kind|group-part`）作为高度缓存 key，不含会话维度；每次新会话挂载会对所有新行排队测量并写入 `contain-intrinsic-size` / `content-visibility`。
-- `mountBodyMessageFold` 在 rAF 中逐行 `getComputedStyle` + `scrollHeight` 与写操作交错；本步先验证其是否进入切换关键帧，不直接重写滚动条耦合逻辑。
+- `src/body.js:1411` `mountBodySmoothing.syncStates()` 在 MutationBus 回调中遍历全部 `[data-conversation-session]` 并对每个 view 调用 `getClientRects()`；即使 `states.size === 0` 且没有 `[data-streaming]` 也执行。
+- `src/body.js:1876` `mountBodyHighlightReveal.syncRoots()` 的最终循环也在没有流式根时对所有 conversation view 调用 `getClientRects()`。
+- `src/body.js:700` `mountChatRowSkip()` 使用 `dscChatRowKey(row)`（`data-chat-node-key|kind|group-part`）作为高度缓存 key，不含会话维度；每次新会话挂载会对所有新行排队测量并写入 `contain-intrinsic-size` / `content-visibility`。
+- `src/body.js:2459` `mountBodyMessageFold()` 在结构变化 rAF 中逐行 `getComputedStyle` + `scrollHeight` 与写操作交错。
+- `src/composer-context.js:229–335` 的 `useComposerContextTakeover` 通过 `queueMicrotask(sync)` 触发布局读取与属性写入。
+- `src/chrome.js:894/1003` header presenter 的读写顺序为“先读初始 header → 写标记 → 读 actions/panelEntry → 写行宽 → 读 tabs → 写滑块”；该顺序决定最终几何，不能直接重排为“先全写后全读”。
+- 会话摘要已退役，不存在 `summaryEditableComposer()` 路径。
 
 #### Change
 
-- [ ] **Step 4.1：摘要可编辑状态去掉提交期 `getClientRects()`。**
-  - 将 `summaryEditableComposer()` 改为属性/连接状态判定：
-    ```js
-    function summaryEditableComposer(marker, sessionId, seat = summaryComposerSeat(marker, sessionId)) {
-      const input = seat?.querySelector('[data-composer-input][contenteditable="true"]');
-      if (!input?.isConnected || !seat.isConnected) return null;
-      if (input.closest('[inert], [hidden], [aria-disabled="true"]')) return null;
-      return input;
-    }
-    ```
-  - `useSummaryComposer` 的 `useLayoutEffect` 仍同步执行（无布局读取），保持摘要按钮/操作在首帧前更新；MutationObserver 的 attributeFilter 和 children 监测保持原样。
-  - 扩展测试覆盖 hero、active、blocked、disabled、workspace-picker、global panel、摘要打开/关闭、会话切换、窄窗口；若存在仅靠 `display:none` 隐藏且无 `hidden/inert/aria-disabled` 的宿主状态，记录并改用不破坏首帧的非阻塞观察器，或保留原逻辑（以样式等价优先）。
-- [ ] **Step 4.2：header presenter 减少读写交错，保留必要首帧测量。**
-  - 重构 `createConversationHeaderPresenter.sync()`：
-    1. 先查询并缓存所需节点引用（`corner`、`row`、`navigation`、`actions`、`tabs`、`buttons`、`summary`、`tabsRow` 等），避免重复查询与重复 `getStyle`。
-    2. 先完成结构标记写入（保持现有 `mark(...)` 结果与顺序中会影响最终布局的部分），随后集中读取一次所需几何/样式；将不依赖行宽变量的 `--dsc-view-count`、`--dsc-view-index`、`--dsc-view-active` 与相关 `unmark`/`mark` 写入集中到同阶段。
-    3. 写入 `--dsc-view-row-width` / `--dsc-view-max-width` 后，只保留滑块位置所必需的一次 `tabs`/活跃 tab 读取，并立即写入 `--dsc-view-left` / `--dsc-view-width`；不再在最终写入后进行其他读取。
-    4. 保持现有同值写保护；`sync()` 初次调用和 `schedule()` 的帧时点不变，不把首帧必需测量推迟到下一帧。
-  - 若拆分后最终样式或首帧行为与基线有差异（由 `test-session-switch-style.mjs` 与既有 header 测试捕获），回退到原 `sync()` 顺序，只保留静态结构标记与缓存优化；不得以性能为由牺牲样式等价。
-- [ ] **Step 4.3：composer-context 收敛读写阶段。**
-  - 审阅 `useComposerContextTakeover` 的 `sync()`：
-    - 先完成 `composerContextLayout(trigger)` 与所有必要 DOM 查询，再一次性读取 `getClientRects` / `getBoundingClientRect` / `getComputedStyle`，最后统一写 `trigger.hidden`、`COMPOSER_CONTEXT_RETIRED`、`COMPOSER_CONTEXT_EMPTY`、`data-dsc-context-measuring` 等属性。
-    - 将 `schedule()` 从 `queueMicrotask` 改为在 DOM 变化时用 `view.requestAnimationFrame` 合并到同一帧读→写阶段；若首帧可见性测试出现一帧延迟，保留 microtask 触发但确保先读后写。
-    - 当 root/card/controls/dock/trigger 身份和所需输入未变化时跳过重复完整同步；只更新变化部分。
-  - 该投影器仍只服务 composer 区域，不监听聊天文本变化；与 Step 3 的 `mountComposerDomProjection` 共享已有观察器/读取结果（避免重复扫描），但不改变 composer-context 现有接管/释放语义。
-- [ ] **Step 4.4：验证 `mountChatRowSkip` 高度缓存跨会话安全。**
+- [ ] **Step 4.1：移除无流式内容时对 conversation view 的同步 `getClientRects()`。**
+  - 在 `mountBodySmoothing.syncStates()` 与 `mountBodyHighlightReveal.syncRoots()` 中：
+    - 当 `states.size === 0`（平滑）或 `roots.size === 0`（高亮）且当前没有 `[data-streaming]` 根时，不在 MutationBus 回调/微任务中遍历所有 `[data-conversation-session]` 调用 `getClientRects()`。
+    - 将“建立空会话基线/更新 `seenViews`”迁移到现有 `scheduler.request({ read, write })` 的 rAF 读阶段；在 `read` 中读取视图可见性，在 `write` 中更新 `seenViews` / `watchedViews`，不产生可见样式写入。
+    - `watchView(view)` 增加延迟可见性选项：在非流式结构变化路径不立即 `getClientRects()`，由 rAF 读阶段和既有 `ResizeObserver` 更新；活跃 `[data-streaming]` 根的首帧遮蔽路径保持原有同步测量，确保不改变流式揭示视觉时序。
+    - 若同一批 MutationObserver records 中已经出现 `[data-streaming]` 根，仍走原同步路径，避免切回运行中会话时首块被误判。
+- [ ] **Step 4.2：验证并必要时修复 `mountChatRowSkip` 跨会话高度缓存。**
   - 在 `test-session-switch-style.mjs` 或 `test-body-smoothing.mjs` 中构造两个会话使用相同 `data-chat-node-key` 但不同高度的行，切换后检查 `contain-intrinsic-size` 与滚动几何是否等于目标会话真实布局。
   - 若确认 key 碰撞导致可观察样式/几何差异：修改 `dscChatRowKey(row)`，将最近 `[data-conversation-session]` 的会话标记（或会话切换代次）纳入 key，并在会话切换/宽度变化时按原规则清空对应缓存；更新相关测试。
-  - 若宿主保证 node key 全局唯一且测试无碰撞：不改该函数，仅记录验证结果。
-- [ ] **Step 4.5：审阅 `mountBodyMessageFold` 与 `mountChatRowSkip` 的切换关键帧成本。**
-  - 运行 Step 1 的 session-switch trace；记录这两个模块的回调/测量是否出现在 `click → firstVisibleFrame` 关键帧中。
-  - 只有 trace 证明其造成可复现长任务且能在保持滚动条/折叠样式等价的前提下修复时，才进一步做安全批次读写或视口限定；否则本轮不改，记录在验证报告中。
+  - 若宿主保证 node key 全局唯一且测试无碰撞：不改该函数，仅记录验证结果；保留 `content-visibility` 机制。
+- [ ] **Step 4.3：对方案文档 P3 做真实切换 trace 门禁，按证据决定是否收敛。**
+  - 先运行 Step 1 的 session-switch trace，记录 `mountBodyMessageFold`、`composer-context` 的 `sync()`、header presenter 的 `sync()` 是否出现在 `click → firstVisibleFrame` 关键帧、是否产生多次强制布局或显著长任务。
+  - **消息折叠（若 trace 证明是切换关键帧成本）：**
+    - 按方案文档 P3 实现安全批次：先完成 ownership/清理写出，再只读缓存 `getComputedStyle` 折叠常量与所有有效 bubble 的 `scrollHeight`，最后按原行顺序执行 `apply()` 写出；
+    - 若折叠状态变化可能改变滚动条宽度/后续行宽（滚动条临界/overflow 变化），整批回退原逐行路径，不得让最终折叠判定偏离原语义；
+    - 对比 `data-dsc-body-message-fold`、按钮数量/位置/文案、scroller `scrollTop/scrollHeight/clientWidth`、计算高度与逐行路径完全一致。
+    - 若没有稳定收益、样式差异无法消除或 trace 未显示收益：记录 HOLD，不改该函数。
+  - **Composer-context / Header presenter（若 trace 证明进入关键帧且存在重复强制布局）：**
+    - 只做不改变测量顺序、不改变最终数值、不延迟首帧的组合优化：缓存重复 `getStyle`/`querySelector` 结果、相同值写保护、把同一微任务内的多次读取/写入收敛为“每次依赖关系允许的最小读写段”；
+    - 不把必须影响首帧的测量推迟到下一帧；不把 header presenter 改写成会改变测量基准顺序的“批量先读后写”；
+    - 若无法同时满足样式等价与首帧时序，保留原实现并记录 HOLD。
+  - **标题测量：** 普通会话切换不改变标题内容，`ThreadTitle` 的 `useLayoutEffect`/ResizeObserver 不因 active 变化重测；本计划不改 `sidebarTitleMeasurementBus`，除非 Step 1 真实 trace 证明其进入切换关键帧（出现则走 `Plan Adjustment`）。
+- [ ] **Step 4.4：审阅 `mountChatRowSkip` 的切换关键帧成本。**
+  - 记录其在真实 session-switch trace 中的测量次数、写入次数与耗时；只有在其导致可复现长任务且能保持样式等价时，才做视口限定/延迟测量等调整，否则保持现实现并记录。
 
 #### Reason
 
-- 摘要默认打开且切换必重挂，`getClientRects()` 在提交期直接触发新会话整页布局；该读取不是摘要按钮可见性所必需的唯一方式。
-- header presenter 的读写交错可能在一次同步中触发多次强制布局；在不改变首帧和最终 CSS 变量的前提下减少往返。
-- composer-context 的微任务同步若与切换同帧执行，会把局部 composer 状态推导升级为强制整页布局。
-- `mountChatRowSkip` 是新近性能改动，需验证其跨会话缓存键不会引入布局/滚动样式差异；不在没有证据时删除该机制。
+- 去掉无流式内容时的全视图 `getClientRects()`，避免浏览器在会话切换微任务中被迫计算新会话整页布局。
+- 高度缓存跨会话碰撞会产生可观察的 `contain-intrinsic-size`/滚动差异；必须先验证再决定是否改 key。
+- 消息折叠、composer-context、header presenter 的读写顺序与最终样式/首帧高度耦合；只有真实 trace 证明它们确实是切换关键帧瓶颈时才值得承担改动风险；这与方案文档 P3 的“风险批次回退”一致。
 
 #### Risk
 
-- 属性推导 `summaryEditableComposer` 对 `display:none` 等纯 CSS 隐藏状态可能误判；必须覆盖所有宿主状态，发现差异立即采用等价 fallback。
-- header presenter 的滑块位置依赖行宽写入后的布局，不能无风险地把该测量移到下一帧；本步只合并可合并的读写，任何时序变化必须经首帧差分验证。
-- composer-context 改为 rAF 可能在极端情况下延后一帧显示/隐藏 context 控件；如测试捕获到则保留触发时点，仅收敛读写顺序。
-- 高度缓存 key 若改成会话维度，会减少跨会话缓存命中，但不改变样式正确性；需同时检查长会话滚动性能不退化。
+- 延迟视图可见性检查若时序处理不当，可能让切回运行中会话的首块流式内容重放或漏掉揭示。
+- 高度缓存 key 若改成会话维度，会减少跨会话缓存命中，但不改变样式正确性；需确认长会话滚动无退化。
+- 消息折叠批处理可能因滚动条出现/消失导致后续行宽/换行变化；必须有严格回退条件与差分测试。
+- header presenter / composer-context 的重排极易改变最终几何或首帧显示；没有 trace 证据或无法通过样式等价时不得修改。
 
 #### Verification
 
-- `node --test scripts/test-client.mjs` 中相关摘要/header/composer 用例通过（按环境设置宿主依赖）。
+- `node --test scripts/test-body-smoothing.mjs scripts/test-client.mjs` 中相关流式/摘要相关测试（按环境设置宿主依赖；项目已无自有摘要 UI 测试）。
 - `scripts/test-session-switch-style.mjs`：
-  - 摘要打开/关闭、hero/active、blocked/disabled、global panel 状态下按钮/面板可见样式一致；
-  - header 标题、视图滑块位置与动画在切换后与基线一致；
-  - composer context 接管/释放、隐藏/显示首帧与基线一致。
-- Trace 断言：切换提交/MutationObserver 微任务栈中不再出现上述函数触发的同步 `getClientRects` / `getComputedStyle` 强制布局（或仅保留不可消除的绘制前一次布局，不产生多次往返）。
-- 若修改 `dscChatRowKey`，新增跨会话同 key 不同高度的浏览器回归测试。
+  - 非流式切换下 `getClientRects` 计数 spy 在 `syncStates`/`syncRoots` 的视图循环中为 0；
+  - 切回运行中会话的流式揭示行为与基线一致；
+  - 若修改高度缓存 key，跨会话同 key 不同高度测试通过；否则记录未碰撞证据。
+- 若执行 4.3 优化，必须同时通过：
+  - 头部/消息折叠/composer 的首帧样式差分（`DSC_STYLE_BASELINE_BUNDLE`）；
+  - 真实 session-switch trace 中强制布局次数或耗时可见下降，且无 p95/长任务退化。
+- `scripts/bench-session-switch.mjs`：切换提交/MutationObserver 微任务中不再出现 `syncStates`/`syncRoots` 对 conversation view 的非流式强制布局；记录其他模块是否进入关键帧。
 
 ---
 
@@ -623,48 +635,54 @@
 
 - 新增：`scripts/test-css-invalidation.mjs`
 - 修改：`package.json`（把新静态测试加入 `scripts.test`）
-- 修改/扩展：`scripts/test-theme.mjs`、`scripts/test-client.mjs`、`scripts/test-session-switch-style.mjs` 及必要测试夹具
+- 修改/扩展：`scripts/test-theme.mjs`、`scripts/test-client.mjs`、`scripts/test-host-signatures.mjs`、`scripts/test-session-switch-style.mjs` 及必要测试夹具
 - 追加记录：本计划文档的 `## 4. Changed Files Tracking`、`## Execution Log`
 
 #### Current Behavior
 
 - 没有静态测试阻止后续在 `body`/`html` 主语上新增 `:has()`，也没有 allowlist 检查。
-- `host-windows.css` 与主 CSS 的拆分没有构建级防回归断言。
-- 当前已有 `scripts/test-theme.mjs` 等静态规则断言，但未覆盖本轮新增的 `data-dsc-*` 标记与禁用的 `:has()` 模式。
+- `host-windows.css` 与主 CSS 的拆分、tooltip 条件样式常量没有构建级防回归断言。
+- `scripts/test-host-signatures.mjs` 当前断言主 `CSS_TEXT` 末尾包含 `host-windows.css`（拆分后需更新）。
+- 当前已有 `scripts/test-theme.mjs` 等静态规则断言，但未覆盖本轮新增的 `data-dsc-*` 标记、原生会话面板行 focus 规则与禁用的 `:has()` 模式。
 - 仓库无统一 `lint` / `typecheck` 脚本；`package.json` 只有 `build` 与 `test`。
 
 #### Change
 
 - [ ] **Step 5.1：新增 `scripts/test-css-invalidation.mjs`（纯 Node，不依赖浏览器）。**
-  - 读取 `src/style.css`、`src/body.css`、`src/header.css`、`src/host-windows.css` 和构建产物 `lib/client.js`（或构建前对源 CSS 的检查）。
+  - 读取 `src/style.css`、`src/body.css`、`src/header.css`、`src/host-windows.css`、`src/tooltip-tint.css`（若采用方案 A）和构建产物 `lib/client.js`。
   - 断言：
     1. `src/style.css`、`src/body.css`、`src/header.css` 中不存在以 `html`/`body` 为主语并包含 `:has(` 的选择器。
-    2. 上述文件中剩余 `:has(` 规则必须精确匹配 allowlist（Step 3.5 的冷门规则；若后续代码已删除/替换则 allowlist 同步收缩，不允许悄悄新增）。
-    3. `src/host-windows.css` 的独有规则标记（如 `[data-dsc-host-windows="0.3.0-rc.2"]`）不出现在主 `CSS_TEXT` 对应构建常量中；`lib/client.js` 中存在独立 `HOST_WINDOWS_CSS_TEXT` 常量。
-    4. `src/body.js` 中不存在 `bodyCollapsedReplyCss`、`<style>` 动态拼接以及 `DSC_BODY_THINKING_HEADER` 参与产品 CSS 生成；`body.css` 含新静态 turn-reply 隐藏规则。
-    5. 本轮新增的标记常量/规则在源码中成对存在：`data-dsc-shimmer-present`、`data-dsc-body-flow-running`、`data-dsc-code-block-content`、`data-dsc-code-block-banner`、`data-dsc-composer-*`、`data-dsc-keyboard-focus`、`data-dsc-back-to-bottom-slot`、`data-dsc-content-has-flow`、`data-dsc-conversation-active`、`data-dsc-host-windows` 条件注入等。
-  - 用源码字符串/规则解析做断言，不新增第三方依赖。
+    2. 上述文件中剩余 `:has(` 规则必须精确匹配 allowlist：`src/body.css` 与 `src/header.css` 为 0；`src/style.css` 仅当前 `72,118,241,440,458` 五处冷门规则（若执行中已改写则 allowlist 同步收缩，不允许新增未说明规则）。
+    3. 若采用方案 A：`src/tooltip-tint.css` 包含原两条 body:has tooltip 规则，且构建产物中它们只出现在 `TOOLTIP_TINT_CSS_TEXT`，不出现在 `CSS_TEXT`。
+    4. `src/host-windows.css` 的独有规则标记不出现在主 `CSS_TEXT` 中；`lib/client.js` 中存在独立 `HOST_WINDOWS_CSS_TEXT` 常量。
+    5. `src/body.js` 中不存在 `bodyCollapsedReplyCss`、`<style>` 动态拼接以及 `DSC_BODY_THINKING_HEADER` 参与产品 CSS 生成；`body.css` 含新静态 turn-reply 隐藏规则。
+    6. 本轮新增的标记常量/规则在源码中成对存在：`data-dsc-shimmer-present`、`data-dsc-body-flow-running`、`data-dsc-code-block-content`、`data-dsc-code-block-banner`、`data-dsc-turn-reply-hidden`、`data-dsc-turn-reply-earlier`、`data-dsc-keyboard-focus`、`data-dsc-composer-*`、`data-dsc-hero-*`、`data-dsc-back-to-bottom-slot`、`data-dsc-content-has-flow`、`data-dsc-conversation-active`、`data-dsc-sidebar-collapsed`、`data-dsc-desktop-update`、`data-dsc-archive-notice`、`data-dsc-archive-failure-alert`。
+    7. `src/session-summary.mjs` 兼容 Host 输出仍由 `scripts/build.mjs` 生成（不被误删），且 `scripts/test-retirement.mjs` 所需包契约不被破坏。
   - 在 `package.json` 的 `scripts.test` 中加入 `scripts/test-css-invalidation.mjs`（保持原有测试列表顺序，不改变依赖或版本）。
-- [ ] **Step 5.2：完善 `scripts/test-theme.mjs` / `scripts/test-client.mjs` 的静态与浏览器断言。**
-  - 对 `scripts/test-theme.mjs` 增补：
+- [ ] **Step 5.2：完善 `scripts/test-theme.mjs` / `scripts/test-client.mjs` / `scripts/test-host-signatures.mjs` 的静态与浏览器断言。**
+  - `scripts/test-theme.mjs`：
     - `CSS_TEXT` 中不含 `host-windows.css` 规则；
+    - 原 tooltip 视觉规则（含 `TOOLTIP_TINT_CSS_TEXT` 若采用方案 A）与声明值保持一致；
     - 关键标记选择器存在且声明与原规则一致；
-    - 原来的样式契约测试继续通过。
-  - 对 `scripts/test-client.mjs` 增补/调整：
-    - host window shell fixture 使用独立 `HOST_WINDOWS_CSS_TEXT` 注入；
-    - 摘要编辑态、归档提示/失败 Toast、桌面更新标记、侧栏/通知 focus 标记的状态断言；
+    - 原有主题/动画/视觉契约测试继续通过。
+  - `scripts/test-client.mjs`：
+    - hostShellFixture 使用独立 `HOST_WINDOWS_CSS_TEXT` 注入；
+    - 归档提示/失败 Toast、桌面更新与侧栏留白、通知条目操作、命令菜单 trailing、工具提示状态、原生会话面板行 focus 标记的状态断言；
     - 不改变原有行为断言和跳过条件。
+  - `scripts/test-host-signatures.mjs`：
+    - 更新“generated CSS includes complete scoped override”为检查 `HOST_WINDOWS_CSS_TEXT`（`src/host-windows.css` 完整内容），并断言主 `CSS_TEXT` 不包含窗口规则。
 - [ ] **Step 5.3：在真实会话切换夹具上执行最终 trace。**
   - 使用 `scripts/bench-session-switch.mjs --baseline <基线bundle> --candidate lib/client.js --switches 8`：
     - 记录基线/候选的插件 `BODY` 子树失效事件、`UpdateLayoutTree` 元素数与耗时、Task/Style/Layout 时间；
     - 记录 `click → firstVisibleFrame`、帧 P95/P99、>25ms/>50ms 帧数；
-    - 检查 Step 3.5 allowlist 规则没有在切换 trace 中产生插件子树失效。
+    - 检查 Step 3.5 allowlist 规则没有在切换 trace 中产生插件子树失效；
+    - 检查无 tooltip 的流式/会话切换中 `TOOLTIP_TINT_CSS_TEXT` 未启用，主样式无 `body:has()` 活跃规则。
   - 若仍有插件 `BODY` 子树失效或明确长任务，暂停并追加 `Plan Adjustment`，不擅自扩大范围或隐藏结果。
 - [ ] **Step 5.4：运行完整回归并记录。**
   - 运行 `npm run build`，确认只生成预期构建产物；不手改 `lib/client.js`。
   - 对所有修改过的 `.js`/`.mjs` 文件运行 `node --check`。
   - 运行 `git diff --check`。
-  - 运行 `npm test`（带仓库所需环境变量；如缺依赖，记录 skip/失败并区分既有环境问题）。
+  - 运行 `npm test`（带仓库所需环境变量；如缺依赖，记录 skip/失败并区分既有环境问题）；确保 `scripts/test-retirement.mjs` 通过。
   - 运行新增静态测试与样式等价测试，记录通过/跳过/失败数。
 - [ ] **Step 5.5：更新本计划文档。**
   - 将每个实际修改/新增/删除文件登记到 `## 4. Changed Files Tracking`。
@@ -674,6 +692,7 @@
 #### Reason
 
 - 本轮修复的核心是取消关系选择器造成的全局失效边；若没有静态防线，后续样式迭代很容易重新引入 `body:has()` 或每回合动态 `<style>`，使性能问题复现。
+- 会话摘要退役与 `host-windows` 拆分改变了构建/测试装配；必须同步更新耦合断言并保护已有 retirement 契约。
 - 样式等价和性能收益必须在同一最终构建上重新验证，不能沿用中间步骤数据。
 - 目前仓库无 lint/typecheck 脚本，必须如实使用可执行的语法检查、构建和测试，而不是宣称已运行不存在的脚本。
 
@@ -682,11 +701,13 @@
 - 静态 allowlist 可能因后续重构失效；测试必须把 allowlist 显式写出并提示“新增规则必须证明性能/样式等价”。
 - `npm test` 在 rc.3 环境可能包含既有 rc.2 宿主契约失败；需与本次新增失败严格区分，不能把环境失败当作通过。
 - 最终报告必须注明是否有测试因缺少 `DSH_ASAR`/Playwright/浏览器而跳过。
+- 并行未提交改动可能被构建覆盖或在 diff 中混入；最终 Changed Files Tracking 只记录本计划自己的改动，基线说明中保留并行状态说明。
 
 #### Verification
 
 - `node --test scripts/test-css-invalidation.mjs`：PASS。
-- `node --test scripts/test-theme.mjs`、`node --test scripts/test-session-switch-style.mjs` 及目标行为测试：PASS/明确 skip。
+- `node --test scripts/test-theme.mjs scripts/test-host-signatures.mjs scripts/test-session-switch-style.mjs` 及目标行为测试：PASS/明确 skip。
+- `node --test scripts/test-retirement.mjs`：PASS（证明会话摘要退役契约未被破坏）。
 - `npm run build`：成功，构建产物与源码一致。
 - `git diff --check`、修改文件 `node --check`：PASS。
 - `npm test`：记录完整 pass/fail/skip，并列出与本次无关的既有环境失败（若有）。
@@ -696,37 +717,40 @@
 
 ## 4. Changed Files Tracking
 
-> 执行前仅创建本计划文档；以下产品/测试文件在实际修改后才登记。每个 Step 完成后同步更新本表。
+> 当前已修改本计划文档以完成自检修正；尚未修改任何产品源码。Coding 开始后，每个实际修改/新增/删除文件再追加到本表。当前工作区中的并行未提交改动不属于本计划，不登记为本计划修改。
 
 | File | Action | Reason |
 | ---- | ------ | ------ |
-| `docs/plans/2026-12-18-codex-session-switch-style-equivalence-implementation-plan.md` | Add | 创建本执行计划文档（尚未修改任何产品源码） |
+| `docs/plans/2026-12-18-codex-session-switch-style-equivalence-implementation-plan.md` | Modify | 根据当前 HEAD `3a1c89c`、并行改动状态和需求方案文档自检修正执行计划 |
 
 ## 5. Verification Checklist
 
-- [ ] **主流程：** 在真实 `retainedBy` 会话切换模式下，A→B→A 切换后标题、侧栏选中态、历史消息、滚动位置、composer、摘要、回合折叠状态与旧实现样式等价，且冻结/长任务显著下降。
+- [ ] **主流程：** 在真实 `retainedBy` 会话切换模式下，A→B→A 切换后标题、侧栏选中态、原生会话面板入口/行 focus、历史消息、滚动位置、composer、回合折叠状态与旧实现样式等价，且冻结/长任务显著下降。
 - [ ] **关联流程：**
-  - [ ] panel 切换 / 侧栏收起展开 / 拖宽；
+  - [ ] panel 切换 / 侧栏收起展开（含 launcher 显隐）/ 拖宽；
   - [ ] 搜索跳转会话、前进后退；
   - [ ] 通知面板开合、条目 hover/focus/操作按钮显隐；
   - [ ] composer 模型菜单 hover/focus-visible、context ring、空 dock、外部 dock 项、host stats；
-  - [ ] tooltip 配色、归档提示与失败 Toast、桌面更新入口；
+  - [ ] tooltip 展示/关闭/hover/focus-visible/disabled（方案 A 或 B 的实际实现）；
+  - [ ] 归档提示与失败 Toast、桌面更新入口与侧栏滚动底部留白；
   - [ ] header leading/content flow、frame/center 会话画布、hero workspace/brand；
+  - [ ] 原生会话面板行 focus（`style.css:1947`）；
   - [ ] light/dark、`prefers-reduced-motion`、窄窗口。
 - [ ] **边界情况：**
   - [ ] 空白/hero 会话、运行中/流式会话切换、thinking 有/无 detail、工具 running/ok/error、代码块有/无 banner、折叠回合有/无 answer、异常/中断回合；
   - [ ] 切回运行中会话不重放历史、不丢首块流式揭示；
   - [ ] 连续 20+ 次会话切换与插件卸载/重载后，无残留标记、监听器、观察器或 detached 节点；
   - [ ] 相同 `data-chat-node-key` 的跨会话高度缓存不产生错误布局；
-  - [ ] rc.2 正式夹具 + rc.3 诊断分别记录。
+  - [ ] 侧栏收起/桌面更新/工具提示/归档提示/原生会话面板在不同状态下标记均正确清理；
+  - [ ] rc.2 正式夹具 + rc.3 诊断分别记录；rc.3 不注入 host-windows 样式。
 - [ ] **Test：**
   - [ ] `node --test scripts/test-css-invalidation.mjs`
   - [ ] `node --test scripts/test-session-switch-style.mjs`
   - [ ] `node --test scripts/test-body-smoothing.mjs scripts/test-body-reasoning.mjs scripts/test-body-work-steps.mjs scripts/test-body-message-fold.mjs`
-  - [ ] `node --test scripts/test-theme.mjs scripts/test-host-signatures.mjs scripts/test-client.mjs`
+  - [ ] `node --test scripts/test-theme.mjs scripts/test-host-signatures.mjs scripts/test-client.mjs scripts/test-header-tabs.mjs scripts/test-retirement.mjs`
   - [ ] `npm test`（记录 pass/fail/skip 与既有环境问题）
 - [ ] **Build：**
-  - [ ] `npm run build` 成功，且 `lib/client.js` 仅由构建更新。
+  - [ ] `npm run build` 成功，且 `lib/client.js` 仅由构建更新；`lib/session-summary.js` 兼容输出保持生成。
 - [ ] **Lint：**
   - [ ] 仓库 `package.json` 无 `lint` 脚本；检查了该事实，不虚报 lint。
 - [ ] **Typecheck：**
@@ -735,11 +759,14 @@
   - [ ] 会话切换 trace 中插件选择器导致 `Invalidation set invalidates subtree BODY` 为 0；
   - [ ] `UpdateLayoutTree` 元素数与耗时接近仅宿主基线；
   - [ ] 切换提交/MutationObserver 微任务无新增同步强制布局；
-  - [ ] `click → firstVisibleFrame`、p95/p99 帧间隔相对基线改善超过 A/A 噪声；负对照无稳定退化。
+  - [ ] `click → firstVisibleFrame`、p95/p99 帧间隔相对基线改善超过 A/A 噪声；负对照无稳定退化；
+  - [ ] 无 tooltip 的流式/会话切换期间无活跃的主样式 `body:has()` 规则。
 
 ## Plan Adjustment
 
 > 执行中若发现范围扩大、原计划不准确或需修改额外文件，先在此记录并暂停等待确认，不在未记录情况下继续。
+>
+> 已知待确认项：当前工作区有并行未提交修改（以 `git status` 为准）。开始 Coding 前需确认其已提交或稳定，并重新捕获基线 bundle；如无法确认，将在此记录基线调整后再继续。
 
 ## Execution Log
 

@@ -2082,4 +2082,9 @@ function makeHeroWorkspace(ctx) {
           'aria-haspopup': 'dialog',
           'aria-expanded': pane === 'more',
           onClick: toggleMore
-        }, h(PrototypeIcon, { name: 'siteMore', className: 'dsc-site-icon
+        }, h(PrototypeIcon, { name: 'siteMore', className: 'dsc-site-icon' })),
+        pane === 'more' && h(HeroMorePanel, { row: seat.parentElement, forge, moreAnchor, branchOpening, onClose: closeMore })), seat),
+      menu,
+      h(HeroWorkspaceMenuPresentation, { anchor: projectAnchor, open: pane === 'project' }));
+  };
+}
