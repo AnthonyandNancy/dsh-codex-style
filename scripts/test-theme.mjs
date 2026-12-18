@@ -228,7 +228,7 @@ test('composer width axis and active row styles ship in the generated bundle', a
   assert.doesNotMatch(css, /\.dsc-project\[data-contains-current\][^{]*svg[^{]*\{[^}]*--cx-accent-soft/);
   assert.doesNotMatch(css, /\.dsc-project\[data-contains-current\][^{]*\.dsc-project-main[^{]*\{[^}]*font-weight/);
   assert.match(css, /\.dsc-tree-actions\s*\{[^}]*display:\s*flex/);
-  assert.match(css, /aria-label="回到底部"/);
+  assert.match(css, /\[data-dsc-back-to-bottom-slot\]/);
   assert.match(css, /--dsc-composer-visual-width/);
   assert.match(css, /\[data-session-drop-before\]/);
   assert.match(css, /\.dsc-view-option/);
@@ -406,13 +406,13 @@ test('hero composer context strip and card styles ship in the generated bundle',
   assert.ok(cssMatch, 'CSS_TEXT literal must exist');
   const css = JSON.parse(cssMatch[1]);
 
-  const strip = css.match(/\[data-dsc-hero-workspace-row\]:has\(\[data-dsc-composer-context\]\)\s*\{([^}]*)\}/)?.[1];
+  const strip = css.match(/\[data-dsc-hero-workspace-row\]\[data-dsc-hero-has-context\]\s*\{([^}]*)\}/)?.[1];
   assert.ok(strip, 'gray background must live on the hero row');
   assert.match(strip, /background:\s*var\(--dsc-hero-strip-fill,\s*var\(--cx-dock-surface\)\)/);
   assert.match(strip, /width:\s*max\(0px,\s*calc\(min\(calc\(100% - 32px\),\s*var\(--dsh-composer-card-max-width\)\) - 24px\)\)/);
   assert.match(strip, /height:\s*40px[^}]*margin:\s*0 auto -2px[^}]*padding:\s*0 12px/);
   assert.match(strip, /border-radius:\s*var\(--cx-radius-2xl\)\s+var\(--cx-radius-2xl\)\s+0 0/);
-  const enhancedStrip = css.match(/@supports \(corner-shape: superellipse\(1\.5\)\)\s*\{[^{}]*\[data-dsc-hero-workspace-row\]:has\(\[data-dsc-composer-context\]\)\s*\{([^}]*)\}/)?.[1];
+  const enhancedStrip = css.match(/@supports \(corner-shape: superellipse\(1\.5\)\)\s*\{[^{}]*\[data-dsc-hero-workspace-row\]\[data-dsc-hero-has-context\]\s*\{([^}]*)\}/)?.[1];
   assert.ok(enhancedStrip, 'the hero strip gets its own enhanced radius rule');
   assert.match(enhancedStrip, /border-radius:\s*calc\(var\(--cx-radius-2xl\)\s*\*\s*1\.25\)\s+calc\(var\(--cx-radius-2xl\)\s*\*\s*1\.25\)\s+0 0/);
   assert.match(enhancedStrip, /corner-shape:\s*superellipse\(1\.5\)/);
@@ -421,8 +421,8 @@ test('hero composer context strip and card styles ship in the generated bundle',
   assert.match(css, /\[data-dsc-hero-workspace-row\] \[data-dsc-hero-more-panel\]\s*\{[^}]*position:\s*fixed[^}]*width:\s*min\(260px,[^}]*box-shadow:/);
   assert.match(css, /\[data-dsc-hero-more-panel\][^{]*input\[type="checkbox"\]\s*\{[^}]*appearance:\s*none[^}]*width:\s*28px/);
   assert.match(css, /\[data-dsc-hero-more-panel\][^{]*input\[type="checkbox"\]:checked\s*\{/);
-  assert.match(css, /\[data-dsc-hero-workspace-row\]:has\(\[data-dsc-composer-context\]\)\s*\[data-dsc-hero-workspace-trigger\]\s*\{[^}]*display:\s*none/);
-  assert.match(css, /\[data-dsc-hero-workspace-row\]:has\(\[data-dsc-composer-context\]\)\s*\[data-slot="conversation\.hero\.agentPreset"\]\s*\{[^}]*display:\s*inline-flex/);
+  assert.match(css, /\[data-dsc-hero-workspace-row\]\[data-dsc-hero-has-context\]\s*\[data-dsc-hero-workspace-trigger\]\s*\{[^}]*display:\s*none/);
+  assert.match(css, /\[data-dsc-hero-workspace-row\]\[data-dsc-hero-has-context\]\s*\[data-slot="conversation\.hero\.agentPreset"\]\s*\{[^}]*display:\s*inline-flex/);
   assert.doesNotMatch(css, /\[data-slot="conversation\.hero\.agentPreset"\]\s*\{[^}]*display:\s*none/);
   assert.match(css, /\.dsc-composer-context\s*\{[^}]*background:\s*transparent/);
   assert.match(css, /\.dsc-composer-context\s*\{[^}]*min-height:\s*28px/);

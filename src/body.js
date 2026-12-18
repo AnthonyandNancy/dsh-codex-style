@@ -2,11 +2,9 @@
 // 子路径宿主组件没有独立客户端包，主界面按它的实际 Cordis 启停装卸本效果。
 // DSH 0.2.2 默认保留所有助手回复；收起过程时补齐过程自述的可见性。
 // 回复行由公开 turn/kind/group-part 锚点定位，最终回答沿用宿主的最后回复边界。
-function bodyCollapsedReplyCss(turn, hasAnswer) {
-  const reply = `[data-chat-turn="${turn}"][data-chat-flow-kind="assistant-step"]:not([data-chat-group-part="reasoning"])`;
-  const earlier = hasAnswer ? `:has(~ ${reply})` : '';
-  return `body[data-dsc-codex-body] [data-chat-turn="${turn}"][data-chat-flow-kind="turn-process"]:has(.dsc-body-turn__label[aria-expanded="false"]) ~ ${reply}${earlier} { display: none; }`;
-}
+const DSC_BODY_TURN_HAS_ANSWER = 'data-dsc-turn-has-answer';
+const DSC_BODY_TURN_REPLY_HIDDEN = 'data-dsc-turn-reply-hidden';
+const DSC_BODY_TURN_REPLY_EARLIER = 'data-dsc-turn-reply-earlier';
 
 function bodyDuration(milliseconds) {
   const seconds = Math.max(0, Math.floor(milliseconds / 1000));
@@ -21,23 +19,34 @@ function CodexTurnProcess({ node, turnProcess, useSession }) {
   const running = turn?.status === 'open' && sessionRunning;
   const start = turn?.start?.time;
   const [now, setNow] = useState(Date.now);
+  const rootRef = useRef(null);
+  const end = running ? now : turn?.end?.time;
+  const duration = Number.isFinite(start) && Number.isFinite(end) ? bodyDuration(Math.max(0, end - start)) : '';
+  const reason = turn?.end?.data?.reason?.kind;
+  const stopped = reason === 'aborted' || reason === 'interrupted';
+  const failed = reason === 'error';
+  // 异常和中断保持原回合始终展开的语义，不隐藏失败与审批信息。
+  const canCollapse = !!turn && !running && !stopped && !failed && !!turnProcess?.foldable && !!turnProcess?.hasContent;
+  const open = !turnProcess?.foldable || !!turnProcess?.open;
+  const hasAnswer = turnProcess?.spec?.answerStep != null;
+  const turnId = node?.data?.turn;
   useEffect(() => {
     if (!running || !Number.isFinite(start)) return;
     setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [running, start]);
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!root || !turn) return undefined;
+    const host = dscBodyTurnProcessOf(root);
+    dscBodySyncTurnReplies(root);
+    return () => dscBodyClearTurnReplies(host || root);
+  }, [running, canCollapse, open, turnId, hasAnswer, turn?.status]);
   if (!turn || (!running && turn.status !== 'closed')) return null;
-  const end = running ? now : turn.end?.time;
-  const duration = Number.isFinite(start) && Number.isFinite(end) ? bodyDuration(Math.max(0, end - start)) : '';
-  const reason = turn.end?.data?.reason?.kind;
-  const stopped = reason === 'aborted' || reason === 'interrupted';
-  const failed = reason === 'error';
-  // 异常和中断保持原回合始终展开的语义，不隐藏失败与审批信息。
-  const canCollapse = !running && !stopped && !failed && !!turnProcess?.foldable && !!turnProcess?.hasContent;
-  const open = !turnProcess?.foldable || !!turnProcess?.open;
   const label = `已处理${duration ? ' ' + duration : ''}${stopped ? ' · 已停止' : failed ? ' · 出错' : ''}`;
-  return h('div', { className: 'dsc-body-turn', 'data-dsc-body-running': running || undefined },
+  return h('div', { ref: rootRef, className: 'dsc-body-turn', 'data-dsc-body-running': running || undefined,
+    [DSC_BODY_TURN_HAS_ANSWER]: hasAnswer ? '' : undefined },
     h('span', { className: 'dsc-body-turn__status', role: 'status', 'aria-live': 'polite', 'aria-atomic': true }, running ? '正在处理' : stopped ? '已停止' : failed ? '处理出错' : '处理完成'),
     h('button', {
       type: 'button', className: 'dsc-body-turn__label', disabled: !canCollapse,
@@ -48,16 +57,19 @@ function CodexTurnProcess({ node, turnProcess, useSession }) {
       'aria-expanded': canCollapse ? open : undefined,
       onClick: canCollapse ? () => turnProcess.setOpen(!open) : undefined
     }, h('span', null, label), canCollapse && h('svg', { viewBox: '0 0 16 16', width: 12, height: 12, fill: 'none', stroke: 'currentColor', strokeWidth: 1.3, 'aria-hidden': true }, h('path', { d: 'm5 6 3 3 3-3' }))),
-    h('div', { className: 'dsc-body-turn__divider', 'aria-hidden': true }),
-    canCollapse && !open && h('style', null, bodyCollapsedReplyCss(node.data.turn, turnProcess.spec.answerStep != null)));
+    h('div', { className: 'dsc-body-turn__divider', 'aria-hidden': true }));
 }
 
 const DSC_BODY_EXPAND_CONTROL = '.dsc-body-turn__label[aria-expanded], [data-process-activity][aria-controls][aria-expanded], [data-sample="bash"][aria-expanded], [data-sample="bash"] [data-disclosure-row][aria-expanded], [data-tool] [data-disclosure-row][aria-expanded], [data-variant="think"] [data-disclosure-row][aria-expanded]';
 const DSC_BODY_THINKING_HOST = '[data-process-activity="thinking"]';
-const DSC_BODY_THINKING_HEADER = `${DSC_BODY_THINKING_HOST}:has(> [data-shimmer])`;
 const DSC_BODY_THINKING_TEXT = ':scope > [data-shimmer] > :first-child > :first-child';
 const DSC_BODY_THINKING_DETAIL = 'data-dsc-body-thinking-detail';
+const DSC_BODY_THINKING_DECORATED = 'data-dsc-body-thinking-decorated';
 const DSC_BODY_THINKING_LABEL = '正在思考';
+
+function dscBodyIsThinkingHeader(header) {
+  return !!header && header.matches(DSC_BODY_THINKING_HOST) && !!header.querySelector(':scope > [data-shimmer]');
+}
 
 function dscBodyTurnRows(header) {
   const turn = header.closest('[data-chat-flow-kind="turn-process"][data-chat-turn]');
@@ -67,6 +79,60 @@ function dscBodyTurnRows(header) {
     rows.push(row);
   }
   return rows;
+}
+
+function dscBodyTurnProcessOf(node) {
+  const element = node?.nodeType === 1 ? node : node?.parentElement;
+  if (!element) return null;
+  if (element.matches?.('[data-chat-flow-kind="turn-process"]')) return element;
+  return element.closest?.('[data-chat-flow-kind="turn-process"]') ?? null;
+}
+
+function dscBodyTurnForRow(row) {
+  const turn = row?.dataset?.chatTurn;
+  if (!turn) return null;
+  for (let previous = row.previousElementSibling; previous && previous.dataset.chatTurn === turn; previous = previous.previousElementSibling) {
+    if (previous.matches('[data-chat-flow-kind="turn-process"]')) return previous;
+  }
+  return null;
+}
+
+function dscBodyTurnReplyRows(turn) {
+  if (!turn?.dataset?.chatTurn) return [];
+  const rows = [];
+  for (let row = turn.nextElementSibling; row && row.dataset.chatTurn === turn.dataset.chatTurn; row = row.nextElementSibling) {
+    if (row.matches('[data-chat-flow-kind="assistant-step"]:not([data-chat-group-part="reasoning"])')) rows.push(row);
+  }
+  return rows;
+}
+
+function dscBodySyncTurnReplies(node) {
+  const turn = node?.matches?.('[data-chat-flow-kind="turn-process"]') ? node : dscBodyTurnProcessOf(node);
+  if (!turn) return;
+  const label = turn.querySelector('.dsc-body-turn__label[aria-expanded]');
+  const collapsed = label?.getAttribute('aria-expanded') === 'false';
+  const hasAnswer = turn.hasAttribute(DSC_BODY_TURN_HAS_ANSWER) || !!turn.querySelector(`[${DSC_BODY_TURN_HAS_ANSWER}]`);
+  const rows = dscBodyTurnReplyRows(turn);
+  for (let index = 0; index < rows.length; index += 1) {
+    const row = rows[index];
+    const hide = collapsed && (!hasAnswer || index < rows.length - 1);
+    const earlier = hide && hasAnswer;
+    if (hide) {
+      if (!row.hasAttribute(DSC_BODY_TURN_REPLY_HIDDEN)) row.setAttribute(DSC_BODY_TURN_REPLY_HIDDEN, '');
+    } else if (row.hasAttribute(DSC_BODY_TURN_REPLY_HIDDEN)) row.removeAttribute(DSC_BODY_TURN_REPLY_HIDDEN);
+    if (earlier) {
+      if (!row.hasAttribute(DSC_BODY_TURN_REPLY_EARLIER)) row.setAttribute(DSC_BODY_TURN_REPLY_EARLIER, '');
+    } else if (row.hasAttribute(DSC_BODY_TURN_REPLY_EARLIER)) row.removeAttribute(DSC_BODY_TURN_REPLY_EARLIER);
+  }
+}
+
+function dscBodyClearTurnReplies(node) {
+  const turn = node?.matches?.('[data-chat-flow-kind="turn-process"]') ? node : dscBodyTurnProcessOf(node);
+  if (!turn) return;
+  for (const row of dscBodyTurnReplyRows(turn)) {
+    row.removeAttribute(DSC_BODY_TURN_REPLY_HIDDEN);
+    row.removeAttribute(DSC_BODY_TURN_REPLY_EARLIER);
+  }
 }
 
 function dscBodyDetails(control) {
@@ -661,7 +727,8 @@ const DSC_CHAT_ROW_WIDTH_SETTLE_MS = 140;
 function dscChatRowKey(row) {
   const node = row.getAttribute('data-chat-node-key');
   if (!node) return null;
-  return node + '|' + (row.getAttribute('data-chat-flow-kind') || '') + '|' +
+  const session = row.closest('[data-conversation-session]')?.getAttribute('data-conversation-session') || '';
+  return session + '|' + node + '|' + (row.getAttribute('data-chat-flow-kind') || '') + '|' +
     (row.getAttribute('data-chat-group-part') || '');
 }
 
@@ -939,7 +1006,33 @@ const BODY_MUTATION_ATTRIBUTES = Object.freeze([
   'data-chat-flow-kind',
   'data-turn-process-hidden',
   'data-submission-echo',
-  'data-message-bubble'
+  'data-message-bubble',
+  'data-code-block-content',
+  'data-code-block-banner',
+  'data-compaction-icon',
+  'data-dsc-body-running',
+  'data-chat-turn',
+  'data-chat-group-part',
+  'data-dsc-turn-has-answer',
+  'data-content-phase',
+  'data-chat-flow',
+  'aria-label',
+  'data-sidebar-collapsed',
+  'data-global-panel',
+  'data-phase',
+  'aria-haspopup',
+  'contenteditable',
+  'aria-disabled',
+  'inert',
+  'aria-hidden',
+  'disabled',
+  'data-dsc-context-empty',
+  'data-dsc-context-retired',
+  'data-composer-card',
+  'data-composer-dock',
+  'data-slot',
+  'data-slot-item',
+  'data-slot-children'
 ]);
 
 function createMutationBus(root, options = {}) {
@@ -1056,9 +1149,11 @@ function mountBodySmoothing(bus, scheduler = null) {
   const states = new Map();
   const layers = new Set();
   const seenViews = new WeakMap();
+  const knownViews = new WeakMap();
   const shownRoots = new WeakSet();
   const reduce = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
   let frame = 0;
+  let cancelViewBaseline = null;
   let wakeTimer = 0;
   let wakeAt = 0;
   let nextFrameAt = 0;
@@ -1079,11 +1174,12 @@ function mountBodySmoothing(bus, scheduler = null) {
       if (watchedViews.has(target)) {
         if (!target.isConnected) { sizeObserver.unobserve(target); watchedViews.delete(target); continue; }
         const visible = !!target.getClientRects().length;
-        const wasVisible = watchedViews.get(target);
+        const previousVisible = watchedViews.get(target);
+        const wasVisible = previousVisible === true;
         watchedViews.set(target, visible);
         if (!visible) {
           for (const state of [...states.values()]) if (state.view === target) release(state);
-        } else if (!wasVisible) resumed = true;
+        } else if (previousVisible === false) resumed = true;
       } else {
         for (const state of states.values()) {
           if (state.container !== target || state.width === entry.contentRect.width) continue;
@@ -1097,10 +1193,40 @@ function mountBodySmoothing(bus, scheduler = null) {
     if (resumed || geometryChanged) schedule();
   }) : null;
 
-  function watchView(view) {
+  function watchView(view, immediate = true) {
     if (!view || watchedViews.has(view) || !sizeObserver) return;
-    watchedViews.set(view, !!view.getClientRects().length);
+    watchedViews.set(view, immediate ? !!view.getClientRects().length : null);
     sizeObserver.observe(view);
+  }
+
+  function scheduleViewBaseline() {
+    if (disposed || cancelViewBaseline) return;
+    const views = [...document.querySelectorAll('[data-conversation-session]')];
+    if (!views.length) return;
+    const measured = [];
+    let cancel = null;
+    const task = {
+      read() {
+        measured.length = 0;
+        for (const view of views) {
+          if (!view.isConnected) continue;
+          measured.push([view, !!view.getClientRects().length, view.getAttribute('data-conversation-session')]);
+        }
+      },
+      write() {
+        if (cancelViewBaseline === cancel) cancelViewBaseline = null;
+        for (const [view, visible, session] of measured) {
+          watchView(view, false);
+          knownViews.set(view, session);
+          if (visible) seenViews.set(view, session);
+        }
+      }
+    };
+    cancel = scheduler ? scheduler.request(task) : (() => {
+      const id = requestAnimationFrame(() => { task.read(); task.write(); });
+      return () => cancelAnimationFrame(id);
+    })();
+    cancelViewBaseline = cancel;
   }
 
   let cancelFrame = null;
@@ -1421,7 +1547,7 @@ function mountBodySmoothing(bus, scheduler = null) {
       const view = root.closest('[data-conversation-session]');
       if (view && !view.getClientRects().length) { shownRoots.add(root); continue; }
       const session = view?.getAttribute('data-conversation-session');
-      const entering = view && seenViews.get(view) !== session;
+      const entering = view && (knownViews.has(view) ? knownViews.get(view) !== session : seenViews.get(view) !== session);
       if (view) views.set(view, session);
       let state = states.get(root);
       if (!state) {
@@ -1438,11 +1564,22 @@ function mountBodySmoothing(bus, scheduler = null) {
       refreshUnits(state, false);
       paintState(state);
     }
-    for (const [view, session] of views) seenViews.set(view, session);
-    // 空会话也建立基线，随后到达的第一批输出不能被当作历史。
-    for (const view of document.querySelectorAll('[data-conversation-session]')) {
-      watchView(view);
-      if (view.getClientRects().length) seenViews.set(view, view.getAttribute('data-conversation-session'));
+    for (const [view, session] of views) { seenViews.set(view, session); knownViews.set(view, session); }
+    // 活跃流式路径保持同步基线；否则把全视图可见性读取移到帧调度器的读阶段。
+    const hasStreamingRoots = typeof document.querySelector === 'function' && !!document.querySelector('[data-streaming]');
+    if (hasStreamingRoots || states.size > 0) {
+      for (const view of document.querySelectorAll('[data-conversation-session]')) {
+        watchView(view);
+        const session = view.getAttribute('data-conversation-session');
+        knownViews.set(view, session);
+        if (view.getClientRects().length) seenViews.set(view, session);
+      }
+    } else {
+      for (const view of document.querySelectorAll('[data-conversation-session]')) {
+        watchView(view, false);
+        knownViews.set(view, view.getAttribute('data-conversation-session'));
+      }
+      scheduleViewBaseline();
     }
     for (const state of [...states.values()]) {
       if (state.root.hasAttribute('data-streaming')) continue;
@@ -1693,6 +1830,8 @@ function mountBodySmoothing(bus, scheduler = null) {
   const suspend = () => {
     releaseAll();
     unschedule();
+    cancelViewBaseline?.();
+    cancelViewBaseline = null;
     lastStepAt = 0;
     slowFrames = 0;
     degradeUntil = 0;
@@ -1737,6 +1876,8 @@ function mountBodySmoothing(bus, scheduler = null) {
   return () => {
     disposed = true;
     unschedule();
+    cancelViewBaseline?.();
+    cancelViewBaseline = null;
     cancelWake();
     offBus();
     if (!bus) ownBus.dispose();
@@ -1764,10 +1905,12 @@ function mountBodyHighlightReveal(bus, scheduler = null) {
   const roots = new Map();
   const seenRoots = new WeakSet();
   const seenViews = new WeakMap();
+  const knownViews = new WeakMap();
   const fadedBlocks = new Set();
   const blockTimers = new Map();
   let frame = 0;
   let cancelFrame = null;
+  let cancelViewBaseline = null;
   let lastPaintAt = 0;
   let slowFrames = 0;
   let yieldUntil = 0;
@@ -1873,6 +2016,35 @@ function mountBodyHighlightReveal(bus, scheduler = null) {
     return state;
   }
 
+  function scheduleViewBaseline() {
+    if (disposed || cancelViewBaseline) return;
+    const views = [...document.querySelectorAll('[data-conversation-session]')];
+    if (!views.length) return;
+    const measured = [];
+    let cancel = null;
+    const task = {
+      read() {
+        measured.length = 0;
+        for (const view of views) {
+          if (!view.isConnected) continue;
+          measured.push([view, !!view.getClientRects().length, view.getAttribute('data-conversation-session')]);
+        }
+      },
+      write() {
+        if (cancelViewBaseline === cancel) cancelViewBaseline = null;
+        for (const [view, visible, session] of measured) {
+          knownViews.set(view, session);
+          if (visible) seenViews.set(view, session);
+        }
+      }
+    };
+    cancel = scheduler ? scheduler.request(task) : (() => {
+      const id = requestAnimationFrame(() => { task.read(); task.write(); });
+      return () => cancelAnimationFrame(id);
+    })();
+    cancelViewBaseline = cancel;
+  }
+
   function syncRoots(structural, baseline) {
     if (disposed) return;
     const live = new Set();
@@ -1881,7 +2053,7 @@ function mountBodyHighlightReveal(bus, scheduler = null) {
       const view = root.closest('[data-conversation-session]');
       if (!view || !view.getClientRects().length) continue;
       const session = view.getAttribute('data-conversation-session');
-      const entering = seenViews.get(view) !== session;
+      const entering = knownViews.has(view) ? knownViews.get(view) !== session : seenViews.get(view) !== session;
       live.add(root);
       const container = root.firstElementChild;
       let state = roots.get(root);
@@ -1904,8 +2076,18 @@ function mountBodyHighlightReveal(bus, scheduler = null) {
     for (const root of [...roots.keys()]) {
       if (!live.has(root) || !root.isConnected) dropRoot(root);
     }
-    for (const view of document.querySelectorAll('[data-conversation-session]')) {
-      if (view.getClientRects().length) seenViews.set(view, view.getAttribute('data-conversation-session'));
+    const hasStreamingRoots = typeof document.querySelector === 'function' && !!document.querySelector('[data-streaming]');
+    if (hasStreamingRoots || roots.size > 0) {
+      for (const view of document.querySelectorAll('[data-conversation-session]')) {
+        const session = view.getAttribute('data-conversation-session');
+        knownViews.set(view, session);
+        if (view.getClientRects().length) seenViews.set(view, session);
+      }
+    } else {
+      for (const view of document.querySelectorAll('[data-conversation-session]')) {
+        knownViews.set(view, view.getAttribute('data-conversation-session'));
+      }
+      scheduleViewBaseline();
     }
     afterRunChange();
   }
@@ -2057,6 +2239,8 @@ function mountBodyHighlightReveal(bus, scheduler = null) {
   return () => {
     disposed = true;
     unschedule();
+    cancelViewBaseline?.();
+    cancelViewBaseline = null;
     offBus();
     if (!bus) ownBus.dispose();
     if (reduce?.removeEventListener) reduce.removeEventListener('change', onReduce);
@@ -2181,9 +2365,9 @@ function mountBodyThinkingHeader(ctx, bus) {
   const priorLabel = new WeakMap();
   const separator = () => ctx.get('locale')?.bind('chat')?.('message.turnProcess.separator') || ' · ';
   const decorate = header => {
-    if (!header.isConnected || !header.matches(DSC_BODY_THINKING_HEADER)) return;
+    if (!header.isConnected || !dscBodyIsThinkingHeader(header)) return;
     const text = header.querySelector(DSC_BODY_THINKING_TEXT);
-    if (!text) return;
+    if (!text) { header.removeAttribute(DSC_BODY_THINKING_DECORATED); return; }
     if (!decorated.has(header)) {
       decorated.add(header);
       priorLabel.set(header, header.getAttribute('aria-label'));
@@ -2196,8 +2380,12 @@ function mountBodyThinkingHeader(ctx, bus) {
     const label = detail === '' ? DSC_BODY_THINKING_LABEL : DSC_BODY_THINKING_LABEL + ' ' + detail;
     if (text.getAttribute(DSC_BODY_THINKING_DETAIL) !== attribute) text.setAttribute(DSC_BODY_THINKING_DETAIL, attribute);
     if (header.getAttribute('aria-label') !== label) header.setAttribute('aria-label', label);
+    if (typeof header.setAttribute === 'function' && !(header.hasAttribute?.(DSC_BODY_THINKING_DECORATED) ?? false)) {
+      header.setAttribute(DSC_BODY_THINKING_DECORATED, '');
+    }
   };
   const forget = header => {
+    header.removeAttribute?.(DSC_BODY_THINKING_DECORATED);
     if (!decorated.delete(header)) return;
     header.querySelector(`[${DSC_BODY_THINKING_DETAIL}]`)?.removeAttribute(DSC_BODY_THINKING_DETAIL);
     const previous = priorLabel.get(header);
@@ -2210,12 +2398,12 @@ function mountBodyThinkingHeader(ctx, bus) {
     return element?.closest?.(DSC_BODY_THINKING_HOST) ?? null;
   };
   const scan = root => {
-    for (const header of root.querySelectorAll?.(DSC_BODY_THINKING_HEADER) ?? []) decorate(header);
+    for (const header of root.querySelectorAll?.(DSC_BODY_THINKING_HOST) ?? []) decorate(header);
   };
   scan(document);
   const onResume = () => {
     for (const header of [...decorated]) {
-      if (!header.isConnected || !header.matches(DSC_BODY_THINKING_HEADER)) forget(header);
+      if (!header.isConnected || !dscBodyIsThinkingHeader(header)) forget(header);
     }
     scan(document);
   };
@@ -2241,7 +2429,7 @@ function mountBodyThinkingHeader(ctx, bus) {
         }
       }
       for (const header of candidates) {
-        if (header.isConnected && header.matches(DSC_BODY_THINKING_HEADER)) decorate(header);
+        if (header.isConnected && dscBodyIsThinkingHeader(header)) decorate(header);
         else forget(header);
       }
       if (elementRemoved) {
@@ -2726,6 +2914,508 @@ function mountBodyMessageFold(bus) {
   };
 }
 
+const DSC_BODY_SHIMMER_PRESENT = 'data-dsc-shimmer-present';
+const DSC_BODY_FLOW_RUNNING = 'data-dsc-body-flow-running';
+const DSC_BODY_COMPACTION_CONTEXT = 'data-dsc-compaction-context';
+const DSC_BODY_CODE_CONTENT = 'data-dsc-code-block-content';
+const DSC_BODY_CODE_BANNER = 'data-dsc-code-block-banner';
+const DSC_BODY_SHIMMER_TARGETS = '[data-process-activity], [data-variant], [data-tool]';
+const DSC_BODY_FLOWS = '[data-chat-flow], [data-slot="conversation.chat.flow"]';
+const DSC_BODY_COMPACTION_FLOWS = '[data-chat-flow-kind="compaction"], [data-chat-flow-kind="manual-compaction"]';
+const DSC_BODY_TURN_PROCESS = '[data-chat-flow-kind="turn-process"][data-chat-turn]';
+const DSC_KEYBOARD_FOCUS = 'data-dsc-keyboard-focus';
+const DSC_BODY_SCROLL_BUTTON = 'button[aria-label="回到底部"], button[aria-label="Back to bottom"]';
+
+function mountBodyDomProjection(bus) {
+  if (typeof MutationObserver !== 'function' || typeof document === 'undefined'
+      || typeof document.querySelector !== 'function' || typeof document.querySelectorAll !== 'function') return () => {};
+  const ownBus = bus ?? createMutationBus(document.body);
+  if (!ownBus) return () => {};
+  const shimmerMarked = new Set();
+  const codeMarked = new Set();
+  const compactionMarked = new Set();
+  const flowMarked = new Set();
+  const turnHidden = new Map();
+  const backMarked = new Set();
+  const contentMarked = new Set();
+  const conversationMarked = new Set();
+  const evaluateSidebar = () => {
+    const active = typeof document.querySelector === 'function' && !!document.querySelector('[data-dsc-frame][data-sidebar-collapsed]');
+    setState(document.body, 'data-dsc-sidebar-collapsed', active, null);
+  };
+
+  const setState = (element, name, active, bucket) => {
+    if (!element) return;
+    if (active) {
+      if (!element.hasAttribute(name)) element.setAttribute(name, '');
+      bucket?.add(element);
+    } else {
+      if (element.hasAttribute(name)) element.removeAttribute(name);
+      bucket?.delete(element);
+    }
+  };
+
+  const evaluateShimmer = element => {
+    if (!element) return;
+    const active = element.isConnected && element.matches?.(DSC_BODY_SHIMMER_TARGETS) && !!element.querySelector('[data-shimmer]');
+    setState(element, DSC_BODY_SHIMMER_PRESENT, active, shimmerMarked);
+  };
+
+  const evaluateCodeBlock = element => {
+    if (!element) return;
+    const block = element.isConnected && element.matches?.('.md-code-block');
+    const content = block && Array.from(element.children).some(child => child.matches?.('[data-code-block-content]'));
+    const banner = block && Array.from(element.children).some(child => child.querySelector?.(':scope > [data-code-block-banner]'));
+    setState(element, DSC_BODY_CODE_CONTENT, content, codeMarked);
+    setState(element, DSC_BODY_CODE_BANNER, banner, codeMarked);
+  };
+
+  const evaluateCompaction = element => {
+    if (!element) return;
+    const active = element.isConnected && element.matches?.('button')
+      && !!element.closest?.(DSC_BODY_COMPACTION_FLOWS)
+      && !!element.querySelector('[data-compaction-icon="context"]');
+    setState(element, DSC_BODY_COMPACTION_CONTEXT, active, compactionMarked);
+  };
+
+  const evaluateFlow = element => {
+    if (!element) return;
+    const active = element.isConnected && element.matches?.(DSC_BODY_FLOWS)
+      && !!element.querySelector('.dsc-body-turn[data-dsc-body-running]');
+    setState(element, DSC_BODY_FLOW_RUNNING, active, flowMarked);
+  };
+
+  const evaluateBackToBottom = parent => {
+    if (!parent) return;
+    const active = parent.isConnected && !!parent.parentElement?.closest?.('[data-conversation-scroll]')
+      && Array.from(parent.children).some(child => child.matches?.(DSC_BODY_SCROLL_BUTTON));
+    setState(parent, 'data-dsc-back-to-bottom-slot', active, backMarked);
+  };
+
+  const contentHasChatFlow = content => {
+    if (!content?.matches?.('[data-conversation-content][data-content-phase="active"]')) return false;
+    for (const scroll of content.querySelectorAll('[data-conversation-scroll]')) {
+      for (const session of scroll.children) {
+        if (!session.matches('[data-slot="conversation.session"]')) continue;
+        for (const view of session.querySelectorAll('[data-slot="conversation.view"]')) {
+          for (const flow of view.querySelectorAll('[data-chat-flow]')) {
+            if (!flow.matches('[data-conversation-content] [data-conversation-content] *')) return true;
+          }
+        }
+      }
+    }
+    return false;
+  };
+
+  const evaluateContentFlow = content => {
+    if (!content) return;
+    const active = content.isConnected && contentHasChatFlow(content);
+    setState(content, 'data-dsc-content-has-flow', active, contentMarked);
+  };
+
+  const evaluateConversationFrames = () => {
+    const next = new Set();
+    for (const frame of document.querySelectorAll('[data-dsc-frame]')) {
+      for (const center of frame.children) {
+        if (!center.matches('[data-dsc-center-column]')) continue;
+        const active = Array.from(center.children).some(child =>
+          !child.hasAttribute('data-global-panel') &&
+          !!child.querySelector('[data-slot="main.conversation"] > [data-phase]'));
+        if (active) { next.add(frame); next.add(center); }
+      }
+    }
+    for (const element of [...conversationMarked]) {
+      if (next.has(element)) continue;
+      element.removeAttribute('data-dsc-conversation-active');
+      conversationMarked.delete(element);
+    }
+    for (const element of next) {
+      if (!element.hasAttribute('data-dsc-conversation-active')) element.setAttribute('data-dsc-conversation-active', '');
+      conversationMarked.add(element);
+    }
+  };
+
+  const clearTurnHidden = (owner, keep = null) => {
+    for (const [row, turn] of [...turnHidden]) {
+      if (turn !== owner || keep?.has(row)) continue;
+      row.removeAttribute(DSC_BODY_TURN_REPLY_HIDDEN);
+      row.removeAttribute(DSC_BODY_TURN_REPLY_EARLIER);
+      turnHidden.delete(row);
+    }
+  };
+
+  const syncTurn = turn => {
+    if (!turn) return;
+    if (!turn.isConnected || !turn.matches?.(DSC_BODY_TURN_PROCESS)) {
+      clearTurnHidden(turn);
+      return;
+    }
+    const rows = dscBodyTurnReplyRows(turn);
+    const keep = new Set(rows);
+    clearTurnHidden(turn, keep);
+    const label = turn.querySelector('.dsc-body-turn__label[aria-expanded]');
+    const collapsed = label?.getAttribute('aria-expanded') === 'false';
+    const hasAnswer = turn.hasAttribute(DSC_BODY_TURN_HAS_ANSWER) || !!turn.querySelector(`[${DSC_BODY_TURN_HAS_ANSWER}]`);
+    rows.forEach((row, index) => {
+      const hide = collapsed && (!hasAnswer || index < rows.length - 1);
+      const earlier = hide && hasAnswer;
+      if (hide) {
+        if (!row.hasAttribute(DSC_BODY_TURN_REPLY_HIDDEN)) row.setAttribute(DSC_BODY_TURN_REPLY_HIDDEN, '');
+        turnHidden.set(row, turn);
+      } else {
+        if (row.hasAttribute(DSC_BODY_TURN_REPLY_HIDDEN)) row.removeAttribute(DSC_BODY_TURN_REPLY_HIDDEN);
+        turnHidden.delete(row);
+      }
+      if (earlier) {
+        if (!row.hasAttribute(DSC_BODY_TURN_REPLY_EARLIER)) row.setAttribute(DSC_BODY_TURN_REPLY_EARLIER, '');
+      } else if (row.hasAttribute(DSC_BODY_TURN_REPLY_EARLIER)) row.removeAttribute(DSC_BODY_TURN_REPLY_EARLIER);
+    });
+  };
+
+  const rescan = () => {
+    for (const element of document.querySelectorAll(DSC_BODY_SHIMMER_TARGETS)) evaluateShimmer(element);
+    for (const element of document.querySelectorAll('.md-code-block')) evaluateCodeBlock(element);
+    for (const flow of document.querySelectorAll(DSC_BODY_COMPACTION_FLOWS)) {
+      for (const button of flow.querySelectorAll('button')) evaluateCompaction(button);
+    }
+    for (const element of document.querySelectorAll(DSC_BODY_FLOWS)) evaluateFlow(element);
+    for (const element of document.querySelectorAll(DSC_BODY_TURN_PROCESS)) syncTurn(element);
+    evaluateSidebar();
+    for (const button of document.querySelectorAll(DSC_BODY_SCROLL_BUTTON)) evaluateBackToBottom(button.parentElement);
+    for (const content of document.querySelectorAll('[data-conversation-content]')) evaluateContentFlow(content);
+    evaluateConversationFrames();
+    for (const element of [...backMarked]) if (!element.isConnected) { element.removeAttribute('data-dsc-back-to-bottom-slot'); backMarked.delete(element); }
+    for (const element of [...contentMarked]) if (!element.isConnected) { element.removeAttribute('data-dsc-content-has-flow'); contentMarked.delete(element); }
+    for (const element of [...shimmerMarked]) if (!element.isConnected) { element.removeAttribute(DSC_BODY_SHIMMER_PRESENT); shimmerMarked.delete(element); }
+    for (const element of [...codeMarked]) if (!element.isConnected) { element.removeAttribute(DSC_BODY_CODE_CONTENT); element.removeAttribute(DSC_BODY_CODE_BANNER); codeMarked.delete(element); }
+    for (const element of [...compactionMarked]) if (!element.isConnected) { element.removeAttribute(DSC_BODY_COMPACTION_CONTEXT); compactionMarked.delete(element); }
+    for (const element of [...flowMarked]) if (!element.isConnected) { element.removeAttribute(DSC_BODY_FLOW_RUNNING); flowMarked.delete(element); }
+    for (const [row, turn] of [...turnHidden]) if (!row.isConnected || !turn.isConnected) {
+      row.removeAttribute(DSC_BODY_TURN_REPLY_HIDDEN);
+      row.removeAttribute(DSC_BODY_TURN_REPLY_EARLIER);
+      turnHidden.delete(row);
+    }
+  };
+
+  const onRecords = records => {
+    const shimmers = new Set(), codeBlocks = new Set(), compactions = new Set(), flows = new Set(), turns = new Set();
+    const backParents = new Set(), contents = new Set();
+    let sidebarChanged = false, framesChanged = false;
+    const addShimmerTarget = element => { if (element?.matches?.(DSC_BODY_SHIMMER_TARGETS)) shimmers.add(element); };
+    const addCodeBlock = element => {
+      if (!element) return;
+      const block = element.closest?.('.md-code-block') ?? (element.matches?.('.md-code-block') ? element : null);
+      if (block) codeBlocks.add(block);
+    };
+    const addCompactionButton = element => { const button = element?.closest?.('button'); if (button) compactions.add(button); };
+    const addFlow = element => {
+      if (!element) return;
+      if (element.matches?.(DSC_BODY_FLOWS)) { flows.add(element); return; }
+      const flow = element.closest?.(DSC_BODY_FLOWS);
+      if (flow) flows.add(flow);
+    };
+    const addTurn = element => {
+      if (!element) return;
+      const owner = dscBodyTurnProcessOf(element);
+      if (owner) { turns.add(owner); return; }
+      if (element.matches?.('[data-chat-turn]')) {
+        const turn = dscBodyTurnForRow(element);
+        if (turn) turns.add(turn);
+      }
+    };
+    const collectSubtree = node => {
+      if (!node || node.nodeType !== 1) return;
+      if (node.matches?.(DSC_BODY_FLOWS)) flows.add(node);
+      if (node.matches?.('.dsc-body-turn')) addFlow(node);
+      for (const element of node.querySelectorAll?.('.dsc-body-turn') ?? []) addFlow(element);
+      if (node.matches?.('.md-code-block')) codeBlocks.add(node);
+      for (const element of node.querySelectorAll?.('.md-code-block') ?? []) codeBlocks.add(element);
+      if (node.matches?.('[data-code-block-content], [data-code-block-banner]')) addCodeBlock(node);
+      for (const element of node.querySelectorAll?.('[data-code-block-content], [data-code-block-banner]') ?? []) addCodeBlock(element);
+      if (node.matches?.('[data-compaction-icon="context"]')) addCompactionButton(node);
+      for (const element of node.querySelectorAll?.('[data-compaction-icon="context"]') ?? []) addCompactionButton(element);
+      if (node.matches?.(DSC_BODY_SHIMMER_TARGETS)) shimmers.add(node);
+      for (const element of node.querySelectorAll?.(DSC_BODY_SHIMMER_TARGETS) ?? []) shimmers.add(element);
+      if (node.matches?.('[data-shimmer]')) addShimmerTarget(node.closest?.(DSC_BODY_SHIMMER_TARGETS));
+      for (const element of node.querySelectorAll?.('[data-shimmer]') ?? []) addShimmerTarget(element.closest?.(DSC_BODY_SHIMMER_TARGETS));
+      if (node.matches?.(DSC_BODY_TURN_PROCESS)) turns.add(node);
+      for (const element of node.querySelectorAll?.(DSC_BODY_TURN_PROCESS) ?? []) turns.add(element);
+      if (node.matches?.('[data-chat-turn]')) addTurn(node);
+      for (const element of node.querySelectorAll?.('[data-chat-turn]') ?? []) addTurn(element);
+    };
+    const contentOf = element => element?.matches?.('[data-conversation-content]')
+      ? element : element?.closest?.('[data-conversation-content]') ?? null;
+    const collectStructure = (node, target) => {
+      if (!node || node.nodeType !== 1) return;
+      const structure = '[data-chat-flow], [data-slot="conversation.session"], [data-slot="conversation.view"], [data-conversation-scroll], [data-conversation-content]';
+      if (node.matches?.(structure) || node.querySelector?.(structure)) {
+        const content = contentOf(target) ?? (node.matches?.('[data-conversation-content]') ? node : null);
+        if (content) contents.add(content);
+        if (node.matches?.('[data-conversation-content]')) contents.add(node);
+        for (const inner of node.querySelectorAll?.('[data-conversation-content]') ?? []) contents.add(inner);
+      }
+      const frames = '[data-dsc-frame], [data-dsc-center-column], [data-slot="main.conversation"], [data-phase], [data-global-panel]';
+      if (node.matches?.(frames) || node.querySelector?.(frames)) framesChanged = true;
+      if (node.matches?.(DSC_BODY_SCROLL_BUTTON) && target) backParents.add(target);
+      for (const button of node.querySelectorAll?.(DSC_BODY_SCROLL_BUTTON) ?? []) {
+        if (button.parentElement) backParents.add(button.parentElement);
+      }
+    };
+    for (const record of records) {
+      const target = record.target?.nodeType === 1 ? record.target : record.target?.parentElement;
+      if (record.type === 'childList') {
+        for (const node of record.addedNodes ?? []) {
+          collectSubtree(node);
+          collectStructure(node, target);
+          if (node.nodeType !== 1) continue;
+          if (node.matches?.('[data-dsc-frame]') || node.querySelector?.('[data-dsc-frame]')) sidebarChanged = true;
+          if (node.matches?.('[data-shimmer]') || node.querySelector?.('[data-shimmer]')) addShimmerTarget(target?.closest?.(DSC_BODY_SHIMMER_TARGETS));
+          if (node.matches?.('[data-code-block-content], [data-code-block-banner]') || node.querySelector?.('[data-code-block-content], [data-code-block-banner]')) {
+            const block = target?.closest?.('.md-code-block');
+            if (block) codeBlocks.add(block);
+          }
+          if (node.matches?.('[data-compaction-icon="context"]') || node.querySelector?.('[data-compaction-icon="context"]')) addCompactionButton(target);
+          if (node.matches?.('.dsc-body-turn') || node.querySelector?.('.dsc-body-turn')) addFlow(target);
+        }
+        for (const node of record.removedNodes ?? []) {
+          collectSubtree(node);
+          collectStructure(node, target);
+          if (node.nodeType !== 1) continue;
+          if (node.matches?.('[data-dsc-frame]') || node.querySelector?.('[data-dsc-frame]')) sidebarChanged = true;
+          if (node.matches?.('[data-shimmer]') || node.querySelector?.('[data-shimmer]')) addShimmerTarget(target?.closest?.(DSC_BODY_SHIMMER_TARGETS));
+          if (node.matches?.('[data-code-block-content], [data-code-block-banner]') || node.querySelector?.('[data-code-block-content], [data-code-block-banner]')) {
+            const block = target?.closest?.('.md-code-block');
+            if (block) codeBlocks.add(block);
+          }
+          if (node.matches?.('[data-compaction-icon="context"]') || node.querySelector?.('[data-compaction-icon="context"]')) addCompactionButton(target);
+          if (node.matches?.('.dsc-body-turn') || node.querySelector?.('.dsc-body-turn')) addFlow(target);
+        }
+        if (target) addTurn(target);
+        continue;
+      }
+      if (record.type !== 'attributes' || !target) continue;
+      const attribute = record.attributeName;
+      if (attribute === 'data-sidebar-collapsed' && target.matches?.('[data-dsc-frame]')) sidebarChanged = true;
+      if (attribute === 'aria-label' && target.matches?.('button') && target.closest?.('[data-conversation-scroll]')) {
+        backParents.add(target.parentElement);
+      }
+      if (attribute === 'data-content-phase' || attribute === 'data-chat-flow') {
+        const content = contentOf(target);
+        if (content) contents.add(content);
+        if (target.matches?.('[data-conversation-content]')) contents.add(target);
+      }
+      if (attribute === 'data-phase' || attribute === 'data-global-panel' || attribute === 'data-slot') {
+        if (target.matches?.('[data-dsc-frame], [data-dsc-center-column], [data-slot="main.conversation"], [data-phase], [data-global-panel]') ||
+            target.closest?.('[data-dsc-frame]')) framesChanged = true;
+        if (attribute === 'data-slot') {
+          const content = contentOf(target);
+          if (content) contents.add(content);
+        }
+      }
+      if (attribute === 'data-shimmer' || attribute === 'data-process-activity' || attribute === 'data-variant' || attribute === 'data-tool') {
+        if (target.matches?.(DSC_BODY_SHIMMER_TARGETS) || target.hasAttribute?.(DSC_BODY_SHIMMER_PRESENT)) shimmers.add(target);
+        const owner = target.closest?.(DSC_BODY_SHIMMER_TARGETS);
+        if (owner) shimmers.add(owner);
+      }
+      if (attribute === 'data-code-block-content' || attribute === 'data-code-block-banner') {
+        const block = target.closest?.('.md-code-block');
+        if (block) codeBlocks.add(block);
+      }
+      if (attribute === 'data-compaction-icon') {
+        const button = target.closest?.('button');
+        if (button) compactions.add(button);
+      }
+      if (attribute === 'data-chat-flow-kind') {
+        if (target.matches?.(DSC_BODY_COMPACTION_FLOWS)) for (const button of target.querySelectorAll('button')) compactions.add(button);
+        for (const button of compactionMarked) if (target.contains?.(button)) compactions.add(button);
+        if (target.matches?.(DSC_BODY_TURN_PROCESS)) turns.add(target);
+        else if (target.matches?.('[data-chat-turn]')) addTurn(target);
+      }
+      if (attribute === 'data-dsc-body-running') addFlow(target);
+      if (attribute === 'data-chat-flow' || attribute === 'data-slot') {
+        if (target.matches?.(DSC_BODY_FLOWS) || flowMarked.has(target)) flows.add(target);
+      }
+      if (attribute === 'aria-expanded' || attribute === 'data-dsc-turn-has-answer' || attribute === 'data-chat-group-part' || attribute === 'data-chat-turn') {
+        addTurn(target);
+        const turn = dscBodyTurnProcessOf(target);
+        if (turn) turns.add(turn);
+      }
+    }
+    for (const element of shimmers) evaluateShimmer(element);
+    for (const element of codeBlocks) evaluateCodeBlock(element);
+    for (const element of compactions) evaluateCompaction(element);
+    for (const element of flows) evaluateFlow(element);
+    for (const element of turns) syncTurn(element);
+    if (sidebarChanged) evaluateSidebar();
+    for (const parent of backParents) evaluateBackToBottom(parent);
+    for (const content of contents) evaluateContentFlow(content);
+    if (framesChanged) evaluateConversationFrames();
+    for (const [row, turn] of [...turnHidden]) if (!row.isConnected || !turn.isConnected) {
+      row.removeAttribute(DSC_BODY_TURN_REPLY_HIDDEN);
+      row.removeAttribute(DSC_BODY_TURN_REPLY_EARLIER);
+      turnHidden.delete(row);
+    }
+  };
+
+  rescan();
+  const offBus = ownBus.subscribe({
+    types: ['childList', 'attributes'],
+    attributes: [
+      'data-shimmer', 'data-process-activity', 'data-variant', 'data-tool',
+      'data-code-block-content', 'data-code-block-banner', 'data-compaction-icon',
+      'data-dsc-body-running', 'data-chat-flow', 'data-slot',
+      'data-chat-flow-kind', 'data-chat-turn', 'data-chat-group-part',
+      'data-dsc-turn-has-answer', 'aria-expanded', 'data-sidebar-collapsed',
+      'data-content-phase', 'data-phase', 'data-global-panel', 'aria-label'
+    ],
+    onRecords,
+    onResume: rescan
+  });
+  return () => {
+    offBus();
+    if (!bus) ownBus.dispose();
+    for (const element of shimmerMarked) element.removeAttribute(DSC_BODY_SHIMMER_PRESENT);
+    for (const element of codeMarked) { element.removeAttribute(DSC_BODY_CODE_CONTENT); element.removeAttribute(DSC_BODY_CODE_BANNER); }
+    for (const element of compactionMarked) element.removeAttribute(DSC_BODY_COMPACTION_CONTEXT);
+    for (const element of flowMarked) element.removeAttribute(DSC_BODY_FLOW_RUNNING);
+    for (const row of turnHidden.keys()) { row.removeAttribute(DSC_BODY_TURN_REPLY_HIDDEN); row.removeAttribute(DSC_BODY_TURN_REPLY_EARLIER); }
+    for (const element of backMarked) element.removeAttribute('data-dsc-back-to-bottom-slot');
+    for (const element of contentMarked) element.removeAttribute('data-dsc-content-has-flow');
+    for (const element of conversationMarked) element.removeAttribute('data-dsc-conversation-active');
+    document.body.removeAttribute('data-dsc-sidebar-collapsed');
+    shimmerMarked.clear(); codeMarked.clear(); compactionMarked.clear(); flowMarked.clear(); turnHidden.clear();
+    backMarked.clear(); contentMarked.clear(); conversationMarked.clear();
+  };
+}
+
+function mountKeyboardFocusMarker() {
+  if (typeof document === 'undefined' || typeof window === 'undefined'
+      || typeof document.addEventListener !== 'function' || typeof document.removeEventListener !== 'function'
+      || typeof window.addEventListener !== 'function' || typeof window.removeEventListener !== 'function') return () => {};
+  const marked = new Set();
+  let disposed = false, microtask = false, frame = 0;
+  const isFocusVisible = element => {
+    if (!element || element === document.body || element === document.documentElement) return false;
+    try { return element.matches(':focus-visible'); } catch { return false; }
+  };
+  const sync = () => {
+    if (disposed) return;
+    const active = document.activeElement;
+    const next = new Set();
+    if (isFocusVisible(active)) {
+      const owners = [
+        active.closest?.('[data-disclosure-row][data-expandable]'),
+        active.closest?.('.dsc-thread'),
+        active.closest?.('.dsc-project'),
+        active.closest?.('.dsc-notification-entry')
+      ];
+      for (const owner of owners) if (owner && owner !== active) next.add(owner);
+      if (active.matches?.('button[data-row-part="body"]') && active.parentElement?.matches?.('[data-session-panel-row]')) {
+        next.add(active.parentElement);
+      }
+    }
+    for (const owner of [...marked]) {
+      if (next.has(owner)) continue;
+      if (owner.hasAttribute(DSC_KEYBOARD_FOCUS)) owner.removeAttribute(DSC_KEYBOARD_FOCUS);
+      marked.delete(owner);
+    }
+    for (const owner of next) {
+      if (!marked.has(owner)) { owner.setAttribute(DSC_KEYBOARD_FOCUS, ''); marked.add(owner); }
+    }
+  };
+  const schedule = () => {
+    if (disposed) return;
+    if (!microtask) {
+      microtask = true;
+      queueMicrotask(() => { microtask = false; sync(); });
+    }
+    if (!frame && typeof requestAnimationFrame === 'function') {
+      frame = requestAnimationFrame(() => { frame = 0; sync(); });
+    }
+  };
+  const onFocusIn = () => { sync(); schedule(); };
+  document.addEventListener('focusin', onFocusIn, true);
+  document.addEventListener('focusout', schedule, true);
+  document.addEventListener('pointerdown', schedule, true);
+  document.addEventListener('keydown', schedule, true);
+  document.addEventListener('visibilitychange', schedule);
+  window.addEventListener('blur', schedule);
+  sync();
+  return () => {
+    disposed = true;
+    if (frame) cancelAnimationFrame(frame);
+    document.removeEventListener('focusin', onFocusIn, true);
+    document.removeEventListener('focusout', schedule, true);
+    document.removeEventListener('pointerdown', schedule, true);
+    document.removeEventListener('keydown', schedule, true);
+    document.removeEventListener('visibilitychange', schedule);
+    window.removeEventListener('blur', schedule);
+    for (const owner of marked) owner.removeAttribute(DSC_KEYBOARD_FOCUS);
+    marked.clear();
+  };
+}
+
+function mountTooltipTintController(bus) {
+  if (typeof document === 'undefined' || typeof document.querySelector !== 'function'
+      || typeof document.addEventListener !== 'function' || typeof document.removeEventListener !== 'function') return () => {};
+  const ownBus = bus ?? createMutationBus(document.body);
+  if (!ownBus) return () => {};
+  const interactive = '[data-slot="conversation.composer.bar"] [data-composer-card] button[aria-haspopup="listbox"]:is(:hover, :focus-visible):not(:disabled)';
+  let style = null, disposed = false, microtask = false, frame = 0;
+  const styleNode = () => style?.isConnected ? style : (style = document.querySelector('style[data-dsc-composer-tooltip-tint]'));
+  const update = () => {
+    if (disposed) return;
+    const node = styleNode();
+    if (!node?.sheet) return;
+    const active = !!document.querySelector(interactive);
+    if (node.sheet.disabled === active) node.sheet.disabled = !active;
+  };
+  const schedule = () => {
+    if (disposed) return;
+    if (!microtask) {
+      microtask = true;
+      queueMicrotask(() => { microtask = false; update(); });
+    }
+    if (!frame && typeof requestAnimationFrame === 'function') {
+      frame = requestAnimationFrame(() => { frame = 0; update(); });
+    }
+  };
+  const touchesComposer = records => {
+    for (const record of records) {
+      const target = record.target?.nodeType === 1 ? record.target : record.target?.parentElement;
+      if (target?.closest?.('[data-slot="conversation.composer.bar"]')) return true;
+      for (const node of [...(record.addedNodes ?? []), ...(record.removedNodes ?? [])]) {
+        if (node.nodeType !== 1) continue;
+        if (node.matches?.('[data-slot="conversation.composer.bar"]') || node.querySelector?.('[data-slot="conversation.composer.bar"]')) return true;
+      }
+    }
+    return false;
+  };
+  const onInteraction = () => schedule();
+  for (const name of ['pointerover', 'pointerout', 'focusin', 'focusout', 'pointerdown', 'keydown']) {
+    document.addEventListener(name, onInteraction, true);
+  }
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('blur', onInteraction);
+  const offBus = ownBus.subscribe({
+    types: ['childList', 'attributes'],
+    attributes: ['disabled', 'aria-haspopup'],
+    onRecords: records => { if (touchesComposer(records)) schedule(); },
+    onResume: schedule
+  });
+  update();
+  queueMicrotask(update);
+  return () => {
+    disposed = true;
+    if (frame) cancelAnimationFrame(frame);
+    for (const name of ['pointerover', 'pointerout', 'focusin', 'focusout', 'pointerdown', 'keydown']) {
+      document.removeEventListener(name, onInteraction, true);
+    }
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') window.removeEventListener('blur', onInteraction);
+    offBus();
+    if (!bus) ownBus.dispose();
+  };
+}
+
 function mountCodexBody(ctx) {
   const bus = createMutationBus(document.body);
   const frameScheduler = createBodyFrameScheduler();
@@ -2739,6 +3429,11 @@ function mountCodexBody(ctx) {
     document.head.appendChild(style);
     return () => { style.remove(); document.body.removeAttribute('data-dsc-codex-body'); };
   }, 'codex-style: body stylesheet');
+  ctx.effect(() => mountBodyDomProjection(bus), 'codex-style: body DOM state projection');
+  ctx.effect(() => typeof mountComposerDomProjection === 'function'
+    ? mountComposerDomProjection(bus) : () => {}, 'codex-style: composer DOM state projection');
+  ctx.effect(() => mountKeyboardFocusMarker(), 'codex-style: keyboard focus marker');
+  ctx.effect(() => mountTooltipTintController(bus), 'codex-style: composer tooltip tint controller');
   ctx.effect(() => {
     const revealMode = createStreamingRevealModeSource(ctx);
     const controller = mountStreamingRevealController(bus, revealMode, frameScheduler);

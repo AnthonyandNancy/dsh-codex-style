@@ -65,7 +65,7 @@ function counted(source) {
   return source;
 }
 
-async function seed({ id, long }) {
+async function seed({ id, long, sessionSwitch = false }) {
   document.documentElement.setAttribute('data-windows-titlebar', '');
   const root = document.getElementById('fixture');
   root.style.height = '100vh';
@@ -75,6 +75,15 @@ async function seed({ id, long }) {
     title: 'Project ' + i, path: 'D:/sample/project-' + i, workspaceId: 'w' + i,
     sessionIds: ids.filter((_, j) => j % 12 === i), createdAt: iso, updatedAt: iso
   }));
+  let activeSessionId = 'session-0';
+  const sessionListeners = new Set();
+  const sessionStore = {
+    get: () => activeSessionId,
+    subscribe(listener) {
+      sessionListeners.add(listener);
+      return () => sessionListeners.delete(listener);
+    }
+  };
   window.lr = { ids, projects, stamp, counts: {}, async frames(n) {
     for (let j = 0; j < n; ++j) await new Promise(requestAnimationFrame);
   }};
@@ -89,6 +98,22 @@ async function seed({ id, long }) {
       cwd:projects[i%12].path, retainedBy:i===0?{mainView:1}:{}, running:false, blank:false };
   }
   list.set({phase:'ready',ids,byId,projectionsBySession:{}});
+  if (sessionSwitch) {
+    Object.defineProperty(lr, 'activeSessionId', { get: () => activeSessionId, enumerable: true });
+    lr.switchSession = key => {
+      if (!ids.includes(key)) throw new Error('unknown fixture session ' + key);
+      const snapshot = list.getSnapshot(), next = { ...snapshot.byId };
+      for (const sessionId of new Set([activeSessionId, key])) {
+        if (next[sessionId]) next[sessionId] = { ...next[sessionId], retainedBy: sessionId === key ? { mainView: 1 } : {} };
+      }
+      list.set({ ...snapshot, byId: next });
+      if (activeSessionId !== key) {
+        activeSessionId = key;
+        for (const listener of [...sessionListeners]) listener();
+      }
+      return key;
+    };
+  }
   lr.edit = (key, patch) => {
     const s = list.getSnapshot();
     list.set({...s, byId:{...s.byId, [key]:{...s.byId[key], ...patch}}});
@@ -105,21 +130,38 @@ async function seed({ id, long }) {
       streaming:false, groupPart:'response', useDisclosure:c.useDisclosure,
       useGroupAction, usePresentation, renderSlot:()=>null, t:key=>key, loadImage:()=>{}
     }));
-  function Chat() {
-    const messages = Array.from({length:40}, (_,i) => h(R.Fragment, {key:i},
-      h('div', {'data-chat-flow-kind':'user'}, h('div', {'data-message-bubble':'',
-        style:{maxWidth:'640px',padding:'8px',whiteSpace:'pre-wrap'}},
-        '请检查当前流程和界面。'.repeat(long && i%10===0 ? 180 : 2))), reply(i)));
-    const composer = h('div', {'data-conversation-region':'composer'},
-      h('div', {'data-slot':'conversation.composer.bar'},h('div',null,
-        h('div',{'data-composer-card':'',style:{minHeight:'80px',padding:'14px'}},
-          h('div',{id:'typing','data-composer-input':'',role:'textbox',contentEditable:true,
-            style:{minHeight:'32px'}})))));
+  const makeMessages = sessionId => {
+    const count = sessionSwitch && sessionId === 'session-1' ? 18 : 40;
+    return Array.from({length:count}, (_,i) => {
+      const repeated = sessionSwitch && sessionId === 'session-1'
+        ? (i % 3 === 0 ? 72 : 8)
+        : (long && i%10===0 ? 180 : 2);
+      return h(R.Fragment, {key:i},
+        h('div', {'data-chat-flow-kind':'user'}, h('div', {'data-message-bubble':'',
+          style:{maxWidth:'640px',padding:'8px',whiteSpace:'pre-wrap'}},
+          '请检查当前流程和界面。'.repeat(repeated))), reply(i));
+    });
+  };
+  const composer = h('div', {'data-conversation-region':'composer'},
+    h('div', {'data-slot':'conversation.composer.bar'},h('div',null,
+      h('div',{'data-composer-card':'',style:{minHeight:'80px',padding:'14px'}},
+        h('div',{id:'typing','data-composer-input':'',role:'textbox',contentEditable:true,
+          style:{minHeight:'32px'}})))));
+  function ChatStatic() {
     return h('div', {'data-conversation-session':'fixture','data-conversation-content':'',
       style:{height:'840px',display:'flex',flexDirection:'column',minHeight:0}},
       h('div',{id:'history','data-conversation-scroll':'',style:{flex:'1 1 auto',minHeight:0,
-        overflow:'auto'}},h('div',{'data-chat-flow':''},messages)),composer);
+        overflow:'auto'}},h('div',{'data-chat-flow':''},makeMessages('fixture'))),composer);
   }
+  function ChatSwitching() {
+    const active = R.useSyncExternalStore(sessionStore.subscribe, sessionStore.get);
+    return h('div', {'data-conversation-session':active,'data-conversation-content':'',
+      style:{height:'840px',display:'flex',flexDirection:'column',minHeight:0}},
+      h('div',{id:'history','data-conversation-scroll':'',style:{flex:'1 1 auto',minHeight:0,
+        overflow:'auto'}},
+        h('div',{'data-chat-flow':'','data-fixture-session':active,key:active},makeMessages(active))),composer);
+  }
+  function Chat() { return sessionSwitch ? h(ChatSwitching) : h(ChatStatic); }
   await ctx.plugin({name:'local-rendering-panels',inject:['slots'],apply(scope) {
     const add = (opt,component) => scope.slots.inject(opt.name,()=>scope.slots.register(opt,component));
     add({name:'main',key:'conversation'},Chat);
@@ -174,7 +216,7 @@ export async function lab() {
     routes.set('/host.js',['text/javascript',once(withRow,header,header+JSON.stringify(id)+',')]);
     browser = await chromium.launch({executablePath:env.DSH_BROWSER_EXECUTABLE,headless:true,
       args:['--no-proxy-server'],ignoreDefaultArgs:['--hide-scrollbars']});
-    async function open(code,{long=true,count=false,video,lifetime=false}={}) {
+    async function open(code,{long=true,count=false,video,lifetime=false,sessionSwitch=false}={}) {
       const viewport={width:1440,height:900};
       const page = await browser.newPage({viewport,locale:'zh-CN',
         ...(video ? {recordVideo:{dir:video,size:viewport}} : {})});
@@ -213,7 +255,7 @@ export async function lab() {
         await page.addScriptTag({content:boot});
         const cdp = await page.context().newCDPSession(page);
         await cdp.send('Performance.enable');
-        await page.evaluate(seed,{id,long});
+        await page.evaluate(seed,{id,long,sessionSwitch});
         await page.waitForSelector('.dsc-thread');
         await page.waitForTimeout(450);
         assert.deepEqual(await page.evaluate(()=>[lr.plugin.fiber.state,

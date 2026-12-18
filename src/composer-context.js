@@ -130,6 +130,15 @@ const COMPOSER_CONTEXT_RIGHT = 'conversation.input.right';
 const COMPOSER_CONTEXT_MODEL = 'conversation.input.model';
 const COMPOSER_CONTEXT_RETIRED = 'data-dsc-context-retired';
 const COMPOSER_CONTEXT_EMPTY = 'data-dsc-context-empty';
+const composerProjectionRefreshers = new WeakMap();
+
+function dscRefreshComposerProjection(documentRef) {
+  const refreshers = composerProjectionRefreshers.get(documentRef);
+  if (!refreshers) return;
+  for (const refresh of refreshers) {
+    try { refresh(); } catch (error) { console.error('[codex-style] composer projection refresh failed', error); }
+  }
+}
 
 // Only the renderer's public transparent wrappers may be crossed. A foreign
 // element remains an entity, even when it happens to use display: contents.
@@ -175,6 +184,7 @@ function composerContextRingFits(trigger, model) {
   // or exposing an intermediate paint. Keep the hidden state itself unchanged.
   const measuring = 'data-dsc-context-measuring';
   trigger.setAttribute(measuring, '');
+  dscRefreshComposerProjection(trigger.ownerDocument);
   try {
     const ring = trigger.getBoundingClientRect(), button = model.getBoundingClientRect();
     const css = trigger.ownerDocument.defaultView.getComputedStyle(trigger);
@@ -184,6 +194,7 @@ function composerContextRingFits(trigger, model) {
       (trigger.checkVisibility?.({ opacityProperty: true }) ?? true);
   } finally {
     trigger.removeAttribute(measuring);
+    dscRefreshComposerProjection(trigger.ownerDocument);
   }
 }
 
@@ -562,4 +573,323 @@ function mountComposerContext(ctx) {
     if (!props.sessionId || typeof props.useProjection !== 'function') return null;
     return h(ComposerContextSeat, { ...props, key: props.sessionId, slots, settings });
   }));
+}
+
+const DSC_COMPOSER_MARKERS = Object.freeze([
+  'data-dsc-composer-slot',
+  'data-dsc-composer-menu-input',
+  'data-dsc-composer-editable',
+  'data-dsc-dock-empty',
+  'data-dsc-composer-tuck',
+  'data-dsc-composer-host-stats',
+  'data-dsc-composer-compact',
+  'data-dsc-composer-bar-parent',
+  'data-dsc-hero-has-context',
+  'data-dsc-hero-options-only',
+  'data-dsc-hero-brand-dup'
+]);
+const DSC_COMPOSER_MARKER_SELECTOR = DSC_COMPOSER_MARKERS.map(name => '[' + name + ']').join(',');
+const DSC_COMPOSER_REGION = '[data-conversation-region="composer"]';
+const DSC_COMPOSER_BAR = '[data-slot="conversation.composer.bar"]';
+const DSC_COMPOSER_DOCK = '[data-composer-dock]';
+const DSC_COMPOSER_DOCK_OUTLET = '[data-slot="conversation.composer.dock"]';
+const DSC_HERO_ROW = '[data-dsc-hero-workspace-row]';
+const DSC_HERO_CONTENT = '[data-conversation-content][data-content-phase="hero"]';
+const DSC_COMPOSER_STRUCTURAL = '[data-slot], [data-slot-item], [data-slot-children], [data-composer-card], [data-composer-dock], [data-composer-input], [data-composer-stat], [data-dsc-composer-context], .dsc-model, .dsc-model-trigger, [data-dsc-composer-context-trigger], [style*="--dsh-context-"]';
+
+function mountComposerDomProjection(bus) {
+  if (typeof MutationObserver !== 'function' || typeof document === 'undefined'
+      || typeof document.querySelector !== 'function' || typeof document.querySelectorAll !== 'function') return () => {};
+  const ownBus = bus ?? createMutationBus(document.body);
+  if (!ownBus) return () => {};
+  const tracked = new Set();
+  const hasMarker = element => DSC_COMPOSER_MARKERS.some(name => element.hasAttribute(name));
+  const setMarker = (element, name, active) => {
+    if (!element) return;
+    if (active) {
+      if (!element.hasAttribute(name)) element.setAttribute(name, '');
+      tracked.add(element);
+    } else {
+      if (element.hasAttribute(name)) element.removeAttribute(name);
+      if (!hasMarker(element)) tracked.delete(element);
+    }
+  };
+  const clearMarkers = element => {
+    if (!element) return;
+    for (const name of DSC_COMPOSER_MARKERS) if (element.hasAttribute(name)) element.removeAttribute(name);
+    if (tracked.has(element) && !hasMarker(element)) tracked.delete(element);
+  };
+
+  const dockOutlet = dock => Array.from(dock?.children ?? []).find(child => child.matches(DSC_COMPOSER_DOCK_OUTLET)) ?? null;
+  const notRetired = element => !element.hasAttribute('data-dsc-context-retired');
+  const isSlotWrapper = element => element.matches('[data-slot-item], [data-slot-children]');
+  const dockEmpty = (dock, variant) => {
+    if (!dock) return false;
+    for (const child of dock.children) {
+      if (notRetired(child) && !child.matches(DSC_COMPOSER_DOCK_OUTLET)) return false;
+    }
+    const outlet = dockOutlet(dock);
+    if (!outlet) return true;
+    if (variant === 1) return !Array.from(outlet.children).some(notRetired);
+    for (const child of outlet.children) {
+      if (!notRetired(child)) continue;
+      if (!isSlotWrapper(child)) return false;
+      for (const grand of child.children) {
+        if (!notRetired(grand)) continue;
+        if (!isSlotWrapper(grand)) return false;
+        for (const great of grand.children) {
+          if (notRetired(great) && !isSlotWrapper(great)) return false;
+        }
+      }
+    }
+    return true;
+  };
+  const dockHasHostStats = dock => {
+    if (!dock) return false;
+    for (const child of dock.children) {
+      if (child.matches('span:not([data-dsc-context-retired])') && (child.getAttribute('style') || '').includes('--dsh-context-')) return true;
+    }
+    const outlet = dockOutlet(dock);
+    if (!outlet) return false;
+    const stat = element => element.matches('[data-composer-stat="activity"], [data-composer-stat="usage"]');
+    for (const child of outlet.children) {
+      if (stat(child) && notRetired(child)) return true;
+      if (!isSlotWrapper(child)) continue;
+      for (const grand of child.children) {
+        if (stat(grand) && notRetired(grand)) return true;
+        if (!isSlotWrapper(grand)) continue;
+        for (const great of grand.children) {
+          if (stat(great) && notRetired(great)) return true;
+        }
+      }
+    }
+    return false;
+  };
+  const soleVisibleTrigger = slot => {
+    let node = slot;
+    for (let depth = 0; depth <= 2; depth += 1) {
+      if (node.children.length !== 1) return false;
+      const child = node.firstElementChild;
+      if (child.matches('[data-dsc-composer-context-trigger]')) {
+        return !child.hasAttribute('hidden') || child.hasAttribute('data-dsc-context-measuring');
+      }
+      if (!isSlotWrapper(child)) return false;
+      node = child;
+    }
+    return false;
+  };
+  const modelSlotOnly = slot => {
+    if (slot.children.length !== 1) return false;
+    let node = slot.firstElementChild;
+    if (isSlotWrapper(node)) {
+      if (node.children.length !== 1) return false;
+      node = node.firstElementChild;
+    }
+    if (!node.matches('.dsc-model') || node.children.length !== 1) return false;
+    const trigger = node.firstElementChild;
+    return trigger.matches('.dsc-model-trigger') && !trigger.matches('[hidden], [inert], [aria-hidden="true"]');
+  };
+  const compactRowMatches = row => {
+    if (row.matches('[hidden], [inert], [aria-hidden="true"]')) return false;
+    const right = row.firstElementChild;
+    const model = row.lastElementChild;
+    if (!right?.matches('[data-slot="conversation.input.right"]') ||
+        !model?.matches('[data-slot="conversation.input.model"]') ||
+        model.previousElementSibling !== right ||
+        right.matches('[hidden], [inert], [aria-hidden="true"]') ||
+        model.matches('[hidden], [inert], [aria-hidden="true"]')) return false;
+    return soleVisibleTrigger(right) && modelSlotOnly(model);
+  };
+  const evaluateCard = card => {
+    if (!card) return;
+    setMarker(card, 'data-dsc-composer-menu-input', !!card.querySelector('[data-composer-input][aria-haspopup="menu"]'));
+    const inHero = !!card.parentElement?.closest('[data-content-phase="hero"]');
+    setMarker(card, 'data-dsc-composer-editable', !inHero &&
+      !!card.querySelector('[data-composer-input][contenteditable="true"]:not([aria-disabled="true"]):not([aria-haspopup="menu"])'));
+    const blocked = !!card.querySelector('[data-composer-input][aria-disabled="true"], [data-composer-input][contenteditable="false"], [data-composer-input][aria-haspopup="menu"]');
+    setMarker(card, 'data-dsc-composer-placeholder-free', !blocked);
+    const rows = new Set();
+    for (const right of card.querySelectorAll('[data-slot="conversation.input.right"]')) {
+      const row = right.parentElement;
+      if (row && row !== card && row.closest('[data-composer-card]') === card) rows.add(row);
+    }
+    for (const row of rows) setMarker(row, 'data-dsc-composer-compact', compactRowMatches(row));
+  };
+  const evaluateDock = dock => {
+    if (!dock) return;
+    setMarker(dock, 'data-dsc-dock-empty', dock.hasAttribute('data-dsc-context-empty') &&
+      (dockEmpty(dock, 1) || dockEmpty(dock, 2)));
+  };
+
+  const evaluateScope = scope => {
+    if (!scope?.isConnected) return;
+    clearMarkers(scope);
+    for (const element of scope.querySelectorAll(DSC_COMPOSER_MARKER_SELECTOR)) clearMarkers(element);
+
+    const bars = [];
+    if (scope.matches?.(DSC_COMPOSER_BAR)) bars.push(scope);
+    for (const bar of scope.querySelectorAll?.(DSC_COMPOSER_BAR) ?? []) bars.push(bar);
+    for (const bar of bars) {
+      const parent = bar.parentElement;
+      if (parent && !parent.matches(DSC_COMPOSER_REGION) && parent.parentElement?.closest(DSC_COMPOSER_REGION)) {
+        setMarker(parent, 'data-dsc-composer-bar-parent', true);
+      }
+      for (const child of bar.children) {
+        setMarker(child, 'data-dsc-composer-slot', Array.from(child.children).some(node => node.matches('[data-composer-card]')));
+        let tuck = false;
+        for (const node of child.children) {
+          if (!node.matches('[data-composer-card]')) continue;
+          const dock = node.nextElementSibling;
+          if (dock?.matches(DSC_COMPOSER_DOCK + '[data-dsc-context-empty]') && (dockEmpty(dock, 1) || dockEmpty(dock, 2))) {
+            tuck = true;
+            break;
+          }
+        }
+        setMarker(child, 'data-dsc-composer-tuck', tuck);
+        let hostStats = false;
+        for (const node of child.children) {
+          if (node.matches(DSC_COMPOSER_DOCK) && dockHasHostStats(node)) { hostStats = true; break; }
+        }
+        setMarker(child, 'data-dsc-composer-host-stats', hostStats);
+      }
+      const cards = new Set();
+      if (bar.matches?.('[data-composer-card]')) cards.add(bar);
+      for (const card of bar.querySelectorAll('[data-composer-card]')) cards.add(card);
+      for (const card of cards) evaluateCard(card);
+      const docks = new Set();
+      if (bar.matches?.(DSC_COMPOSER_DOCK)) docks.add(bar);
+      for (const dock of bar.querySelectorAll(DSC_COMPOSER_DOCK)) docks.add(dock);
+      for (const dock of docks) evaluateDock(dock);
+    }
+    if (scope.matches?.('[data-composer-card]')) evaluateCard(scope);
+    if (scope.matches?.(DSC_COMPOSER_DOCK)) evaluateDock(scope);
+
+    const heroRows = new Set();
+    if (scope.matches?.(DSC_HERO_ROW)) heroRows.add(scope);
+    for (const row of scope.querySelectorAll?.(DSC_HERO_ROW) ?? []) heroRows.add(row);
+    for (const row of heroRows) {
+      setMarker(row, 'data-dsc-hero-has-context', !!row.querySelector('[data-dsc-composer-context]'));
+      for (const child of row.children) {
+        const onlyForge = Array.from(child.children).some(slot =>
+          slot.matches('[data-slot="conversation.hero.options"]') &&
+          slot.children.length === 1 &&
+          slot.firstElementChild.matches('[data-dsc-hero-forge]'));
+        setMarker(child, 'data-dsc-hero-options-only', onlyForge);
+      }
+      const content = row.closest?.(DSC_HERO_CONTENT);
+      if (content) evaluateHeroBrands(content);
+    }
+    const heroContexts = new Set();
+    if (scope.matches?.(DSC_HERO_CONTENT)) heroContexts.add(scope);
+    for (const content of scope.querySelectorAll?.(DSC_HERO_CONTENT) ?? []) heroContexts.add(content);
+    for (const content of heroContexts) evaluateHeroBrands(content);
+  };
+
+  function evaluateHeroBrands(content) {
+    if (!content?.isConnected) return;
+    for (const mark of content.querySelectorAll('[data-slot="conversation.hero.brand.mark"]')) {
+      const span = mark.parentElement;
+      if (!span?.matches?.('span')) continue;
+      const next = span.nextElementSibling;
+      if (next?.matches?.('span')) setMarker(next, 'data-dsc-hero-brand-dup', true);
+    }
+  }
+
+  const addScope = (set, node) => {
+    const element = node?.nodeType === 1 ? node : node?.parentElement;
+    if (!element) return;
+    const addOne = scope => {
+      if (!scope) return;
+      const region = scope.matches?.(DSC_COMPOSER_REGION) ? scope : scope.closest?.(DSC_COMPOSER_REGION);
+      if (region) {
+        set.add(region);
+        const content = region.closest?.('[data-conversation-content]');
+        if (content?.getAttribute('data-content-phase') === 'hero') set.add(content);
+      } else {
+        const bar = scope.matches?.(DSC_COMPOSER_BAR) ? scope : scope.closest?.(DSC_COMPOSER_BAR);
+        if (bar) set.add(bar);
+        else {
+          const card = scope.matches?.('[data-composer-card]') ? scope : scope.closest?.('[data-composer-card]');
+          if (card) set.add(card);
+          else {
+            const dock = scope.matches?.(DSC_COMPOSER_DOCK) ? scope : scope.closest?.(DSC_COMPOSER_DOCK);
+            if (dock) set.add(dock);
+          }
+        }
+      }
+      const heroRow = scope.matches?.(DSC_HERO_ROW) ? scope : scope.closest?.(DSC_HERO_ROW);
+      if (heroRow) {
+        set.add(heroRow);
+        const content = heroRow.closest?.(DSC_HERO_CONTENT);
+        if (content) set.add(content);
+      }
+      if (scope.matches?.(DSC_HERO_CONTENT)) set.add(scope);
+    };
+    addOne(element);
+    const heroContent = element.closest?.(DSC_HERO_CONTENT);
+    if (heroContent) set.add(heroContent);
+    if (element.matches?.(DSC_HERO_CONTENT)) set.add(element);
+    for (const scope of element.querySelectorAll?.(DSC_COMPOSER_REGION + ', ' + DSC_HERO_ROW + ', ' + DSC_HERO_CONTENT + ', ' + DSC_COMPOSER_BAR + ', [data-composer-card], ' + DSC_COMPOSER_DOCK) ?? []) {
+      addOne(scope);
+    }
+  };
+  const evaluateScopes = scopes => {
+    const list = [...scopes];
+    const roots = list.filter(scope => !list.some(other => other !== scope && other.contains(scope)));
+    for (const scope of roots) evaluateScope(scope);
+  };
+
+  const rescan = () => {
+    for (const element of document.querySelectorAll(DSC_COMPOSER_MARKER_SELECTOR)) clearMarkers(element);
+    const scopes = new Set();
+    for (const scope of document.querySelectorAll(DSC_COMPOSER_REGION + ', ' + DSC_HERO_ROW + ', ' + DSC_HERO_CONTENT + ', ' + DSC_COMPOSER_BAR + ', [data-composer-card], ' + DSC_COMPOSER_DOCK)) {
+      addScope(scopes, scope);
+    }
+    evaluateScopes(scopes);
+    for (const element of [...tracked]) if (!element.isConnected) clearMarkers(element);
+  };
+
+  const onRecords = records => {
+    const scopes = new Set();
+    for (const record of records) {
+      if (record.type === 'childList') {
+        const nodes = [...(record.addedNodes ?? []), ...(record.removedNodes ?? [])].filter(node => node.nodeType === 1);
+        if (!nodes.length) continue;
+        const target = record.target?.nodeType === 1 ? record.target : record.target?.parentElement;
+        const relevant = nodes.some(node => node.matches?.(DSC_COMPOSER_STRUCTURAL) || node.querySelector?.(DSC_COMPOSER_STRUCTURAL)) ||
+          !!target?.closest?.('[data-slot="conversation.input.right"], [data-slot="conversation.input.model"], ' + DSC_COMPOSER_DOCK);
+        if (!relevant) continue;
+      }
+      addScope(scopes, record.target);
+      for (const node of record.addedNodes ?? []) addScope(scopes, node);
+      for (const node of record.removedNodes ?? []) addScope(scopes, node);
+    }
+    evaluateScopes(scopes);
+  };
+
+  const documentRef = document;
+  let refreshers = composerProjectionRefreshers.get(documentRef);
+  if (!refreshers) composerProjectionRefreshers.set(documentRef, refreshers = new Set());
+  const refreshAll = () => rescan();
+  refreshers.add(refreshAll);
+  const offBus = ownBus.subscribe({
+    types: ['childList', 'attributes'],
+    attributes: [
+      'hidden', 'inert', 'aria-hidden', 'aria-disabled', 'aria-haspopup', 'contenteditable', 'disabled',
+      'data-dsc-context-empty', 'data-dsc-context-retired', 'data-content-phase',
+      'data-composer-card', 'data-composer-dock', 'data-slot', 'data-slot-item', 'data-slot-children',
+      'data-dsc-hero-workspace-row', 'data-forge-worktree', 'data-dsc-hero-forge'
+    ],
+    onRecords,
+    onResume: rescan
+  });
+  rescan();
+  return () => {
+    offBus();
+    if (!bus) ownBus.dispose();
+    refreshers.delete(refreshAll);
+    if (!refreshers.size) composerProjectionRefreshers.delete(documentRef);
+    for (const element of [...tracked]) clearMarkers(element);
+    tracked.clear();
+  };
 }

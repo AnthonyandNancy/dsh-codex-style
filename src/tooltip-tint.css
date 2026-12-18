@@ -1,0 +1,2 @@
+body[data-dsh-codex-style]:has([data-slot="conversation.composer.bar"] [data-composer-card] button[aria-haspopup="listbox"]:is(:hover,:focus-visible):not(:disabled)) [role="tooltip"]:not(:where(.dsc-composer-context-preview)) { background: #2d2d2d; color: #dfdfdf; }
+body[data-dsh-codex-style][data-dsc-color-scheme="light"]:has([data-slot="conversation.composer.bar"] [data-composer-card] button[aria-haspopup="listbox"]:is(:hover,:focus-visible):not(:disabled)) [role="tooltip"]:not(:where(.dsc-composer-context-preview)) { background: #0d0d0d; color: #fff; }

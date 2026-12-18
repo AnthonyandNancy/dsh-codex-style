@@ -613,6 +613,7 @@ function NotificationRow({
   const { sessionId } = item;
   const canPin = typeof ctx.uiWorkspace.pinSession === 'function' && typeof ctx.uiWorkspace.unpinSession === 'function';
   const canArchive = archive && typeof ctx.uiWorkspace.archiveSession === 'function';
+  const actionCount = (canPin ? 1 : 0) + (canArchive ? 1 : 0);
 
   useLayoutEffect(() => {
     if (visible) return;
@@ -656,7 +657,9 @@ function NotificationRow({
   };
 
   return h('li', { ref: row, className: 'dsc-notification-row', 'data-unread': !item.read },
-    visible ? h('div', { className: 'dsc-notification-entry' },
+    visible ? h('div', { className: 'dsc-notification-entry',
+      'data-dsc-notification-actions': actionCount > 0 ? '' : undefined,
+      'data-dsc-notification-single-action': actionCount === 1 ? '' : undefined },
       h('button', {
         type: 'button', className: 'dsc-notification-open', 'aria-disabled': pending, 'aria-describedby': previewId,
         'aria-label': '打开会话：' + target.title + (item.read ? '（已读）' : ''), onClick: act

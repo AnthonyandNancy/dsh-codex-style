@@ -849,3 +849,43 @@ test('chat row skipping caches measured heights, preserves exclusions, and relay
   })), { marked: 0, intrinsic: '' });
   assert.deepEqual(errors, []);
 });
+
+test('chat row heights are cached per conversation session', { skip }, async t => {
+  const { page, errors } = await fixture(t);
+  await page.evaluate(() => {
+    stop();
+    const host = document.createElement('div');
+    host.id = 'session-row-host';
+    document.body.append(host);
+    const makeRow = (sessionId, height) => {
+      const session = document.createElement('div');
+      session.setAttribute('data-conversation-session', sessionId);
+      const scroller = document.createElement('div');
+      scroller.setAttribute('data-conversation-scroll', '');
+      scroller.style.cssText = 'height:240px;overflow:auto;';
+      const row = document.createElement('div');
+      row.setAttribute('data-chat-flow-kind', 'assistant-step');
+      row.setAttribute('data-chat-node-key', 'shared-key');
+      row.style.height = height + 'px';
+      row.textContent = sessionId;
+      scroller.append(row);
+      session.append(scroller);
+      host.append(session);
+      return row;
+    };
+    window.sessionRows = {
+      a: makeRow('session-a', 44),
+      b: makeRow('session-b', 80)
+    };
+    window.sessionRowStop = mountChatRowSkip(undefined);
+  });
+  await page.waitForFunction(() => window.sessionRows.a.hasAttribute('data-dsc-chat-laid-out') &&
+    window.sessionRows.b.hasAttribute('data-dsc-chat-laid-out'), null, { timeout: 3000 });
+  const result = await page.evaluate(() => ({
+    a: [window.sessionRows.a.style.getPropertyValue('contain-intrinsic-size'), window.sessionRows.a.getAttribute('data-dsc-chat-row-height')],
+    b: [window.sessionRows.b.style.getPropertyValue('contain-intrinsic-size'), window.sessionRows.b.getAttribute('data-dsc-chat-row-height')]
+  }));
+  assert.deepEqual(result, { a: ['auto 44px', '44'], b: ['auto 80px', '80'] });
+  await page.evaluate(() => window.sessionRowStop());
+  assert.deepEqual(errors, []);
+});

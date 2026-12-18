@@ -243,7 +243,7 @@ body[data-dsh-codex-style] [data-composer-seat][data-conversation-region="compos
   border-radius: var(--cx-radius-2xl);
   --dsw-focus-ring-color: var(--cx-focus);
 }
-body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] > :has(> [data-composer-card]) { width: 100%; padding: 0; }
+body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] > [data-dsc-composer-slot] { width: 100%; padding: 0; }
 /* 普通和 hero 共用卡面；外部 dock 仍使用各自的表面令牌。 */
 body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] [data-composer-card] { min-height: var(--cx-composer-h); border-radius: var(--cx-radius-3xl); background: #2a2a2a; box-shadow: inset 0 0 1px #fff3; }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] [data-slot="conversation.composer.bar"] [data-composer-card] { background: var(--cx-composer-fill); box-shadow: 0 0 0 1px #0000000a, 0 2px 8px #0000000a, 0 4px var(--dsc-composer-halo, 80px) 8px #00000006; }
@@ -254,80 +254,33 @@ body[data-dsh-codex-style][data-dsc-color-scheme="light"] [data-slot="conversati
   body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] [data-composer-card] { border-radius: calc(var(--cx-radius-3xl) * 1.25); corner-shape: superellipse(1.5); }
 }
 /* 选择工作区时，宿主的虚线提示沿新卡片外形绘制。 */
-body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] [data-composer-card]:has([data-composer-input][aria-haspopup="menu"])::after { border-radius: inherit; corner-shape: inherit; }
+body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] [data-composer-card][data-dsc-composer-menu-input][data-dsc-composer-menu-input]::after { border-radius: inherit; corner-shape: inherit; }
 body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] [data-composer-input] { min-height: 42px; padding-inline: 12px; line-height: calc(20px + var(--dsh-content-font-delta, 0px)); }
 body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] [data-composer-placeholder] { left: 12px; line-height: calc(20px + var(--dsh-content-font-delta, 0px)); }
-body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] [data-composer-card]:not([data-content-phase="hero"] *):has([data-composer-input][contenteditable="true"]:not([aria-disabled="true"], [aria-haspopup="menu"])) [data-composer-placeholder] { opacity: .5; }
+body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] [data-composer-card][data-dsc-composer-editable][data-dsc-composer-editable][data-dsc-composer-editable] [data-composer-placeholder] { opacity: .5; }
 body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] [data-composer-dock] { display: flex; box-sizing: border-box; min-height: 20px; padding-top: 2px; }
 /* 本实例验证通过才收起被圆环覆盖的旧读数；宿主保有原节点。 */
 body[data-dsh-codex-style] [data-composer-dock] [data-dsc-context-retired] { display: none; }
-body[data-dsh-codex-style] [data-composer-dock][data-dsc-context-empty]:not(:has(
-  > :not([data-dsc-context-retired], [data-slot="conversation.composer.dock"]),
-  > [data-slot="conversation.composer.dock"] > :not([data-dsc-context-retired])
-)) { display: none; }
-body[data-dsh-codex-style] [data-composer-dock][data-dsc-context-empty]:not(:has(
-  > :not([data-dsc-context-retired], [data-slot="conversation.composer.dock"]),
-  > [data-slot="conversation.composer.dock"] > :not([data-slot-item], [data-slot-children], [data-dsc-context-retired]),
-  > [data-slot="conversation.composer.dock"] > :is([data-slot-item], [data-slot-children]) > :not([data-slot-item], [data-slot-children], [data-dsc-context-retired]),
-  > [data-slot="conversation.composer.dock"] > :is([data-slot-item], [data-slot-children]) > :is([data-slot-item], [data-slot-children]) > :not([data-slot-item], [data-slot-children], [data-dsc-context-retired])
-)) { display: none; }
+body[data-dsh-codex-style] [data-composer-dock][data-dsc-context-empty][data-dsc-dock-empty][data-dsc-dock-empty] { display: none; }
 /* 旧读数 dock 确实折叠时，普通主会话在宿主测高范围内保留卡片外部底距。 */
 body[data-dsh-codex-style] [data-slot="main.conversation"] > [data-phase="active"]
   > [data-conversation-content][data-content-phase="active"] [data-conversation-scroll]
   > [data-composer-seat][data-conversation-region="composer"]
   [data-slot="conversation.composer.bar"]:not([data-conversation-content] [data-conversation-content] *)
-  > :has(> [data-composer-card] + [data-composer-dock][data-dsc-context-empty]):not(:has(
-    > [data-composer-dock] > :not([data-dsc-context-retired], [data-slot="conversation.composer.dock"]),
-    > [data-composer-dock] > [data-slot="conversation.composer.dock"] > :not([data-dsc-context-retired])
-  )) { padding-block-end: var(--cx-space-4); }
+  > [data-dsc-composer-tuck] { padding-block-end: var(--cx-space-4); }
 body[data-dsh-codex-style] :is(
   [data-slot="main.conversation"] > [data-phase="active"] > [data-conversation-content][data-content-phase="active"],
   [data-slot="main.conversation"] > [data-phase="active"] > [data-slot-factory="conversation.content"] > [data-conversation-content][data-content-phase="active"]
 ) [data-conversation-scroll]
   > [data-composer-seat][data-conversation-region="composer"]
   [data-slot="conversation.composer.bar"]:not([data-conversation-content] [data-conversation-content] *)
-  > :has(> [data-composer-card] + [data-composer-dock][data-dsc-context-empty]):not(:has(
-    > [data-composer-dock] > :not([data-dsc-context-retired], [data-slot="conversation.composer.dock"]),
-    > [data-composer-dock] > [data-slot="conversation.composer.dock"] > :not([data-slot-item], [data-slot-children], [data-dsc-context-retired]),
-    > [data-composer-dock] > [data-slot="conversation.composer.dock"] > :is([data-slot-item], [data-slot-children]) > :not([data-slot-item], [data-slot-children], [data-dsc-context-retired]),
-    > [data-composer-dock] > [data-slot="conversation.composer.dock"] > :is([data-slot-item], [data-slot-children]) > :is([data-slot-item], [data-slot-children]) > :not([data-slot-item], [data-slot-children], [data-dsc-context-retired])
-  )) { padding-block-end: var(--cx-space-4); }
+  > [data-dsc-composer-tuck] { padding-block-end: var(--cx-space-4); }
 /* React 可以先替换旧读数节点，再通知局部观察器；未验证的新节点优先于插件圆环。 */
-body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] > :has(
-  > [data-composer-dock] > [data-slot="conversation.composer.dock"] >
-    :is([data-composer-stat="activity"], [data-composer-stat="usage"]):not([data-dsc-context-retired]),
-  > [data-composer-dock] > span[style*="--dsh-context-"]:not([data-dsc-context-retired])
-) > [data-composer-card] [data-dsc-composer-context-trigger]:not([data-dsc-context-measuring]) { display: none; }
-body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] > :has(
-  > [data-composer-dock] > [data-slot="conversation.composer.dock"] > :is([data-slot-item], [data-slot-children]) >
-    :is([data-composer-stat="activity"], [data-composer-stat="usage"]):not([data-dsc-context-retired]),
-  > [data-composer-dock] > [data-slot="conversation.composer.dock"] > :is([data-slot-item], [data-slot-children]) > :is([data-slot-item], [data-slot-children]) >
-    :is([data-composer-stat="activity"], [data-composer-stat="usage"]):not([data-dsc-context-retired]),
-  > [data-composer-dock] > span[style*="--dsh-context-"]:not([data-dsc-context-retired])
-) > [data-composer-card] [data-dsc-composer-context-trigger]:not([data-dsc-context-measuring]) { display: none; }
+body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] > [data-dsc-composer-host-stats]
+  > [data-composer-card] [data-dsc-composer-context-trigger]:not([data-dsc-context-measuring]) { display: none; }
 /* 只收紧标准圆环与模型双控件行；接管时测量同一套几何。 */
 body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] [data-composer-card]
-  :not([hidden], [inert], [aria-hidden="true"]):has(
-    > [data-slot="conversation.input.right"]:first-child:not([hidden], [inert], [aria-hidden="true"])
-      > [data-dsc-composer-context-trigger]:only-child:is(:not([hidden]), [data-dsc-context-measuring])
-  ):has(
-    > [data-slot="conversation.input.right"] + [data-slot="conversation.input.model"]:last-child:not([hidden], [inert], [aria-hidden="true"])
-      > .dsc-model:only-child > .dsc-model-trigger:only-child:not([hidden], [inert], [aria-hidden="true"])
-  ) {
-  column-gap: var(--cx-space-1);
-  --dsc-context-ring-inset: var(--cx-space-1);
-  --dsc-context-model-inset: var(--cx-space-1);
-}
-body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] [data-composer-card]
-  :not([hidden], [inert], [aria-hidden="true"]):has(
-    > [data-slot="conversation.input.right"]:first-child:not([hidden], [inert], [aria-hidden="true"]) > :is([data-slot-item], [data-slot-children]):only-child > [data-dsc-composer-context-trigger]:only-child:is(:not([hidden]), [data-dsc-context-measuring]),
-    > [data-slot="conversation.input.right"]:first-child:not([hidden], [inert], [aria-hidden="true"]) > :is([data-slot-item], [data-slot-children]):only-child > :is([data-slot-item], [data-slot-children]):only-child > [data-dsc-composer-context-trigger]:only-child:is(:not([hidden]), [data-dsc-context-measuring])
-  ):has(
-    > [data-slot="conversation.input.right"] + [data-slot="conversation.input.model"]:last-child:not([hidden], [inert], [aria-hidden="true"])
-      > .dsc-model:only-child > .dsc-model-trigger:only-child:not([hidden], [inert], [aria-hidden="true"]),
-    > [data-slot="conversation.input.right"] + [data-slot="conversation.input.model"]:last-child:not([hidden], [inert], [aria-hidden="true"])
-      > :is([data-slot-item], [data-slot-children]):only-child > .dsc-model:only-child > .dsc-model-trigger:only-child:not([hidden], [inert], [aria-hidden="true"])
-  ) {
+  [data-dsc-composer-compact][data-dsc-composer-compact][data-dsc-composer-compact] {
   column-gap: var(--cx-space-1);
   --dsc-context-ring-inset: var(--cx-space-1);
   --dsc-context-model-inset: var(--cx-space-1);
@@ -349,7 +302,6 @@ body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-composer-context-
 .dsc-composer-context-ring-track { opacity: .16; }
 /* “+”沿用原生命令入口；悬停圆底与提示颜色按用户 Codex 截图校准。 */
 body[data-dsh-codex-style] [data-slot="conversation.composer.bar"] [data-composer-card] button[aria-haspopup="listbox"]:hover:not(:disabled) { background: #454545; }
-body[data-dsh-codex-style]:has([data-slot="conversation.composer.bar"] [data-composer-card] button[aria-haspopup="listbox"]:is(:hover,:focus-visible):not(:disabled)) [role="tooltip"]:not(:where(.dsc-composer-context-preview)) { background: #2d2d2d; color: #dfdfdf; }
 /* 顶部工作区/模式只改触发器轮廓，菜单和宿主动作继续沿用。 */
 body[data-dsh-codex-style] :is([data-slot="conversation.hero.workspace"],[data-slot="conversation.hero.agentPreset"]) button { border-radius: 999px; corner-shape: round; }
 /* 所有提交状态共享占位；保留原提交/中断回调、Tooltip 和快捷键。 */
@@ -378,7 +330,7 @@ body[data-dsh-codex-style] [data-conversation-content] > [data-width-handle] { d
 /* 原 sidebar/settings 父级继续挂载以保留原生页面与子槽位所有权；只隐藏其旧外观。 */
 body[data-dsh-codex-chrome] [data-slot="sidebar"] { display: block !important; position: relative; width: 100%; height: 100%; visibility: hidden; }
 body[data-dsh-codex-chrome] [data-slot="conversation.composer.bar"] { display: flex !important; flex-direction: column; align-items: stretch; align-self: center; width: min(calc(100% - 32px), var(--dsh-composer-card-max-width)); max-width: var(--dsh-composer-card-max-width); position: relative; }
-body[data-dsh-codex-chrome] [data-conversation-region="composer"] :has(> [data-slot="conversation.composer.bar"]) { width: 100%; align-self: stretch; padding-bottom: 0; gap: 0; }
+body[data-dsh-codex-chrome] [data-conversation-region="composer"] [data-dsc-composer-bar-parent] { width: 100%; align-self: stretch; padding-bottom: 0; gap: 0; }
 /* 两侧等量保留原生滚动条空间，使空态与会话中的输入卡共用同一中线。 */
 body[data-dsh-codex-chrome] [data-conversation-content] > [data-conversation-scroll] { scrollbar-gutter: stable both-edges; margin-right: 0; }
 /* 空态保留官方编辑器、草稿、附件、“+”与 chain；hero 也使用宿主正常流式布局。 */
@@ -388,7 +340,7 @@ body[data-dsh-codex-chrome] [data-dsc-hero-workspace-trigger] { flex: 0 1 auto; 
 body[data-dsh-codex-chrome] [data-dsc-hero-workspace-trigger]:hover, body[data-dsh-codex-chrome] [data-dsc-hero-workspace-trigger][aria-expanded=true] { background: var(--cx-active); }
 
 /* 灰条与输入卡共用宽度轴，两侧各收 12px，保留 2px 叠合接缝。 */
-body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-dsc-hero-workspace-row]:has([data-dsc-composer-context]) {
+body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-dsc-hero-workspace-row][data-dsc-hero-has-context] {
   box-sizing: border-box; display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-start; gap: 8px;
   width: max(0px, calc(min(calc(100% - 32px), var(--dsh-composer-card-max-width)) - 24px));
   height: 40px; min-height: 40px; margin: 0 auto -2px; padding: 0 12px;
@@ -396,7 +348,7 @@ body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"
   border-radius: var(--cx-radius-2xl) var(--cx-radius-2xl) 0 0; overflow: visible;
 }
 @supports (corner-shape: superellipse(1.5)) {
-  body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-dsc-hero-workspace-row]:has([data-dsc-composer-context]) {
+  body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-dsc-hero-workspace-row][data-dsc-hero-has-context] {
     border-radius: calc(var(--cx-radius-2xl) * 1.25) calc(var(--cx-radius-2xl) * 1.25) 0 0;
     corner-shape: superellipse(1.5);
   }
@@ -405,9 +357,9 @@ body[data-dsh-codex-style][data-dsc-color-scheme="light"] [data-content-phase="h
   --dsc-hero-strip-fill: #f3f3f3;
   --dsc-hero-project-ink: #000;
 }
-body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-dsc-hero-workspace-row]:has([data-dsc-composer-context]) [data-dsc-hero-workspace-trigger] { display: none; }
+body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-dsc-hero-workspace-row][data-dsc-hero-has-context] [data-dsc-hero-workspace-trigger] { display: none; }
 /* 只收缩文字，原生预设图标和 More 命中区不缩。 */
-body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-dsc-hero-workspace-row]:has([data-dsc-composer-context]) [data-slot="conversation.hero.agentPreset"] { display: inline-flex; flex: 0 1 auto; min-width: 0; max-width: 100%; }
+body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-dsc-hero-workspace-row][data-dsc-hero-has-context] [data-slot="conversation.hero.agentPreset"] { display: inline-flex; flex: 0 1 auto; min-width: 0; max-width: 100%; }
 [data-dsc-hero-workspace-row] [data-slot="conversation.hero.agentPreset"] :is(span, button) { min-width: 0; }
 [data-dsc-hero-workspace-row] [data-slot="conversation.hero.agentPreset"] button > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 [data-dsc-hero-workspace-row] [data-slot="conversation.hero.agentPreset"] button > svg,
@@ -424,7 +376,7 @@ body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"
 .dsc-hero-more-seat > .dsc-composer-context-more { flex: none; justify-content: center; width: 28px; padding: 0; border-radius: 50%; }
 .dsc-hero-more-seat > button svg { width: 16px; height: 16px; }
 body[data-dsh-codex-style] [data-dsc-hero-workspace-row] [data-dsc-hero-forge]:not([data-dsc-hero-more-panel]) { display: none; }
-body[data-dsh-codex-style] [data-dsc-hero-workspace-row] > :has(> [data-slot="conversation.hero.options"] > [data-dsc-hero-forge]:only-child) { display: contents; }
+body[data-dsh-codex-style] [data-dsc-hero-workspace-row] > [data-dsc-hero-options-only][data-dsc-hero-options-only][data-dsc-hero-options-only] { display: contents; }
 body[data-dsh-codex-style] [data-dsc-hero-workspace-row] [data-dsc-hero-more-panel] {
   box-sizing: border-box; position: fixed; left: var(--dsc-hero-more-left, 12px); top: var(--dsc-hero-more-top, 12px); z-index: 100;
   display: grid; grid-template-columns: max-content minmax(0, 1fr); align-content: start; gap: 2px 8px;
@@ -470,8 +422,8 @@ body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"
 body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-slot="conversation.composer.bar"] [data-composer-input] { min-height: 44px; padding-left: 12px; }
 body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-slot="conversation.composer.bar"] [data-composer-placeholder] { left: 12px; }
 /* 只在可编辑 hero 输入态显示参考文案；禁用、阻塞和工作区选择态保留宿主真实文案。 */
-body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-slot="conversation.composer.bar"] [data-composer-card]:not(:has([data-composer-input][aria-disabled="true"])):not(:has([data-composer-input][contenteditable="false"])):not(:has([data-composer-input][aria-haspopup="menu"])) [data-composer-placeholder] { font-size: 0; }
-body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-slot="conversation.composer.bar"] [data-composer-card]:not(:has([data-composer-input][aria-disabled="true"])):not(:has([data-composer-input][contenteditable="false"])):not(:has([data-composer-input][aria-haspopup="menu"])) [data-composer-placeholder]::after { content: "随心输入"; color: var(--cx-text-3); font-size: 14px; line-height: 20px; opacity: .5; }
+body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-slot="conversation.composer.bar"] [data-composer-card][data-dsc-composer-placeholder-free][data-dsc-composer-placeholder-free][data-dsc-composer-placeholder-free] [data-composer-placeholder] { font-size: 0; }
+body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-slot="conversation.composer.bar"] [data-composer-card][data-dsc-composer-placeholder-free][data-dsc-composer-placeholder-free][data-dsc-composer-placeholder-free] [data-composer-placeholder]::after { content: "随心输入"; color: var(--cx-text-3); font-size: 14px; line-height: 20px; opacity: .5; }
 /* hero 发送/停止沿用宿主动作，只取消宿主的 -2px 上移，保持与工具行同一中线。 */
 body[data-dsh-codex-style] [data-conversation-content][data-content-phase="hero"] [data-slot="conversation.composer.bar"] [data-composer-card] button:is([aria-label="发送消息"], [aria-label="Send message"], [data-sending]) { transform: none; }
 
@@ -565,8 +517,8 @@ body[data-dsh-codex-style] .dsc-archive-confirm__submit {
 }
 body[data-dsh-codex-style] .dsc-archive-confirm__submit:hover { background: var(--dsc-archive-danger-hover); }
 body[data-dsh-codex-style] .dsc-archive-confirm button:focus-visible { outline-color: var(--cx-focus); }
-body[data-dsh-codex-style]:has(.dsc-archive-notice)
-  [role="alert"]:has([data-dsc-archive-confirm-failure]) { top: auto; bottom: 24px; }
+body[data-dsh-codex-style][data-dsc-archive-notice]
+  [role="alert"][data-dsc-archive-failure-alert] { top: auto; bottom: 24px; }
 .dsc-ui.dsc-update-panel { padding: 14px; }
 .dsc-update-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .dsc-ui .dsc-update-close { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border-radius: 6px; color: var(--cx-text-2); }
@@ -710,10 +662,10 @@ body[data-dsh-codex-chrome] [data-dsc-frame][data-sidebar-collapsed] .dsc-collap
 .dsc-desktop-update-launcher { display: none; position: fixed; left: 8px; bottom: 52px; z-index: 35; -webkit-app-region: no-drag; }
 body[data-dsh-codex-chrome] .dsc-gear-launcher { left: 12px; bottom: 12px; }
 body[data-dsh-codex-chrome] .dsc-desktop-update-launcher { display: block; left: 12px; bottom: 52px; }
-body[data-dsh-codex-chrome]:has([data-dsc-frame][data-sidebar-collapsed])
+body[data-dsh-codex-chrome][data-dsc-sidebar-collapsed][data-dsc-sidebar-collapsed]
   :is(.dsc-gear-launcher, .dsc-desktop-update-launcher) { display: none; }
 .dsc-sidebar .dsc-tree-scroll { padding-bottom: 44px; }
-body[data-dsh-codex-chrome]:has(.dsc-desktop-update) .dsc-sidebar .dsc-tree-scroll { padding-bottom: 88px; }
+body[data-dsh-codex-chrome][data-dsc-desktop-update] .dsc-sidebar .dsc-tree-scroll { padding-bottom: 88px; }
 .dsc-desktop-update { position: relative; }
 .dsc-ui .dsc-desktop-update-button { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; border-radius: var(--cx-radius-md); transition: background-color 150ms ease; }
 .dsc-ui .dsc-desktop-update-button:hover, .dsc-ui .dsc-desktop-update-button:focus-visible { background: var(--cx-hover); }
@@ -769,7 +721,7 @@ body[data-dsh-codex-chrome] [data-dsc-app-footer-host] [data-dsc-app-footer-entr
 }
 /* hero 标题在宿主 headline 行内随 composer stack 正常排布，不再用固定坐标覆盖输入区。
    brand.mark 的宿主标题兄弟由公开 data-slot 锚点定位并隐藏，避免两套文案同时出现。 */
-body[data-dsh-codex-chrome] [data-conversation-content][data-content-phase="hero"] span:has(> [data-slot="conversation.hero.brand.mark"]) + span { display: none; }
+body[data-dsh-codex-chrome] [data-conversation-content][data-content-phase="hero"] span + span[data-dsc-hero-brand-dup] { display: none; }
 .dsc-empty-hero-copy { display: inline-flex; align-items: center; color: var(--cx-text-2); font-size: 26px; line-height: 34px; font-weight: 400; white-space: nowrap; }
 .dsc-empty-hero-copy h1 { margin: 0; font: inherit; color: inherit; }
 .dsc-brand-mark { width: 25px; height: 20px; object-fit: contain; }
@@ -828,12 +780,12 @@ body[data-dsh-codex-chrome] [data-conversation-content][data-content-phase="hero
 .dsc-thread-completion { position: absolute; right: 9px; top: 50%; width: 8px; height: 8px; border-radius: 50%; corner-shape: round; background: #4c9bfe; transform: translateY(-50%); pointer-events: none; }
 .dsc-thread-running { position: absolute; right: 9px; top: 50%; display: grid; place-items: center; width: 12px; height: 12px; color: var(--cx-sidebar-muted); transform: translateY(-50%); pointer-events: none; }
 .dsc-running-spinner { animation: dsc-session-spin 1.9s linear infinite; }
-.dsc-thread:hover .dsc-thread-time, .dsc-thread:has(:focus-visible) .dsc-thread-time { display: none; }
-.dsc-thread:hover .dsc-thread-completion, .dsc-thread:has(:focus-visible) .dsc-thread-completion { opacity: 0; }
-.dsc-thread:hover .dsc-thread-running, .dsc-thread:has(:focus-visible) .dsc-thread-running { opacity: 0; }
+.dsc-thread:hover .dsc-thread-time, .dsc-thread[data-dsc-keyboard-focus] .dsc-thread-time { display: none; }
+.dsc-thread:hover .dsc-thread-completion, .dsc-thread[data-dsc-keyboard-focus] .dsc-thread-completion { opacity: 0; }
+.dsc-thread:hover .dsc-thread-running, .dsc-thread[data-dsc-keyboard-focus] .dsc-thread-running { opacity: 0; }
 .dsc-thread .dsc-state[data-state=idle] { display: none; }
 .dsc-thread-actions { position: absolute; top: 0; right: 16px; height: 100%; display: flex; align-items: center; gap: 4px; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 150ms ease, visibility 0s 150ms; }
-.dsc-thread:hover .dsc-thread-actions, .dsc-thread:has(:focus-visible) .dsc-thread-actions { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity 150ms ease, visibility 0s; }
+.dsc-thread:hover .dsc-thread-actions, .dsc-thread[data-dsc-keyboard-focus] .dsc-thread-actions { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity 150ms ease, visibility 0s; }
 .dsc-ui .dsc-thread-action { display: grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border-radius: var(--cx-radius-md); color: var(--cx-sidebar-muted); line-height: 1; transition: color 120ms ease, background-color 120ms ease; }
 .dsc-ui .dsc-thread-action:hover, .dsc-ui .dsc-thread-action:focus-visible { color: var(--cx-sidebar-text); background: var(--cx-hover); }
 .dsc-thread-action:focus-visible { outline: 2px solid var(--cx-focus); outline-offset: -2px; }
@@ -844,7 +796,7 @@ body[data-dsh-codex-chrome] [data-conversation-content][data-content-phase="hero
 .dsc-state[data-state=pending] { color: var(--cx-warning); }
 .dsc-row-action { display: flex; opacity: 0; pointer-events: none; transition: opacity 150ms ease; width: 25px; height: 25px; align-items: center; justify-content: center; border-radius: 5px; padding: 0; margin-right: 3px; color: var(--cx-sidebar-muted); }
 .dsc-ui .dsc-row-action { color: var(--cx-sidebar-muted); }
-.dsc-thread:hover .dsc-row-action, .dsc-project:hover .dsc-row-action, .dsc-thread:has(:focus-visible) .dsc-row-action, .dsc-project:has(:focus-visible) .dsc-row-action { opacity: 1; pointer-events: auto; }
+.dsc-thread:hover .dsc-row-action, .dsc-project:hover .dsc-row-action, .dsc-thread[data-dsc-keyboard-focus] .dsc-row-action, .dsc-project[data-dsc-keyboard-focus] .dsc-row-action { opacity: 1; pointer-events: auto; }
 .dsc-row-action:hover { color: var(--cx-sidebar-text); background: var(--cx-active); }
 /* 侧栏项目与最近分组共用局部布局过渡。 */
 .dsc-project-fold { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 180ms cubic-bezier(.2,.8,.2,1), opacity 150ms ease; }
@@ -1006,15 +958,15 @@ body[data-dsh-codex-style] [data-dsc-hero-workspace-footer] {
   color: var(--cx-text-3); font-size: 12px; line-height: 16px;
 }
 .dsc-notification-entry { position: relative; }
-.dsc-notification-entry:has(.dsc-notification-row-actions) .dsc-notification-open .dsc-notification-title { padding-inline-end: 56px; }
-.dsc-notification-entry:has(.dsc-notification-row-actions > button:only-child) .dsc-notification-open .dsc-notification-title { padding-inline-end: 28px; }
+.dsc-notification-entry[data-dsc-notification-actions] .dsc-notification-open .dsc-notification-title { padding-inline-end: 56px; }
+.dsc-notification-entry[data-dsc-notification-single-action][data-dsc-notification-single-action]:not(svg) .dsc-notification-open .dsc-notification-title { padding-inline-end: 28px; }
 .dsc-notification-row-actions {
   position: absolute; inset-block-start: 4px; inset-inline-end: 6px;
   display: flex; align-items: center; gap: 4px; opacity: 0; pointer-events: none;
 }
-.dsc-notification-entry:is(:hover, :has(:focus-visible)) > .dsc-notification-open:not([aria-disabled="true"]) { background: var(--cx-hover); }
-.dsc-notification-entry:is(:hover, :has(:focus-visible)) > .dsc-notification-row-actions { opacity: 1; }
-.dsc-notification-entry:is(:hover, :has(:focus-visible)) > .dsc-notification-row-actions > button { pointer-events: auto; }
+.dsc-notification-entry:is(:hover, [data-dsc-keyboard-focus]) > .dsc-notification-open:not([aria-disabled="true"]) { background: var(--cx-hover); }
+.dsc-notification-entry:is(:hover, [data-dsc-keyboard-focus]) > .dsc-notification-row-actions { opacity: 1; }
+.dsc-notification-entry:is(:hover, [data-dsc-keyboard-focus]) > .dsc-notification-row-actions > button { pointer-events: auto; }
 @media (hover: none) {
   .dsc-notification-row-actions { opacity: 1; }
   .dsc-notification-row-actions > button { pointer-events: auto; }
@@ -1085,7 +1037,7 @@ body[data-dsh-codex-style] [data-dsc-hero-workspace-footer] {
   display: grid; grid-template-columns: 16px minmax(0, 1fr); align-items: center;
   gap: 8px; min-height: 24px; padding: 0 8px; font-size: 14px; line-height: 20px;
 }
-.dsc-sidebar-command-menu .dsc-option:has(> :is(.dsc-menu-key, .dsc-sidebar-copy-chevron)) {
+.dsc-sidebar-command-menu .dsc-option[data-dsc-option-trailing] {
   grid-template-columns: 16px minmax(0, 1fr) auto;
 }
 .dsc-sidebar-command-menu .dsc-option-copy > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1743,7 +1695,7 @@ html[data-windows-titlebar] body[data-dsh-codex-chrome] [data-dsc-frame]::after 
 }
 /* 应用菜单栏下不画横线；会话页由中央画布本身表达边界。 */
 html[data-windows-titlebar] body[data-dsh-codex-chrome]
-  [data-dsc-frame]:has(> [data-dsc-center-column] > :not([data-global-panel]) [data-slot="main.conversation"] > [data-phase])::after {
+  [data-dsc-frame][data-dsc-conversation-active]::after {
   content: none;
 }
 html[data-windows-titlebar] body[data-dsh-codex-chrome] [data-dsc-sidebar-column] {
@@ -1766,12 +1718,12 @@ html[data-windows-titlebar] body[data-dsh-codex-chrome] [data-dsc-frame][data-si
 
 /* 主会话只改变画布和装饰线；宿主拖拽热区与裁剪不变。 */
 html[data-windows-titlebar] body[data-dsh-codex-chrome] [data-dsc-frame]
-  > [data-dsc-center-column]:has(> :not([data-global-panel]) [data-slot="main.conversation"] > [data-phase]) {
+  > [data-dsc-center-column][data-dsc-conversation-active] {
   border-top-left-radius: var(--dsc-conversation-canvas-radius, var(--cx-radius-lg));
   border-bottom-left-radius: var(--dsc-conversation-canvas-radius, var(--cx-radius-lg));
 }
 html[data-windows-titlebar] body[data-dsh-codex-chrome] [data-dsc-frame][data-rightbar-collapsed]
-  > [data-dsc-center-column]:has(> :not([data-global-panel]) [data-slot="main.conversation"] > [data-phase]) {
+  > [data-dsc-center-column][data-dsc-conversation-active] {
   border-top-right-radius: var(--dsc-conversation-canvas-radius, var(--cx-radius-lg));
   border-bottom-right-radius: var(--dsc-conversation-canvas-radius, var(--cx-radius-lg));
 }
@@ -1781,7 +1733,7 @@ html[data-windows-titlebar] body[data-dsh-codex-chrome] [data-dsc-frame][data-ri
   }
 }
 html[data-windows-titlebar] body[data-dsh-codex-chrome]
-  [data-dsc-frame]:has(> [data-dsc-center-column] > :not([data-global-panel]) [data-slot="main.conversation"] > [data-phase])
+  [data-dsc-frame][data-dsc-conversation-active]
   > [data-side="sidebar"]:not(:hover, [data-dragging])::after {
   background-color: transparent;
 }
@@ -1843,10 +1795,9 @@ body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-update-message[da
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] :is([role="tooltip"]:not(:where(.dsc-composer-context-preview)), .dsc-row-tooltip, .dsc-ui.dsc-workspace-tooltip, .dsc-desktop-update-tip),
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-gear-button::after { background: #0d0d0d; color: #fff; border-color: #ffffff14; }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-desktop-update-tip strong { color: #fff; }
-body[data-dsh-codex-style][data-dsc-color-scheme="light"]:has([data-slot="conversation.composer.bar"] [data-composer-card] button[aria-haspopup="listbox"]:is(:hover,:focus-visible):not(:disabled)) [role="tooltip"]:not(:where(.dsc-composer-context-preview)) { background: #0d0d0d; color: #fff; }
 /* 回到底部沿用宿主节点与点击；仅把横向锚点改为插件输入卡的视觉宽度。 */
-body[data-dsh-codex-style] [data-conversation-scroll] :has(> button:is([aria-label="回到底部"], [aria-label="Back to bottom"])) { justify-content: center; padding-right: 0; }
-body[data-dsh-codex-style] [data-conversation-scroll] :has(> button:is([aria-label="回到底部"], [aria-label="Back to bottom"])) > button { transform: translateX(calc(var(--dsc-composer-visual-width, 0px) / 2 - 17px)); }
+body[data-dsh-codex-style] [data-conversation-scroll] [data-dsc-back-to-bottom-slot]:not(svg) { justify-content: center; padding-right: 0; }
+body[data-dsh-codex-style] [data-conversation-scroll] [data-dsc-back-to-bottom-slot]:not(svg) > button { transform: translateX(calc(var(--dsc-composer-visual-width, 0px) / 2 - 17px)); }
 /* 手动排序会话的落点线与项目落点一致；不改变行高或点击命中。 */
 .dsc-thread[data-session-drop-before]::before,
 .dsc-thread[data-session-drop-after]::after { content: ''; position: absolute; z-index: 1; left: 8px; right: 8px; height: 2px; border-radius: 1px; background: var(--cx-accent); pointer-events: none; }
@@ -1944,7 +1895,7 @@ body[data-dsh-codex-style] [data-session-panel] [data-row-part="menu"] button:is
 body[data-dsh-codex-style] [data-session-panel] [data-activity-row]:hover [data-activity-action] {
   color: var(--cx-text-2);
 }
-body[data-dsh-codex-style] [data-session-panel] [data-session-panel-row]:has(> button[data-row-part="body"]:focus-visible),
+body[data-dsh-codex-style] [data-session-panel] [data-session-panel-row][data-dsc-keyboard-focus][data-dsc-keyboard-focus]:not(svg),
 body[data-dsh-codex-style] [data-session-panel] [data-activity-row]:focus-visible {
   outline: 2px solid var(--cx-focus);
   outline-offset: -2px;

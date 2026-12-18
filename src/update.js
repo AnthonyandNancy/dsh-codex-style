@@ -67,6 +67,12 @@ function DesktopUpdateRailButton({ source }) {
   const state = useSource(source.store);
   const tipId = useId();
   const view = state.available ? desktopUpdateView(state) : null;
+  const active = Boolean(view);
+  useLayoutEffect(() => {
+    if (active) document.body.setAttribute('data-dsc-desktop-update', '');
+    else document.body.removeAttribute('data-dsc-desktop-update');
+    return () => { document.body.removeAttribute('data-dsc-desktop-update'); };
+  }, [active]);
   if (!view) return null;
   const busy = view.kind === 'busy' || view.kind === 'progress';
   return h('div', { className: 'dsc-desktop-update', 'data-update-phase': state.failed ? 'failed' : state.presentation.phase },

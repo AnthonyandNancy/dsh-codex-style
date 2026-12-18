@@ -1012,6 +1012,8 @@ function createConversationHeaderPresenter({ header, window: win, document: doc,
     const paddingRight = parseFloat(headerStyle.paddingRight) || 0;
     const contentLeft = (headerRect.left || 0) + borderLeft + paddingLeft;
     const contentWidth = Math.max(0, (header.clientWidth || headerRect.width || 0) - paddingLeft - paddingRight);
+    if (header.querySelector(':scope > [data-conversation-header-leading]')) mark(header, 'data-dsc-header-has-leading');
+    else unmark(header, 'data-dsc-header-has-leading');
     const corner = header.querySelector('[data-conversation-header-corner]');
     const row = corner?.parentElement;
     const tabs = header.querySelector('[data-conversation-tabs]');

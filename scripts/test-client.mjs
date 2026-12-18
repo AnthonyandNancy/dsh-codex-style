@@ -1954,6 +1954,7 @@ async function bootComposerContextFixture(styledModel = false) {
   const style = document.createElement('style');
   style.textContent = P.CSS_TEXT;
   document.head.append(style);
+  window.composerProjectionStop = P.mountComposerDomProjection?.();
   const { Context } = modules['@deepseek-ai/cordis'];
   const R = modules.react, h = R.createElement;
   const { createSnapshotStore: source } = modules['@deepseek-ai/dsh-client-store'];
@@ -2105,7 +2106,7 @@ async function composerContextBrowser(t, { styledModel = false } = {}) {
   assert.ok(start >= 0 && end > start, 'composer source seam must be present');
   plugin = plugin.slice(0, start) + composerSource + '\n' + plugin.slice(end);
   plugin = plugin.replace(/^    const CSS_TEXT = .*;$/m, () => '    const CSS_TEXT = ' + JSON.stringify(css) + ';')
-    .replace('    return module.exports;', 'module.exports.fixture = { mountComposerContext, composerContextLayout, composerContextTargets, CSS_TEXT }; return module.exports;');
+    .replace('    return module.exports;', 'module.exports.fixture = { mountComposerContext, composerContextLayout, composerContextTargets, mountComposerDomProjection: typeof mountComposerDomProjection === "function" ? mountComposerDomProjection : null, CSS_TEXT }; return module.exports;');
   routes.set('/plugin.js', ['text/javascript', plugin]);
   routes.set('/seat.js', ['text/javascript', "import '/host.js';\nawait (" + bootComposerContextFixture.toString() + ')(' + styledModel + ');']);
   routes.set('/', ['text/html', '<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/host.css"></head><body data-dsh-codex-style="fixture" data-dsc-color-scheme="light"><main id="app"></main><button type="button" id="outside" style="position:fixed;top:5px;left:5px">Outside</button><script type="module" src="/seat.js"></script></body></html>']);
@@ -3298,6 +3299,9 @@ test('composer input card uses the reference surfaces in hero and active session
   const bundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
   const cssLiteral = bundle.match(/\bconst\s+CSS_TEXT\s*=\s*("(?:\\.|[^"\\])*")\s*;/)?.[1];
   assert.ok(cssLiteral, 'generated CSS_TEXT literal must exist');
+  const projectionBundle = bundle.replace('    return module.exports;',
+    'module.exports.fixture = { mountComposerDomProjection: typeof mountComposerDomProjection === "function" ? mountComposerDomProjection : null }; return module.exports;');
+  assert.notEqual(projectionBundle, bundle, 'plugin projector fixture seam must exist');
 
   // 用原生 stylesheet 和公开标记验计算样式；不在夹具里复制输入框样式。
   const composer = phase => `<section data-conversation-content data-content-phase="${phase}">
@@ -3317,10 +3321,14 @@ test('composer input card uses the reference surfaces in hero and active session
   const html = `<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,">
     <link rel="stylesheet" href="/host.css"><link rel="stylesheet" href="/plugin.css">
     </head><body data-dsh-codex-style="fixture" style="margin:0">${composer('active')}${composer('hero')}
-    <script type="module">import '/host.js'; fixtureModules['@deepseek-ai/dsh-client-ui-conversation']; window.ready=true;</script></body></html>`;
+    <script type="module">import '/host.js'; await import('/plugin.js');
+      const projector = fixtureModules['@anthony/dsh-codex-style'].fixture.mountComposerDomProjection;
+      window.composerProjectionStop = typeof projector === 'function' ? projector() : null;
+      fixtureModules['@deepseek-ai/dsh-client-ui-conversation']; window.ready=true;</script></body></html>`;
   routes = new Map(fixtureHost.routes);
   routes.set('/', ['text/html', html]);
   routes.set('/plugin.css', ['text/css', JSON.parse(cssLiteral)]);
+  routes.set('/plugin.js', ['text/javascript', projectionBundle]);
   browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
   const page = await browser.newPage({ viewport: { width: 900, height: 760 } });
   await page.route('http://composer-card.fixture/**', route => {
@@ -5295,7 +5303,7 @@ async function archiveSettingsBrowser(t, deviceScaleFactor = 1, withCommandMenus
   routes = new Map(fixtureHost.routes);
   const bundle = (await readFile(new URL('../lib/client.js', import.meta.url), 'utf8')).replace(
     '    return module.exports;',
-    'module.exports.fixture = { registerArchiveSettings, makeSidebarChrome, createSidebarPinMenu, createSidebarPresentation, createArchiveFlow, createArchiveNotice, ArchiveNotice, ArchiveConfirmation, createSystemNotificationsFormSource: typeof createSystemNotificationsFormSource === "function" && createSystemNotificationsFormSource, createNotificationSource: typeof createNotificationSource === "function" && createNotificationSource, CSS_TEXT }; return module.exports;'
+    'module.exports.fixture = { registerArchiveSettings, makeSidebarChrome, createSidebarPinMenu, createSidebarPresentation, createArchiveFlow, createArchiveNotice, ArchiveNotice, ArchiveConfirmation, createSystemNotificationsFormSource: typeof createSystemNotificationsFormSource === "function" && createSystemNotificationsFormSource, createNotificationSource: typeof createNotificationSource === "function" && createNotificationSource, mountKeyboardFocusMarker: typeof mountKeyboardFocusMarker === "function" && mountKeyboardFocusMarker, CSS_TEXT }; return module.exports;'
   );
   const instrumented = auditOrders ? bundle.replace('onActiveOrders(Object.fromEntries(',
     '(orders => { window.firstOrders ??= orders; onActiveOrders(orders); })(Object.fromEntries(') : bundle;
@@ -5305,6 +5313,7 @@ import '/host.js';
 await import('/plugin.js');
 const plugin=fixtureModules['@anthony/dsh-codex-style'];
 const {registerArchiveSettings,makeSidebarChrome,createSidebarPinMenu,createSidebarPresentation,createArchiveFlow,createArchiveNotice,ArchiveNotice,ArchiveConfirmation,createSystemNotificationsFormSource,createNotificationSource,CSS_TEXT}=plugin.fixture;
+window.focusMarkerStop = typeof plugin.fixture.mountKeyboardFocusMarker === 'function' ? plugin.fixture.mountKeyboardFocusMarker() : null;
 const React=fixtureModules.react,h=React.createElement;
 const {Switch}=fixtureModules['@deepseek-ai/dsh-client-ui-primitives'];
 const {createSnapshotStore}=fixtureModules['@deepseek-ai/dsh-client-store'];
@@ -7149,7 +7158,7 @@ async function headerOpticalBrowser(t, { withHostTheme = false } = {}) {
   const returnAnchor = '    return module.exports;';
   assert.ok(raw.includes(returnAnchor), 'plugin bundle export must be discoverable');
   routes.set('/plugin.js', ['text/javascript', raw.replace(returnAnchor,
-    'module.exports.fixture={makeCollapsedNewChat,headerPresentation,CSS_TEXT,HEADER_CSS_TEXT}; return module.exports;')]);
+    'module.exports.fixture={makeCollapsedNewChat,headerPresentation,CSS_TEXT,HEADER_CSS_TEXT,mountBodyDomProjection: typeof mountBodyDomProjection === "function" ? mountBodyDomProjection : null}; return module.exports;')]);
 
   async function setup() {
     await import('/host.js');
@@ -7333,6 +7342,8 @@ async function conversationSurfaceBrowser(t, { nativeSurfaces = false } = {}) {
         code.replaceWith(paragraph); paragraph.append(code);
       }
     }
+    const projector = window.fixtureModules['@anthony/dsh-codex-style'].fixture.mountBodyDomProjection;
+    window.surfaceProjectionStop = typeof projector === 'function' ? projector() : null;
     window.surfaceTheme = mode => {
       document.body.setAttribute('data-dsc-color-scheme', mode);
       document.body.toggleAttribute('data-ds-dark-theme', mode === 'dark');
@@ -10000,12 +10011,10 @@ test('host window shell: settings keeps its own scroll regions and frame layout'
   // Exercise the current source stylesheet without rebuilding or altering the native ASAR routes.
   const sourceCSS = await readFile(new URL('../src/host-windows.css', import.meta.url), 'utf8');
   await page.evaluate(css => {
-    const generated = fixtureModules['@anthony/dsh-codex-style'].fixture.CSS_TEXT;
-    const marker = css.split(/\r?\n/, 1)[0];
-    const start = generated.lastIndexOf(marker);
-    const style = Array.from(document.querySelectorAll('style')).find(node => node.textContent === generated);
-    if (start < 0 || !style) throw Error('the fixture must retain its generated plugin stylesheet');
-    style.textContent = generated.slice(0, start) + css;
+    const style = document.createElement('style');
+    style.dataset.dscHostWindowsTest = '';
+    style.textContent = css;
+    document.head.appendChild(style);
   }, sourceCSS);
   const trigger = page.getByRole('button', { name: 'Open settings' });
   const panel = page.getByRole('dialog', { name: 'Settings', exact: true });

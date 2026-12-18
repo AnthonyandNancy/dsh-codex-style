@@ -246,6 +246,12 @@ function ArchiveNotice({ notice }) {
     const timer = setTimeout(() => notice.leave(id), ARCHIVE_NOTICE_HOLD_MS);
     return () => clearTimeout(timer);
   }, [id, phase, pending, error, notice]);
+  const active = Boolean(current);
+  useLayoutEffect(() => {
+    if (active) document.body.setAttribute('data-dsc-archive-notice', '');
+    else document.body.removeAttribute('data-dsc-archive-notice');
+    return () => { document.body.removeAttribute('data-dsc-archive-notice'); };
+  }, [active]);
   if (!current) return null;
   return createPortal(h('div', { key: current.id, className: 'dsc-ui dsc-archive-notice', 'data-phase': current.phase, role: 'status', 'aria-live': 'polite' },
     h('div', { className: 'dsc-archive-notice-body' },
@@ -526,6 +532,13 @@ function ArchiveConfirmation({ archive, locale, workspaces }) {
     return () => { observer.disconnect(); unsubscribe(); };
   }, [archive, request, workspaces]);
   const error = useSource(archive.failure);
+  useLayoutEffect(() => {
+    if (!error) return undefined;
+    const alert = document.querySelector('[data-dsc-archive-confirm-failure]')?.closest('[role="alert"]');
+    if (!alert) return undefined;
+    alert.setAttribute('data-dsc-archive-failure-alert', '');
+    return () => { alert.removeAttribute('data-dsc-archive-failure-alert'); };
+  }, [error]);
   const language = useSource(locale).active;
   const failureText = /^zh(?:-|$)/i.test(language)
     ? '未能确认归档结果。请检查会话的归档状态。'
@@ -543,7 +556,8 @@ function Option({ title, detail, icon, leading, selected, onClick, disabled, war
   const menuKey = disabled ? undefined : accessKeyHint;
   const selection = typeof selected === 'boolean';
   return h('button', { ref: buttonRef, type: 'button', className: 'dsc-option', role: selection ? 'menuitemradio' : 'menuitem', 'aria-checked': selection ? selected : undefined, 'aria-disabled': disabled ? 'true' : undefined,
-    'data-dsc-menu-key': menuKey, 'aria-keyshortcuts': menuKey, 'data-warning': !!warning, onClick: e => { if (disabled) return; onClick?.(e); } },
+    'data-dsc-menu-key': menuKey, 'aria-keyshortcuts': menuKey, 'data-warning': !!warning,
+    'data-dsc-option-trailing': menuKey ? '' : undefined, onClick: e => { if (disabled) return; onClick?.(e); } },
     leading ?? (icon && h(Icon, { name: icon })),
     h('span', { className: 'dsc-option-copy' }, h('span', null, title), detail && h('small', null, detail)),
     selected === true && h(Icon, { name: 'check' }),
@@ -1973,6 +1987,7 @@ function makeWorkspaceTree(ctx, completionStore, archive) {
     } });
     const copyRow = copyChoices.length > 1 ? h('button', {
       key: 'copy-trigger', ref: copyAnchor, type: 'button', className: 'dsc-option dsc-sidebar-copy-trigger', role: 'menuitem',
+      'data-dsc-option-trailing': '',
       'aria-haspopup': 'menu', 'aria-expanded': copyOpen, 'aria-controls': copyOpen ? copyPanelId : undefined,
       onPointerEnter: () => enterCopy(false), onPointerLeave: leaveCopy,
       onClick: () => enterCopy(true), onKeyDown: event => {
@@ -3049,8 +3064,20 @@ function apply(ctx) {
     const previous = document.body.getAttribute('data-dsh-codex-style');
     document.body.setAttribute('data-dsh-codex-style', PLUGIN_VERSION);
     const style = document.createElement('style'); style.dataset.dshCodexStyle = PLUGIN_VERSION; style.textContent = CSS_TEXT; document.head.appendChild(style);
+    const tooltipStyle = document.createElement('style'); tooltipStyle.dataset.dscComposerTooltipTint = ''; tooltipStyle.textContent = TOOLTIP_TINT_CSS_TEXT; document.head.appendChild(tooltipStyle);
+    if (tooltipStyle.sheet) tooltipStyle.sheet.disabled = true;
+    const supportedHostWindows = ctx.get('modules')?.manifest?.release?.version === HOST_WINDOWS_RELEASE;
+    const hostWindowsStyle = supportedHostWindows ? document.createElement('style') : null;
+    if (hostWindowsStyle) {
+      hostWindowsStyle.dataset.dscHostWindows = '';
+      hostWindowsStyle.textContent = HOST_WINDOWS_CSS_TEXT;
+      document.head.appendChild(hostWindowsStyle);
+    }
     const skillsStyle = document.createElement('style'); skillsStyle.dataset.dshCodexSkills = PLUGIN_VERSION; skillsStyle.textContent = SKILLS_CSS_TEXT; document.head.appendChild(skillsStyle);
-    return () => { style.remove(); skillsStyle.remove(); if (previous === null) document.body.removeAttribute('data-dsh-codex-style'); else document.body.setAttribute('data-dsh-codex-style', previous); };
+    return () => {
+      style.remove(); tooltipStyle.remove(); hostWindowsStyle?.remove(); skillsStyle.remove();
+      if (previous === null) document.body.removeAttribute('data-dsh-codex-style'); else document.body.setAttribute('data-dsh-codex-style', previous);
+    };
   }, 'codex-style: stylesheet');
   registerSkillsPage(ctx);
   const register = (scope, name, component, inject) => scope.slots.inject(name, () => {
