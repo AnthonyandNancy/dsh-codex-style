@@ -7295,16 +7295,24 @@ async function conversationSurfaceBrowser(t, { nativeSurfaces = false } = {}) {
         'data-message-bubble': true
       }, '气泡测试'));
       createRoot(outsideHost).render(h(primitives.MarkdownText, { text: '`非助手正文`' }));
-      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      const inline = response.querySelector('code');
-      const fence = codeHost.firstElementChild;
-      const bubble = bubbleHost.firstElementChild;
-      const outside = outsideHost.querySelector('code');
-      const codeHeader = fence?.querySelector('[data-code-block-banner="true"]');
-      const copyButton = codeHeader?.querySelector('button[aria-label="复制代码"]');
-      const pre = fence?.querySelector('pre');
+      const waitFor = async (read, label) => {
+        for (let attempt = 0; attempt < 120; attempt++) {
+          const value = read();
+          if (value) return value;
+          await new Promise(resolve => requestAnimationFrame(resolve));
+        }
+        throw Error('timed out waiting for native surface node: ' + label);
+      };
+      const inline = await waitFor(() => response.querySelector('code'), 'inline');
+      const fence = await waitFor(() => codeHost.firstElementChild, 'fence');
+      const bubble = await waitFor(() => bubbleHost.firstElementChild, 'bubble');
+      const outside = await waitFor(() => outsideHost.querySelector('code'), 'outside');
+      const codeHeader = await waitFor(() => fence.querySelector('[data-code-block-banner="true"]'), 'codeHeader');
+      const copyButton = await waitFor(() => codeHeader.querySelector('button[aria-label="复制代码"]'), 'copyButton');
+      const pre = await waitFor(() => fence.querySelector('pre'), 'pre');
       if (!inline || !fence || !bubble || !outside || !codeHeader || !copyButton || !pre) {
-        throw Error('rc1 conversation primitives did not render native surface DOM');
+        throw Error('rc1 conversation primitives did not render native surface DOM: ' +
+          JSON.stringify({ inline: !!inline, fence: !!fence, bubble: !!bubble, outside: !!outside, codeHeader: !!codeHeader, copyButton: !!copyButton, pre: !!pre }));
       }
       inline.id = 'surface-inline';
       fence.id = 'surface-code';
@@ -7319,8 +7327,7 @@ async function conversationSurfaceBrowser(t, { nativeSurfaces = false } = {}) {
         embedded.append(embeddedResponse);
         document.getElementById('surface-flow').append(embedded);
         createRoot(embeddedResponse).render(h(primitives.MarkdownText, { text: '`nested`' }));
-        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-        const embeddedCode = embeddedResponse.querySelector('code');
+        const embeddedCode = await waitFor(() => embeddedResponse.querySelector('code'), 'embeddedCode');
         if (!embeddedCode) throw Error('embedded rc1 MarkdownText did not render');
         embeddedCode.id = 'embedded-code';
       };

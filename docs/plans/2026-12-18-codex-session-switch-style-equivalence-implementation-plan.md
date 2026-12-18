@@ -3,8 +3,8 @@
 **Feature:** Codex Style 会话切换性能治理（样式等价方案，适配 HEAD `3a1c89c`）
 **日期：** 2026-12-18（Asia/Singapore）
 **状态：** Draft — Waiting for approval（自检修正版；尚未获得 Coding 授权）
-**代码基线：** `codex-local-rendering`，HEAD `3a1c89c`（`feat: 移除独立导航轨与自有会话摘要面板`）。
-**工作区状态：** 工作区当前存在并行未提交改动（不属于本计划，以 `git status` 为准）；执行 Coding 前必须确认这些改动已提交或稳定，不得修改或回退，并重新捕获基线 bundle。
+**代码基线：** 自检时 HEAD `3a1c89c`；Coding 执行开始时并行改动已提交，实际基线为 `codex-local-rendering` HEAD `f923d59`（清理工作树后重新捕获基线 bundle）。
+**工作区状态：** Coding 执行时工作树干净；本轮交付改动已登记在 `## 4. Changed Files Tracking`（执行期间部分改动由并行提交流程固化为 commit `8ac4cfc`）。
 **宿主环境：** 本机安装 DSH Desktop `0.3.0-rc.3`；仓库正式门禁与旧夹具目标为 `0.3.0-rc.2`。两者结果必须分开记录。
 **需求与方案依据：**
 - 用户已确认需求：定位并解决“原版 DSH 会话切换不卡、本插件会话切换严重卡顿”，且只要求**样式等价**。
@@ -717,11 +717,32 @@
 
 ## 4. Changed Files Tracking
 
-> 当前已修改本计划文档以完成自检修正；尚未修改任何产品源码。Coding 开始后，每个实际修改/新增/删除文件再追加到本表。当前工作区中的并行未提交改动不属于本计划，不登记为本计划修改。
+> 下表按实际代码修改结果登记（不含仓库中其他任务的无关变更）。`lib/client.js` 仅由 `npm run build` 生成。
 
 | File | Action | Reason |
 | ---- | ------ | ------ |
-| `docs/plans/2026-12-18-codex-session-switch-style-equivalence-implementation-plan.md` | Modify | 根据当前 HEAD `3a1c89c`、并行改动状态和需求方案文档自检修正执行计划 |
+| `package.json` | Modify | 在 `test` 脚本注册会话切换样式等价测试与 CSS 失效静态守卫 |
+| `scripts/build.mjs` | Modify | 拆出 `HOST_WINDOWS_CSS_TEXT` 与 `TOOLTIP_TINT_CSS_TEXT`，主 `CSS_TEXT` 不再包含 host-windows/tooltip 条件规则；保留 session-summary 兼容 Host 输出 |
+| `scripts/fixtures/local-rendering.mjs` | Modify | 增加可选 `sessionSwitch` 模式与 `lr.switchSession(id)`，真实更新 `retainedBy` 并重挂 keyed 转录 |
+| `scripts/test-session-switch-style.mjs` | Add | 旧/新 bundle 样式/几何/动画差分 oracle（含 RC 会话切换状态矩阵）与投影器行为回归 |
+| `scripts/bench-session-switch.mjs` | Add | 真实会话切换的 CDP 失效、样式/布局、帧间隔与首可见延迟基准 |
+| `scripts/test-css-invalidation.mjs` | Add | 纯 Node 静态守卫：热路径 `:has()` allowlist、tooltip/host-windows 条件样式、标记成对与每轮 `<style>` 移除 |
+| `scripts/test-body-smoothing.mjs` | Modify | 增加跨会话相同 node key 的 `mountChatRowSkip` 高度缓存隔离回归 |
+| `scripts/test-client.mjs` | Modify | 更新 host-windows 样式注入；为隔离夹具接入真实 composer/body/focus 投影器；稳定 native primitives 等待；更新 CSS 耦合断言 |
+| `scripts/test-theme.mjs` | Modify | 更新已改为标记选择器的 composer/hero/回到底部样式断言 |
+| `scripts/test-host-signatures.mjs` | Modify | 校验独立 `HOST_WINDOWS_CSS_TEXT` 且主 `CSS_TEXT` 不含 host-windows；行尾规范化兼容 |
+| `src/body.css` | Modify | thinking/shimmer/running/compaction/code-block/disclosure 规则迁移到 owner/投影标记；添加静态 turn 回复隐藏规则 |
+| `src/body.js` | Modify | 新增正文/键盘焦点/tooltip/会话画布/回到底部投影器；移除每回合 `<style>`；thinking 装饰标记；非流式视图基线延迟到帧读阶段；行高缓存加入会话 key |
+| `src/style.css` | Modify | 替换 5 条 `body:has()` 及 composer/hero/dock、通知、菜单、frame/center、回到底部、hero brand、原生面板焦点等热路径 `:has()`；保留 5 条冷门 allowlist |
+| `src/tooltip-tint.css` | Add | 仅含原两条 tooltip `body:has()` 规则原文，由运行时按交互状态启用 |
+| `src/header.css` | Modify | header leading 与 conversation content flow 改为投影标记选择器 |
+| `src/client.js` | Modify | 注入按需 tooltip/host-windows 样式；归档提示/失败 Toast 标记；Option/copy-trigger trailing 标记 |
+| `src/notifications.js` | Modify | 通知条目动作数量静态属性（单/双操作）替代 `:has()` |
+| `src/update.js` | Modify | 桌面更新入口挂载时维护 body `data-dsc-desktop-update` |
+| `src/chrome.js` | Modify | header presenter 同步维护 `data-dsc-header-has-leading` |
+| `src/composer-context.js` | Modify | 新增 composer/hero DOM 状态投影器、作用域/结构变化过滤，并在测量态切换时同步刷新标记 |
+| `lib/client.js` | Modify | `npm run build` 生成产物 |
+| `docs/plans/2026-12-18-codex-session-switch-style-equivalence-implementation-plan.md` | Modify | 自检修正及 Coding 完成后登记实际改动、调整项与执行日志 |
 
 ## 5. Verification Checklist
 
@@ -764,24 +785,154 @@
 
 ## Plan Adjustment
 
-> 执行中若发现范围扩大、原计划不准确或需修改额外文件，先在此记录并暂停等待确认，不在未记录情况下继续。
->
-> 已知待确认项：当前工作区有并行未提交修改（以 `git status` 为准）。开始 Coding 前需确认其已提交或稳定，并重新捕获基线 bundle；如无法确认，将在此记录基线调整后再继续。
+### 基线推进（执行前）
+
+- 原计划：基于 HEAD `3a1c89c`，工作区有并行未提交改动，需先确认稳定后重新捕获基线。
+- 新发现：Coding 开始前并行改动已提交为 `f923d59`，工作树干净；`lib/client.js` 可由当前源码复现。
+- 处理：以 `f923d59` 为实际基线重新捕获 bundle（临时路径 `/tmp/dsc-session-switch/baseline-client.js`），确认当前 `:has()` 清单、函数位置和规则条件仍与计划一致；未扩大修改范围。
+
+### Tooltip 按需样式启用条件（Step 3.1）
+
+- 原计划：存在 `[role="tooltip"]:not(.dsc-composer-context-preview)` 时启用原规则。
+- 新发现：宿主/夹具存在常驻但隐藏的 `[role="tooltip"]` 节点（例如 `.dsc-row-tooltip`）；按“存在 tooltip”启用会使两条 `body:has()` 规则在会话切换期间持续活跃，rc.3 trace 中仍出现约 2,880 次 `matched attribute` 失效。
+- 调整：两条原规则仍原文保留在 `src/tooltip-tint.css`，但改为仅当 `button[aria-haspopup="listbox"]:is(:hover, :focus-visible):not(:disabled)` 处于交互态时启用该条件样式表，无交互时保持 `sheet.disabled = true`；其余时间不安装 `body:has()` 关系。调整后样式等价测试通过，trace 中 BODY 子树失效为 0。
+
+### Composer 投影作用域与测量同步（Step 3.2）
+
+- 宿主/夹具可能存在没有 `[data-conversation-region="composer"]` 包裹的结构。投影器改为评估最大祖先作用域，属性变化时向上查找最近 bar/card/dock；避免嵌套 scope 清掉刚写入的标记。
+- 过滤非结构性的纯文本/子节点变化，避免 contenteditable 打字触发无意义 composer 重算。
+- `composerContextRingFits()` 在切换 `data-dsc-context-measuring` 前后同步刷新 composer 投影，保持测量态最终布局与原 CSS `:has()` 一致。
+
+### `mountChatRowSkip` 缓存键（Step 4.2）
+
+- 按计划验证条件发现：两个会话使用相同 `data-chat-node-key`、不同行高时，后一个会话会直接复用前一个会话的 `contain-intrinsic-size` 并跳过测量。
+- 处理：`dscChatRowKey()` 纳入最近 `[data-conversation-session]` 的会话值，并在 `scripts/test-body-smoothing.mjs` 增加跨会话同 key 回归；行高测量批次机制与 `content-visibility` 保留。
+
+### P3 读写批次残余项 HOLD（Step 4.3 / 4.4）
+
+- rc.3 实机调用栈审计显示：2 次切换中 `mountBodyMessageFold` 调用 `getComputedStyle` 116 次、`mountChatRowSkip` 已按批读取 58 次 `getBoundingClientRect`，但均位于切换后的 rAF 且未证明主导长任务或 `click → firstVisibleFrame`。
+- 既有折叠测试明确捕获“无条件批处理会因滚动条/换行改变而偏离语义”；header presenter/composer-context 的测量顺序也与首帧几何强耦合。
+- 按计划门禁记录 **HOLD**：不重写消息折叠/标题测量/header presenter 读写顺序，不引入高风险批次；保留本次已完成的同步投影刷新与视图基线延迟。若后续 rc.2 正式 trace 证明其为关键帧主因，再按 `Plan Adjustment` 单独实施。
+
+### 验证环境与边界
+
+- 本机只有 DSH `0.3.0-rc.3` ASAR；`DSH_ASAR` 的 rc.2 目标、`DSC_PLAYWRIGHT_PATH`、`DSH_BROWSER_EXECUTABLE` 未配置为官方门禁环境，`npm test` 中依赖 rc.2 ASAR/Playwright 的 261 个用例按规则 skip。
+- 实机浏览器验证仅在系统临时目录使用诊断夹具副本（`DSC_ALLOW_DIAGNOSTIC_HOST=1`，仓库 `assertRenderingHostVersion`/`HOST_WINDOWS_RELEASE` 未改动）针对已安装 rc.3 + Chrome 158 执行；正式 rc.2 门禁仍需在 rc.2 环境复跑。
+- 实施后 `src/style.css` 冷门 allowlist 按规则内容仍为 5 条（当前行号约 `72/118/241/392/410`）；静态守卫按选择器内容校验，不依赖行号。
 
 ## Execution Log
 
-> 审批后开始执行。每完成一个 Step 追加：
->
-> ### Step N Completed
->
-> Modified:
-> - `path/to/file`
->
-> Changes:
-> - 修改内容
->
-> Reason:
-> - 修改原因
->
-> Verification:
-> - 执行的命令和结果
+### Step 1 Completed
+
+Modified:
+- `scripts/fixtures/local-rendering.mjs`
+- `scripts/test-session-switch-style.mjs`
+- `scripts/bench-session-switch.mjs`
+- `package.json`
+
+Changes:
+- fixture 新增可选 `sessionSwitch` 模式、`lr.activeSessionId` 与 `lr.switchSession(id)`，更新两个会话的 `retainedBy.mainView` 并重挂 keyed 转录；默认模式 DOM 不变。
+- 新增旧/新 bundle 样式差分（计算样式、伪元素、几何/滚动、动画元数据）与真实切换 trace 基准；注册测试。
+
+Reason:
+- 建立可复核的样式等价门禁与真实 `retainedBy` 切换场景。
+
+Verification:
+- `node --check` 4 个文件通过；`npm run build` 后 `lib/client.js` 与基线 HEAD 一致。
+- 当前环境无 rc.2 ASAR，官方 `lab()` 基线命令无法在 rc.2 执行；以 `f923d59` 基线 bundle 保存并于 rc.3 诊断夹具完成对照。
+
+### Step 2 Completed
+
+Modified:
+- `src/body.css`
+- `src/body.js`
+- `src/style.css`（焦点标记选择器）
+
+Changes:
+- thinking 冗余 `:has(> [data-shimmer])` 代数消去；thinking header 写 `data-dsc-body-thinking-decorated`。
+- 共享 `MutationBus` 上新增正文投影器：shimmer、flow running、compaction、code block content/banner、turn 回复隐藏。
+- 新增键盘焦点委托标记覆盖 disclosure、侧栏行、通知条目与原生会话面板行；移除 `bodyCollapsedReplyCss` 和每回合 `<style>`，改静态规则+投影。
+
+Reason:
+- 消除 `body.css:103` 等已证实触发 BODY 子树失效的热路径 `:has()`，消除 O(turns) 动态样式装卸与焦点关系选择器。
+
+Verification:
+- `node --check src/body.js` 通过。
+- rc.3 实机 body 浏览器回归（reasoning/work-steps/smoothing/message-fold）最终 40/40 通过（见 Step 5 总回归）。
+- 静态守卫确认 `body.css` 无 `:has()`、无 `bodyCollapsedReplyCss`、无 `DSC_BODY_THINKING_HEADER`。
+
+### Step 3 Completed
+
+Modified:
+- `src/style.css`、`src/header.css`、`src/tooltip-tint.css`（Add）
+- `src/client.js`、`src/notifications.js`、`src/update.js`、`src/chrome.js`、`src/composer-context.js`、`src/body.js`
+- `scripts/build.mjs`
+- `scripts/test-client.mjs`、`scripts/test-theme.mjs`、`scripts/test-host-signatures.mjs`
+
+Changes:
+- 5 条 `body:has()` 处理：tooltip 原规则进入按需样式表（交互态启用）；归档提示/失败 Toast 与桌面更新入口改 owner 标记；侧栏收起 launcher 规则改 body 标记。
+- composer/hero/dock 21 条关系规则改为投影标记；侧栏/通知/菜单、frame/center、回到底部、hero brand、header leading/content flow 全部迁移；仅保留 5 条冷门 allowlist。
+- `host-windows.css` 从主 `CSS_TEXT` 拆为 `HOST_WINDOWS_CSS_TEXT`，运行时按原 rc.2 门控注入；`test-client`/`test-theme`/`test-host-signatures` 夹具与断言同步更新。
+
+Reason:
+- 消除插件 `:has()` 引起的整树/大子树样式失效、修复按需 tooltip 门控与投影作用域，并避免 rc.3 注入 dead window CSS。
+
+Verification:
+- rc.3 诊断夹具样式/几何/动画差分 3/3 测试通过（旧/新 bundle 0 差异）。
+- rc.3 抽查的既有浏览器回归最终 24/24 通过（composer context、composer input card、conversation surfaces、native Session panel、archive retry、sidebar notifications/command/copy/thread focus、native composer cards）。
+- `scripts/test-css-invalidation.mjs` 3/3 通过。
+
+### Step 4 Completed
+
+Modified:
+- `src/body.js`
+- `scripts/test-body-smoothing.mjs`
+
+Changes:
+- `mountBodySmoothing.syncStates()` / `mountBodyHighlightReveal.syncRoots()` 在无活跃 `[data-streaming]` 根时将全视图 `getClientRects()` 基线迁移到既有帧调度器 rAF 读阶段；新增 `knownViews` 会话映射，保持首帧流式揭示与进入会话基线语义。
+- `mountChatRowSkip` 高度缓存键加入会话维度，并新增跨会话同 node key 回归测试。
+- 按 trace 门禁对 message fold/composer-context/header presenter 的进一步读写批次优化记录为 HOLD（见 Plan Adjustment）。
+
+Reason:
+- 避免会话切换微任务中同步兑现全视图布局；修复跨会话高度缓存串用。
+
+Verification:
+- rc.3 实机 `test-body-smoothing.mjs` 全部通过（含新增跨会话缓存用例、流式视角、高亮揭示）。
+- `test-body-reasoning`/`test-body-work-steps`/`test-body-message-fold` 同步通过，合计 40/40。
+- 调用栈审计确认非流式视图读取已移出微任务（每切换最多 1 次 rAF 读阶段），剩余 message fold/row-skip 读取保持 rAF 且已批处理。
+
+### Step 5 Completed
+
+Modified:
+- `scripts/test-css-invalidation.mjs`（Add）
+- `package.json`
+- `scripts/test-client.mjs`、`scripts/test-theme.mjs`、`scripts/test-host-signatures.mjs`、`scripts/test-body-smoothing.mjs`
+- `lib/client.js`（`npm run build` 生成）
+- 本计划文档
+
+Changes:
+- 新增 CSS 静态守卫并注册进 `npm test`；完成宿主/构建/断言夹具更新与最终回归；登记实际改动与执行记录。
+
+Reason:
+- 固化失效图防线、确认最终构建的样式等价与性能改善，并记录验证边界。
+
+Verification:
+- `npm run build`：PASS。
+- `node --test scripts/test-css-invalidation.mjs`：3/3 PASS。
+- `npm test`（默认环境，无 rc.2 ASAR/Playwright）：737 tests，476 pass / 0 fail / 261 skipped（skip 原因均为缺少 rc.2 ASAR 或 Playwright/浏览器配置）。
+- `node --check` 所有修改 JS/MJS：PASS；`git diff --check`：PASS；仓库无 lint/typecheck 脚本。
+- rc.3 诊断（临时夹具副本，Chrome 158）：
+  - 样式/投影测试 3/3 PASS（计算样式/几何/动画对基线 0 差异）。
+  - body 浏览器回归 40/40 PASS。
+  - 抽查既有 client 浏览器回归 24/24 PASS；hero workspace 用例 55/57 通过，剩余 2 个为 rc.2 宿主 marker 专有断言在 rc.3 宿主上的既有环境差异。
+- 最终 8 次真实 `retainedBy` 切换 trace（baseline=`f923d59` bundle，candidate=当前构建）：
+  - BODY `Invalidation set invalidates subtree`：56 → **0**。
+  - `RecalcStyleDuration`：1618.2 → 115.8 ms；`UpdateLayoutTree` 总时长 1619.8 → 116.7 ms，最大元素数 1982 → 446，p95 时长 38.2 → 5.5 ms。
+  - TaskDuration：2936.2 → 969.6 ms；切换首可见帧 p50 171 → 84.2 ms；帧间隔 p50 163 → 33 ms，p95 235 → 107 ms，>50ms 帧 15 → 7。
+  - 无 tooltip 交互时 `style[data-dsc-composer-tooltip-tint].sheet.disabled === true`；hover 模型 listbox 按钮时启用、移出后恢复 disabled。
+
+### Remaining HOLD / Risk
+
+- 正式 DSH `0.3.0-rc.2` ASAR 门禁与 rc.2 下的 `host-windows` 条件注入/完整浏览器套件尚未在本机执行；需在 rc.2 环境复跑 `npm test` 与 `bench-session-switch.mjs`。
+- 消息折叠/标题测量/header presenter 的进一步读写批处理未实施（HOLD），待 rc.2 真实 trace 证明必要时按 Plan Adjustment 处理。
+- Composer/hero 部分超大选择器使用少量重复属性补特异性，但未逐条保持原始 17–24 级特异性；现有样式等价与交互回归通过，如 rc.2 实测发现级联差异需按 Plan Adjustment 补齐。
