@@ -164,23 +164,23 @@ test('viewRowPlan lets the host render views while the capsule fits the real fre
   assert.equal(viewRowPlan({ contentWidth: 800, actionsWidth: Number.NaN, narrow: false }).mode, 'inline');
 });
 
-test('viewRowPlan reserves space for summary without shrinking the measured host row', async () => {
+test('viewRowPlan reserves space for the session panel entry without shrinking the measured host row', async () => {
   const { viewRowPlan } = await fixture();
   const input = { contentWidth: 800, actionsWidth: 400, narrow: false };
   const plain = viewRowPlan(input);
-  const summary = viewRowPlan({ ...input, summaryWidth: 34 });
-  assert.equal(summary.width, plain.width);
-  assert.equal(summary.capsule, plain.capsule - 34);
-  assert.equal(viewRowPlan({ contentWidth: 600, actionsWidth: 400, narrow: true, summaryWidth: 34 }).mode, 'stacked');
+  const entry = viewRowPlan({ ...input, panelEntryWidth: 34 });
+  assert.equal(entry.width, plain.width);
+  assert.equal(entry.capsule, plain.capsule - 34);
+  assert.equal(viewRowPlan({ contentWidth: 600, actionsWidth: 400, narrow: true, panelEntryWidth: 34 }).mode, 'stacked');
 });
 
-test('header presenter reserves and restores only the current View row summary width', async t => {
+test('header presenter reserves and restores only the current View row panel entry width', async t => {
   const f = presenterFixture();
   const presenter = await f.presenter;
   t.after(() => presenter.dispose());
-  const summary = fakeNode({ tag: 'button', attrs: { 'data-dsc-session-summary-trigger': '' }, rect: { left: 400, top: 30, width: 28, height: 28 } });
-  f.viewRow.children.push(summary);
-  summary.parentElement = f.viewRow;
+  const entry = fakeNode({ tag: 'button', attrs: { 'data-dsc-session-panel-trigger': '' }, rect: { left: 400, top: 30, width: 28, height: 28 } });
+  f.viewRow.children.push(entry);
+  entry.parentElement = f.viewRow;
   presenter.sync();
   assert.equal(f.viewRow.style.getPropertyValue('--dsc-view-row-width'), '820px');
   assert.equal(f.tabs.style.getPropertyValue('--dsc-view-max-width'), '392px');
@@ -192,8 +192,8 @@ test('header presenter reserves and restores only the current View row summary w
   assert.equal(f.header.hasAttribute('data-dsc-header-views-own-row'), true);
   assert.equal(f.tabs.style.getPropertyValue('--dsc-view-max-width'), '526px');
   f.viewRow.children.pop();
-  summary.parentElement = null;
-  summary.isConnected = false;
+  entry.parentElement = null;
+  entry.isConnected = false;
   presenter.sync();
   assert.equal(f.tabs.style.getPropertyValue('--dsc-view-max-width'), '');
 
@@ -268,14 +268,18 @@ test('header presenter follows selection, hides when none, and releases on dispo
   assert.equal(f.tabs.style.getPropertyValue('--dsc-view-max-width'), '');
 });
 
-test('Codex header hides only the official Session panel toggle', async () => {
+test('Codex header visually hides the native Session panel toggle with a focusable bridge', async () => {
   const { HEADER_CSS_TEXT } = await fixture();
   assert.match(
     HEADER_CSS_TEXT,
-    /\[data-dsc-header-utilities\]\s+\[data-session-panel-toggle\]\s*\{[^}]*display:\s*none !important;/
+    /\[data-dsc-header-utilities\]\s+\[data-session-panel-toggle\]\s*\{[^}]*position:\s*absolute !important;[^}]*clip-path:\s*inset\(50%\) !important;/
   );
   assert.doesNotMatch(
     HEADER_CSS_TEXT,
-    /\[data-dsc-session-summary-trigger\][^{}]*\{[^}]*display:\s*none !important;/
+    /\[data-dsc-header-utilities\]\s+\[data-session-panel-toggle\]\s*\{[^}]*display:\s*none !important/
+  );
+  assert.match(
+    HEADER_CSS_TEXT,
+    /\[data-dsc-header-view-row\]\s*>\s*\[data-dsc-session-panel-trigger\]\s*\{[^}]*order:\s*1/
   );
 });

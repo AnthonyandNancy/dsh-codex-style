@@ -31,7 +31,7 @@ function startup() {
   return once(fn, anchor, `else if (request.method === 'permissionPresets/catalog')
     result = {ok:true,value:{presets:[]}};
     else if (request.method === 'pluginInventory/list') result = {ok:true,value:{
-      entries:['navigation','image-annotations','session-summary'].map(name => ({
+      entries:['navigation','image-annotations'].map(name => ({
         moduleName:'@anthony/dsh-codex-style/'+name,enabled:true,fiberPhase:'active'
       }))}};
     ${anchor}`);

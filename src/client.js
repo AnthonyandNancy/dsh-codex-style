@@ -572,7 +572,7 @@ function menuFocusItems(primary, extras) {
 }
 
 // 齿轮菜单可随窗口缩小换边；其余 Popover 调用保持原定位。
-function fitSideMenuPosition({ box, side, width, height, vw, vh, placement, gap, anchorGap }) {
+function fitSideMenuPosition({ box, side, width, height, vw, vh, placement, gap, anchorGap, alignFirstItem = false, firstItemHeight = 0, panelPaddingTop = 0 }) {
   const inset = 8, right = vw - inset, bottom = vh - inset;
   const w = Math.min(width, right - inset);
   if (w <= 0 || bottom - inset < 40) return null; // 至少容纳一行和面板内距。
@@ -584,7 +584,10 @@ function fitSideMenuPosition({ box, side, width, height, vw, vh, placement, gap,
   if (placement === 'right-start') {
     const maxHeight = bottom - inset;
     const left = sideLeft ?? leftClamp(side.right - w);
-    const top = Math.max(inset, Math.min(box.top, bottom - Math.min(height, maxHeight)));
+    const alignedTop = alignFirstItem
+      ? box.top + box.height / 2 - panelPaddingTop - (firstItemHeight > 0 ? firstItemHeight / 2 : 0)
+      : box.top;
+    const top = Math.max(inset, Math.min(alignedTop, bottom - Math.min(height, maxHeight)));
     return { position: 'fixed', left, top, width: w, maxHeight };
   }
   const end = Math.max(inset, Math.min(bottom, sideLeft === null ? box.top - anchorGap : box.bottom - 2));
@@ -598,7 +601,7 @@ function fitSideMenuPosition({ box, side, width, height, vw, vh, placement, gap,
 // placement: 'top' 为默认（上方优先、右缘对齐），'top-start' 为左缘对齐，
 // 'top-center' 在锚点上方居中，并按可用高度换边；'bottom-start' 左缘对齐。
 // 'right' 用于行尾菜单；'right-start' 可与父面板横向对齐；'right-end' 为齿轮底对齐。
-function Popover({ anchor, point, onClose, onEscape = onClose, deferEscape, anchorEscapeWithin, restoreAnchorOnEscape = true, onPanelKeyDown, onFocus, onPointerEnter, onPointerLeave, label, width = 300, children, className = '', autoFocus = true, initialFocus, focusMenuWhenEmpty = false, role = 'menu', placement = 'top', anchorGap = 9, extraRoots = [], pointerRoots = [], panelRef, gap, sideAlignRef, localKeys = false, keyboardMode = 'menu', fitAnchorViewport = false, onUnfit = onClose, pinned = false, anchorRevision, avoidElement, id, exiting }) {
+function Popover({ anchor, point, onClose, onEscape = onClose, deferEscape, anchorEscapeWithin, restoreAnchorOnEscape = true, onPanelKeyDown, onFocus, onPointerEnter, onPointerLeave, label, width = 300, children, className = '', autoFocus = true, initialFocus, focusMenuWhenEmpty = false, role = 'menu', placement = 'top', anchorGap = 9, extraRoots = [], pointerRoots = [], panelRef, gap, sideAlignRef, localKeys = false, keyboardMode = 'menu', fitAnchorViewport = false, onUnfit = onClose, pinned = false, anchorRevision, avoidElement, id, exiting, alignFirstItem = false }) {
   const localRef = useRef(null);
   const ref = panelRef || localRef;
   const extras = useRef(extraRoots);
@@ -626,10 +629,16 @@ function Popover({ anchor, point, onClose, onEscape = onClose, deferEscape, anch
       const box = anchor.current.getBoundingClientRect();
       const panel = ref.current;
       if (fitSideMenu) {
+        const firstItem = alignFirstItem ? panel.querySelector('[role="menuitem"]') : null;
+        const panelPaddingTop = alignFirstItem
+          ? (parseFloat(getComputedStyle(panel).paddingTop) || 0)
+          : 0;
+        const firstItemHeight = firstItem?.getBoundingClientRect().height || 0;
         const next = fitSideMenuPosition({
           box, side: sideAlignRef?.current?.getBoundingClientRect() ?? box,
           width, height: panel.scrollHeight + panel.offsetHeight - panel.clientHeight,
-          vw: window.innerWidth, vh: window.innerHeight, placement, gap: gap ?? 4, anchorGap
+          vw: window.innerWidth, vh: window.innerHeight, placement, gap: gap ?? 4, anchorGap,
+          alignFirstItem, firstItemHeight, panelPaddingTop
         });
         if (!next) {
           onUnfit();
@@ -775,7 +784,7 @@ function Popover({ anchor, point, onClose, onEscape = onClose, deferEscape, anch
     window.addEventListener('resize', place);
     window.addEventListener('scroll', place, true);
     return () => { observer.disconnect(); movement?.disconnect(); window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); };
-  }, [anchor, point, width, placement, anchorGap, panelRef, gap, sideAlignRef, fitAnchorViewport, fitSideMenu, fitSideMenu ? onUnfit : null, pinned, anchorRevision, avoidElement, fitAnchorViewport && !pinned ? onClose : null, exiting]);
+  }, [anchor, point, width, placement, anchorGap, panelRef, gap, sideAlignRef, fitAnchorViewport, fitSideMenu, fitSideMenu ? onUnfit : null, pinned, anchorRevision, avoidElement, fitAnchorViewport && !pinned ? onClose : null, exiting, alignFirstItem]);
   useEffect(() => {
     // 首次定位前菜单 visibility:hidden；等位置就绪再聚焦，冷启动从输入卡打开也能用 Escape。
     if (!autoFocus || exiting || position.visibility === 'hidden') return;
