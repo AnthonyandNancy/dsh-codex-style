@@ -208,6 +208,115 @@ function imageAnnotationIntegrationRevokeObjectUrl(url) {
   }
 }
 
+function imageAnnotationIntegrationCreateLru(limit) {
+  const entries = new Map();
+  return {
+    get(key) {
+      const value = entries.get(key);
+      if (value === undefined) return undefined;
+      entries.delete(key);
+      entries.set(key, value);
+      return value;
+    },
+    set(key, value) {
+      entries.delete(key);
+      entries.set(key, value);
+      while (entries.size > limit) entries.delete(entries.keys().next().value);
+    },
+    delete(key) { entries.delete(key); },
+    clear() { entries.clear(); },
+    get size() { return entries.size; }
+  };
+}
+
+// 宿主 loadImage 返回的 URL 由宿主拥有，本缓存只保存 Promise/引用计数，不 revoke。
+function imageAnnotationIntegrationCreateImageLeaseCache(limit = 64) {
+  const entries = new Map();
+  const trim = () => {
+    if (entries.size <= limit) return;
+    for (const [key, entry] of entries) {
+      if (entries.size <= limit) break;
+      if (entry.refs === 0) entries.delete(key);
+    }
+  };
+  return {
+    acquire(key, load) {
+      let entry = entries.get(key);
+      if (entry?.failed) { entries.delete(key); entry = undefined; }
+      if (entry) {
+        entries.delete(key);
+        entries.set(key, entry);
+      } else {
+        entry = { refs: 0, url: null, failed: false, promise: null };
+        entry.promise = Promise.resolve().then(load).then(
+          url => {
+            entry.url = url || null;
+            return entry.url;
+          },
+          error => {
+            entry.failed = true;
+            throw error;
+          }
+        );
+        entries.set(key, entry);
+      }
+      entry.refs += 1;
+      let released = false;
+      return {
+        promise: entry.promise,
+        release() {
+          if (released) return;
+          released = true;
+          entry.refs = Math.max(0, entry.refs - 1);
+          trim();
+        }
+      };
+    },
+    clear() { entries.clear(); },
+    get size() { return entries.size; }
+  };
+}
+
+function imageAnnotationIntegrationViewportObserver(runtime) {
+  if (runtime.viewportObserver !== undefined) return runtime.viewportObserver;
+  if (typeof IntersectionObserver !== 'function') {
+    runtime.viewportObserver = null;
+    return null;
+  }
+  const callbacks = new WeakMap();
+  const observer = new IntersectionObserver(entries => {
+    for (const entry of entries) callbacks.get(entry.target)?.(entry.isIntersecting);
+  }, { rootMargin: '600px 0px' });
+  runtime.viewportObserver = {
+    observe(element, callback) {
+      callbacks.set(element, callback);
+      observer.observe(element);
+      return () => {
+        callbacks.delete(element);
+        observer.unobserve(element);
+      };
+    },
+    disconnect() { observer.disconnect(); }
+  };
+  return runtime.viewportObserver;
+}
+
+function imageAnnotationIntegrationUseNearViewport(runtime, ref, watchKey) {
+  const [near, setNear] = useState(() => typeof IntersectionObserver !== 'function');
+  useEffect(() => {
+    const observer = imageAnnotationIntegrationViewportObserver(runtime);
+    if (!observer) {
+      setNear(true);
+      return undefined;
+    }
+    setNear(false);
+    const node = ref.current;
+    if (!node) return undefined;
+    return observer.observe(node, setNear);
+  }, [runtime, watchKey]);
+  return near;
+}
+
 // 拖放目录识别：目录在 File 上不可区分，只能由 entry API 提供；没有该 API 时视为普通文件。
 function imageAnnotationIntegrationDroppedDirectories(dataTransfer, files) {
   const directories = new Set();
@@ -310,6 +419,10 @@ function createImageAnnotationIntegrationRuntime() {
     draftIdByKey: new Map(),
     recallStates: new Map(),
     recallPromises: new Map(),
+    tokenTargets: new Map(),
+    imageLeases: imageAnnotationIntegrationCreateImageLeaseCache(64),
+    baseBytes: imageAnnotationIntegrationCreateLru(16),
+    viewportObserver: undefined,
     draftState: null,
     expectedDraftIds: null,
     draftErrorSink: null,
@@ -412,6 +525,11 @@ function createImageAnnotationIntegrationRuntime() {
     recentlyBumped.clear();
     viewerListeners.clear();
     viewer = null;
+    runtime.viewportObserver?.disconnect?.();
+    runtime.viewportObserver = null;
+    runtime.imageLeases?.clear?.();
+    runtime.baseBytes?.clear?.();
+    runtime.tokenTargets.clear();
     runtime.targets.clear();
     runtime.draftKeyByDraftId.clear();
     runtime.draftIdByKey.clear();
@@ -425,6 +543,45 @@ function createImageAnnotationIntegrationRuntime() {
     runtime.remoteAccessor = null;
   };
   return runtime;
+}
+
+function imageAnnotationIntegrationTargetTokenKey(sessionId, token) {
+  return sessionId + '\u0000' + token;
+}
+
+function imageAnnotationIntegrationTouchTarget(runtime, target) {
+  if (!target?.key) return;
+  if (runtime.targets.get(target.key) === target) runtime.targets.delete(target.key);
+  runtime.targets.set(target.key, target);
+  let guard = runtime.targets.size;
+  while (runtime.targets.size > 512 && guard-- > 0) {
+    const oldestKey = runtime.targets.keys().next().value;
+    const oldest = runtime.targets.get(oldestKey);
+    runtime.targets.delete(oldestKey);
+    if (oldest?.kind === 'draft' && oldest.draftId
+        && imageAnnotationIntegrationDraftIdLive(runtime, oldest.sessionId, oldest.draftId)) {
+      runtime.targets.set(oldestKey, oldest);
+      continue;
+    }
+    if (oldest?.token) {
+      runtime.tokenTargets.get(
+        imageAnnotationIntegrationTargetTokenKey(oldest.sessionId, oldest.token)
+      )?.delete(oldest);
+    }
+  }
+}
+
+function imageAnnotationIntegrationIndexTarget(runtime, target) {
+  if (!target?.token) return;
+  const key = imageAnnotationIntegrationTargetTokenKey(target.sessionId, target.token);
+  let set = runtime.tokenTargets.get(key);
+  if (!set) runtime.tokenTargets.set(key, set = new Set());
+  set.add(target);
+}
+
+function imageAnnotationIntegrationRememberTarget(runtime, target) {
+  imageAnnotationIntegrationTouchTarget(runtime, target);
+  imageAnnotationIntegrationIndexTarget(runtime, target);
 }
 
 function imageAnnotationIntegrationRemote(runtime) {
@@ -492,7 +649,11 @@ function imageAnnotationIntegrationRememberSentState(runtime, sessionId, token, 
 
 // 当前 store 未恢复且 Host 支持 recall 时，异步恢复该 token 的评论；重复调用会自动去重。
 function imageAnnotationIntegrationHydrateRecall(runtime, sessionId, token, state) {
-  for (const target of runtime.targets.values()) {
+  const indexed = runtime.tokenTargets.get(
+    imageAnnotationIntegrationTargetTokenKey(sessionId, token)
+  );
+  const candidates = indexed ? [...indexed] : [...runtime.targets.values()];
+  for (const target of candidates) {
     if (target.sessionId !== sessionId || target.token !== token || target.recallHydrated) continue;
     const current = runtime.store.get(target.key);
     const edited = JSON.stringify(imageAnnotationIntegrationPreparedComments(current)) !== JSON.stringify(target.syncedComments || []);
@@ -596,7 +757,10 @@ function imageAnnotationIntegrationEnsureDraftTarget(runtime, sessionId, attachm
   let target = runtime.targets.get(key);
   // 附件替换后的 store 通知可能先于 owner props 更新；旧 props 不能把目标绑回已释放的旧 id。
   if (target && target.draftId !== draftId && imageAnnotationIntegrationDraftIdLive(runtime, sessionId, target.draftId)
-    && !imageAnnotationIntegrationDraftIdLive(runtime, sessionId, draftId)) return { key, target };
+    && !imageAnnotationIntegrationDraftIdLive(runtime, sessionId, draftId)) {
+    imageAnnotationIntegrationRememberTarget(runtime, target);
+    return { key, target };
+  }
   if (!target) {
     const initialState = runtime.store.get(key);
     const parts = imageAnnotationIntegrationContentParts(initialState);
@@ -637,6 +801,7 @@ function imageAnnotationIntegrationEnsureDraftTarget(runtime, sessionId, attachm
   }
   runtime.draftKeyByDraftId.set(draftId, key);
   runtime.draftIdByKey.set(key, draftId);
+  imageAnnotationIntegrationRememberTarget(runtime, target);
   return { key, target };
 }
 
@@ -680,6 +845,7 @@ function imageAnnotationIntegrationEnsureHistoryTarget(runtime, sessionId, sourc
         target.displayName = parsed.displayName;
       }
     }
+    imageAnnotationIntegrationRememberTarget(runtime, target);
     return { key, target };
   }
   if (source.preview) {
@@ -716,6 +882,7 @@ function imageAnnotationIntegrationEnsureHistoryTarget(runtime, sessionId, sourc
         target.displayName = parsed.displayName;
       }
     }
+    imageAnnotationIntegrationRememberTarget(runtime, target);
     return { key, target };
   }
   return null;
@@ -894,11 +1061,12 @@ async function imageAnnotationIntegrationBaseSource(runtime, target) {
       release: () => imageAnnotationIntegrationRevokeObjectUrl(url)
     };
   }
-  if (target.baseBytes) {
-    const url = imageAnnotationIntegrationCreateObjectUrl(target.baseBytes);
+  const cachedBytes = runtime.baseBytes.get(target.key);
+  if (cachedBytes) {
+    const url = imageAnnotationIntegrationCreateObjectUrl(cachedBytes);
     return {
-      blob: target.baseBytes,
-      type: target.baseType || target.baseBytes.type || 'image/png',
+      blob: cachedBytes,
+      type: target.baseType || cachedBytes.type || 'image/png',
       displayName: target.displayName || imageAnnotationIntegrationDefaultName,
       src: url,
       release: () => imageAnnotationIntegrationRevokeObjectUrl(url)
@@ -919,7 +1087,7 @@ async function imageAnnotationIntegrationBaseSource(runtime, target) {
   } catch (error) {
     throw new Error('读取原图失败：' + imageAnnotationErrorText(error));
   }
-  target.baseBytes = blob;
+  runtime.baseBytes.set(target.key, blob);
   target.baseType = blob && blob.type ? blob.type : 'image/png';
   const url = imageAnnotationIntegrationCreateObjectUrl(blob);
   return {
@@ -1447,6 +1615,10 @@ function imageAnnotationIntegrationHistoryCell(props) {
   const [actionError, setActionError] = useState('');
 
   const targetInfo = sessionId && source ? imageAnnotationIntegrationEnsureHistoryTarget(runtime, sessionId, source) : null;
+  const viewportRef = useRef(null);
+  const nearViewport = imageAnnotationIntegrationUseNearViewport(
+    runtime, viewportRef, targetInfo?.key ?? sessionId ?? ''
+  );
   imageAnnotationIntegrationUseKeyRevisions(runtime, [targetInfo?.key]);
   const attachment = source && source.attachment ? source.attachment : null;
   const preview = source && source.preview ? source.preview : null;
@@ -1467,9 +1639,16 @@ function imageAnnotationIntegrationHistoryCell(props) {
       setLoadError(true);
       return undefined;
     }
+    if (!nearViewport) return undefined;
     let live = true;
     setLoadError(false);
-    Promise.resolve(loadImage(attachment)).then(url => {
+    const lease = runtime.imageLeases.acquire(
+      'history:' + sessionId + ':' + (attachment.attachmentId || [
+        attachment.name || 'image', attachment.width ?? '', attachment.height ?? '', attachment.bytes ?? ''
+      ].join(':')),
+      () => loadImage(attachment)
+    );
+    lease.promise.then(url => {
       if (!live) return;
       setLoaded(url || null);
       if (url) {
@@ -1479,14 +1658,19 @@ function imageAnnotationIntegrationHistoryCell(props) {
     }).catch(() => {
       if (live) setLoadError(true);
     });
-    return () => { live = false; };
-  }, [sessionId, attachment, preview && preview.url, loadImage, attempt]);
+    return () => {
+      live = false;
+      lease.release();
+    };
+  }, [sessionId, attachment, preview && preview.url, loadImage, attempt, nearViewport, runtime]);
 
   // 已发送图片带 token 且本地 store 未恢复时，用 Host 持久快照恢复评论。
   const recallToken = targetInfo && targetInfo.target.token ? targetInfo.target.token : '';
   useEffect(() => {
-    if (sessionId && targetInfo && recallToken) imageAnnotationIntegrationScheduleRecall(runtime, sessionId, targetInfo.target);
-  }, [sessionId, recallToken]);
+    if (nearViewport && sessionId && targetInfo && recallToken) {
+      imageAnnotationIntegrationScheduleRecall(runtime, sessionId, targetInfo.target);
+    }
+  }, [sessionId, recallToken, nearViewport, runtime]);
 
   if (!source || !targetInfo) return null;
 
@@ -1527,7 +1711,7 @@ function imageAnnotationIntegrationHistoryCell(props) {
     imageAnnotationIntegrationRetryRecall(runtime, sessionId, targetInfo.target);
   };
 
-  return h('div', { className: 'dsc-iai-history', 'data-align': props.align === 'start' ? 'start' : 'end' },
+  return h('div', { ref: viewportRef, className: 'dsc-iai-history', 'data-align': props.align === 'start' ? 'start' : 'end' },
     loadError
       ? h('button', {
         type: 'button',

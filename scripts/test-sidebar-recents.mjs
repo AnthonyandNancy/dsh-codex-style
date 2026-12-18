@@ -31,7 +31,8 @@ async function fixture(input) {
         ArchiveSettingsSection: typeof ArchiveSettingsSection === 'function' ? ArchiveSettingsSection : undefined,
         useWorkspaceView,
         useArchiveVisibility: typeof useArchiveVisibility === 'function' ? useArchiveVisibility : undefined,
-        searchWindowProjection: typeof searchWindowProjection === 'function' ? searchWindowProjection : undefined
+        searchWindowProjection: typeof searchWindowProjection === 'function' ? searchWindowProjection : undefined,
+        createSidebarProjectionCache: typeof createSidebarProjectionCache === 'function' ? createSidebarProjectionCache : undefined
       }; return module.exports;
     `);
   new Script(bundle).runInNewContext({ window: { __ModuleLoader__: { load: definition => {
@@ -131,7 +132,8 @@ async function fixture(input) {
     ));
   };
   const { ArchiveSettingsSection, useWorkspaceView, useArchiveVisibility, ErrorLine,
-    makeWorkspaceTree, createArchiveNotice, createArchiveFlow, searchWindowProjection } = plugin.fixture;
+    makeWorkspaceTree, createArchiveNotice, createArchiveFlow, searchWindowProjection,
+    createSidebarProjectionCache } = plugin.fixture;
   const notice = createArchiveNotice(id => ctx.uiWorkspace.unarchiveSession(id));
   const archive = createArchiveFlow(ctx, notice);
   const Tree = makeWorkspaceTree(ctx, completions, archive);
@@ -145,7 +147,7 @@ async function fixture(input) {
     return ArchiveSettingsSection({ ctx, archiveFallback });
   };
   return {
-    archive, notice, searchWindowProjection,
+    archive, notice, searchWindowProjection, createSidebarProjectionCache,
     catalog, workspaces, opened, status, completions, inserted, sessionInserted,
     sessionOrders, activeOrders, view, viewActions, archiveWrites, archiveCalls, render,
     setArchiveError: error => { archiveError = error; },
@@ -1206,4 +1208,53 @@ test('reopening a project resets only its own session limit', async () => {
     assert.ok(moreButton(project(tree, 'p1'), 'project'));
     assert.deepEqual(ids(project(tree, 'p2')), otherIds.slice(0, 25));
   }
+});
+
+test('sidebar projection cache reuses memberships, rows, and project orders', async () => {
+  const f = await fixture({});
+  const cache = f.createSidebarProjectionCache();
+  const workspaces = [
+    { workspaceId: 'w1', title: 'One', sessionIds: ['a', 'b'] },
+    { workspaceId: 'w2', title: 'Two', sessionIds: ['a'] }
+  ];
+  const firstMemberships = cache.memberships(workspaces);
+  const sameMemberships = cache.memberships(workspaces.map(item => ({ ...item })));
+  assert.equal(firstMemberships, sameMemberships, 'identical workspace values must reuse the membership index');
+  const renamedMemberships = cache.memberships([
+    { ...workspaces[0], title: 'One changed' },
+    { ...workspaces[1] }
+  ]);
+  assert.notEqual(renamedMemberships, firstMemberships);
+  assert.equal(renamedMemberships.get('a')[0].title, 'One changed', 'workspace rename must refresh owner objects used by search/hover');
+  const firstRow = cache.row({ id: 'a', title: 'Alpha', updatedAt: 10 }, 'w1');
+  const reusedRow = cache.row({ id: 'a', title: 'Alpha', updatedAt: 10 }, 'w1');
+  assert.equal(firstRow, reusedRow);
+  const renamedRow = cache.row({ id: 'a', title: 'Alpha 2', updatedAt: 10 }, 'w1');
+  assert.notEqual(firstRow, renamedRow);
+  assert.equal(renamedRow.updatedAtNumber, firstRow.updatedAtNumber);
+  const catalog = {
+    ids: ['b', 'a'],
+    byId: {
+      a: { id: 'a', title: 'Alpha 2', updatedAt: 10 },
+      b: { id: 'b', title: 'Beta', updatedAt: 20 }
+    }
+  };
+  const firstOrder = cache.ordered(catalog, renamedMemberships);
+  assert.deepEqual(Array.from(firstOrder, row => row.sessionId), ['b', 'a']);
+  const sameOrder = cache.ordered(catalog, renamedMemberships);
+  assert.deepEqual(Array.from(sameOrder, row => row.sessionId), ['b', 'a']);
+  const pinned = new Map([['a', 0]]);
+  const members = firstOrder.filter(row => row.workspaceId === 'w1');
+  const projectFirst = cache.projectOrders('w1', members, [], pinned, new Set(), false);
+  const projectSame = cache.projectOrders('w1', members, [], pinned, new Set(), false);
+  assert.equal(projectFirst, projectSame);
+  const retitled = members.map(row => row.sessionId === 'a'
+    ? cache.row({ id: 'a', title: 'Alpha 3', updatedAt: 10 }, 'w1')
+    : row);
+  const projectUpdated = cache.projectOrders('w1', retitled, [], pinned, new Set(), false);
+  assert.equal(projectUpdated.find(row => row.sessionId === 'a').title, 'Alpha 3', 'cached order must remap to fresh row objects');
+  assert.deepEqual(
+    Array.from(projectUpdated, row => row.sessionId),
+    Array.from(projectFirst, row => row.sessionId)
+  );
 });

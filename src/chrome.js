@@ -1,18 +1,8 @@
-// 保留官方 sidebar/settings/composer 的所有者；导航在 shell.overlay 独立挂载。
-// 二级侧栏复用同一内容与真实动作；收起态只改变呈现方式，不导航或展开宿主列。
+// 保留官方 sidebar/settings/composer 的所有者；一级导航在常驻侧栏中呈现。
+// 二级入口复用同一内容与真实动作；收起态由宿主侧栏列控制，不再保留浮动预览。
 const DEFAULT_SIDEBAR_WIDTH = 352;
 const SIDEBAR_NOTIFICATION_PANEL_ID = 'dsc-sidebar-notifications';
-// 「更多」是插件自有 main 面板；与技能页同模式，点击即切换布局页面，
-// 历史、右侧内容与轨道高亮全部由 activePanelId 推导，不再使用侧栏局部状态。
-const MORE_PANEL_ID = 'codex-style-more';
-// 固定扩展项与「更多」共用轨道的 36px 图标和 4px 间距。
-const EXTENSION_RAIL_ROW_HEIGHT = 36;
-const EXTENSION_RAIL_ROW_GAP = 4;
-function extensionNavigationHeight(count) {
-  return count > 0
-    ? count * EXTENSION_RAIL_ROW_HEIGHT + (count - 1) * EXTENSION_RAIL_ROW_GAP
-    : 0;
-}
+const MORE_MENU_ID = 'dsc-sidebar-more-menu';
 
 // root store handle.create() 返回 AppFrame 已持有的布局实例。
 // 只替换启动/重开时的原生 280px 默认值；网格、分隔条及手动宽度仍归宿主。
@@ -69,38 +59,40 @@ function usePanelDirectory(ctx) {
     })).sort((a, b) => a.order - b.order);
   }, [ctx, version, locale]);
 }
-// 导航分类只由当前 main 面板决定；「更多」注册为真实面板后与其他页面同源。
-function navigationCategoryOf(panel) {
-  const activePanelId = panel === null || panel === undefined || panel.activePanelId === undefined ? null : panel.activePanelId;
-  if (activePanelId === MORE_PANEL_ID) return 'more';
-  if (activePanelId === null) return 'home';
-  if (activePanelId === 'plugins') return 'plugins';
-  if (activePanelId === SKILLS_PANEL_ID) return 'skills';
-  if (activePanelId === 'schedules') return 'tasks';
-  return 'extension';
+function buildSidebarNavigation(panel, panels, pins, entryActions, hasSkills) {
+  const activePanelId = panel === null || panel === undefined || panel.activePanelId === undefined
+    ? null : panel.activePanelId;
+  const hasEntryActions = entryActions.length > 0;
+  const hasCustomization = entryActions.some(entry => entry.options.id === 'entry-customization');
+  const canPin = pins.available && hasEntryActions;
+  const available = panels.filter(row => row.available);
+  const primaryRows = available.filter(row =>
+    row.id === 'plugins' || !canPin || !pins.unpinned.includes(row.id));
+  const unpinnedRows = canPin
+    ? available.filter(row => row.id !== 'plugins' && pins.unpinned.includes(row.id))
+    : [];
+  const skillsRow = hasSkills
+    ? { id: SKILLS_PANEL_ID, order: 90, label: '技能', available: true }
+    : null;
+  const moreRows = unpinnedRows.concat(skillsRow ? [skillsRow] : []);
+  return {
+    activePanelId, primaryRows, unpinnedRows, skillsRow, moreRows,
+    hasMore: moreRows.length > 0 || hasCustomization,
+    hasEntryActions, hasCustomization, canPin
+  };
 }
-// 侧栏二级区域：第三方页沿用最近的常规区域；「更多」只在它自己的页面显示，
-// 从「更多」后退到第三方页时不残留「更多」菜单。
-function sidebarSectionOf(category, last, hasMore) {
-  if (category !== 'extension' && category !== 'more') last.current = category;
-  return category === 'more' && hasMore ? 'more' : last.current;
-}
-function useNavigationDirectory(ctx, sidebar) {
+
+function useSidebarNavigation(ctx, sidebar) {
   const panel = useSource(ctx.layout.panelInfo);
   const panels = usePanelDirectory(ctx);
   const pins = useSource(sidebar.pins.store);
-  const moreVersion = useSlotVersion(ctx, ['sidebar.panellist.actions']);
-  const entryActions = useMemo(() => ctx.slots.entriesOfSlot('sidebar.panellist.actions'), [ctx, moreVersion]);
-  const hasMore = entryActions.some(entry => entry.options.id === 'entry-customization');
-  const hasEntryActions = entryActions.length > 0;
-  // 官方分组只按已核实的 main id 识别；社区入口的名称不能决定它属于自定义。
-  const pluginRows = panels.filter(row => row.available && row.id === 'plugins').concat([{ id: SKILLS_PANEL_ID, order: 90, label: '技能', available: true }]);
-  const taskRows = panels.filter(row => row.available && row.id === 'schedules');
-  // 目录继续保留所有页面；只有轨道可见性跟随宿主的同一份固定状态。
-  const pinnedTaskRows = taskRows.filter(row => !pins.available || !hasEntryActions || !pins.unpinned.includes(row.id));
-  const moreRows = pins.available ? panels.filter(row => row.available && row.id !== 'plugins').map(row => ({ ...row, pinned: !pins.unpinned.includes(row.id) })) : [];
-  const category = navigationCategoryOf(panel);
-  return { panel, panels, pluginRows, taskRows, pinnedTaskRows, moreRows, pins, category, hasMore, hasEntryActions };
+  const actionsVersion = useSlotVersion(ctx, ['sidebar.panellist.actions']);
+  const mainVersion = useSlotVersion(ctx, ['main']);
+  const entryActions = useMemo(() => ctx.slots.entriesOfSlot('sidebar.panellist.actions'), [ctx, actionsVersion]);
+  const hasSkills = useMemo(() =>
+    ctx.slots.entriesOfSlot('main').some(entry => entry.options.key === SKILLS_PANEL_ID),
+  [ctx, mainVersion]);
+  return buildSidebarNavigation(panel, panels, pins, entryActions, hasSkills);
 }
 
 // 右键与 Shift+F10 共用真实固定动作；普通左键仍由原生页面按钮处理。
@@ -108,7 +100,6 @@ function openSidebarPinContext(event, sidebar, row, anchor) {
   if (!row || !sidebar.pins.canPin(row.id)) return false;
   event.preventDefault();
   event.stopPropagation();
-  sidebar.hide();
   sidebar.pinMenu.open({ id: row.id, label: row.label, anchor, ...(event.type === 'contextmenu' ? { x: event.clientX, y: event.clientY } : {}) });
   return true;
 }
@@ -116,272 +107,69 @@ function openSidebarPinContext(event, sidebar, row, anchor) {
 // 原 sidebar entry 拥有 panellist 的 renderSlot 授权。保留原按钮、图标及注入，
 // 仅以公开 slot 锚点定位原 nav，给第三方行添加可释放标记并用 CSS 呈现在轨道中。
 // 不复制 component、不借用私有 renderer、不搬移 React 所拥有的 DOM。
-function useNativeExtensionNavigation(sidebar, target, panels, pins, hasMore, hasEntryActions) {
-  useLayoutEffect(() => {
-    const host = document.querySelector('[data-slot="sidebar"]');
-    if (!host || !target.current) return;
-    const attributes = new Map();
-    const properties = new Map();
-    let nav;
-    let frame;
-    let buttonRows = new Map();
-    const mark = (node, name, value) => {
-      let saved = attributes.get(node);
-      if (!saved) attributes.set(node, saved = new Map());
-      if (!saved.has(name)) saved.set(name, node.getAttribute(name));
-      if (value === null) node.removeAttribute(name);
-      else if (node.getAttribute(name) !== value) node.setAttribute(name, value);
-    };
-    const property = (node, name, value) => {
-      let saved = properties.get(node);
-      if (!saved) properties.set(node, saved = new Map());
-      if (!saved.has(name)) saved.set(name, [node.style.getPropertyValue(name), node.style.getPropertyPriority(name)]);
-      node.style.setProperty(name, value);
-    };
-    const hidePreview = () => sidebar.hide();
-    const followNative = () => sidebar.hide();
-    const contextMenu = event => {
-      const button = event.target.closest?.('button[data-dsc-extension-row]');
-      if (button && hasMore) openSidebarPinContext(event, sidebar, buttonRows.get(button), button);
-    };
-    const contextKey = event => {
-      if (event.key !== 'F10' || !event.shiftKey) return;
-      contextMenu(event);
-    };
-    const detach = () => {
-      nav?.removeEventListener('pointerenter', hidePreview);
-      nav?.removeEventListener('focusin', hidePreview);
-      nav?.removeEventListener('click', followNative, true);
-      nav?.removeEventListener('contextmenu', contextMenu);
-      nav?.removeEventListener('keydown', contextKey);
-    };
-    const restore = (disconnectedOnly) => {
-      for (const [node, saved] of attributes) {
-        if (disconnectedOnly && node.isConnected) continue;
-        for (const [name, value] of saved) {
-          if (value === null) node.removeAttribute(name); else node.setAttribute(name, value);
-        }
-        attributes.delete(node);
-        buttonRows.delete(node);
-      }
-      for (const [node, saved] of properties) {
-        if (disconnectedOnly && node.isConnected) continue;
-        for (const [name, [value, priority]] of saved) {
-          if (value) node.style.setProperty(name, value, priority); else node.style.removeProperty(name);
-        }
-        properties.delete(node);
-      }
-    };
-    const sync = () => {
-      frame = undefined;
-      // 收起侧栏会替换原生标签和固定按钮；只保留仍挂载节点的还原记录。
-      restore(true);
-      if (nav && !nav.isConnected) { detach(); nav = undefined; }
-      const glyphs = [...host.querySelectorAll('[data-slot="sidebar.panellist"]')];
-      const buttons = glyphs.map(glyph => glyph.closest('button'));
-      // rc.3 按相同目录顺序过滤未固定项；全段数量和标签相符时按索引对应，
-      // 避免两个同名插件在另一项取消固定后被误认成同一个页面。
-      const visiblePanels = pins.available && hasEntryActions ? panels.filter(row => row.id === 'plugins' || !pins.unpinned.includes(row.id)) : panels;
-      const aligned = buttons.length === visiblePanels.length && buttons.every((button, i) => button && visiblePanels[i]?.label === button.getAttribute('aria-label'));
-      const rows = buttons.map((button, i) => {
-        if (!button) return null;
-        const label = button.getAttribute('aria-label');
-        if (aligned) return visiblePanels[i];
-        const retained = visiblePanels.find(row => row.id === button.getAttribute('data-dsc-extension-row') && row.label === label);
-        if (retained) return retained;
-        const matches = visiblePanels.filter(row => row.label === label);
-        return matches.length === 1 ? matches[0] : null;
-      });
-      // 同名或提交时序不同的行保留原生入口，不让单行识别失败隐藏整个导航。
-      if (!buttons.length) {
-        property(target.current, '--dsc-extension-content-height', '0px');
-        mark(target.current, 'data-dsc-extension-empty', '');
-        return;
-      }
-      if (buttons.some(button => !button)) return;
-      const extensionRows = rows.map(row =>
-        !row || (row.available && row.id !== 'plugins' && row.id !== 'schedules')
-      );
-      const extensionCount = extensionRows.filter(Boolean).length;
-      property(
-        target.current,
-        '--dsc-extension-content-height',
-        extensionNavigationHeight(extensionCount) + 'px'
-      );
-      mark(
-        target.current,
-        'data-dsc-extension-empty',
-        extensionCount === 0 ? '' : null
-      );
-      const nextNav = buttons[0].closest('nav');
-      if (!nextNav || buttons.some(button => button.closest('nav') !== nextNav)) return;
-      if (nextNav !== nav) {
-        detach();
-        nav = nextNav;
-        nav.addEventListener('pointerenter', hidePreview);
-        nav.addEventListener('focusin', hidePreview);
-        nav.addEventListener('click', followNative, true);
-        nav.addEventListener('contextmenu', contextMenu);
-        nav.addEventListener('keydown', contextKey);
-      }
-      mark(nav, 'data-dsc-extension-nav', '');
-      buttonRows = new Map();
-      buttons.forEach((button, i) => {
-        const row = rows[i];
-        const extension = extensionRows[i];
-        // 新版主按钮和取消固定按钮是同一 panelEntry 的兄弟；以 nav 的直接子行
-        // 为呈现单位，避免只缩主按钮后，原生 pin 仍压在图标中心。
-        let entry = button;
-        while (entry.parentElement && entry.parentElement !== nav) entry = entry.parentElement;
-        if (entry.parentElement !== nav) entry = button;
-        mark(entry, 'data-dsc-extension-entry', '');
-        mark(entry, 'data-dsc-extension-hidden', extension ? null : '');
-        mark(button, 'data-dsc-extension-row', row?.id ?? '');
-        mark(button, 'data-dsc-extension-hidden', extension ? null : '');
-        if (row && extension) buttonRows.set(button, row);
-        if (entry !== button) for (const pin of entry.querySelectorAll('button')) {
-          if (pin === button) continue;
-          mark(pin, 'data-dsc-extension-pin', pins.available && hasMore && row && sidebar.pins.canPin(row.id) ? '' : null);
-        }
-        if (!extension) return;
-        mark(button, 'title', row?.label ?? button.getAttribute('aria-label'));
-        const glyph = [...button.children].find(child => child === glyphs[i] || child.contains(glyphs[i])) || glyphs[i].parentElement;
-        mark(glyph, 'data-dsc-extension-glyph', '');
-        [...button.children].filter(child => child !== glyph).forEach(child => mark(child, 'data-dsc-extension-label', ''));
-      });
-      // rc.3「更多」由自有导航与二级侧栏呈现；隐藏旧入口，原宿主注册与生命周期继续保留。
-      for (const button of nav.querySelectorAll('button[aria-haspopup="menu"]')) {
-        if (button.querySelector('[data-slot="sidebar.panellist"]')) continue;
-        mark(button, 'data-dsc-extension-hidden', '');
-      }
-      const box = target.current.getBoundingClientRect();
-      property(nav, '--dsc-extension-left', box.left + 'px');
-      property(nav, '--dsc-extension-top', box.top + 'px');
-      property(nav, '--dsc-extension-width', box.width + 'px');
-      property(nav, '--dsc-extension-height', Math.max(0, box.height) + 'px');
-    };
-    const schedule = () => { if (frame === undefined) frame = requestAnimationFrame(sync); };
-    const content = new MutationObserver(schedule);
-    content.observe(host, { childList: true, characterData: true, attributes: true, attributeFilter: ['aria-label'], subtree: true });
-    const size = new ResizeObserver(schedule);
-    size.observe(target.current);
-    window.addEventListener('resize', schedule);
-    schedule();
-    return () => {
-      cancelAnimationFrame(frame);
-      content.disconnect(); size.disconnect();
-      window.removeEventListener('resize', schedule);
-      detach();
-      restore(false);
-    };
-  }, [sidebar, target, panels, pins, hasMore, hasEntryActions]);
+function SidebarMoreMenu({
+  id, anchor, sideAlignRef, rows, activePanelId, hasCustomization, onClose, onSelect, onPin,
+  onBrowsePlugins, onCreatePlugin, renderFactorySlot
+}) {
+  const iconFor = row => row.id === SKILLS_PANEL_ID
+    ? h(Icon, { name: 'skill', size: 16 })
+    : row.skills || typeof renderFactorySlot !== 'function'
+      ? h(PrototypeIcon, { name: row.id === 'schedules' ? 'siteTasks' : 'sitePlugins', className: 'dsc-site-icon' })
+      : renderFactorySlot('sidebar.panel.icon', { id: row.id, size: 16, active: false });
+  const choose = action => () => { onClose(); action(); };
+  return h(Popover, {
+    id, anchor, sideAlignRef,
+    placement: 'right-start', fitAnchorViewport: true, alignFirstItem: true,
+    gap: 4, width: 184, label: '更多', localKeys: true,
+    className: 'dsc-sidebar-secondary-menu', onClose
+  },
+    rows.map(row => h('div', {
+      key: row.id, className: 'dsc-sidebar-secondary-menu__row', 'data-dsc-secondary-item': row.id
+    },
+      h('button', {
+        type: 'button', role: 'menuitem',
+        className: 'dsc-sidebar-secondary-menu__item',
+        'aria-current': row.id === activePanelId ? 'page' : undefined,
+        onClick: choose(() => onSelect(row.id))
+      },
+        h('span', { className: 'dsc-sidebar-secondary-menu__icon', 'aria-hidden': true }, iconFor(row)),
+        h('span', { className: 'dsc-sidebar-secondary-menu__label' }, row.label)),
+      row.pinnable && h('button', {
+        type: 'button', role: 'menuitem',
+        className: 'dsc-sidebar-secondary-menu__pin',
+        title: '固定到左侧栏', 'aria-label': '固定“' + row.label + '”到左侧栏', 'aria-pressed': false,
+        onClick: event => { event.stopPropagation(); onPin(row.id, true); }
+      }, h(Icon, { name: 'pin', size: 16 }))
+    )),
+    hasCustomization && rows.length > 0 &&
+      h('div', { className: 'dsc-sidebar-secondary-menu__separator', role: 'separator' }),
+    hasCustomization && h('button', {
+      type: 'button', role: 'menuitem', className: 'dsc-sidebar-secondary-menu__item',
+      onClick: choose(onBrowsePlugins)
+    },
+      h('span', { className: 'dsc-sidebar-secondary-menu__icon', 'aria-hidden': true },
+        h(PrototypeIcon, { name: 'plugins', className: 'dsc-site-icon' })),
+      h('span', { className: 'dsc-sidebar-secondary-menu__label' }, '浏览更多插件')),
+    hasCustomization && h('button', {
+      type: 'button', role: 'menuitem', className: 'dsc-sidebar-secondary-menu__item',
+      onClick: choose(onCreatePlugin)
+    },
+      h('span', { className: 'dsc-sidebar-secondary-menu__icon', 'aria-hidden': true },
+        h(Icon, { name: 'plus', size: 16 })),
+      h('span', { className: 'dsc-sidebar-secondary-menu__label' }, '创建你的插件'))
+  );
 }
 
-// 导航与二级侧栏共享呈现状态；悬停计时不调用 layout，也不发起模型请求。
 function createSidebarPresentation() {
-  const store = createSnapshotStore({ collapsed: true, preview: null });
-  let opening;
-  let closing;
-  let commandMenuOpen = false;
-  const cancel = () => { clearTimeout(opening); clearTimeout(closing); };
-  const hide = () => { cancel(); if (store.getSnapshot().preview !== null) store.set({ ...store.getSnapshot(), preview: null }); };
-  const show = category => {
-    cancel();
-    if (store.getSnapshot().collapsed) store.set({ ...store.getSnapshot(), preview: category });
-  };
+  const store = createSnapshotStore({ collapsed: true });
   return {
-    store, hide, show, hold: cancel, dispose: cancel,
-    setCommandMenuOpen(open) {
-      if (commandMenuOpen === open) return false;
-      commandMenuOpen = open;
-      if (open) cancel();
-      return true;
-    },
+    store,
+    dispose() {},
     setCollapsed(collapsed) {
       if (store.getSnapshot().collapsed === collapsed) return;
-      cancel();
-      store.set({ ...store.getSnapshot(), collapsed, preview: null });
-    },
-    enter(category) {
-      cancel();
-      if (!store.getSnapshot().collapsed || store.getSnapshot().preview === category) return;
-      opening = setTimeout(() => show(category), category === 'home' ? 300 : 100);
-    },
-    leave() {
-      cancel();
-      // 轨道与浮卡共享延迟收起，打开的命令菜单同时阻止这两个入口。
-      if (!commandMenuOpen) closing = setTimeout(hide, 140);
+      store.set({ collapsed });
     }
   };
-}
-
-// 点击「更多」= 选中插件自有 main 面板；失败只回显错误，不改变当前页面。
-function openMorePanel(ctx, sidebar, setError) {
-  setError('');
-  sidebar.hide();
-  try { ctx.layout.selectPanel(MORE_PANEL_ID); } catch (e) { setError(errorText(e)); return false; }
-  if (sidebar.store.getSnapshot().collapsed) ctx.layout.toggleSidebar();
-  return true;
-}
-
-function makeNavigationRail(ctx, sidebar) {
-  return function NavigationRail() {
-    const { panels, pluginRows, pinnedTaskRows, pins, category, hasMore, hasEntryActions } = useNavigationDirectory(ctx, sidebar);
-    const { collapsed, preview } = useSource(sidebar.store);
-    const [error, setError] = useState('');
-    const extensions = useRef(null);
-    useNativeExtensionNavigation(sidebar, extensions, panels, pins, hasMore, hasEntryActions);
-    const pick = id => {
-      sidebar.hide();
-      setError('');
-      try { ctx.layout.selectPanel(id); } catch (e) { setError(errorText(e)); }
-    };
-    const openMore = () => { openMorePanel(ctx, sidebar, setError); };
-    const item = (id, name, icon, activeIcon, action, active, pinRow) => {
-      const selected = active === true || category === id;
-      return h('button', {
-        key: id, type: 'button', className: 'dsc-rail__item' + (selected ? ' dsc-rail__item--active' : ''),
-        title: collapsed ? undefined : name, 'data-tip': name, 'data-dsc-preview-trigger': id, 'data-preview-enabled': collapsed,
-        'aria-label': name, 'aria-current': selected ? 'page' : undefined,
-        'aria-haspopup': collapsed ? 'dialog' : undefined, 'aria-expanded': collapsed ? preview === id : undefined,
-        'aria-controls': collapsed ? 'dsc-sidebar-card' : undefined,
-        onPointerEnter: e => { if (e.pointerType !== 'touch') sidebar.enter(id); }, onPointerLeave: sidebar.leave,
-        onFocus: () => sidebar.enter(id), onBlur: sidebar.leave,
-        onContextMenu: e => { if (hasMore && pinRow) openSidebarPinContext(e, sidebar, pinRow, e.currentTarget); },
-        onKeyDown: e => {
-          if (hasMore && pinRow && e.key === 'F10' && e.shiftKey && openSidebarPinContext(e, sidebar, pinRow, e.currentTarget)) return;
-          if (e.key === 'Escape') { sidebar.hide(); e.preventDefault(); }
-        }, onClick: action
-      }, h(PrototypeIcon, { name: selected ? activeIcon : icon, className: 'dsc-site-icon' }));
-    };
-    return createPortal(h(React.Fragment, null,
-      h('nav', { className: 'dsc-ui dsc-rail dsc-independent-rail', 'aria-label': '主导航' },
-        item('home', '首页', 'siteHome', 'siteHomeFill', () => pick(null)),
-        pinnedTaskRows.length > 0 && item('tasks', '定时任务', 'siteTasks', 'siteTasksFill', () => pick(pinnedTaskRows[0].id), undefined, pinnedTaskRows[0]),
-        pluginRows.length > 0 && item('plugins', '自定义', 'sitePlugins', 'sitePlugins', () => pick(pluginRows.some(row => row.id === 'plugins') ? 'plugins' : SKILLS_PANEL_ID), category === 'skills'),
-        h('div', {
-          ref: extensions,
-          className: 'dsc-extension-navigation-anchor' +
-            (hasMore ? ' dsc-extension-navigation-anchor--above-more' : ''),
-          'aria-hidden': true
-        }),
-        hasMore && item('more', '更多', 'siteMore', 'siteMore', openMore),
-        h('span', { className: 'dsc-rail-hitblock', 'aria-hidden': true })),
-      error && h('div', { className: 'dsc-ui dsc-navigation-error' }, h(ErrorLine, { text: error })),
-      h(SidebarPinContextMenu, { sidebar })), document.body);
-  };
-}
-
-// 「更多」main 页面：只是深色空白正文；入口动作全部在左侧二级菜单。
-function MoreMain() {
-  return h('div', { className: 'dsc-ui dsc-more-page', 'aria-label': '更多' });
-}
-
-// 面板无条件注册；侧栏「更多」入口的显示仍由原宿主 entry-customization 判定。
-function registerMorePage(ctx) {
-  return ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: MORE_PANEL_ID }, function MoreMainPage() {
-    return h(MoreMain);
-  }));
 }
 
 const EMPTY_WORKSPACE_VIEW_SOURCE = {
@@ -726,14 +514,13 @@ function reuseActiveOrders(previous, next) {
 function makeSidebarChrome(ctx, sidebar, archive, archiveFallback, notifications) {
   const completions = createSessionCompletionTracker(ctx);
   ctx.effect(() => completions.start(), 'codex-style: unread session completions');
-  ctx.effect(() => registerMorePage(ctx), 'codex-style: more page');
   // 预览的 Remote 命名空间可晚于侧栏就绪，不让它阻塞收件箱或其他侧栏功能。
   if (notifications) ctx.inject(['remote', 'remote.session'], scope =>
     scope.effect(() => notifications.startHistory(scope), 'codex-style: notification preview history'));
   const Tree = makeWorkspaceTree(ctx, completions.store, archive);
   return function SidebarChrome({ renderFactorySlot, useRemoteAccess } = {}) {
-    const { panel, pluginRows, taskRows, moreRows, category: selectedCategory, hasMore } = useNavigationDirectory(ctx, sidebar);
-    const { collapsed, preview } = useSource(sidebar.store);
+    const nav = useSidebarNavigation(ctx, sidebar);
+    const { collapsed } = useSource(sidebar.store);
     const workspaceView = useWorkspaceView(ctx);
     const { store: view, snapshot: viewState } = workspaceView;
     const { mode: archivedFilter } = useArchiveVisibility(workspaceView, archiveFallback);
@@ -753,19 +540,12 @@ function makeSidebarChrome(ctx, sidebar, archive, archiveFallback, notifications
     const closeNotifications = useCallback(() => setNotificationOpen(false), []);
     const handoffNotificationArchive = useCallback(request => {
       notificationArchive.current = request;
-      sidebar.hold();
       closeNotifications();
     }, [closeNotifications]);
     const [error, setError] = useState('');
     const [geometry, setGeometry] = useState(null);
     const marker = useRef(null);
-    const insidePointer = useRef(null);
-    const insideFocus = useRef(null);
-    const shellElement = useRef(null);
     const lastWidth = useRef(DEFAULT_SIDEBAR_WIDTH);
-    const lastSection = useRef('home');
-    const section = sidebarSectionOf(selectedCategory, lastSection, hasMore);
-    const presentation = useRef({ category: section, mode: 'docked' });
     const searchAnchor = useRef(null);
     const viewAnchor = useRef(null);
     const viewRootPanel = useRef(null);
@@ -774,6 +554,9 @@ function makeSidebarChrome(ctx, sidebar, archive, archiveFallback, notifications
     const viewOrderAnchor = useRef(null);
     const restoreViewFocus = useRef(false);
     const [viewMenu, setViewMenu] = useState(null);
+    const [moreOpen, setMoreOpen] = useState(false);
+    const moreAnchor = useRef(null);
+    const sidebarRef = useRef(null);
     const initialActiveOrders = useRef({}).current;
     const [activeOrders, setActiveOrders] = useState(initialActiveOrders);
     useLayoutEffect(() => {
@@ -797,86 +580,39 @@ function makeSidebarChrome(ctx, sidebar, archive, archiveFallback, notifications
       window.addEventListener('resize', measure);
       return () => { size.disconnect(); state.disconnect(); window.removeEventListener('resize', measure); };
     }, []);
-    // 第三方直接打开原 main，保留最近的二级区域，不给它再造一层目录。
-    const visibleCategory = collapsed ? preview : section;
-    const shown = geometry !== null && visibleCategory !== null;
-    if (shown) presentation.current = { category: visibleCategory, mode: collapsed ? 'floating' : 'docked' };
-    const { category, mode } = presentation.current;
-    const searchVisible = searchOpen && shown && category === 'home';
-    useLayoutEffect(() => { if (searchVisible) sidebar.hold(); }, [searchVisible, sidebar]);
-    // 浮卡及其两个独立 portal 属于同一次菜单会话。
-    const viewMenuOpen = !!viewMenu && canUseViewMenu && shown && category === 'home';
-    useEffect(() => { if (!canUseViewMenu || !shown || category !== 'home') setViewMenu(null); }, [canUseViewMenu, shown, category]);
+    const shown = geometry !== null && !collapsed;
+    const searchVisible = searchOpen && shown;
+    // 视图菜单的两个独立 portal 属于同一次菜单会话。
+    const viewMenuOpen = !!viewMenu && canUseViewMenu && shown;
+    useEffect(() => { if (!canUseViewMenu || !shown) setViewMenu(null); }, [canUseViewMenu, shown]);
     useLayoutEffect(() => {
-      if (viewMenuOpen) { sidebar.hold(); return; }
+      if (viewMenuOpen) return;
       if (!restoreViewFocus.current) return;
       restoreViewFocus.current = false;
       // 分组切换会重挂工具栏；等 ref 指向新按钮再回焦。
-      if (shown && category === 'home') viewAnchor.current?.focus({ preventScroll: true });
-    }, [viewMenuOpen, shown, category]);
-    const inboxOpen = Boolean(notifications && notificationOpen && shown && category === 'home');
-    useLayoutEffect(() => { if (inboxOpen) sidebar.hold(); }, [inboxOpen]);
-    useEffect(() => { if (!shown || category !== 'home') closeNotifications(); }, [shown, category, closeNotifications]);
-    useEffect(closeNotifications, [selectedCategory, closeNotifications]);
-    const ownsNotificationArchive = useCallback(
-      () => notificationArchive.current && archive.isPending(notificationArchive.current), [archive]);
-    const onCommandMenuOpenChange = useCallback(open => {
-      if (!sidebar.setCommandMenuOpen(open) || open) return;
-      // 命令菜单释放后，仍挂载的视图、通知或搜索浮层继续保活。
-      if (searchVisible || viewRootPanel.current || notificationPanel.current || ownsNotificationArchive()) return;
-      const shell = shellElement.current;
-      const { collapsed, preview } = sidebar.store.getSnapshot();
-      const focus = document.activeElement;
-      // React 的焦点捕获也涵盖菜单交接的编辑/移除对话框。
-      if (collapsed && preview && shell && !shell.matches(':hover') &&
-          !shell.contains(focus) && insideFocus.current !== focus) sidebar.leave();
-    }, [sidebar, ownsNotificationArchive, searchVisible]);
-    const leaveShell = () => {
-      if (!searchVisible && !viewMenuOpen && !inboxOpen && !ownsNotificationArchive()) sidebar.leave();
-    };
+      if (shown) viewAnchor.current?.focus({ preventScroll: true });
+    }, [viewMenuOpen, shown]);
+    const inboxOpen = Boolean(notifications && notificationOpen && shown);
+    useEffect(() => { if (!shown) closeNotifications(); }, [shown, closeNotifications]);
     useEffect(() => {
-      const floating = collapsed && Boolean(preview);
-      if (searchVisible || (!floating && !inboxOpen)) return;
-      const outside = e => {
-        if (ownsNotificationArchive()) return;
-        if (viewMenuOpen && isInsideMenuTarget(e.target, viewRootPanel, [viewChildPanel, viewAnchor])) return;
-        if (inboxOpen && isInsideMenuTarget(e.target, notificationPanel, [notificationAnchor])) return;
-        // React 的 capture 会沿 portal 祖先传播，项目菜单/详情卡也属于侧栏。
-        if (insidePointer.current !== e && !e.target.closest?.('[data-dsc-preview-trigger]')) sidebar.hide();
-      };
-      const blur = () => { closeNotifications(); if (floating) sidebar.hide(); };
-      const escape = e => {
-        if (e.key === 'Escape' && !e.defaultPrevented && !ownsNotificationArchive()) { sidebar.hide(); e.preventDefault(); }
-      };
-      if (floating) {
-        document.addEventListener('pointerdown', outside);
-        document.addEventListener('keydown', escape);
-      }
+      if (!inboxOpen) return undefined;
+      const blur = () => closeNotifications();
       window.addEventListener('blur', blur);
-      return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape); window.removeEventListener('blur', blur); };
-    }, [collapsed, preview, viewMenuOpen, inboxOpen, closeNotifications, ownsNotificationArchive, searchVisible]);
+      return () => window.removeEventListener('blur', blur);
+    }, [inboxOpen, closeNotifications]);
+    useEffect(() => { if (!shown) setSearchOpen(false); }, [shown]);
+    useEffect(() => { if (!shown || !nav.hasMore) setMoreOpen(false); }, [shown, nav.hasMore]);
     const run = async action => { setError(''); try { await action(); } catch (e) { setError(errorText(e)); } };
-    const pick = id => run(() => { ctx.layout.selectPanel(id); sidebar.hide(); });
-    const moreAction = action => run(() => {
-      action();
-      sidebar.hide();
-    });
+    const pick = id => run(() => ctx.layout.selectPanel(id));
+    const moreAction = action => run(action);
     const clearSearch = () => setSearchOpen(false);
     const closeView = () => setViewMenu(null);
     const openSearch = () => {
       closeNotifications(); closeView();
-      if (collapsed) sidebar.show('home');
-      else if (category !== 'home') pick(null);
       setSearchOpen(true);
     };
-    useEffect(() => {
-      if (!searchOpen || !shown || category === 'home') return;
-      setSearchOpen(false);
-    }, [searchOpen, shown, category]);
-    const onTreeNavigate = () => sidebar.hide();
     const toggleNotifications = () => {
       clearSearch(); closeView();
-      if (!inboxOpen) sidebar.hold();
       setNotificationOpen(!inboxOpen);
     };
     const toggleView = () => {
@@ -965,22 +701,16 @@ function makeSidebarChrome(ctx, sidebar, archive, archiveFallback, notifications
           h(Option, { title: '手动排序', leading: viewGlyph('drag-handle'), selected: viewState?.orderBy === 'manual', onClick: () => applyView(() => view.actions.setOrderBy('manual', activeOrders)) }));
       return h(React.Fragment, null, root, child);
     })();
-    const pageRows = category === 'tasks' ? taskRows : pluginRows;
-    const inset = mode === 'floating' ? 4 : 0;
-    const style = geometry ? { left: geometry.left + inset, top: geometry.top + inset, width: Math.min(geometry.width, Math.max(0, window.innerWidth - geometry.left - inset - 8)), height: Math.max(0, geometry.height - inset * 2) } : { visibility: 'hidden' };
+    const style = geometry ? { left: geometry.left, top: geometry.top, width: Math.min(geometry.width, Math.max(0, window.innerWidth - geometry.left - 8)), height: Math.max(0, geometry.height) } : { visibility: 'hidden' };
     const shell = h('div', {
-      ref: node => { shellElement.current = node; if (node) node.inert = !shown; }, id: 'dsc-sidebar-card', className: 'dsc-ui dsc-sidebar-shell', style,
-      'data-mode': mode, 'data-section': category, 'data-open': shown, 'aria-hidden': !shown,
-      role: mode === 'floating' ? 'dialog' : undefined, 'aria-label': mode === 'floating' ? (category === 'home' ? '首页侧栏' : category === 'tasks' ? '定时任务侧栏' : category === 'more' ? '更多侧栏' : category === 'skills' ? '技能侧栏' : '自定义侧栏') : undefined,
-      onPointerEnter: sidebar.hold, onPointerLeave: leaveShell,
-      onPointerDownCapture: e => { insidePointer.current = e.nativeEvent; },
-      onFocusCapture: e => { insideFocus.current = e.target; sidebar.hold(); }, onBlurCapture: leaveShell,
-      onKeyDown: e => { if (collapsed && e.key === 'Escape' && !e.defaultPrevented) { sidebar.hide(); e.preventDefault(); } }
+      ref: node => { if (node) node.inert = !shown; }, id: 'dsc-sidebar-card', className: 'dsc-ui dsc-sidebar-shell', style,
+      'data-mode': 'docked', 'data-open': shown, 'aria-hidden': !shown, 'aria-label': '项目与对话'
     },
-      h('aside', { key: category, className: 'dsc-sidebar', 'aria-label': category === 'home' ? '项目与对话' : category === 'tasks' ? '定时任务' : category === 'more' ? '更多' : category === 'skills' ? '技能' : '自定义' },
-        h('div', { className: 'dsc-sidebar__header' }, category === 'home' ? h('div', { className: 'dsc-brand' }, h('img', { className: 'dsc-brand__mark', src: BRAND_MARK, alt: '' }), h('span', { className: 'dsc-brand__wordmark' }, 'deepseek'), h('span', { className: 'dsc-brand__badge' }, 'HARNESS')) : h('strong', { className: 'dsc-section-page-title' }, category === 'tasks' ? '定时任务' : category === 'more' ? '更多' : '自定义'),
+      h('aside', { ref: sidebarRef, className: 'dsc-sidebar', 'aria-label': '项目与对话' },
+        h('div', { className: 'dsc-sidebar__header' },
+          h('div', { className: 'dsc-brand' }, h('img', { className: 'dsc-brand__mark', src: BRAND_MARK, alt: '' }), h('span', { className: 'dsc-brand__wordmark' }, 'deepseek'), h('span', { className: 'dsc-brand__badge' }, 'HARNESS')),
           h('div', { className: 'dsc-sidebar__header-actions' },
-            category === 'home' && notifications && h('button', {
+            notifications && h('button', {
               type: 'button', ref: notificationAnchor, className: 'dsc-icon-button dsc-notification-trigger',
               title: '通知', 'aria-label': unreadCount ? `通知，${unreadCount} 条未读` : '通知',
               'aria-haspopup': 'dialog', 'aria-expanded': inboxOpen, 'aria-controls': inboxOpen ? SIDEBAR_NOTIFICATION_PANEL_ID : undefined,
@@ -994,33 +724,84 @@ function makeSidebarChrome(ctx, sidebar, archive, archiveFallback, notifications
               'aria-controls': searchVisible ? searchWindowId : undefined,
               onClick: openSearch
             }, h(Icon, { name: 'search' })))),
-        category === 'home' && h('button', { type: 'button', className: 'dsc-new-chat', title: '新聊天', onClick: () => { clearSearch(); run(() => { ctx.uiWorkspace.startSession(); sidebar.hide(); }); } }, h(PrototypeIcon, { name: 'siteNewChat', className: 'dsc-site-icon' }), h('span', null, '新聊天')),
+        h('button', {
+          type: 'button', className: 'dsc-new-chat dsc-sidebar-row',
+          onClick: () => { clearSearch(); run(() => ctx.uiWorkspace.startSession()); }
+        }, h(PrototypeIcon, { name: 'siteNewChat', className: 'dsc-site-icon' }), h('span', null, '新聊天')),
+        h('nav', { className: 'dsc-sidebar-primary', 'aria-label': '主导航' },
+          nav.primaryRows.map(row => {
+            const active = row.id === nav.activePanelId;
+            return h('button', {
+              key: row.id, type: 'button',
+              className: 'dsc-sidebar-row' + (active ? ' is-active' : ''),
+              'aria-current': active ? 'page' : undefined,
+              'data-dsc-sidebar-row': row.id,
+              onClick: () => pick(row.id),
+              onContextMenu: event => {
+                if (nav.canPin && row.id !== 'plugins') openSidebarPinContext(event, sidebar, row, event.currentTarget);
+              },
+              onKeyDown: event => {
+                if (nav.canPin && row.id !== 'plugins' && event.key === 'F10' && event.shiftKey) {
+                  openSidebarPinContext(event, sidebar, row, event.currentTarget);
+                }
+              }
+            },
+              h('span', { className: 'dsc-sidebar-row__icon', 'aria-hidden': true },
+                row.id === SKILLS_PANEL_ID
+                  ? h(Icon, { name: 'skill', size: 16 })
+                  : typeof renderFactorySlot === 'function'
+                    ? renderFactorySlot('sidebar.panel.icon', { id: row.id, size: 16, active })
+                    : h(PrototypeIcon, { name: row.id === 'schedules' ? 'siteTasks' : 'sitePlugins', className: 'dsc-site-icon' })),
+              h('span', { className: 'dsc-sidebar-row__label' }, row.label));
+          }),
+          nav.hasMore && h('button', {
+            ref: moreAnchor, type: 'button',
+            className: 'dsc-sidebar-row' + (moreOpen ? ' is-active' : ''),
+            'aria-haspopup': 'menu', 'aria-expanded': moreOpen,
+            'aria-controls': moreOpen ? MORE_MENU_ID : undefined,
+            'data-dsc-sidebar-more': '',
+            onClick: () => setMoreOpen(value => !value),
+            onKeyDown: event => {
+              if (event.key === 'ArrowDown' || event.key === 'ArrowRight') {
+                event.preventDefault(); setMoreOpen(true);
+              }
+            }
+          },
+            h('span', { className: 'dsc-sidebar-row__icon', 'aria-hidden': true },
+              h(PrototypeIcon, { name: 'siteMore', className: 'dsc-site-icon' })),
+            h('span', { className: 'dsc-sidebar-row__label' }, '更多'))
+        ),
         h(ErrorLine, { text: error }),
-        category === 'home' ? h(Tree, {
-          tools: false, active: shown, onNavigate: onTreeNavigate, renderFactorySlot, useRemoteAccess, view: viewState, archivedFilter,
+        h(Tree, {
+          tools: false, active: shown, renderFactorySlot, useRemoteAccess, view: viewState, archivedFilter,
           viewAnchor, viewMenuOpen, onToggleViewMenu: canUseViewMenu ? toggleView : undefined,
           onSessionOrder: typeof view?.actions?.setSessionOrder === 'function' ? (workspaceId, order, initialOrders) => view.actions.setSessionOrder(workspaceId, order, initialOrders) : undefined,
-          onActiveOrders: receiveActiveOrders, onCommandMenuOpenChange
-        }) : category === 'more' ? h('div', { className: 'dsc-secondary-nav' },
-          h('p', { className: 'dsc-more-hint' }, '点击名称打开页面，点击图钉管理固定。', h('br'), '也可右键导航图标快捷取消固定。'),
-          moreRows.length > 0 && [false, true].map(pinned => {
-            const rows = moreRows.filter(row => row.pinned === pinned);
-            const label = pinned ? '已固定' : '未固定';
-            return h('section', { key: label, className: 'dsc-more-group', 'aria-label': label },
-              h('h3', { className: 'dsc-more-group-title' }, label),
-              rows.length ? rows.map(row => h('div', { key: row.id, className: 'dsc-more-entry' },
-                h('button', { type: 'button', className: 'dsc-secondary-item' + (row.id === panel.activePanelId ? ' is-active' : ''), 'aria-current': row.id === panel.activePanelId ? 'page' : undefined, onClick: () => pick(row.id) }, h(PrototypeIcon, { name: row.id === 'schedules' ? 'tasks' : 'plugins' }), h('span', { className: 'dsc-more-entry-label' }, row.label)),
-                h('button', { type: 'button', className: 'dsc-more-pin-button', title: pinned ? '从左侧栏取消固定' : '固定到左侧栏', 'aria-label': pinned ? '取消固定“' + row.label + '”' : '固定“' + row.label + '”到左侧栏', 'aria-pressed': pinned, onClick: () => run(() => sidebar.pins.setPinned(row.id, !pinned)) }, h(Icon, { name: 'pin', size: 16, fill: pinned ? 'currentColor' : 'none' }))))
-                : h('p', { className: 'dsc-more-empty' }, pinned ? '暂无已固定项' : '所有导航项均已固定'));
-          }),
-          h('div', { className: 'dsc-more-separator', role: 'separator' }),
-          h('button', { type: 'button', className: 'dsc-secondary-item', onClick: () => moreAction(() => ctx.pluginNavigation.openList()) }, h(PrototypeIcon, { name: 'plugins' }), '浏览更多插件'),
-          h('button', { type: 'button', className: 'dsc-secondary-item', onClick: () => moreAction(() => ctx.uiWorkspace.startSession(undefined, { agentPreset: 'cordis', prompt: ctx.locale.bind('entryCustomization')('createPrompt.sidebar'), whenDraftExists: 'append' })) }, h(Icon, { name: 'plus' }), '创建你的插件'))
-          : h('div', { className: 'dsc-secondary-nav' }, pageRows.map(row => h('button', { key: row.id, type: 'button', className: 'dsc-secondary-item' + (row.id === panel.activePanelId ? ' is-active' : ''), 'aria-current': row.id === panel.activePanelId ? 'page' : undefined, onClick: () => pick(row.id) }, h(Icon, { name: category === 'tasks' ? 'tasks' : row.id === SKILLS_PANEL_ID ? 'skill' : 'plugins' }), row.label)))));
+          onActiveOrders: receiveActiveOrders
+        })));
     return h(React.Fragment, null, h('span', { ref: marker, 'aria-hidden': true }), createPortal(shell, document.body), viewMenuPanel,
+      shown && moreOpen && nav.hasMore && h(SidebarMoreMenu, {
+        id: MORE_MENU_ID, anchor: moreAnchor, sideAlignRef: sidebarRef,
+        activePanelId: nav.activePanelId,
+        rows: nav.moreRows.map(row => ({
+          ...row,
+          skills: row.id === SKILLS_PANEL_ID,
+          pinnable: nav.canPin && row.id !== 'plugins' && row.id !== SKILLS_PANEL_ID
+        })),
+        hasCustomization: nav.hasCustomization,
+        onClose: () => setMoreOpen(false),
+        onSelect: id => { setMoreOpen(false); pick(id); },
+        onPin: (id, pinned) => run(() => sidebar.pins.setPinned(id, pinned)),
+        onBrowsePlugins: () => { setMoreOpen(false); moreAction(() => ctx.pluginNavigation.openList()); },
+        onCreatePlugin: () => { setMoreOpen(false); moreAction(() => ctx.uiWorkspace.startSession(undefined, {
+          agentPreset: 'cordis',
+          prompt: ctx.locale.bind('entryCustomization')('createPrompt.sidebar'),
+          whenDraftExists: 'append'
+        })); },
+        renderFactorySlot
+      }),
       searchVisible && h(SidebarSearchWindow, {
         ctx, id: searchWindowId, archivedFilter, archive, onClose: clearSearch,
-        onNavigate: () => { clearSearch(); sidebar.hide(); }
+        onNavigate: clearSearch
       }),
       inboxOpen && h(NotificationPanelSeat, {
         ctx, source: notifications, store: notifications.store,
@@ -1033,7 +814,6 @@ function makeSidebarChrome(ctx, sidebar, archive, archiveFallback, notifications
 }
 
 function makeShellChrome(ctx, sidebar) {
-  const Navigation = makeNavigationRail(ctx, sidebar);
   const Toggle = makeSidebarToggle(ctx);
   return function ShellChrome() {
     const marker = useRef(null);
@@ -1067,7 +847,7 @@ function makeShellChrome(ctx, sidebar) {
         });
       };
     }, []);
-    return h(React.Fragment, null, h('span', { ref: marker, hidden: true }), h(Navigation), h(Toggle));
+    return h(React.Fragment, null, h('span', { ref: marker, hidden: true }), h(SidebarPinContextMenu, { sidebar }), h(Toggle));
   };
 }
 
@@ -1090,13 +870,13 @@ const VIEW_ROW_NARROW = 640; // 与 header.css 的容器查询阈值一致
 
 // 行宽决定宿主渲染几个视图；胶囊最大宽度决定它实际能占多少。
 // 两者分开后，宿主不会因为固定 120px 预算把本可放下的视图提前收进四格菜单。
-function viewRowPlan({ contentWidth, actionsWidth, narrow, summaryWidth = 0 }) {
+function viewRowPlan({ contentWidth, actionsWidth, narrow, panelEntryWidth = 0 }) {
   if (!(contentWidth > 0)) return null;
   const used = Number.isFinite(actionsWidth) ? Math.max(0, actionsWidth) : 0;
-  const summaryReserve = Number.isFinite(summaryWidth) ? Math.max(0, summaryWidth) : 0;
-  const available = Math.max(0, contentWidth - used - VIEW_ROW_GAP - summaryReserve);
+  const entryReserve = Number.isFinite(panelEntryWidth) ? Math.max(0, panelEntryWidth) : 0;
+  const available = Math.max(0, contentWidth - used - VIEW_ROW_GAP - entryReserve);
   if (narrow || available < VIEW_ROW_MIN_INLINE) {
-    return { mode: 'stacked', width: contentWidth, capsule: summaryReserve ? Math.max(0, contentWidth - VIEW_MORE_RESERVE - summaryReserve) : null };
+    return { mode: 'stacked', width: contentWidth, capsule: entryReserve ? Math.max(0, contentWidth - VIEW_MORE_RESERVE - entryReserve) : null };
   }
   return {
     mode: 'inline',
@@ -1232,6 +1012,8 @@ function createConversationHeaderPresenter({ header, window: win, document: doc,
     const paddingRight = parseFloat(headerStyle.paddingRight) || 0;
     const contentLeft = (headerRect.left || 0) + borderLeft + paddingLeft;
     const contentWidth = Math.max(0, (header.clientWidth || headerRect.width || 0) - paddingLeft - paddingRight);
+    if (header.querySelector(':scope > [data-conversation-header-leading]')) mark(header, 'data-dsc-header-has-leading');
+    else unmark(header, 'data-dsc-header-has-leading');
     const corner = header.querySelector('[data-conversation-header-corner]');
     const row = corner?.parentElement;
     const tabs = header.querySelector('[data-conversation-tabs]');
@@ -1262,16 +1044,16 @@ function createConversationHeaderPresenter({ header, window: win, document: doc,
       }
       // 行宽放到内容宽让宿主尽量多渲染；胶囊用实际剩余空间收缩，避免提前收进四格。
       if (tabsRow) {
-        const summary = [...tabsRow.children].find(node => node.hasAttribute('data-dsc-session-summary-trigger'));
-        const buttonWidth = summary?.getBoundingClientRect().width || 0;
-        const summaryWidth = buttonWidth > 0 ? buttonWidth + (parseFloat(getStyle(tabsRow).columnGap) || 6) : 0;
+        const panelEntry = [...tabsRow.children].find(node => node.hasAttribute('data-dsc-session-panel-trigger'));
+        const buttonWidth = panelEntry?.getBoundingClientRect().width || 0;
+        const panelEntryWidth = buttonWidth > 0 ? buttonWidth + (parseFloat(getStyle(tabsRow).columnGap) || 6) : 0;
         const plan = viewRowPlan({
           contentWidth,
           actionsWidth: actions ? Math.max(0, usedRight(actions) - contentLeft) : 0,
           narrow: contentWidth <= VIEW_ROW_NARROW,
-          summaryWidth
+          panelEntryWidth
         });
-        observe(summary);
+        observe(panelEntry);
         if (plan?.mode === 'inline') {
           unmark(header, 'data-dsc-header-views-own-row');
           applyProperty(tabsRow, '--dsc-view-row-width', Math.round(plan.width) + 'px');
@@ -1478,7 +1260,6 @@ function createFooterActionPresenter({ document: doc, window: win, readEntries, 
   const attributes = new Map();
   const properties = new Map();
   const tabIndexes = new Map();
-  const clearMarked = new Map();
   let rootElement = null;
   let disposed = false;
   const rememberAttribute = (node, name) => {
@@ -1502,16 +1283,6 @@ function createFooterActionPresenter({ document: doc, window: win, readEntries, 
     rememberProperty(node, name);
     if (node.style.getPropertyValue(name) !== value) node.style.setProperty(name, value);
   };
-  const restoreProperty = (node, name) => {
-    const saved = properties.get(node);
-    if (!saved || !saved.has(name)) return;
-    const [value, priority] = saved.get(name);
-    if (node.isConnected && node.style) {
-      if (value) node.style.setProperty(name, value, priority); else node.style.removeProperty(name);
-    }
-    saved.delete(name);
-    if (saved.size === 0) properties.delete(node);
-  };
   const unmark = (node, name) => {
     const saved = attributes.get(node);
     if (saved && saved.has(name)) {
@@ -1521,43 +1292,6 @@ function createFooterActionPresenter({ document: doc, window: win, readEntries, 
       }
       saved.delete(name);
       if (saved.size === 0) attributes.delete(node);
-    }
-    clearMarked.delete(node);
-  };
-  // 分组落在宿主侧栏列层叠上下文内、低于自有 rail；菜单打开期间只让 rail 与分组
-  // 竖向重叠的区段放行点击，其余 rail 面积由透明命中层继续阻挡，重叠的 rail 图标临时隐藏。
-  const syncClear = (plan, host) => {
-    const rail = doc && typeof doc.querySelector === 'function' ? doc.querySelector('.dsc-independent-rail') : null;
-    const next = new Map();
-    let clearTop = null;
-    if (rail && typeof rail.getBoundingClientRect === 'function' && typeof host.getBoundingClientRect === 'function') {
-      const railRect = rail.getBoundingClientRect();
-      const hostRect = host.getBoundingClientRect();
-      const horizontal = plan.left < railRect.right && plan.left + plan.width > railRect.left;
-      const vertical = hostRect.bottom > railRect.top && hostRect.top < railRect.bottom;
-      if (horizontal && vertical) {
-        clearTop = Math.max(0, Math.min(railRect.height, Math.round(hostRect.top - railRect.top)));
-        next.set(rail, 'data-dsc-app-footer-clear');
-        if (typeof rail.querySelectorAll === 'function') {
-          for (const item of rail.querySelectorAll('.dsc-rail__item')) {
-            const box = typeof item.getBoundingClientRect === 'function' ? item.getBoundingClientRect() : null;
-            if (box && box.bottom > hostRect.top && box.top < hostRect.bottom) next.set(item, 'data-dsc-app-footer-clear-item');
-          }
-        }
-      }
-    }
-    for (const [node, marker] of [...clearMarked]) {
-      if (next.get(node) === marker) continue;
-      unmark(node, marker);
-      if (marker === 'data-dsc-app-footer-clear') restoreProperty(node, '--dsc-app-footer-clear-top');
-    }
-    for (const [node, marker] of next) {
-      if (clearMarked.get(node) !== marker) { mark(node, marker); clearMarked.set(node, marker); }
-    }
-    if (clearTop !== null) {
-      for (const [node, marker] of next) {
-        if (marker === 'data-dsc-app-footer-clear') applyProperty(node, '--dsc-app-footer-clear-top', clearTop + 'px');
-      }
     }
   };
   const publishRoot = node => {
@@ -1583,7 +1317,6 @@ function createFooterActionPresenter({ document: doc, window: win, readEntries, 
     properties.clear();
     for (const [node, value] of tabIndexes) if (node.isConnected) node.tabIndex = value;
     tabIndexes.clear();
-    clearMarked.clear();
     publishRoot(null);
   };
   const sync = () => {
@@ -1619,7 +1352,6 @@ function createFooterActionPresenter({ document: doc, window: win, readEntries, 
         if (node.tabIndex !== -1) node.tabIndex = -1;
       }
     }
-    syncClear(plan, host);
     publishRoot(host);
   };
   return {

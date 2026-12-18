@@ -228,7 +228,7 @@ test('composer width axis and active row styles ship in the generated bundle', a
   assert.doesNotMatch(css, /\.dsc-project\[data-contains-current\][^{]*svg[^{]*\{[^}]*--cx-accent-soft/);
   assert.doesNotMatch(css, /\.dsc-project\[data-contains-current\][^{]*\.dsc-project-main[^{]*\{[^}]*font-weight/);
   assert.match(css, /\.dsc-tree-actions\s*\{[^}]*display:\s*flex/);
-  assert.match(css, /aria-label="回到底部"/);
+  assert.match(css, /\[data-dsc-back-to-bottom-slot\]/);
   assert.match(css, /--dsc-composer-visual-width/);
   assert.match(css, /\[data-session-drop-before\]/);
   assert.match(css, /\.dsc-view-option/);
@@ -360,7 +360,6 @@ test('owned overlays keep independent menu, editor, dialog, tooltip and notice e
   assert.match(css, /\.dsc-ui\.dsc-permission-dialog\s*\{[^}]*max-height:[^}]*box-shadow:[^}]*var\(--cx-shadow-2xl\)/);
   assert.match(skills, /\.dsc-skills-dialog\s*\{[^}]*box-shadow:[^}]*var\(--cx-shadow-2xl,/);
   assert.match(css, /\.dsc-row-tooltip\s*\{[^}]*box-shadow:\s*var\(--cx-shadow-md\)/);
-  assert.match(css, /\.dsc-rail__item::after\s*\{[^}]*box-shadow:\s*var\(--cx-shadow-md,/);
   assert.match(navigation, /\.dsc-nav-tooltip\s*\{[^}]*box-shadow:\s*var\(--cx-shadow-md,/);
   assert.match(css, /\.dsc-ui\.dsc-archive-notice\s*\{[^}]*box-shadow:[^}]*var\(--cx-shadow-lg\)/);
   assert.match(annotations, /\.dsc-ia-menu\s*\{[^}]*z-index:\s*9;[^}]*padding:\s*6px;[^}]*box-shadow:\s*var\(--cx-elevation-menu,/);
@@ -368,18 +367,27 @@ test('owned overlays keep independent menu, editor, dialog, tooltip and notice e
   assert.match(annotations, /\.dsc-ia-text-editor\s*\{[^}]*width:\s*240px;[^}]*box-shadow:[^}]*var\(--cx-shadow-xl,/);
 });
 
-test('docked sidebar and Windows caption share a shell-only fill with the rail', async () => {
+test('docked sidebar and Windows caption share a shell-only fill', async () => {
   const bundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
   const cssMatch = bundle.match(/\bconst\s+CSS_TEXT\s*=\s*("(?:\\.|[^"\\])*")\s*;/);
   assert.ok(cssMatch, 'CSS_TEXT literal must exist');
   const css = JSON.parse(cssMatch[1]);
   assert.match(css, /body\[data-dsh-codex-style\]\[data-dsc-color-scheme="light"\]\s*\{[^}]*--dsc-docked-shell-fill:\s*#f9f8fb/);
-  assert.match(css, /\[data-dsh-codex-chrome\] \.dsc-independent-rail\s*\{[^}]*background:\s*var\(--dsc-docked-shell-fill,/);
   assert.match(css, /\[data-dsh-codex-chrome\] \.dsc-sidebar-shell\[data-mode=docked\] > \.dsc-sidebar\s*\{[^}]*background:\s*var\(--dsc-docked-shell-fill,/);
   assert.match(css, /\[data-windows-titlebar\][^{]*\[data-dsc-frame\]::before[^{]*\{[^}]*background-color:\s*var\(--dsc-docked-shell-fill,/);
   assert.match(css, /span\[style\*="background-color: var\(--dsw-specific-sidebar-fill\)"\][^{]*\{[^}]*--dsw-specific-sidebar-fill:\s*var\(--dsc-docked-shell-fill\)/);
-  assert.doesNotMatch(css, /\.dsc-sidebar-shell\[data-mode=floating\] > \.dsc-sidebar\s*\{[^}]*--dsc-docked-shell-fill/);
   assert.doesNotMatch(bundle, /'--dsw-specific-sidebar-fill':\s*'#f9f8fb'/, 'the global token still feeds the right-panel trajectory and schedule notice');
+});
+
+test('sidebar primary navigation and More popup use Codex layout', async () => {
+  const bundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
+  const css = JSON.parse(bundle.match(/\bconst\s+CSS_TEXT\s*=\s*("(?:\\.|[^"\\])*")\s*;/)[1]);
+  assert.doesNotMatch(css, /\.dsc-independent-rail|\.dsc-secondary-nav|\.dsc-more-page/);
+  assert.match(css, /\.dsc-sidebar-primary\s*\{[^}]*display:\s*flex/);
+  assert.match(css, /\.dsc-sidebar :is\(\.dsc-new-chat, \.dsc-sidebar-row\)\s*\{[^}]*height:\s*32px/);
+  assert.match(css, /\.dsc-menu\.dsc-sidebar-secondary-menu\s*\{[^}]*padding:\s*8px/);
+  assert.match(css, /\.dsc-sidebar-secondary-menu__item\s*\{[^}]*gap:\s*10px[^}]*height:\s*36px/);
+  assert.match(css, /\.dsc-sidebar-secondary-menu__pin\s*\{[^}]*width:\s*28px/);
 });
 
 test('composer context preview keeps its own palette and only marked dock readings are hidden', async () => {
@@ -398,13 +406,13 @@ test('hero composer context strip and card styles ship in the generated bundle',
   assert.ok(cssMatch, 'CSS_TEXT literal must exist');
   const css = JSON.parse(cssMatch[1]);
 
-  const strip = css.match(/\[data-dsc-hero-workspace-row\]:has\(\[data-dsc-composer-context\]\)\s*\{([^}]*)\}/)?.[1];
+  const strip = css.match(/\[data-dsc-hero-workspace-row\]\[data-dsc-hero-has-context\]\s*\{([^}]*)\}/)?.[1];
   assert.ok(strip, 'gray background must live on the hero row');
   assert.match(strip, /background:\s*var\(--dsc-hero-strip-fill,\s*var\(--cx-dock-surface\)\)/);
   assert.match(strip, /width:\s*max\(0px,\s*calc\(min\(calc\(100% - 32px\),\s*var\(--dsh-composer-card-max-width\)\) - 24px\)\)/);
   assert.match(strip, /height:\s*40px[^}]*margin:\s*0 auto -2px[^}]*padding:\s*0 12px/);
   assert.match(strip, /border-radius:\s*var\(--cx-radius-2xl\)\s+var\(--cx-radius-2xl\)\s+0 0/);
-  const enhancedStrip = css.match(/@supports \(corner-shape: superellipse\(1\.5\)\)\s*\{[^{}]*\[data-dsc-hero-workspace-row\]:has\(\[data-dsc-composer-context\]\)\s*\{([^}]*)\}/)?.[1];
+  const enhancedStrip = css.match(/@supports \(corner-shape: superellipse\(1\.5\)\)\s*\{[^{}]*\[data-dsc-hero-workspace-row\]\[data-dsc-hero-has-context\]\s*\{([^}]*)\}/)?.[1];
   assert.ok(enhancedStrip, 'the hero strip gets its own enhanced radius rule');
   assert.match(enhancedStrip, /border-radius:\s*calc\(var\(--cx-radius-2xl\)\s*\*\s*1\.25\)\s+calc\(var\(--cx-radius-2xl\)\s*\*\s*1\.25\)\s+0 0/);
   assert.match(enhancedStrip, /corner-shape:\s*superellipse\(1\.5\)/);
@@ -413,8 +421,8 @@ test('hero composer context strip and card styles ship in the generated bundle',
   assert.match(css, /\[data-dsc-hero-workspace-row\] \[data-dsc-hero-more-panel\]\s*\{[^}]*position:\s*fixed[^}]*width:\s*min\(260px,[^}]*box-shadow:/);
   assert.match(css, /\[data-dsc-hero-more-panel\][^{]*input\[type="checkbox"\]\s*\{[^}]*appearance:\s*none[^}]*width:\s*28px/);
   assert.match(css, /\[data-dsc-hero-more-panel\][^{]*input\[type="checkbox"\]:checked\s*\{/);
-  assert.match(css, /\[data-dsc-hero-workspace-row\]:has\(\[data-dsc-composer-context\]\)\s*\[data-dsc-hero-workspace-trigger\]\s*\{[^}]*display:\s*none/);
-  assert.match(css, /\[data-dsc-hero-workspace-row\]:has\(\[data-dsc-composer-context\]\)\s*\[data-slot="conversation\.hero\.agentPreset"\]\s*\{[^}]*display:\s*inline-flex/);
+  assert.match(css, /\[data-dsc-hero-workspace-row\]\[data-dsc-hero-has-context\]\s*\[data-dsc-hero-workspace-trigger\]\s*\{[^}]*display:\s*none/);
+  assert.match(css, /\[data-dsc-hero-workspace-row\]\[data-dsc-hero-has-context\]\s*\[data-slot="conversation\.hero\.agentPreset"\]\s*\{[^}]*display:\s*inline-flex/);
   assert.doesNotMatch(css, /\[data-slot="conversation\.hero\.agentPreset"\]\s*\{[^}]*display:\s*none/);
   assert.match(css, /\.dsc-composer-context\s*\{[^}]*background:\s*transparent/);
   assert.match(css, /\.dsc-composer-context\s*\{[^}]*min-height:\s*28px/);
@@ -473,7 +481,6 @@ test('primary controls, hover icons, and header title ship in the generated bund
   // Large Codex icon surfaces use the 1.25rem-equivalent token; small icons keep their own sizes.
   assert.match(css, /--cx-icon-lg:\s*20px/);
   assert.match(css, /\.dsc-icon-button > svg\s*\{[^}]*width:\s*16px[^}]*height:\s*16px/);
-  assert.match(css, /\[data-dsc-extension-glyph\] svg\s*\{[^}]*width:\s*var\(--cx-icon-lg,\s*20px\)[^}]*height:\s*var\(--cx-icon-lg,\s*20px\)/);
 
   // Title row keeps only the folder mark + title; actions and views share row 2.
   assert.match(headerCss, /grid-template-columns:\s*auto\s+minmax\(0,\s*1fr\)\s+120px\s+28px/);
@@ -594,10 +601,22 @@ test('Codex queue visual rules are isolated', async () => {
   }
 });
 
+test('native Session Panel is Codex-themed only through stable host attributes', async () => {
+  const bundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
+  const css = JSON.parse(bundle.match(/\bconst\s+CSS_TEXT\s*=\s*("(?:\\.|[^"\\])*")\s*;/)[1]);
+  assert.match(css, /body\[data-dsh-codex-style\] \[data-session-panel\]\s*\{[^}]*background:\s*var\(--cx-popover-fill\)/);
+  assert.match(css, /body\[data-dsh-codex-style\] \[data-session-panel\]\s*\{[^}]*border-radius:\s*var\(--cx-radius-2xl\)/);
+  assert.match(css, /\[data-session-panel\] \[data-section-collapse\]\s*\{[^}]*color:\s*var\(--cx-text-3\)/);
+  assert.match(css, /\[data-session-panel\] :is\(\[data-session-panel-row\], \[data-activity-row\]\)\s*\{[^}]*min-height:\s*30px/);
+  assert.match(css, /\[data-session-panel-row="fold"\]\s*\{[^}]*font:\s*500 12px\/16px/);
+  assert.match(css, /\[data-session-panel\]\s*\{[^}]*--dsw-alias-bg-module-platform:\s*color-mix\(/);
+  assert.doesNotMatch(css, /\[data-session-panel\][^{}]*\{[^}]*(?:--panel-clear|--panel-edge|--panel-min-width|\bwidth:\s*\d+px|\bmax-height:)/);
+});
+
 test('static animation parity contract covers the shipped light/dark CSS baseline', async () => {
   const cssFiles = [
     'src/style.css', 'src/body.css', 'src/header.css', 'src/navigation.css',
-    'src/session-summary.css', 'src/skills.css', 'src/image-annotations.css',
+    'src/skills.css', 'src/image-annotations.css',
     'src/image-annotations-integration.css'
   ];
   const css = (await Promise.all(cssFiles.map(file => readFile(new URL(`../${file}`, import.meta.url), 'utf8')))).join('\n');

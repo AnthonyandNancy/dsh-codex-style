@@ -73,7 +73,7 @@ body[data-dsc-codex-body][data-dsh-codex-style] [data-chat-flow-kind="command"] 
 }
 body[data-dsc-codex-body] [data-chat-flow-kind="model-retry"] > [data-slot="conversation.chat.node"] > details > summary,
 body[data-dsc-codex-body] [data-chat-flow-kind="model-retry"] > [data-slot="conversation.chat.node"] > [data-retry-row][data-inspect-scope] > div > [data-disclosure-header] > [data-disclosure-row],
-body[data-dsc-codex-body] :is([data-chat-flow-kind="compaction"], [data-chat-flow-kind="manual-compaction"]) button:has([data-compaction-icon="context"]) {
+body[data-dsc-codex-body] :is([data-chat-flow-kind="compaction"], [data-chat-flow-kind="manual-compaction"]) button[data-dsc-compaction-context] {
   min-height: calc(36px + var(--dsh-content-font-delta, 0px));
 }
 body[data-dsc-codex-body] [data-workflow-run][data-run-status],
@@ -95,13 +95,15 @@ body[data-dsc-codex-body] .dsc-body-turn__label:is(:hover, :focus-visible) svg {
 body[data-dsc-codex-body] .dsc-body-turn__label[aria-expanded="true"] svg { transform: rotate(180deg); }
 body[data-dsc-codex-body] .dsc-body-turn__divider { height: 1px; background: #ffffff12; margin-top: 9px; }
 /* 没有真实回合头时保留底部状态，避免连接/加载阶段丢失运行提示。 */
-body[data-dsc-codex-body] :is([data-chat-flow], [data-slot="conversation.chat.flow"]):has(.dsc-body-turn[data-dsc-body-running]) > [data-chat-running] { display: none; }
+body[data-dsc-codex-body] :is([data-chat-flow], [data-slot="conversation.chat.flow"])[data-dsc-body-flow-running][data-dsc-body-flow-running] > [data-chat-running] { display: none; }
+body[data-dsc-codex-body] [data-chat-turn][data-chat-flow-kind="turn-process"] ~ [data-chat-turn][data-chat-flow-kind="assistant-step"]:not([data-chat-group-part="reasoning"])[data-dsc-turn-reply-hidden][data-dsc-turn-reply-hidden],
+body[data-dsc-codex-body] [data-chat-turn][data-chat-flow-kind="turn-process"] ~ [data-chat-turn][data-chat-flow-kind="assistant-step"]:not([data-chat-group-part="reasoning"])[data-dsc-turn-reply-hidden][data-dsc-turn-reply-hidden][data-dsc-turn-reply-earlier][data-dsc-turn-reply-earlier][data-dsc-turn-reply-earlier] { display: none; }
 /* 运行中的思考组头只显示插件的“正在思考”和宿主实时摘要。
    宿主把标签和摘要渲染在同一个文本节点里，脚本把摘要拆到属性；
    原文本仍保留在 DOM，供无障碍和脚本未启用时回退。 */
-body[data-dsc-codex-body] [data-process-activity="thinking"]:has(> [data-shimmer]) > [data-shimmer] { position: relative; max-width: 100%; min-width: 0; }
-body[data-dsc-codex-body] [data-process-activity="thinking"]:has(> [data-shimmer]) > [data-shimmer] > :first-child { min-width: 0; max-width: 100%; }
-body[data-dsc-codex-body] [data-process-activity="thinking"]:has(> [data-shimmer]) > [data-shimmer] > :first-child > :first-child[data-dsc-body-thinking-detail] {
+body[data-dsc-codex-body] [data-process-activity="thinking"][data-process-activity] > [data-shimmer] { position: relative; max-width: 100%; min-width: 0; }
+body[data-dsc-codex-body] [data-process-activity="thinking"][data-process-activity] > [data-shimmer] > :first-child { min-width: 0; max-width: 100%; }
+body[data-dsc-codex-body] [data-process-activity="thinking"][data-process-activity] > [data-shimmer] > :first-child > :first-child[data-dsc-body-thinking-detail] {
   display: inline-block;
   max-width: 100%;
   min-width: 0;
@@ -111,7 +113,7 @@ body[data-dsc-codex-body] [data-process-activity="thinking"]:has(> [data-shimmer
   font-size: 0;
   line-height: 0;
 }
-body[data-dsc-codex-body] [data-process-activity="thinking"]:has(> [data-shimmer]) > [data-shimmer] > :first-child > :first-child[data-dsc-body-thinking-detail]::before {
+body[data-dsc-codex-body] [data-process-activity="thinking"][data-process-activity] > [data-shimmer] > :first-child > :first-child[data-dsc-body-thinking-detail]::before {
   content: '正在思考' attr(data-dsc-body-thinking-detail);
   display: inline-block;
   max-width: 100%;
@@ -127,7 +129,7 @@ body[data-dsc-codex-body] [data-process-activity="thinking"]:has(> [data-shimmer
   font-size: var(--dsh-content-font-size, 14px);
   line-height: calc(24px + var(--dsh-content-font-delta, 0px));
 }
-body[data-dsc-codex-body] [data-process-activity="thinking"]:has(> [data-shimmer] > :first-child > :first-child[data-dsc-body-thinking-detail]) > [data-shimmer] > [aria-hidden="true"] { display: none; }
+body[data-dsc-codex-body] [data-process-activity="thinking"][data-dsc-body-thinking-decorated][data-dsc-body-thinking-decorated][data-dsc-body-thinking-decorated][data-dsc-body-thinking-decorated] > [data-shimmer] > [aria-hidden="true"] { display: none; }
 /* 思考行不显示前导图标；过程组和单条思考都只保留原有文案与流光。 */
 body[data-dsc-codex-body] [data-process-activity="thinking"] [data-step-process-icon],
 body[data-dsc-codex-body] [data-chat-flow] [data-variant="think"] [data-disclosure-row] > :first-child { display: none; }
@@ -141,12 +143,12 @@ body[data-dsc-codex-body] [data-chat-flow] :is([data-variant="bash"], [data-tool
 /* 已完成“已使用…”等 others 行：宿主 GenericCommandCard 完成态为 data-state="ok"。 */
 body[data-dsc-codex-body] [data-chat-flow] :is([data-variant="bash"], [data-variant="edit"], [data-variant="write"], [data-variant="others"])[data-state="ok"] { color: var(--dsc-body-muted); }
 /* 运行中：宿主工具用已有 data-state="running"；活动行退回检测内部 data-shimmer，均为宿主既有属性。 */
-body[data-dsc-codex-body] [data-process-activity]:has([data-shimmer]),
+body[data-dsc-codex-body] [data-process-activity][data-dsc-shimmer-present],
 body[data-dsc-codex-body] [data-chat-flow] :is([data-variant], [data-tool])[data-state="running"],
-body[data-dsc-codex-body] [data-chat-flow] :is([data-variant], [data-tool]):has([data-shimmer]) { color: var(--dsc-body-running); }
+body[data-dsc-codex-body] [data-chat-flow] :is([data-variant], [data-tool])[data-dsc-shimmer-present] { color: var(--dsc-body-running); }
 /* 已完成行悬停/键盘焦点文字转亮；运行行不参与，保持运行灰。 */
-body[data-dsc-codex-body] [data-process-activity]:not([data-state="running"]):not(:has([data-shimmer])):is(:hover, :focus-visible),
-body[data-dsc-codex-body] [data-chat-flow] :is([data-variant], [data-tool]):not([data-state="running"]):not(:has([data-shimmer])):is(:hover, :focus-visible) { color: var(--dsc-body-shimmer); }
+body[data-dsc-codex-body] [data-process-activity]:not([data-state="running"]):not([data-dsc-shimmer-present]):is(:hover, :focus-visible),
+body[data-dsc-codex-body] [data-chat-flow] :is([data-variant], [data-tool]):not([data-state="running"]):not([data-dsc-shimmer-present]):is(:hover, :focus-visible) { color: var(--dsc-body-shimmer); }
 body[data-dsc-codex-body] [data-process-activity] { width: fit-content; max-width: 100%; gap: 7px; text-align: left; }
 body[data-dsc-codex-body] [data-process-activity] > span:first-child { display: contents; }
 body[data-dsc-codex-body] [data-step-process-icon],
@@ -185,8 +187,8 @@ body[data-dsc-codex-body] [data-chat-flow] :is([data-tool], [data-variant="think
 body[data-dsc-codex-body] [data-chat-flow] :is([data-sample="bash"] [data-disclosure-row][data-expandable], [data-sample="bash"][data-expandable]) { position: relative; padding-right: 18px; }
 body[data-dsc-codex-body] [data-chat-flow] :is([data-tool], [data-variant="think"]) [data-disclosure-row][data-expandable]::after,
 body[data-dsc-codex-body] [data-chat-flow] :is([data-sample="bash"] [data-disclosure-row][data-expandable], [data-sample="bash"][data-expandable])::after { content: ''; position: absolute; right: 3px; top: 8px; width: 5px; height: 5px; border-right: 1px solid currentColor; border-bottom: 1px solid currentColor; transform: rotate(45deg); opacity: 0; transition: transform 160ms ease, opacity 120ms ease; }
-body[data-dsc-codex-body] [data-chat-flow] :is([data-tool], [data-variant="think"]) [data-disclosure-row][data-expandable]:is(:hover, :focus-visible, :has(:focus-visible))::after,
-body[data-dsc-codex-body] [data-chat-flow] :is([data-sample="bash"] [data-disclosure-row][data-expandable], [data-sample="bash"][data-expandable]):is(:hover, :focus-visible, :has(:focus-visible))::after { opacity: 1; }
+body[data-dsc-codex-body] [data-chat-flow] :is([data-tool], [data-variant="think"]) [data-disclosure-row][data-expandable]:is(:hover, :focus-visible, [data-dsc-keyboard-focus])::after,
+body[data-dsc-codex-body] [data-chat-flow] :is([data-sample="bash"] [data-disclosure-row][data-expandable], [data-sample="bash"][data-expandable]):is(:hover, :focus-visible, [data-dsc-keyboard-focus])::after { opacity: 1; }
 body[data-dsc-codex-body] [data-chat-flow] :is([data-tool], [data-variant="think"]) [data-disclosure-row][data-expandable][aria-expanded="true"]::after,
 body[data-dsc-codex-body] [data-chat-flow] :is([data-sample="bash"] [data-disclosure-row][data-expandable][aria-expanded="true"], [data-sample="bash"][data-expandable][aria-expanded="true"])::after { transform: rotate(225deg); }
 /* 沿用原生 TextShimmer 的无障碍隐藏副本，只重设灰色高光的扫过方式。 */
@@ -303,7 +305,7 @@ body[data-dsc-codex-body] .dsc-body-message-fold-toggle:focus-visible {
 }
 @media (prefers-reduced-motion: reduce) {
   body[data-dsc-codex-body] [data-chat-flow] [data-shimmer] > [aria-hidden="true"] { display: none; }
-  body[data-dsc-codex-body] [data-process-activity="thinking"]:has(> [data-shimmer]) > [data-shimmer] > :first-child > :first-child[data-dsc-body-thinking-detail]::before {
+  body[data-dsc-codex-body] [data-process-activity="thinking"][data-process-activity] > [data-shimmer] > :first-child > :first-child[data-dsc-body-thinking-detail]::before {
     animation: none !important;
     color: var(--dsc-body-running) !important;
     background: none !important;
@@ -351,23 +353,28 @@ body[data-dsh-codex-style][data-dsc-codex-body]
 }
 body[data-dsh-codex-style][data-dsc-codex-body]
   [data-slot="main.conversation"] > [data-phase="active"] > [data-conversation-content][data-content-phase="active"]
-  :is([data-message-bubble], [data-chat-group-part="response"] .md-code-block:has(> [data-code-block-content]):has(> * > [data-code-block-banner])):not([data-conversation-content] [data-conversation-content] *) {
+  :is([data-message-bubble], [data-chat-group-part="response"] .md-code-block[data-dsc-code-block-content][data-dsc-code-block-banner]):not([data-conversation-content] [data-conversation-content] *) {
   border-radius: var(--dsc-conversation-card-radius);
 }
 body[data-dsh-codex-style][data-dsc-codex-body]
   [data-slot="main.conversation"] > [data-phase="active"] > [data-slot-factory="conversation.content"]
   > [data-conversation-content][data-content-phase="active"]
-  :is([data-message-bubble], [data-chat-group-part="response"] .md-code-block:has(> [data-code-block-content]):has(> * > [data-code-block-banner])):not([data-conversation-content] [data-conversation-content] *) {
+  :is([data-message-bubble], [data-chat-group-part="response"] .md-code-block[data-dsc-code-block-content][data-dsc-code-block-banner]):not([data-conversation-content] [data-conversation-content] *) {
   border-radius: var(--dsc-conversation-card-radius);
 }
 body[data-dsh-codex-style][data-dsc-codex-body]
   [data-slot="main.conversation"] > [data-phase="active"] > [data-conversation-content][data-content-phase="active"]
-  [data-chat-group-part="response"] .md-code-block:has(> [data-code-block-content]):has(> * > [data-code-block-banner]):not([data-conversation-content] [data-conversation-content] *) {
+  [data-chat-group-part="response"] .md-code-block[data-dsc-code-block-content][data-dsc-code-block-banner]:not([data-conversation-content] [data-conversation-content] *) {
   --dsl-code-block-border-radius: var(--dsc-conversation-card-radius);
 }
 body[data-dsh-codex-style][data-dsc-codex-body]
   [data-slot="main.conversation"] > [data-phase="active"] > [data-slot-factory="conversation.content"]
   > [data-conversation-content][data-content-phase="active"]
-  [data-chat-group-part="response"] .md-code-block:has(> [data-code-block-content]):has(> * > [data-code-block-banner]):not([data-conversation-content] [data-conversation-content] *) {
+  [data-chat-group-part="response"] .md-code-block[data-dsc-code-block-content][data-dsc-code-block-banner]:not([data-conversation-content] [data-conversation-content] *) {
   --dsl-code-block-border-radius: var(--dsc-conversation-card-radius);
+}
+
+/* 只跳过已完成真实布局的离屏行；未标记、流式、折叠和活动行仍按正常流布局。 */
+body[data-dsc-codex-body] [data-chat-flow-kind][data-dsc-chat-laid-out] {
+  content-visibility: auto;
 }

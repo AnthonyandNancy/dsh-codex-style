@@ -85,13 +85,21 @@ test('notifications host registers one cancelable stream and three mutations', a
   ]);
 });
 
-test('host window signatures: generated CSS includes the complete scoped override', async () => {
+test('host window signatures: generated CSS exposes the complete scoped override separately', async () => {
   const css = await readFile(new URL('../src/host-windows.css', import.meta.url), 'utf8');
   const bundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
-  const prefix = '    const CSS_TEXT = ';
+  const prefix = '    const HOST_WINDOWS_CSS_TEXT = ';
   const line = bundle.split(String.fromCharCode(10)).find(line => line.startsWith(prefix));
-  assert.ok(line && line.trimEnd().endsWith(';'), 'the generated bundle includes CSS_TEXT');
-  assert.ok(JSON.parse(line.trimEnd().slice(prefix.length, -1)).replace(/\r\n/g, '\n').endsWith('\n' + css.replace(/\r\n/g, '\n')));
+  assert.ok(line && line.trimEnd().endsWith(';'), 'the generated bundle includes HOST_WINDOWS_CSS_TEXT');
+  assert.equal(
+    JSON.parse(line.trimEnd().slice(prefix.length, -1)).replace(/\r\n/g, '\n'),
+    css.replace(/\r\n/g, '\n')
+  );
+  const mainPrefix = '    const CSS_TEXT = ';
+  const mainLine = bundle.split(String.fromCharCode(10)).find(line => line.startsWith(mainPrefix));
+  assert.ok(mainLine && mainLine.trimEnd().endsWith(';'), 'the generated bundle includes CSS_TEXT');
+  assert.ok(!JSON.parse(mainLine.trimEnd().slice(mainPrefix.length, -1)).includes('data-dsc-host-windows="0.3.0-rc.2"'),
+    'host-windows.css must not be bundled into the main CSS_TEXT');
 });
 
 async function openInstalledHost(t, archivePath) {
@@ -256,7 +264,7 @@ test('host window signatures: CSS keeps exact verified structures and consumer s
 });
 
 test('host window signatures: hero menu retains direct relationships and restore path', async () => {
-  const chrome = await readFile(new URL('../src/chrome.js', import.meta.url), 'utf8');
+  const chrome = (await readFile(new URL('../src/chrome.js', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
   const menu = sourceSection(chrome, 'function findHeroWorkspaceMenu(', '\nfunction makeHeroWorkspace(');
   for (const signature of [
     'Array.from(body.children)', "node.hasAttribute('data-menu-material')", "node.getAttribute('role') === 'menu'",
@@ -458,4 +466,10 @@ test('host window signatures: installed exact CSS classes are bound to package o
     if (!records.has(owner)) records.set(owner, packageRecord(await client(owner), owner));
     assertStyleOwner(records.get(owner), owner, path, classes);
   }
+});
+
+test('host Config projects streamingHighlightReveal as volatile boolean default true', async () => {
+  const source = await readFile(new URL('../src/host.mjs', import.meta.url), 'utf8');
+  assert.match(source, /streamingHighlightReveal\s*=\s*schema\?\.boolean\?\.\(\)\.default\(true\)/);
+  assert.match(source, /streamingHighlightReveal\s*:\s*streamingHighlightReveal\.volatile\(\)/);
 });

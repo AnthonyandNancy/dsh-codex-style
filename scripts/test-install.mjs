@@ -248,7 +248,7 @@ test('anthony package identity agrees across manifest, lock, skin and components
   const names = new Map(insert.map(({ id, name }) => [id, name]));
   assert.equal(names.get('ui-skin-codex-style'), anthonyPackage);
   assert.equal(names.get('codex-style-work-guidelines'), anthonyPackage + '/behavior');
-  for (const suffix of ['navigation', 'image-annotations', 'session-summary']) {
+  for (const suffix of ['navigation', 'image-annotations']) {
     assert.equal(names.get('codex-style-' + suffix), anthonyPackage + '/' + suffix);
   }
 });
@@ -426,8 +426,7 @@ test('bundle exposes no header/body switches, keeps compatibility entries and op
   assert.equal(defaults.get('codex-style-image-annotations').name, manifest.name + '/image-annotations');
   assert.equal(manifest.exports['./image-annotations'], './lib/image-annotations.js');
   assert.equal(manifest.exports['./image-annotations/locale/*.json'], './locale/image-annotations/*.json');
-  assert.equal(defaults.get('codex-style-session-summary').disabled, false);
-  assert.equal(defaults.get('codex-style-session-summary').name, manifest.name + '/session-summary');
+  assert.equal(defaults.has('codex-style-session-summary'), false);
   assert.equal(manifest.exports['./session-summary'], './lib/session-summary.js');
   assert.equal(manifest.exports['./session-summary/locale/*.json'], './locale/session-summary/*.json');
 });

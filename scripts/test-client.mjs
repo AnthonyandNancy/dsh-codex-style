@@ -1238,20 +1238,8 @@ async function presentationFixture(t) {
   };
   const state = () => ({ header: attributes.has('data-dsc-codex-header'), body: attributes.has('data-dsc-codex-body'), navigation: attributes.has('data-dsc-codex-navigation'), headerStore: plugin.fixture.headerPresentation.getSnapshot(), styles: styles.size, slots: entries.size });
   await flush();
-  const summarySlots = () => [...entries].filter(({ options }) =>
-    options.name === 'conversation.session.header.utilities' && options.id === 'codex-style:session-summary');
-  const summaryEntry = () => summarySlots()[0]?.component;
   return {
     ctx, set, stop: () => ctx.fiber.dispose(), state, beforeInventory, events, dictionaries,
-    summarySlotCount: () => summarySlots().length, summaryEntry,
-    summaryDefault: () => summaryEntry()?.({ sessionId: 'a' })?.props.defaultOpen?.getSnapshot(),
-    summaryStyleCount: () => [...styles].filter(style => Object.hasOwn(style.dataset, 'dscSessionSummary')).length,
-    async setSummary({ enabled, fiberPhase }) {
-      inventory = inventory.filter(entry => !entry.moduleName.endsWith('/session-summary'));
-      inventory.push({ moduleName: '@anthony/dsh-codex-style/session-summary', enabled, fiberPhase });
-      await events.get('plugin-manager/changed')(); await flush();
-      for (const fiber of fibers) await fiber.await();
-    },
     reply: fn => { nextReply = fn; }, flush
   };
 }
@@ -1264,7 +1252,7 @@ test('header and body mount before inventory and ignore legacy switches; navigat
     assert.deepEqual(f.state(), {
       header: true, body: true, navigation, headerStore: true,
       styles: 2 + Number(navigation),
-      slots: 1 + Number(navigation)
+      slots: 2 + Number(navigation)
     }, `header=${header}, body=${body}, navigation=${navigation}`);
   }
   await f.stop(); await f.flush();
@@ -1286,1258 +1274,7 @@ test('inventory errors and stale replies leave core effects mounted and optional
   const old = refresh(), latest = refresh();
   replies[1]({ ok: true, value: { entries: [] } }); await latest;
   replies[0]({ ok: true, value: { entries: ['header', 'body', 'navigation'].map(name => ({ moduleName: '@anthony/dsh-codex-style/' + name, enabled: true, fiberPhase: 'active' })) } }); await old; await f.flush();
-  assert.deepEqual(f.state(), { header: true, body: true, navigation: false, headerStore: true, styles: 2, slots: 1 });
-});
-
-test('summary inventory keeps one entry and updates its default without remounting', async t => {
-  const f = await presentationFixture(t);
-  await f.set(true, true, true);
-  assert.equal(f.summarySlotCount(), 0, 'no entry before a successful listing of the component');
-  await f.setSummary({ enabled: false, fiberPhase: null });
-  assert.equal(f.summarySlotCount(), 1, 'a listed but disabled component still supplies the toggle');
-  assert.equal(f.summaryDefault(), false);
-  assert.equal(f.summaryStyleCount(), 1);
-  const entry = f.summaryEntry(), messages = f.dictionaries.get('codexStyleSessionSummary');
-  assert.ok(messages?.zh?.title);
-  assert.ok(messages?.en?.title);
-  assert.equal(messages.zh.changesTurn, undefined);
-  assert.equal(messages.en.changesTurn, undefined);
-  assert.equal(messages.zh.changesFiles, '分支差异 · {count} 个文件');
-  assert.equal(messages.en.changesFiles, 'Branch diff · {count} file(s)');
-  for (const key of ['changes', 'changesFiles', 'changesTruncated', 'changesReturnedTotals',
-    'changeRenamed', 'changeDeleted', 'changeUntracked', 'changeAdded', 'changeModified', 'changePreviousPath',
-    'reviewChange', 'reviewMoreChanges', 'changeReviewUnavailable', 'changeReviewError', 'changeBinary', 'changeOversized',
-    'completedAgentsCount', 'subagentDetails', 'openSubagentDetails', 'unknownGroup', 'showMoreAgents', 'showFewerAgents',
-    'unnamedAttachment']) {
-    assert.ok(messages.zh[key]?.trim(), 'missing zh summary key: ' + key);
-    assert.ok(messages.en[key]?.trim(), 'missing en summary key: ' + key);
-  }
-  for (const fiberPhase of ['loading', 'active']) {
-    await f.setSummary({ enabled: true, fiberPhase });
-    assert.equal(f.summaryDefault(), true, 'only enabled affects the default');
-    assert.equal(f.summaryEntry(), entry);
-    assert.equal(f.summarySlotCount(), 1);
-    assert.equal(f.summaryStyleCount(), 1);
-    assert.equal(f.dictionaries.get('codexStyleSessionSummary'), messages);
-  }
-  assert.equal(f.state().navigation, true);
-  f.reply(() => Promise.resolve({ ok: false, error: { message: 'fixture disconnected' } }));
-  const refresh = f.events.get('plugin-manager/changed');
-  await refresh(); await f.flush();
-  assert.equal(f.summaryEntry(), entry, 'transient errors retain the last successful summary inventory');
-  assert.equal(f.summaryDefault(), true);
-  assert.equal(f.state().navigation, false, 'other optional features keep their error handling');
-
-  const replies = [];
-  f.reply(() => new Promise(resolve => replies.push(resolve)));
-  const old = refresh(), latest = refresh();
-  const summary = enabled => ({ moduleName: '@anthony/dsh-codex-style/session-summary', enabled, fiberPhase: enabled ? 'active' : null });
-  replies[1]({ ok: true, value: { entries: [summary(false)] } }); await latest;
-  replies[0]({ ok: true, value: { entries: [summary(true)] } }); await old; await f.flush();
-  assert.equal(f.summaryDefault(), false, 'a late response cannot overwrite the current default');
-  assert.equal(f.summaryEntry(), entry);
-  f.reply(undefined);
-  await f.set(true, true, false);
-  assert.equal(f.summarySlotCount(), 0);
-  assert.equal(f.summaryStyleCount(), 0);
-  assert.equal(f.dictionaries.size, 0);
-
-  await f.setSummary({ enabled: true, fiberPhase: 'active' });
-  assert.equal(f.summarySlotCount(), 1);
-  assert.notEqual(f.summaryEntry(), entry);
-  await f.stop(); await f.flush();
-  assert.equal(f.summarySlotCount(), 0);
-  assert.equal(f.summaryStyleCount(), 0);
-  assert.equal(f.dictionaries.size, 0);
-  assert.equal(f.events.size, 0);
-});
-
-// Test-only access to the internal adapter in the actual generated client bundle.
-async function summaryForgeReader(globals = {}) {
-  const { readForgeSummaryChanges } = await loadClientExports(
-    "readForgeSummaryChanges: typeof readForgeSummaryChanges === 'function' ? readForgeSummaryChanges : undefined", globals
-  );
-  assert.equal(typeof readForgeSummaryChanges, 'function', 'the shipped client provides the internal Forge branch-diff adapter');
-  return readForgeSummaryChanges;
-}
-
-const summaryForgeResult = (files = [], fields = {}) => ({ ok: true, value: { base: null, omitted: 0, files, ...fields } });
-
-const summaryForgeFile = (fields = {}) => ({
-  path: 'src/a.js', previousPath: null, status: 'modified',
-  binary: false, oversized: false, untracked: false,
-  additions: 4, deletions: 2, hunks: [], layer: 'implementation', digest: 'fixture-digest', ...fields
-});
-
-const summaryPanelFile = (fields = {}) => ({
-  path: 'src/a.js', additions: 4, deletions: 2, binary: false, ...fields
-});
-
-const summaryPanel = ({ linked = false, local, checkout = 'ready', branch = linked ? 'dsh-session-a' : 'main',
-  repository = { forge: 'github', host: 'github.com', owner: 'owner', name: 'factoryHR' } } = {}) => ({
-  directory: linked ? 'D:/repo/.agents/worktrees/session-a' : 'D:/repo',
-  checkout: checkout === 'ready'
-    ? { state: 'ready', checkout: {
-      root: linked ? 'D:/repo/.agents/worktrees/session-a' : 'D:/repo',
-      branch, linked, commit: 'abc1234'
-    } }
-    : { state: checkout },
-  repository,
-  local: local === undefined ? { base: 'origin/main', files: [summaryPanelFile()] } : local
-});
-
-async function summaryPanelAdapter() {
-  const { decodeForgeSummaryPanel, summaryForgePanelSource } = await loadClientExports(
-    "decodeForgeSummaryPanel: typeof decodeForgeSummaryPanel === 'function' ? decodeForgeSummaryPanel : undefined, " +
-    "summaryForgePanelSource: typeof summaryForgePanelSource === 'function' ? summaryForgePanelSource : undefined"
-  );
-  assert.equal(typeof decodeForgeSummaryPanel, 'function', 'the shipped client decodes Forge panel snapshots');
-  assert.equal(typeof summaryForgePanelSource, 'function', 'the shipped client derives the internal checkout source');
-  return { decodeForgeSummaryPanel, summaryForgePanelSource };
-}
-
-test('summary native activity selection and grouping keep stable references', async () => {
-  const { selectSummaryActivityItems, groupSummaryActivityItems } = await loadClientExports(
-    'selectSummaryActivityItems: typeof selectSummaryActivityItems === "function" ? selectSummaryActivityItems : undefined, ' +
-    'groupSummaryActivityItems: typeof groupSummaryActivityItems === "function" ? groupSummaryActivityItems : undefined'
-  );
-  assert.equal(typeof selectSummaryActivityItems, 'function', 'the shipped client exposes the native activity selector');
-  const rows = Object.freeze([{ id: 'child', status: 'running', text: 'Task', time: 10 }]);
-  const current = new Map([['subagents', rows]]);
-  const before = new Map([['a', current], ['b', new Map()]]);
-  const after = new Map([['a', current], ['b', new Map([['subagents', []]])]]);
-  assert.equal(selectSummaryActivityItems(before, 'a', 'subagents'), rows);
-  assert.equal(selectSummaryActivityItems(after, 'a', 'subagents'), rows, 'another session publishing must keep the current array');
-  assert.equal(selectSummaryActivityItems(after, 'missing', 'subagents'), selectSummaryActivityItems(after, 'a', 'jobs'),
-    'every missing selection shares one stable empty array');
-  assert.ok(Object.isFrozen(selectSummaryActivityItems(after, 'missing', 'subagents')));
-
-  assert.equal(typeof groupSummaryActivityItems, 'function');
-  const items = [
-    { id: 'done-old', status: 'done', time: 10 },
-    { id: 'waiting', status: 'waiting', time: 50 },
-    { id: 'done-untimed', status: 'done' },
-    { id: 'running', status: 'running', time: 20 },
-    { id: 'attention', status: 'attention', time: 'just now' },
-    { id: 'failed', status: 'failed', time: 40 },
-    { id: 'canceled', status: 'canceled', time: null },
-    { id: 'inactive', status: 'inactive', time: 5 },
-    { id: 'done-new', status: 'done', time: 30 }
-  ];
-  const grouped = groupSummaryActivityItems(items);
-  assert.deepEqual(Array.from(grouped.ongoing, item => item.id), ['attention', 'running', 'waiting']);
-  assert.deepEqual(Array.from(grouped.settled, item => item.id), ['failed', 'done-new', 'done-old', 'inactive', 'done-untimed', 'canceled']);
-  assert.ok(grouped.ongoing[0] === items[4] && grouped.settled[0] === items[5], 'grouping must preserve original item references');
-});
-
-function summaryNativeSlotsFixture() {
-  const records = new Map(), versions = new Map(), listeners = new Map();
-  const record = key => {
-    if (!records.has(key)) records.set(key, []);
-    if (!listeners.has(key)) listeners.set(key, new Set());
-    return records.get(key);
-  };
-  return {
-    slots: {
-      entriesOfSlot: key => [...(records.get(key) ?? [])],
-      getVersion: key => versions.get(key) ?? 0,
-      subscribe(key, listener) {
-        record(key);
-        const set = listeners.get(key);
-        set.add(listener);
-        return () => set.delete(listener);
-      }
-    },
-    listenerCount: () => [...listeners.values()].reduce((count, set) => count + set.size, 0),
-    set(key, entries) {
-      records.set(key, [...entries]);
-      versions.set(key, (versions.get(key) ?? 0) + 1);
-      for (const listener of [...(listeners.get(key) ?? [])]) listener();
-    }
-  };
-}
-
-function summaryNativeSource(value) {
-  let current = value;
-  const listeners = new Set();
-  return {
-    getSnapshot: () => current,
-    subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
-    set(next) { current = next; for (const listener of [...listeners]) listener(); },
-    count: () => listeners.size
-  };
-}
-
-test('summary native capabilities follow official winners and coalesce repeated notifications', async () => {
-  const f = summaryNativeSlotsFixture();
-  const moduleOf = {
-    activity: '@deepseek-ai/dsh-client-ui-session-panel',
-    forge: '@deepseek-ai/dsh-experimental-client-ui-forge',
-    jobs: '@deepseek-ai/dsh-client-ui-jobs'
-  };
-  const makeEntries = () => {
-    const activityItems = summaryNativeSource(new Map()), sections = summaryNativeSource([]);
-    const panel = summaryNativeSource({ state: null, disconnected: false });
-    const jobs = summaryNativeSource({ rows: {}, observed: {} });
-    const activity = { module: moduleOf.activity, options: {}, inject: () => ({
-      hooks: { activityItems, sections }, watchActivityItems: () => () => {}
-    }) };
-    const changeRequests = { module: moduleOf.forge, options: { id: 'change-requests' }, inject: () => ({
-      hooks: { panel }, markReady: () => {}, refresh: () => {}, openLink: () => {}
-    }) };
-    const local = { module: moduleOf.forge, options: { id: 'forge.local' }, inject: () => ({ hooks: { panel } }) };
-    const checkout = { module: moduleOf.forge, options: { id: 'forge.checkout' }, inject: () => ({ hooks: { panel } }) };
-    const connection = { module: moduleOf.forge, options: { id: 'forge.connection' }, inject: () => ({ hooks: { panel } }) };
-    const jobOutput = { module: moduleOf.jobs, options: { key: 'background-jobs' }, inject: () => ({
-      hooks: { jobs }, observe: () => () => {}
-    }) };
-    return { activity, changeRequests, local, checkout, connection, jobOutput };
-  };
-  const install = entries => {
-    f.set('conversation.chat.aside', entries.activity ? [entries.activity] : []);
-    f.set('conversation.session.panel.section', entries.changeRequests ? [entries.changeRequests] : []);
-    f.set('conversation.session.panel.environment.row', [entries.local, entries.checkout, entries.connection].filter(Boolean));
-    f.set('conversation.session.panel.activity.item.content', entries.jobOutput ? [entries.jobOutput] : []);
-  };
-  const initial = makeEntries();
-  install(initial);
-  const lifetime = new AbortController();
-  const { createSummaryNativeCapabilities } = await loadClientExports(
-    'createSummaryNativeCapabilities: typeof createSummaryNativeCapabilities === "function" ? createSummaryNativeCapabilities : undefined'
-  );
-  assert.equal(typeof createSummaryNativeCapabilities, 'function', 'the shipped client exposes native capability discovery');
-  const capabilities = createSummaryNativeCapabilities({ slots: f.slots }, lifetime.signal);
-  const snap = capabilities.getSnapshot();
-  assert.equal(snap.activityEntry, initial.activity);
-  assert.equal(snap.changeRequestsEntry, initial.changeRequests);
-  assert.equal(snap.forgeLocalEntry, initial.local);
-  assert.equal(snap.forgeCheckoutEntry, initial.checkout);
-  assert.equal(snap.forgeConnectionEntry, initial.connection);
-  assert.equal(snap.jobOutputEntry, initial.jobOutput);
-
-  let published = 0;
-  const off = capabilities.subscribe(() => { published++; });
-  for (let index = 0; index < 4; index++) install(initial);
-  await Promise.resolve();
-  assert.equal(published, 0);
-  assert.equal(capabilities.getSnapshot(), snap, 'an unchanged winner set keeps one snapshot object');
-
-  const foreign = { module: '@fixture/foreign-forge', options: { id: 'change-requests' }, inject: () => ({ hooks: { panel: summaryNativeSource({}) } }) };
-  f.set('conversation.session.panel.section', [foreign]);
-  await Promise.resolve();
-  assert.equal(published, 1);
-  assert.equal(capabilities.getSnapshot().changeRequestsEntry, undefined);
-  f.set('conversation.session.panel.section', [initial.changeRequests]);
-  await Promise.resolve();
-  assert.equal(published, 2);
-  assert.equal(capabilities.getSnapshot().changeRequestsEntry, initial.changeRequests);
-
-  const brokenJobs = { module: moduleOf.jobs, options: { key: 'background-jobs' } };
-  f.set('conversation.session.panel.activity.item.content', [brokenJobs]);
-  await Promise.resolve();
-  assert.equal(capabilities.getSnapshot().jobOutputEntry, undefined);
-  f.set('conversation.session.panel.activity.item.content', [initial.jobOutput]);
-  await Promise.resolve();
-
-  published = 0;
-  const replacement = { ...initial.activity, options: {} };
-  f.set('conversation.chat.aside', [replacement]);
-  f.set('conversation.chat.aside', [initial.activity]);
-  await Promise.resolve();
-  assert.equal(published, 0, 'the winner returned to the same identity before the microtask');
-  f.set('conversation.chat.aside', [replacement]);
-  await Promise.resolve();
-  assert.equal(published, 1);
-
-  off();
-  capabilities.dispose();
-  assert.equal(f.listenerCount(), 0, 'capability disposal releases every slot subscription');
-  f.set('conversation.chat.aside', [initial.activity]);
-  await Promise.resolve();
-  assert.equal(published, 1, 'disposed capabilities never publish again');
-});
-
-test('summary native scope binds faces, holds activity once, and releases on domain change or abort', async () => {
-  const moduleOf = {
-    activity: '@deepseek-ai/dsh-client-ui-session-panel',
-    forge: '@deepseek-ai/dsh-experimental-client-ui-forge',
-    jobs: '@deepseek-ai/dsh-client-ui-jobs'
-  };
-  const injections = [], holds = [];
-  const activityItems = summaryNativeSource(new Map()), sections = summaryNativeSource([]);
-  const panel = summaryNativeSource({ state: null, disconnected: false });
-  const jobs = summaryNativeSource({ rows: {}, observed: {} });
-  const activityEntry = { module: moduleOf.activity, options: {}, inject(...args) {
-    injections.push(['activity', args]);
-    return { hooks: { activityItems, sections }, watchActivityItems: sessionId => {
-      holds.push(['acquire', sessionId]);
-      return () => holds.push(['release', sessionId]);
-    } };
-  } };
-  const changeRequestsEntry = { module: moduleOf.forge, options: { id: 'change-requests' }, inject(sessionId) {
-    injections.push(['change-requests', sessionId]);
-    return { hooks: { panel }, markReady: () => 'ready', merge: () => 'merged', refresh: () => {}, openLink: () => {}, copyText: () => {}, viewChanges: () => {} };
-  } };
-  const localEntry = { module: moduleOf.forge, options: { id: 'forge.local' }, inject(sessionId) {
-    injections.push(['forge.local', sessionId]);
-    return { hooks: { panel }, viewLocalChanges: () => {}, createChangeRequest: () => {} };
-  } };
-  const jobOutputEntry = { module: moduleOf.jobs, options: { key: 'background-jobs' }, inject(sessionId) {
-    injections.push(['jobs', sessionId]);
-    return { hooks: { jobs }, observe: () => () => {} };
-  } };
-  const changedJobOutputEntry = { module: moduleOf.jobs, options: { key: 'background-jobs' }, inject(sessionId) {
-    injections.push(['jobs-2', sessionId]);
-    return { hooks: { jobs: summaryNativeSource({ rows: {}, observed: {} }) }, observe: () => () => {} };
-  } };
-  const changedActivityEntry = { module: moduleOf.activity, options: {}, inject(...args) {
-    injections.push(['activity-2', args]);
-    return { hooks: { activityItems, sections }, watchActivityItems: sessionId => {
-      holds.push(['acquire-2', sessionId]);
-      return () => holds.push(['release-2', sessionId]);
-    } };
-  } };
-  const caps = summaryNativeSource({
-    activityEntry, changeRequestsEntry, forgeLocalEntry: localEntry,
-    forgeCheckoutEntry: undefined, forgeConnectionEntry: undefined, jobOutputEntry
-  });
-  const signal = new AbortController();
-  const scope = { sessionId: 'a', binding: {}, signal: signal.signal, isCurrent: () => !signal.signal.aborted };
-  const { createSummaryNativeScope, isCurrentSummaryNativeAction, SUMMARY_ABSENT } = await loadClientExports(
-    'createSummaryNativeScope: typeof createSummaryNativeScope === "function" ? createSummaryNativeScope : undefined, ' +
-    'isCurrentSummaryNativeAction: typeof isCurrentSummaryNativeAction === "function" ? isCurrentSummaryNativeAction : undefined, ' +
-    'SUMMARY_ABSENT: typeof SUMMARY_ABSENT !== "undefined" ? SUMMARY_ABSENT : undefined'
-  );
-  assert.equal(typeof createSummaryNativeScope, 'function');
-  assert.equal(typeof isCurrentSummaryNativeAction, 'function');
-  const native = createSummaryNativeScope(scope, caps);
-  const first = native.getSnapshot();
-  assert.equal(first.activityItems, activityItems);
-  assert.equal(first.sections, sections);
-  assert.equal(first.panel, panel);
-  assert.equal(first.jobs, jobs);
-  assert.equal(typeof first.actions?.forge?.markReady, 'function');
-  assert.equal(typeof first.actions?.jobs?.observe, 'function');
-  assert.deepEqual(JSON.parse(JSON.stringify(injections)), [['activity', []], ['change-requests', 'a'], ['forge.local', 'a'], ['jobs', 'a']],
-    'root activity inject takes no session; session-scoped Forge and jobs faces take the current session');
-  assert.deepEqual(JSON.parse(JSON.stringify(holds)), [['acquire', 'a']], 'the scope acquires one official activity hold');
-
-  injections.length = 0;
-  caps.set({ ...caps.getSnapshot(), jobOutputEntry: changedJobOutputEntry });
-  assert.deepEqual(JSON.parse(JSON.stringify(injections)), [['jobs-2', 'a']]);
-  assert.deepEqual(JSON.parse(JSON.stringify(holds)), [['acquire', 'a']], 'jobs capability changes never touch the activity hold');
-  assert.notEqual(native.getSnapshot().jobs, jobs);
-  assert.equal(native.getSnapshot().panel, panel, 'unchanged Forge faces keep the same observable');
-
-  injections.length = 0;
-  caps.set({ ...caps.getSnapshot(), activityEntry: changedActivityEntry });
-  assert.deepEqual(JSON.parse(JSON.stringify(injections)), [['activity-2', []]]);
-  assert.deepEqual(JSON.parse(JSON.stringify(holds)), [['acquire', 'a'], ['release', 'a'], ['acquire-2', 'a']]);
-
-  const mismatchedLocal = { module: moduleOf.forge, options: { id: 'forge.local' }, inject() {
-    return { hooks: { panel: summaryNativeSource({ state: null, disconnected: false }) } };
-  } };
-  caps.set({ ...caps.getSnapshot(), forgeLocalEntry: mismatchedLocal });
-  assert.equal(native.getSnapshot().panel, SUMMARY_ABSENT);
-  assert.equal(native.getSnapshot().actions?.forge, undefined);
-
-  const rows = Object.freeze([{ id: 'child', status: 'running', text: 'Task', action: { kind: 'goto', onClick() {} } }]);
-  const bySession = summaryNativeSource(new Map([['a', new Map([['subagents', rows]])]]));
-  caps.set({ ...caps.getSnapshot(), activityEntry: { ...changedActivityEntry, inject: () => ({
-    hooks: { activityItems: bySession, sections }, watchActivityItems: () => () => {}
-  }) } });
-  assert.equal(isCurrentSummaryNativeAction(scope, native, 'subagents', 'child'), rows[0]);
-  assert.equal(isCurrentSummaryNativeAction(scope, native, 'subagents', 'removed'), undefined);
-  assert.equal(isCurrentSummaryNativeAction({ ...scope, isCurrent: () => false }, native, 'subagents', 'child'), undefined);
-
-  caps.set({ ...caps.getSnapshot(), activityEntry: changedActivityEntry });
-  const beforeAbort = holds.length;
-  signal.abort();
-  assert.equal(holds.length, beforeAbort + 1, 'scope abort releases the current hold');
-  assert.equal(isCurrentSummaryNativeAction(scope, native, 'subagents', 'child'), undefined);
-  const callsAfterAbort = injections.length;
-  caps.set({ ...caps.getSnapshot(), jobOutputEntry });
-  assert.equal(injections.length, callsAfterAbort, 'an aborted scope never rebuilds faces');
-  native.dispose();
-  native.dispose();
-});
-
-test('summary panel decoder selects branch and worktree sources internally', async () => {
-  const { decodeForgeSummaryPanel, summaryForgePanelSource } = await summaryPanelAdapter();
-  for (const [linked, source] of [[false, 'branch'], [true, 'worktree']]) {
-    const value = summaryPanel({ linked }), result = decodeForgeSummaryPanel(value);
-    assert.equal(result.state, 'ready');
-    assert.equal(result.source, source);
-    assert.deepEqual(JSON.parse(JSON.stringify(result.context)), {
-      kind: source,
-      title: 'factoryHR · ' + (linked ? 'dsh-session-a' : 'main')
-    });
-    assert.deepEqual(JSON.parse(JSON.stringify(result.data)), {
-      base: 'origin/main',
-      files: [{ index: 0, path: 'src/a.js', display: 'src/a.js', added: 4, deleted: 2, binary: false }],
-      total: 1,
-      added: 4,
-      deleted: 2
-    });
-    assert.equal(summaryForgePanelSource(value.checkout), source);
-    assert.equal(Object.hasOwn(result.data, 'omitted'), false);
-    assert.equal(Object.hasOwn(result.data.files[0], 'status'), false);
-  }
-  const fallback = decodeForgeSummaryPanel({ ...summaryPanel(), repository: null });
-  assert.equal(fallback.context.title, 'repo · main');
-  assert.equal(summaryForgePanelSource({ state: 'pending' }), null);
-  assert.equal(summaryForgePanelSource({ state: 'none' }), null);
-  assert.equal(summaryForgePanelSource({ state: 'failed', message: 'no git' }), null);
-});
-
-test('summary native Forge snapshot decodes shared panel state without workspace fallback', async () => {
-  const { decodeSummaryNativeForgePanel, hasRenderableSummaryNativeChanges } = await loadClientExports(
-    'decodeSummaryNativeForgePanel: typeof decodeSummaryNativeForgePanel === "function" ? decodeSummaryNativeForgePanel : undefined, ' +
-    'hasRenderableSummaryNativeChanges: typeof hasRenderableSummaryNativeChanges === "function" ? hasRenderableSummaryNativeChanges : undefined'
-  );
-  assert.equal(typeof decodeSummaryNativeForgePanel, 'function', 'shared panel snapshots decode through a dedicated adapter');
-  assert.equal(typeof hasRenderableSummaryNativeChanges, 'function', 'branch context renders independently from diff files');
-
-  // `{ state: null, disconnected: false }` is a legal initial snapshot and stays "loading", never an empty diff.
-  const initial = decodeSummaryNativeForgePanel({ state: null, disconnected: false });
-  assert.deepEqual(JSON.parse(JSON.stringify(initial)), {
-    state: 'loading', source: null, data: null, context: null, disconnected: false, changeRequests: [], readiness: null, repository: null
-  });
-  // A disconnect keeps the last valid state and only adds the disconnected mark.
-  const disconnected = decodeSummaryNativeForgePanel({
-    state: { ...summaryPanel({ local: { base: 'origin/main', files: [] } }),
-      readiness: { state: 'ready', message: null, signIn: null },
-      changeRequests: [] },
-    disconnected: true
-  });
-  assert.equal(disconnected.state, 'ready');
-  assert.equal(disconnected.disconnected, true);
-  assert.deepEqual(JSON.parse(JSON.stringify(disconnected.context)), { kind: 'branch', title: 'factoryHR · main' });
-  // A disconnected panel with no previous state remains disconnected-loading, not an empty diff.
-  const lost = decodeSummaryNativeForgePanel({ state: null, disconnected: true });
-  assert.equal(lost.state, 'loading');
-  assert.equal(lost.disconnected, true);
-  assert.equal(hasRenderableSummaryNativeChanges(disconnected, { disconnected: true }), true,
-    'checkout context renders even when the panel has zero files');
-  assert.equal(hasRenderableSummaryNativeChanges(initial, { disconnected: false }), false,
-    'loading state alone does not create a section');
-  const bare = decodeSummaryNativeForgePanel({ state: summaryPanel({ local: null }), disconnected: false });
-  assert.equal(bare.state, 'ready');
-  assert.equal(bare.data, null);
-  assert.equal(hasRenderableSummaryNativeChanges(bare, { disconnected: false }), true,
-    'a ready checkout with null local still renders the branch row, never fake zero stats');
-});
-
-test('summary panel decodes only host-reported diff data', async () => {
-  const { decodeForgeSummaryPanel } = await summaryPanelAdapter();
-  const empty = decodeForgeSummaryPanel(summaryPanel({ local: { base: 'origin/main', files: [] } }));
-  assert.deepEqual(JSON.parse(JSON.stringify(empty)), {
-    state: 'ready', source: 'branch', context: { kind: 'branch', title: 'factoryHR · main' },
-    data: { base: 'origin/main', files: [], total: 0, added: 0, deleted: 0 }
-  });
-  for (const [checkout, state] of [['pending', 'pending'], ['none', 'unavailable'], ['failed', 'unavailable']]) {
-    assert.deepEqual(JSON.parse(JSON.stringify(decodeForgeSummaryPanel(summaryPanel({ checkout })))), { state, source: null, data: null });
-  }
-  assert.deepEqual(JSON.parse(JSON.stringify(decodeForgeSummaryPanel(summaryPanel({ local: null })))), {
-    state: 'ready', source: 'branch', context: { kind: 'branch', title: 'factoryHR · main' }, data: null
-  });
-  const ignored = summaryPanel({
-    local: { base: 'origin/main', files: [summaryPanelFile({ path: 'reserved.md' })] }
-  });
-  ignored.changeRequests = [{ url: 'https://example.test/pull/1', snapshot: { title: 'hidden' } }];
-  assert.equal(decodeForgeSummaryPanel(ignored).data.files[0].path, 'reserved.md');
-  assert.equal(Object.hasOwn(decodeForgeSummaryPanel(ignored), 'changeRequests'), false);
-});
-
-test('summary panel rejects malformed local summaries without fabricating empty diffs', async () => {
-  const { decodeForgeSummaryPanel } = await summaryPanelAdapter();
-  const local = { base: 'origin/main', files: [summaryPanelFile()] };
-  const malformed = [
-    null, {}, { checkout: null, local }, { checkout: { state: 'other' }, local },
-    (() => { const value = summaryPanel(); delete value.local; return value; })(),
-    summaryPanel({ local: { base: ' ', files: [] } }),
-    summaryPanel({ local: { base: 'main', files: {} } }),
-    ...[[], {}, summaryPanelFile({ path: ' ' }), summaryPanelFile({ path: 'src/\0a.js' }),
-      summaryPanelFile({ additions: -1 }), summaryPanelFile({ additions: 0.5 }),
-      summaryPanelFile({ additions: '4' }), summaryPanelFile({ deletions: Infinity }),
-      summaryPanelFile({ binary: 'false' })].map(file =>
-      summaryPanel({ local: { base: 'main', files: [file] } })),
-    summaryPanel({ local: { base: 'main', files: [
-      summaryPanelFile({ additions: Number.MAX_SAFE_INTEGER }), summaryPanelFile()
-    ] } }),
-    summaryPanel({ local: { base: 'main', files: [
-      summaryPanelFile({ deletions: Number.MAX_SAFE_INTEGER }), summaryPanelFile()
-    ] } })
-  ];
-  malformed.forEach((value, index) => assert.equal(decodeForgeSummaryPanel(value), null, 'malformed panel ' + index));
-});
-
-test('summary Forge refresh ignores transient chunks and observes only durable diff invalidation', async () => {
-  const { summaryForgeRefreshSource } = await loadClientExports(
-    'summaryForgeRefreshSource: typeof summaryForgeRefreshSource === "function" ? summaryForgeRefreshSource : undefined'
-  );
-  assert.equal(typeof summaryForgeRefreshSource, 'function', 'Forge refresh must filter the public durable event delta');
-  const controller = new AbortController(), listeners = new Set();
-  let snapshot = { revision: 0, change: { kind: 'replace', entries: [] } }, notices = 0;
-  const eventSource = { getSnapshot: () => snapshot, subscribe: listener => {
-    listeners.add(listener); return () => listeners.delete(listener);
-  } };
-  const scope = { signal: controller.signal, isCurrent: () => !controller.signal.aborted, binding: { eventSource } };
-  const source = summaryForgeRefreshSource(scope), off = source.subscribe(() => { notices++; });
-  const set = change => {
-    snapshot = { revision: snapshot.revision + 1, change };
-    for (const listener of [...listeners]) listener();
-  };
-  for (const entries of [undefined, null, {}, [null, {}]]) {
-    assert.doesNotThrow(() => set({ kind: 'append', entries }));
-  }
-  set({ kind: 'append', entries: [{ type: 'transient', event: { type: 'tool/result' } }] });
-  set({ kind: 'append', entries: [{ type: 'transient', event: { type: 'assistant/live-chunk' } }] });
-  set({ kind: 'append', entries: [{ type: 'event', event: { type: 'assistant/message' } }] });
-  assert.equal(source.getSnapshot(), 0); assert.equal(notices, 0);
-  for (const type of ['tool/result', 'working-directory/change', 'sandbox/mode']) {
-    set({ kind: 'append', entries: [{ type: 'event', event: { type } }] });
-  }
-  assert.equal(source.getSnapshot(), 3); assert.equal(notices, 3);
-  set({ kind: 'prepend', entries: [{ type: 'event', event: { type: 'tool/result' } }] });
-  assert.equal(source.getSnapshot(), 3, 'loading older history is not a new edit');
-  set({ kind: 'replace', entries: [] });
-  assert.equal(source.getSnapshot(), 4);
-  controller.abort(); assert.equal(listeners.size, 0);
-  set({ kind: 'append', entries: [{ type: 'event', event: { type: 'tool/result' } }] });
-  assert.equal(source.getSnapshot(), 4); off();
-});
-
-test('summary Forge reads a branch success envelope without turn data and preserves native indexes', async () => {
-  const read = await summaryForgeReader(), calls = [], signal = new AbortController().signal;
-  const files = [
-    summaryForgeFile({ path: 'z/new.js', previousPath: 'z/old.js', status: 'renamed' }),
-    summaryForgeFile({ path: 'a/new.bin', status: 'added', binary: true, untracked: true, additions: 3, deletions: 0 }),
-    summaryForgeFile({ path: 'a/removed.js', status: 'deleted', oversized: true, additions: 0, deletions: 5 }),
-    summaryForgeFile({ path: 'src/a.js', additions: 7, deletions: 1 })
-  ];
-  const forgePanel = { localDiff: async (...args) => {
-    calls.push(args);
-    return { ok: true, value: { base: null, omitted: 1, files } };
-  } };
-  const result = await read(forgePanel, 'session A/测', signal);
-  assert.equal(result.state, 'ready');
-  assert.deepEqual(calls.map(([sessionId, scope, passedSignal]) => [sessionId, { ...scope }, passedSignal]),
-    [['session A/测', { kind: 'branch', base: null, commits: null }, signal]]);
-  assert.equal(calls[0].length, 3);
-  assert.deepEqual(Array.from(result.data.files, file => [file.index, file.path, file.status, file.previousPath,
-    file.binary, file.oversized, file.untracked, file.added, file.deleted]),
-  files.map((file, index) => [index, file.path, file.status, file.previousPath,
-    file.binary, file.oversized, file.untracked, file.additions, file.deletions]));
-  assert.deepEqual([result.data.total, result.data.omitted, result.data.added, result.data.deleted], [5, 1, 14, 8]);
-  assert.equal(Object.hasOwn(result.data, 'turn'), false);
-  assert.equal(Object.hasOwn(result.data, 'seq'), false);
-});
-
-test('summary Forge failures and malformed or unwrapped envelopes are unavailable, never empty diffs', async () => {
-  const read = await summaryForgeReader(), signal = new AbortController().signal;
-  const value = { base: null, omitted: 0, files: [] };
-  const envelopes = [
-    { ok: false, error: { code: 'forgePanel/not-git', message: 'not git' } },
-    { ok: false, error: { code: 'forgePanel/not-git', message: 'not git' }, value },
-    value, undefined, null, [], {}, { ok: true }, { ok: 'true', value },
-    { ok: true, value: null }, { ok: true, base: null, omitted: 0, files: [] }
-  ];
-  for (const [index, envelope] of envelopes.entries()) {
-    const result = await read({ localDiff: async () => envelope }, 'a', signal);
-    assert.equal(result.state, 'unavailable', 'invalid RemoteResult case ' + index);
-    assert.equal(result.data, undefined, 'invalid envelopes do not fabricate ready data');
-  }
-});
-
-test('summary Forge rejects malformed native fields instead of dropping files into a fake empty diff', async () => {
-  const read = await summaryForgeReader(), signal = new AbortController().signal;
-  const value = { base: null, omitted: 0, files: [summaryForgeFile()] };
-  const malformed = [
-    ['missing files', { base: null, omitted: 0 }], ['non-array files', { ...value, files: {} }],
-    ['missing base', { omitted: 0, files: value.files }], ['invalid base', { ...value, base: 1 }],
-    ['missing omitted', { base: null, files: value.files }],
-    ...[-1, 0.5, '1', null, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1].map(omitted => ['invalid omitted', { ...value, omitted }]),
-    ...[null, [], {}, summaryForgeFile({ path: ' ' }), summaryForgeFile({ path: 'src/\0a.js' })]
-      .map(file => ['invalid file', { ...value, files: [file] }]),
-    ...Object.entries({ previousPath: 3, status: 'unknown', binary: 'false', oversized: 1,
-      untracked: null, hunks: null, layer: null, digest: '' }).map(([field, invalid]) =>
-      ['invalid ' + field, { ...value, files: [summaryForgeFile({ [field]: invalid })] }]),
-    ...['path', 'previousPath', 'status', 'binary', 'oversized', 'untracked', 'hunks', 'layer', 'digest'].map(field => {
-      const file = summaryForgeFile(); delete file[field];
-      return ['missing ' + field, { ...value, files: [file] }];
-    }),
-    ...['additions', 'deletions'].flatMap(field => [-1, 0.5, '2', undefined, null, NaN, Infinity,
-      Number.MAX_SAFE_INTEGER + 1].map(invalid =>
-      ['invalid ' + field, { ...value, files: [summaryForgeFile({ [field]: invalid })] }]))
-  ];
-  for (const [label, invalid] of malformed) {
-    const result = await read({ localDiff: async () => ({ ok: true, value: invalid }) }, 'a', signal);
-    assert.equal(result.state, 'unavailable', label);
-    assert.equal(result.data, undefined, label + ' must not fake an empty diff');
-  }
-});
-
-test('summary Forge rejects total and aggregate counts beyond safe integers', async () => {
-  const read = await summaryForgeReader(), signal = new AbortController().signal;
-  for (const value of [
-    { base: null, omitted: Number.MAX_SAFE_INTEGER, files: [summaryForgeFile()] },
-    { base: null, omitted: 0, files: [summaryForgeFile({ additions: Number.MAX_SAFE_INTEGER }), summaryForgeFile()] },
-    { base: null, omitted: 0, files: [summaryForgeFile({ deletions: Number.MAX_SAFE_INTEGER }), summaryForgeFile()] }
-  ]) {
-    const result = await read({ localDiff: async () => ({ ok: true, value }) }, 'a', signal);
-    assert.equal(result.state, 'unavailable');
-  }
-});
-
-test('summary Forge missing line counts remain unknown rather than defaulting to zero', async () => {
-  const read = await summaryForgeReader(), signal = new AbortController().signal;
-  for (const missing of [['additions'], ['deletions'], ['additions', 'deletions']]) {
-    const file = summaryForgeFile();
-    for (const field of missing) delete file[field];
-    const result = await read({ localDiff: async () => ({ ok: true, value: { base: null, omitted: 0, files: [file] } }) }, 'a', signal);
-    assert.equal(result.state, 'ready');
-    assert.equal(result.data.total, 1);
-    for (const [native, mapped] of [['additions', 'added'], ['deletions', 'deleted']]) {
-      if (missing.includes(native)) {
-        assert.equal(result.data.files[0][mapped] ?? null, null, mapped + ' is unknown on the file');
-        assert.equal(result.data[mapped] ?? null, null, mapped + ' is unknown in the total');
-      } else {
-        assert.equal(result.data.files[0][mapped], file[native]);
-        assert.equal(result.data[mapped], file[native]);
-      }
-    }
-  }
-});
-
-test('summary Forge legitimate empty and omitted-only successes stay ready with the correct total', async () => {
-  const read = await summaryForgeReader(), signal = new AbortController().signal;
-  for (const omitted of [0, 3]) {
-    const result = await read({ localDiff: async () => ({ ok: true, value: { base: null, omitted, files: [] } }) }, 'a', signal);
-    assert.equal(result.state, 'ready');
-    assert.equal(result.data.files.length, 0);
-    assert.equal(result.data.total, omitted);
-    assert.equal(result.data.omitted, omitted);
-  }
-});
-
-test('summary Forge already-aborted input returns null without a remote call', async () => {
-  const read = await summaryForgeReader(), controller = new AbortController(), calls = [];
-  controller.abort();
-  assert.equal(await read({ localDiff: async (...args) => { calls.push(args); } }, 'a', controller.signal), null);
-  assert.equal(calls.length, 0);
-});
-
-test('summary Forge late abort discards an awaited successful remote result', async () => {
-  const read = await summaryForgeReader(), controller = new AbortController();
-  let reply;
-  const pending = read({ localDiff: () => new Promise(resolve => { reply = resolve; }) }, 'a', controller.signal);
-  await Promise.resolve();
-  assert.equal(typeof reply, 'function', 'the remote request is pending before revocation');
-  controller.abort();
-  reply({ ok: true, value: { base: null, omitted: 0, files: [summaryForgeFile()] } });
-  assert.equal(await pending, null);
-});
-
-test('summary Forge missing service or method is unavailable without an HTTP fallback', async () => {
-  const requests = [], read = await summaryForgeReader({ fetch: async (...args) => {
-    requests.push(args);
-    return { ok: true, json: async () => ({ turn: 1, total: 0, added: 0, deleted: 0, files: [] }) };
-  } });
-  const signal = new AbortController().signal;
-  for (const forgePanel of [undefined, null, {}, { localDiff: undefined }, { localDiff: null }, { localDiff: 'missing' }]) {
-    const result = await read(forgePanel, 'a', signal);
-    assert.equal(result.state, 'unavailable');
-    assert.equal(result.data, undefined);
-  }
-  assert.deepEqual(requests, [], 'Forge does not fall back to api/changes.summary');
-});
-
-test('summary Forge capabilities track independent optional remote and tabs lifetimes without configForms', async t => {
-  const { mountSummaryChangesCapabilities } = await loadClientExports(
-    'mountSummaryChangesCapabilities: typeof mountSummaryChangesCapabilities === "function" ? mountSummaryChangesCapabilities : undefined'
-  );
-  assert.equal(typeof mountSummaryChangesCapabilities, 'function');
-  const ctx = new Context();
-  t.after(() => ctx.fiber.dispose());
-  let capabilities;
-  await ctx.plugin({ apply(scope) { capabilities = mountSummaryChangesCapabilities(scope); } }).await();
-  assert.ok(capabilities.forge, 'Forge capabilities expose a snapshot store without developerTools permission');
-  assert.equal(typeof capabilities.forge.getSnapshot, 'function');
-  assert.equal(typeof capabilities.tabs.getSnapshot, 'function');
-  assert.equal(capabilities.forge.getSnapshot(), undefined);
-  assert.equal(capabilities.tabs.getSnapshot(), undefined);
-  assert.equal(capabilities.permission, undefined, 'the new contract has no configForms permission store');
-  const flush = () => new Promise(setImmediate), registry = { get: () => undefined };
-  const stopTabs = ctx.provide('sidebarRightTabs', registry);
-  await flush();
-  assert.equal(capabilities.tabs.getSnapshot(), registry);
-  assert.equal(capabilities.forge.getSnapshot(), undefined);
-  const forgePanel = { localDiff: async () => ({ ok: true, value: { base: null, omitted: 0, files: [] } }) };
-  const stopRemote = ctx.provide('remote', { forgePanel });
-  const stopForge = ctx.reflect.provide('remote.forgePanel', forgePanel);
-  await flush();
-  const entry = capabilities.forge.getSnapshot();
-  assert.ok(entry, 'an available remote.forgePanel creates the Forge entry');
-  assert.equal(entry.remote, forgePanel);
-  assert.equal(entry.signal.aborted, false);
-  await stopForge(); await flush();
-  assert.equal(entry.signal.aborted, true, 'removing the namespace revokes its prior entry');
-  assert.equal(capabilities.forge.getSnapshot(), undefined);
-  assert.equal(capabilities.tabs.getSnapshot(), registry, 'remote removal does not remove the independent tabs store');
-  await stopRemote(); await stopTabs(); await flush();
-  assert.equal(capabilities.tabs.getSnapshot(), undefined);
-});
-
-test('summary accepts only presented outputs and deduplicates the exact path by original coordinates', async () => {
-  const { collectSummaryChatFacts } = await loadClientExports(
-    'collectSummaryChatFacts: typeof collectSummaryChatFacts === "function" ? collectSummaryChatFacts : undefined'
-  );
-  assert.equal(typeof collectSummaryChatFacts, 'function', 'the shipped client derives summary facts');
-  const presented = { path: 'a/report.md', seq: 21, index: 2 };
-  const other = { path: 'b/report.md', seq: 20, index: 0 };
-  const chat = {
-    timeline: { turnOrder: [2, 4, 5], turns: new Map([
-      [2, { data: new Map([['deliverables', {
-        produced: [{ path: 'scratch.md' }], changes: { seq: 7 },
-        presented: [{ ...presented, seq: 8, index: 0 }]
-      }]]) }],
-      [4, { data: new Map([['deliverables', {
-        presented: [other, { ...presented, index: -1 }, presented, { path: '  ', seq: 24, index: 0 }]
-      }]]) }]
-    ]) },
-    nodes: { values: () => [] }
-  };
-  const facts = collectSummaryChatFacts(chat);
-  assert.deepEqual(JSON.parse(JSON.stringify(facts.outputs)), [presented, other]);
-  assert.equal(facts.attachments.length, 0);
-  assert.equal(facts.webSources.length, 0);
-});
-
-test('summary outputs ignore produced-only edits', async () => {
-  const { collectSummaryChatFacts } = await loadClientExports('collectSummaryChatFacts');
-  const facts = collectSummaryChatFacts({ timeline: { turnOrder: [1], turns: new Map([
-    [1, { data: new Map([['deliverables', { produced: [{ path: 'C:/repo/edited.txt' }] }]]) }]
-  ]) } });
-  assert.deepEqual(JSON.parse(JSON.stringify(facts.outputs)), []);
-  assert.equal(facts.editedOutputs, undefined);
-  assert.equal(Object.hasOwn(facts, 'editedOutputs'), false);
-});
-
-test('summary outputs preserve presented coordinates when produced overlaps', async () => {
-  const { collectSummaryChatFacts } = await loadClientExports('collectSummaryChatFacts');
-  const presented = { path: 'C:/repo/report.md', seq: 7, index: 2 };
-  const facts = collectSummaryChatFacts({ timeline: { turnOrder: [1], turns: new Map([
-    [1, { data: new Map([['deliverables', {
-      produced: [{ path: presented.path }], presented: [presented]
-    }]]) }]
-  ]) } });
-  assert.deepEqual(JSON.parse(JSON.stringify(facts.outputs)), [presented]);
-  assert.equal(facts.editedOutputs, undefined);
-  assert.equal(Object.hasOwn(facts, 'editedOutputs'), false);
-});
-
-test('summary takes durable attachments and settled root web sources, never echoes or arbitrary links', async () => {
-  const { collectSummaryChatFacts } = await loadClientExports(
-    'collectSummaryChatFacts: typeof collectSummaryChatFacts === "function" ? collectSummaryChatFacts : undefined'
-  );
-  assert.equal(typeof collectSummaryChatFacts, 'function');
-  const file = { type: 'file', attachment: { attachmentId: 'f', name: 'draft.txt' } };
-  const image = { type: 'image', attachment: { attachmentId: 'i' } };
-  const message = (kind, anchorSeq, content) => ({ kind, anchorSeq, data: { content } });
-  const web = (name, args, meta, extra) => ({ kind: 'tool-call', data: { root: {
-    kind: 'tool-result', isError: false, call: { name, argsRaw: JSON.stringify(args) }, meta, ...extra
-  } } });
-  const nodes = [
-    message('steering', 9, [file]),
-    message('pending-message', 1, [{ type: 'file', attachment: { attachmentId: 'pending' } }]),
-    message('user', 4, [image, file, { type: 'text', text: 'https://text.example/' }]),
-    message('context', 5, [{ type: 'file', attachment: { attachmentId: 'injected' } }]),
-    message('steering', 10, [
-      { type: 'image', attachment: { attachmentId: 'i', name: 'shot.__dsc_ia_01234567-89ab-4cde-8fab-0123456789ab__.png' } },
-      { type: 'file', attachment: { attachmentId: 'f', name: 'ignored.txt' } }
-    ]),
-    web('web_search', { queries: ['q'] }, { truncated: true, sources: [
-      { url: 'https://Example.org:443/a#top', title: 'A' }, { url: 'javascript:alert(1)' },
-      { url: 'https://user@hidden.example/' }
-    ] }),
-    web('web_fetch', { url: 'https://example.org/a' }, { url: 'https://example.org/a', statusCode: 200, truncated: false }),
-    web('web_fetch', { url: 'https://example.org/b' }, { url: 'https://example.org/b', statusCode: 200, truncated: false }),
-    web('web_fetch', { url: 'https://failed.example/' }, { url: 'https://failed.example/', statusCode: 403, truncated: false }),
-    web('web_search', { queries: ['q'] }, { sources: [{ url: 'https://nested.example/' }], truncated: false }, { parentCallId: 'parent' }),
-    web('web_search', { queries: ['q'] }, { sources: [{ url: 'https://error.example/' }], truncated: false }, { isError: true }),
-    web('web_search', { queries: ['q'] }, { sources: [{ url: 'https://unpaired.example/' }], truncated: false }, { call: null }),
-    web('web_search', { queries: [''] }, { sources: [{ url: 'https://invalid.example/' }], truncated: false })
-  ];
-  const chat = { nodes: { values: () => nodes } };
-  const facts = collectSummaryChatFacts(chat);
-  assert.deepEqual(Array.from(facts.attachments, ({ id, name }) => [id, name]), [['i', 'shot.png'], ['f', 'draft.txt']]);
-  assert.deepEqual(Array.from(facts.webSources, item => item.url), ['https://example.org/a#top', 'https://example.org/b']);
-  assert.equal(facts.webSources[0].title, 'A');
-  assert.equal(facts.hasWebSearch, true);
-  assert.equal(facts.webTruncated, true);
-  nodes.push(message('user', 12, [{ type: 'file', attachment: { attachmentId: 'later', name: 'later.md' } }]));
-  nodes.push(message('user', 13, [{ type: 'image', attachment: { attachmentId: 'unnamed', name: ' ' } }]));
-  assert.deepEqual(Array.from(collectSummaryChatFacts({ ...chat }).attachments, ({ id, name }) => [id, name]),
-    [['i', 'shot.png'], ['f', 'draft.txt'], ['later', 'later.md'], ['unnamed', undefined]]);
-});
-
-test('summary does not substitute empty for missing providers or incomplete history', async () => {
-  const { summaryHistoryCoverage, summaryCatalogCoverage, selectSummarySubagents } = await loadClientExports(
-    'summaryHistoryCoverage: typeof summaryHistoryCoverage === "function" ? summaryHistoryCoverage : undefined, ' +
-    'summaryCatalogCoverage: typeof summaryCatalogCoverage === "function" ? summaryCatalogCoverage : undefined, ' +
-    'selectSummarySubagents: typeof selectSummarySubagents === "function" ? selectSummarySubagents : undefined'
-  );
-  assert.equal(typeof summaryHistoryCoverage, 'function');
-  const open = { openState: 'open', hasMore: false, historyWasPartial: true, historyLoadStatus: 'idle' };
-  assert.equal(summaryHistoryCoverage(open, false, true), 'unavailable');
-  assert.equal(summaryHistoryCoverage(undefined, true, false), 'unavailable');
-  assert.equal(summaryHistoryCoverage({ ...open, openState: 'error' }, true, true), 'unavailable');
-  assert.equal(summaryHistoryCoverage({ ...open, openState: 'loading' }, true, false), 'loading');
-  assert.equal(summaryHistoryCoverage(open, true, false), 'loading');
-  assert.equal(summaryHistoryCoverage({ ...open, historyLoadStatus: 'pendingConsumption' }, true, true), 'partial');
-  assert.equal(summaryHistoryCoverage({ ...open, hasMore: true }, true, true), 'partial');
-  assert.equal(summaryHistoryCoverage(open, true, true), 'ready');
-
-  const entries = [
-    { id: 'a', mode: 'continuable', label: 'Label', name: 'reviewer' },
-    { id: 'a', mode: 'continuable', label: 'Duplicate' },
-    { id: 'b', mode: 'external', name: 'remote' },
-    { id: 'c', mode: 'one-shot', label: 'One-shot task' },
-    { id: 'd', mode: 'unknown' },
-    { id: 'e', mode: 'continuable', label: 'Stored', name: '   ' },
-    { id: 'f', mode: 'continuable', label: '   ', name: 'named' },
-    { id: 'g', mode: 'continuable', label: ' \t ', name: '  ' }
-  ];
-  const parent = { state: 'ready', values: { subagentCatalog: entries } };
-  const snapshot = {
-    projectionsBySession: { parent, e: { state: 'migration-required', values: {} } },
-    byId: { a: { displayTitle: 'Local title', running: false },
-      b: { running: true }, c: { displayTitle: 'One-shot message title', running: false,
-        projectionValues: { subagentTiming: { lastTurnCompleted: true } } },
-      d: { displayTitle: 'Unknown message title' }, e: { displayTitle: 'Historical message title' },
-      f: { running: false }, g: { running: false } }
-  };
-  assert.deepEqual(Array.from(selectSummarySubagents('parent', snapshot, new Map([['a', { running: true }]])), row =>
-    [row.id, row.title, row.status, row.navigable]), [
-    ['a', 'Label', 'running', true], ['b', 'remote', 'unknownStatus', false],
-    ['c', 'One-shot task', 'completed', true], ['d', 'd', 'unknownStatus', true], ['e', 'Stored', 'unknownStatus', false],
-    ['f', 'named', 'unknownStatus', true], ['g', 'g', 'unknownStatus', true]
-  ]);
-  assert.equal(summaryCatalogCoverage({ state: 'ready', values: {} }), 'unavailable');
-  assert.equal(summaryCatalogCoverage({ state: 'loading', values: {} }), 'loading');
-  assert.equal(summaryCatalogCoverage({ state: 'ready', values: { subagentCatalog: [] } }), 'ready');
-  assert.equal(summaryCatalogCoverage({ ...parent, state: 'error' }), 'partial');
-  assert.equal(summaryCatalogCoverage(parent, true), 'partial');
-  assert.equal(summaryCatalogCoverage(undefined, true), 'unavailable');
-});
-
-function summaryActionFixture() {
-  function source(value) {
-    const listeners = new Set();
-    return {
-      getSnapshot: () => value,
-      set(next) { value = next; for (const notify of [...listeners]) notify(); },
-      subscribe(notify) { listeners.add(notify); return () => listeners.delete(notify); },
-      count: () => listeners.size
-    };
-  }
-  const event = new Set();
-  const row = { path: 'a/b.md', seq: 21, index: 2 };
-  const session = source({ openState: 'open' });
-  let binding = { sessionId: 'a', session, ctx: {} };
-  const mounted = source('a'), retention = source({});
-  const list = source({ projectionsBySession: { a: { state: 'ready', values: { subagentCatalog: [
-    { id: 'ext', mode: 'external' }, { id: 'child', mode: 'continuable' }
-  ] } } }, byId: {} });
-  const chat = source({ timeline: { turnOrder: [1], turns: new Map([
-    [1, { data: new Map([['deliverables', { presented: [row] }]]) }]
-  ]) } });
-  const registry = key => ({ entries: () => [key], subscribe: () => () => {} });
-  const initialized = [], opened = [];
-  const ctx = {
-    on(name, fn) {
-      assert.equal(name, 'connection/reset'); event.add(fn); return () => event.delete(fn);
-    },
-    sidebarRight: { mounted },
-    sessions: { binding: id => id === 'a' ? binding : undefined, list, retainInfo: () => retention,
-      subagentAddress: id => id === 'child' ? { parentSessionId: 'a', childSessionId: id, mode: 'continuable' } : undefined },
-    uiConversation: {
-      views: registry({ target: 'chat' }), events: registry({ kind: 'deliverables' }),
-      binding: active => { assert.equal(active, binding); return { target: key => { assert.equal(key, 'chat'); return chat; } }; }
-    },
-    uiWorkspace: { openSession: address => opened.push(address) },
-    conversation: { input: { requestDraftInitialization(active, options) {
-      assert.equal(active, binding);
-      initialized.push([options.prompt, options.whenDraftExists]);
-      return initialized.length === 1 ? 'applied' : 'preserved';
-    } } }
-  };
-  return { ctx, mounted, list, retention, chat, row, initialized, opened,
-    reset: () => { for (const fn of [...event]) fn(); },
-    replace: () => { binding = { ...binding }; retention.set({}); },
-    eventCount: () => event.size
-  };
-}
-
-test('summary Forge native navigation opens only exact live rows and rejects stale scopes or capabilities', async () => {
-  const f = summaryActionFixture();
-  const { watchSessionSummaryScope, openSummaryChange } = await loadClientExports(
-    'watchSessionSummaryScope: typeof watchSessionSummaryScope === "function" ? watchSessionSummaryScope : undefined, ' +
-    'openSummaryChange: typeof openSummaryChange === "function" ? openSummaryChange : undefined'
-  );
-  assert.equal(typeof watchSessionSummaryScope, 'function');
-  assert.equal(typeof openSummaryChange, 'function');
-  const opened = [], checked = [], kinds = [], permit = new AbortController(), lifetime = new AbortController();
-  const forgePanel = { localDiff: async () => assert.fail('navigation must not fetch or recompute changes') };
-  let entry = { remote: forgePanel, signal: permit.signal }, canOpen = true;
-  const definition = { canOpen: address => { checked.push(address); return canOpen; } };
-  let claimed = definition, registry = { get(kind) { kinds.push(kind); return kind === 'forge-changes' ? claimed : undefined; } };
-  const capabilities = { forge: { getSnapshot: () => entry }, tabs: { getSnapshot: () => registry } };
-  f.ctx.sidebarRight.openResource = (address, options) => opened.push([address, options]);
-  const file = { ...summaryForgeFile({ path: f.row.path }), index: 0, added: 4, deleted: 2 }, data = { files: [file] };
-  let scope;
-  const stop = watchSessionSummaryScope(f.ctx, 'a', lifetime.signal, next => { scope = next; });
-  try {
-    const request = { scope, forge: entry };
-    const review = (target = request, row = file, snapshot = data) => {
-      let result;
-      assert.doesNotThrow(() => { result = openSummaryChange(f.ctx, capabilities, target, snapshot, row); },
-        'Forge navigation accepts {scope, forge} without legacy permit or turn data');
-      return result;
-    };
-    const reject = (message, target = request, row = file, snapshot = data) => {
-      const before = opened.length;
-      review(target, row, snapshot);
-      assert.equal(opened.length, before, message);
-    };
-    reject('a cloned row cannot inherit the native index', request, { ...file });
-    reject('only data.files[index] is accepted', request, file, { files: [{ ...file }] });
-    review();
-    assert.deepEqual(JSON.parse(JSON.stringify(opened)),
-      [['dsh-resource://forge-changes/a/local', { params: { path: file.path } }]]);
-    assert.deepEqual(kinds, ['forge-changes']);
-    assert.deepEqual(checked, ['dsh-resource://forge-changes/a/local']);
-    canOpen = false;
-    assert.equal(review(), 'changeReviewUnavailable');
-    assert.equal(opened.length, 1);
-    canOpen = true; claimed = undefined;
-    assert.equal(review(), 'changeReviewUnavailable');
-    assert.equal(opened.length, 1);
-    claimed = definition;
-    const liveRegistry = registry; registry = undefined;
-    reject('a removed tabs service cannot open');
-    registry = liveRegistry;
-    entry = { ...request.forge };
-    reject('a replaced entry invalidates old callbacks even before its signal aborts');
-    entry = undefined;
-    reject('a disappeared Forge service cannot open');
-    entry = request.forge; permit.abort();
-    reject('a revoked Forge entry cannot open');
-    entry = { remote: forgePanel, signal: new AbortController().signal };
-    const resetRequest = { scope, forge: entry };
-    f.reset();
-    assert.notEqual(scope, resetRequest.scope);
-    assert.equal(resetRequest.scope.signal.aborted, true);
-    reject('reset invalidates the prior request with the same binding', resetRequest);
-    const switchedRequest = { scope, forge: entry };
-    f.mounted.set('b');
-    reject('a switched session cannot open its old row', switchedRequest);
-    f.mounted.set('a');
-    reject('returning to the session does not revive a stale scope', switchedRequest);
-    const replacedRequest = { scope, forge: entry };
-    f.replace();
-    reject('a replaced binding cannot open its old row', replacedRequest);
-    const unmountedRequest = { scope, forge: entry };
-    lifetime.abort();
-    reject('an unmounted summary cannot open', unmountedRequest);
-  } finally {
-    stop();
-  }
-});
-
-test('summary actions validate the bound session and keep original file coordinates and existing drafts', async () => {
-  const f = summaryActionFixture();
-  const requests = [];
-  let reply;
-  const { watchSessionSummaryScope, openSummaryOutput, openSummarySubagent, prepareSummaryDraft } = await loadClientExports(
-    'watchSessionSummaryScope: typeof watchSessionSummaryScope === "function" ? watchSessionSummaryScope : undefined, ' +
-    'openSummaryOutput: typeof openSummaryOutput === "function" ? openSummaryOutput : undefined, ' +
-    'openSummarySubagent: typeof openSummarySubagent === "function" ? openSummarySubagent : undefined, ' +
-    'prepareSummaryDraft: typeof prepareSummaryDraft === "function" ? prepareSummaryDraft : undefined',
-    { fetch: (url, options) => { requests.push([url, options]); return new Promise(resolve => { reply = resolve; }); } }
-  );
-  assert.equal(typeof watchSessionSummaryScope, 'function');
-  const lifetime = new AbortController();
-  let current;
-  const stop = watchSessionSummaryScope(f.ctx, 'a', lifetime.signal, next => { current = next; });
-  const scope = current;
-  const open = () => openSummaryOutput(f.ctx, scope, f.row);
-  assert.equal(await openSummaryOutput(f.ctx, scope, { ...f.row, index: 0 }), undefined);
-  assert.equal(requests.length, 0);
-  let result = open();
-  assert.equal(requests[0][0], 'api/present.open?sessionId=a&seq=21&index=2');
-  assert.equal(requests[0][1].method, 'POST');
-  assert.equal(requests[0][1].signal, scope.signal);
-  reply({ ok: false, status: 502 });
-  assert.equal(await result, 'openError');
-  result = open();
-  reply({ ok: false, status: 422 });
-  assert.equal(await result, 'openUnavailable');
-  assert.equal(prepareSummaryDraft(f.ctx, scope, 'prepare'), 'applied');
-  assert.equal(prepareSummaryDraft(f.ctx, scope, 'again'), 'preserved');
-  assert.deepEqual(f.initialized, [['prepare', 'keep'], ['again', 'keep']]);
-  assert.equal(openSummarySubagent(f.ctx, scope, 'ext'), false);
-  assert.equal(openSummarySubagent(f.ctx, scope, 'child'), true);
-  assert.deepEqual(f.opened.map(address => ({ ...address })), [{ parentSessionId: 'a', childSessionId: 'child', mode: 'continuable' }]);
-
-  const late = open();
-  f.replace();
-  assert.equal(scope.signal.aborted, true);
-  assert.notEqual(current.binding, scope.binding);
-  assert.equal(current.isCurrent(), true);
-  reply({ ok: false, status: 502 });
-  assert.equal(await late, undefined);
-  assert.equal(await open(), undefined);
-  assert.equal(prepareSummaryDraft(f.ctx, scope, 'stale'), 'blocked');
-  assert.equal(openSummarySubagent(f.ctx, scope, 'child'), false);
-
-  const beforeReset = current;
-  const resetLate = openSummaryOutput(f.ctx, beforeReset, f.row);
-  f.list.set(f.list.getSnapshot());
-  assert.equal(current, beforeReset, 'a regular snapshot does not replace the scope');
-  f.reset();
-  assert.equal(beforeReset.signal.aborted, true);
-  assert.notEqual(current, beforeReset);
-  assert.equal(current.binding, beforeReset.binding);
-  reply({ ok: false, status: 502 });
-  assert.equal(await resetLate, undefined);
-
-  const beforeSwitch = current;
-  f.mounted.set('b');
-  assert.equal(beforeSwitch.signal.aborted, true);
-  assert.equal(current, null);
-  f.mounted.set('a');
-  assert.equal(current.isCurrent(), true);
-  const beforeUnload = current;
-  lifetime.abort();
-  stop();
-  assert.equal(beforeUnload.signal.aborted, true);
-  assert.equal(current, null);
-  assert.deepEqual([f.list.count(), f.mounted.count(), f.retention.count(), f.eventCount()], [0, 0, 0, 0]);
-  assert.equal(requests.length, 4);
-});
-
-// 「更多」不再由侧栏局部状态旁路；点击必须切换真实 main 面板。
-async function moreFixture() {
-  let plugin;
-  const window = { __ModuleLoader__: { load: definition => {
-    plugin = definition.factory(name => {
-      if (name === 'react') return { Component: class {} };
-      if (name === '@deepseek-ai/dsh-client-store') return { createSnapshotStore: value => ({ getSnapshot: () => value, set: next => { value = next; } }) };
-      return {};
-    });
-  } }, localStorage: { getItem: () => null } };
-  const document = {
-    body: { getAttribute: () => null, setAttribute() {}, removeAttribute() {} },
-    head: { appendChild() {} },
-    createElement: () => ({ dataset: {}, remove() {} }),
-    documentElement: { hasAttribute: () => false },
-    querySelector: () => null,
-    querySelectorAll: () => []
-  };
-  const bundle = (await readFile(new URL('../lib/client.js', import.meta.url), 'utf8')).replace('    return module.exports;', 'module.exports.fixture = { navigationCategoryOf, openMorePanel, registerMorePage, MORE_PANEL_ID, sidebarSectionOf }; return module.exports;');
-  new Script(bundle).runInNewContext({ window, document, console: { warn() {}, error() {} }, queueMicrotask, requestAnimationFrame: () => 1, cancelAnimationFrame() {} });
-  return plugin.fixture;
-}
-
-// 轨道图标只来自插件自有资产；更多入口不再借用通用 Icon 的旧路径。
-async function railFixture() {
-  let plugin;
-  const store = value => ({ getSnapshot: () => value, subscribe: () => () => {}, set() {} });
-  const React = {
-    Component: class {}, Fragment: 'fragment',
-    createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }),
-    useState: initial => [typeof initial === 'function' ? initial() : initial, () => {}],
-    useMemo: fn => fn(), useCallback: fn => fn,
-    useRef: current => ({ current }), useEffect() {}, useLayoutEffect() {},
-    useSyncExternalStore: (_, snapshot) => snapshot(), useId: () => 'rail-fixture'
-  };
-  const window = { __ModuleLoader__: { load: definition => {
-    plugin = definition.factory(name => {
-      if (name === 'react') return React;
-      if (name === 'react-dom') return { createPortal: node => node };
-      if (name === '@deepseek-ai/dsh-client-store') return { createSnapshotStore: store };
-      return {};
-    });
-  } }, localStorage: { getItem: () => null }, matchMedia: () => ({ matches: false }) };
-  const document = {
-    body: {}, documentElement: { hasAttribute: () => false },
-    querySelector: () => null, querySelectorAll: () => [],
-    addEventListener() {}, removeEventListener() {}
-  };
-  const bundle = (await readFile(new URL('../lib/client.js', import.meta.url), 'utf8'))
-    .replace('    return module.exports;', 'module.exports.fixture = { makeNavigationRail, extensionNavigationHeight, PrototypeIcon, PROTOTYPE_ICONS }; return module.exports;');
-  new Script(bundle).runInNewContext({
-    window, document, console: { warn() {}, error() {} }, queueMicrotask,
-    requestAnimationFrame: () => 1, cancelAnimationFrame() {},
-    getComputedStyle: () => ({ position: 'static' }), Element: class {}, Node: class {}
-  });
-  return plugin.fixture;
-}
-
-test('rail uses the ChatGPT artwork and switches only available source states', async () => {
-  const { makeNavigationRail, extensionNavigationHeight, PrototypeIcon, PROTOTYPE_ICONS } = await railFixture();
-  assert.deepEqual([0, 1, 2, 4].map(extensionNavigationHeight), [0, 36, 76, 156]);
-  const entries = { siteHome: 'siteHomeFill', siteTasks: 'siteTasksFill', sitePlugins: null, siteMore: null };
-  for (const [inactive, active] of Object.entries(entries)) {
-    for (const name of [inactive, ...(active ? [active] : [])]) {
-      assert.equal(Object.prototype.hasOwnProperty.call(PROTOTYPE_ICONS, name), true, name + ' artwork exists');
-      const icon = PrototypeIcon({ name });
-      assert.equal(icon.type, 'span');
-      assert.equal(icon.props.className, 'dsc-proto-icon ');
-      assert.match(icon.props.dangerouslySetInnerHTML.__html, /^<svg /);
-      assert.match(icon.props.dangerouslySetInnerHTML.__html, /fill="currentColor"/);
-      assert.doesNotMatch(icon.props.dangerouslySetInnerHTML.__html, /dsc-rail__fill-icon/);
-    }
-  }
-  for (const name of ['siteHome', 'siteHomeFill', 'siteTasks', 'siteTasksFill', 'sitePlugins', 'siteMore', 'siteFolder']) {
-    assert.match(PROTOTYPE_ICONS[name], /viewBox="0 0 20 20"/, name + ' keeps the source viewBox');
-  }
-  for (const name of ['sitePin', 'sitePinFill', 'siteArchive', 'siteSort']) {
-    assert.match(PROTOTYPE_ICONS[name], /viewBox="0 0 16 16"/, name + ' keeps the source viewBox');
-  }
-  assert.match(PROTOTYPE_ICONS.siteChevronRight, /viewBox="0 0 12 12"/);
-  assert.equal(Object.prototype.hasOwnProperty.call(PROTOTYPE_ICONS, 'sitePluginsFill'), false);
-  assert.equal(Object.prototype.hasOwnProperty.call(PROTOTYPE_ICONS, 'siteMoreFill'), false);
-  for (const name of ['home', 'tasks', 'plugins', 'more', 'newChat', 'settings']) {
-    assert.equal(Object.prototype.hasOwnProperty.call(PROTOTYPE_ICONS, name), true, name + ' legacy artwork remains');
-  }
-  const store = value => ({ getSnapshot: () => value, subscribe: () => () => {}, set() {} });
-  const ctx = {
-    layout: { panelInfo: store({ activePanelId: null }), selectPanel() {} },
-    locale: store('zh'), effect() {},
-    slots: {
-      entriesOfSlot: name => name === 'sidebar.panellist.actions' ? [{ options: { id: 'entry-customization' } }] : [],
-      getVersion: () => 1, subscribe: () => () => {}
-    },
-    sessions: { list: store({ phase: 'ready', ids: [], byId: {} }) },
-    workspaces: { list: store({ items: [], archivedSessionIds: [], pinnedSessionIds: [] }) },
-    uiSession: { sessionStatus: store(new Map()) }
-  };
-  const sidebar = {
-    store: store({ collapsed: false, preview: null }), hide() {}, enter() {}, leave() {}, hold() {},
-    pins: { store: store({ available: false, unpinned: [] }), canPin: () => false, setPinned() {} },
-    pinMenu: { store: store(null), open() {}, close() {} }
-  };
-  const rail = makeNavigationRail(ctx, sidebar)();
-  const railChildren = rail.children[0].children;
-  const anchorIndex = railChildren.findIndex(node =>
-    node?.props?.className?.split(' ').includes('dsc-extension-navigation-anchor'));
-  const moreIndex = railChildren.findIndex(node => node?.props?.['data-dsc-preview-trigger'] === 'more');
-  assert.ok(anchorIndex >= 0, 'extension navigation anchor exists');
-  assert.ok(moreIndex >= 0, 'More exists');
-  assert.equal(moreIndex, anchorIndex + 1, 'More follows extension navigation');
-  assert.match(railChildren[anchorIndex].props.className, /dsc-extension-navigation-anchor--above-more/);
-  const items = rail.children[0].children.filter(node => node?.props?.['aria-label']);
-  for (const label of ['首页', '自定义', '更多']) {
-    const item = items.find(node => node.props['aria-label'] === label);
-    assert.ok(item, label + ' rail item exists');
-    assert.equal(item.children[0].props.name, label === '首页' ? 'siteHomeFill' : label === '自定义' ? 'sitePlugins' : 'siteMore');
-    assert.equal(item.children[0].props.className, 'dsc-site-icon');
-    assert.equal(item.children[0].props.size, undefined, label + ' uses the shared prototype icon path');
-    assert.equal(item.props['aria-current'], label === '首页' ? 'page' : undefined);
-  }
-});
-
-test('home and scheduled rail items switch source glyphs with activePanelId', async () => {
-  const { makeNavigationRail } = await railFixture();
-  const store = value => ({ getSnapshot: () => value, subscribe: () => () => {}, set() {} });
-  const render = activePanelId => {
-    const ctx = {
-      layout: { panelInfo: store({ activePanelId }), selectPanel() {} },
-      locale: store('zh'), effect() {},
-      slots: {
-        entriesOfSlot: name => {
-          if (name === 'main') return [{ options: { key: 'schedules' } }];
-          if (name === 'sidebar.panellist') return [{ options: { id: 'schedules', order: 10, label: '定时任务' } }];
-          if (name === 'sidebar.panellist.actions') return [{ options: { id: 'entry-customization' } }];
-          return [];
-        },
-        getVersion: () => 1, subscribe: () => () => {}
-      },
-      sessions: { list: store({ phase: 'ready', ids: [], byId: {} }) },
-      workspaces: { list: store({ items: [], archivedSessionIds: [], pinnedSessionIds: [] }) },
-      uiSession: { sessionStatus: store(new Map()) }
-    };
-    const sidebar = {
-      store: store({ collapsed: false, preview: null }), hide() {}, enter() {}, leave() {}, hold() {},
-      pins: { store: store({ available: false, unpinned: [] }), canPin: () => false, setPinned() {} },
-      pinMenu: { store: store(null), open() {}, close() {} }
-    };
-    const rail = makeNavigationRail(ctx, sidebar)();
-    return rail.children[0].children.filter(node => node?.props?.['aria-label']);
-  };
-  const iconName = (items, label) => items.find(node => node.props['aria-label'] === label)?.children[0].props.name;
-  const homePage = render(null);
-  assert.equal(iconName(homePage, '首页'), 'siteHomeFill');
-  assert.equal(iconName(homePage, '定时任务'), 'siteTasks');
-  const tasksPage = render('schedules');
-  assert.equal(iconName(tasksPage, '首页'), 'siteHome');
-  assert.equal(iconName(tasksPage, '定时任务'), 'siteTasksFill');
-  assert.equal(tasksPage.find(node => node.props['aria-label'] === '定时任务').props['aria-current'], 'page');
-  assert.equal(homePage.find(node => node.props['aria-label'] === '首页').props['aria-current'], 'page');
-});
-
-test('more entry selects the plugin main panel and derives its category from activePanelId', async () => {
-  const fixture = await moreFixture();
-  assert.equal(fixture.MORE_PANEL_ID, 'codex-style-more');
-  // 页面以插件自有 main 面板注册；侧栏入口是否显示仍由原生 entry-customization 决定。
-  const registered = [];
-  const slots = {
-    inject: (name, callback) => { assert.equal(name, 'main'); return callback(); },
-    register: (options, component) => { registered.push({ options, component }); return () => {}; }
-  };
-  fixture.registerMorePage({ slots });
-  // vm 内对象与宿主不同 realm，逐字段比较原语。
-  assert.equal(registered.length, 1);
-  assert.equal(registered[0].options.name, 'main');
-  assert.equal(registered[0].options.key, 'codex-style-more');
-  assert.equal(typeof registered[0].component, 'function');
-  const calls = [];
-  const errors = [];
-  const rail = { hide: () => calls.push('hide'), store: { getSnapshot: () => ({ collapsed: true, preview: null }) } };
-  const layout = { selectPanel: id => calls.push(['selectPanel', id]), toggleSidebar: () => calls.push('toggleSidebar') };
-  assert.equal(fixture.openMorePanel({ layout }, rail, text => errors.push(text)), true);
-  // 先收起预览、再切换页面、最后在收起态展开侧栏（保持原「点更多会展开」行为）。
-  assert.deepEqual(calls, ['hide', ['selectPanel', 'codex-style-more'], 'toggleSidebar']);
-  assert.deepEqual(errors, ['']);
-  calls.length = 0;
-  const expanded = { hide: () => calls.push('hide'), store: { getSnapshot: () => ({ collapsed: false, preview: null }) } };
-  fixture.openMorePanel({ layout }, expanded, text => errors.push(text));
-  assert.deepEqual(calls, ['hide', ['selectPanel', 'codex-style-more']]);
-  // 失败只回显错误，不展开侧栏，也不伪造分类。
-  calls.length = 0;
-  const failing = { layout: { selectPanel: () => { throw new Error('boom'); }, toggleSidebar: () => calls.push('toggleSidebar') } };
-  assert.equal(fixture.openMorePanel(failing, rail, text => errors.push(text)), false);
-  assert.deepEqual(calls, ['hide']);
-  assert.deepEqual(errors.slice(-1), ['boom']);
-  // 分类只由 activePanelId 决定，与侧栏 section 无关。
-  assert.equal(fixture.navigationCategoryOf({ activePanelId: 'codex-style-more' }), 'more');
-  assert.equal(fixture.navigationCategoryOf({ activePanelId: null }), 'home');
-  assert.equal(fixture.navigationCategoryOf({ activePanelId: 'plugins' }), 'plugins');
-  assert.equal(fixture.navigationCategoryOf({ activePanelId: 'codex-style-skills' }), 'skills');
-  assert.equal(fixture.navigationCategoryOf({ activePanelId: 'schedules' }), 'tasks');
-  assert.equal(fixture.navigationCategoryOf({ activePanelId: 'community-third-party' }), 'extension');
-  assert.equal(fixture.navigationCategoryOf(null), 'home');
-  // 侧栏区域：首页→市场→更多→后退（市场），侧栏回到首页，不残留「更多」菜单。
-  const last = { current: 'home' };
-  assert.equal(fixture.sidebarSectionOf('home', last, true), 'home');
-  assert.equal(fixture.sidebarSectionOf('extension', last, true), 'home');
-  assert.equal(fixture.sidebarSectionOf('more', last, true), 'more');
-  assert.equal(fixture.sidebarSectionOf('extension', last, true), 'home');
-  assert.equal(fixture.sidebarSectionOf('plugins', last, true), 'plugins');
-  assert.equal(fixture.sidebarSectionOf('more', last, false), 'plugins');
+  assert.deepEqual(f.state(), { header: true, body: true, navigation: false, headerStore: true, styles: 2, slots: 2 });
 });
 
 // 社区版提醒：真实发行 bundle + 宿主生命周期桩，验证每次主 apply 至多一次、官方不显示、异步卸载安全。
@@ -2895,8 +1632,8 @@ test('gear third-party group uses only the public footer slot and no Remote spec
   assert.equal(footer.includes('sidebar.footer.action'), true);
   assert.equal(footer.includes('entry.component'), false, 'the gear footer reuses the native footer instead of reading slot entries');
   assert.equal(bundle.includes('data-dsc-app-footer'), true);
-  assert.equal(bundle.includes('data-dsc-app-footer-clear'), true);
-  assert.equal(bundle.includes('dsc-rail-hitblock'), true);
+  assert.equal(bundle.includes('data-dsc-app-footer-clear'), false);
+  assert.equal(bundle.includes('dsc-rail-hitblock'), false);
   assert.equal(bundle.includes('var(--dsc-app-footer-max-height'), true);
   assert.equal(bundle.includes('100vh - var(--dsc-app-footer-bottom) - 8px'), true);
   assert.equal(bundle.includes('calc(var(--dsc-app-footer-bottom) - 16px)'), false);
@@ -2929,14 +1666,10 @@ test('footer group presenter marks the native footer, restores it and follows dy
   const first = fakeNode('div', { class: 'first' });
   const firstButton = fakeNode('button');
   first.appendChild(firstButton); slot.appendChild(first);
-  const rail = fakeNode('nav', { class: 'dsc-independent-rail' }, { left: 0, right: 52, top: 0, bottom: 900, width: 52, height: 900 });
-  const topItem = fakeNode('button', { class: 'dsc-rail__item' }, { left: 0, right: 52, top: 20, bottom: 56, width: 52, height: 36 });
-  const bottomItem = fakeNode('button', { class: 'dsc-rail__item' }, { left: 0, right: 52, top: 520, bottom: 556, width: 52, height: 36 });
-  rail.appendChild(topItem); rail.appendChild(bottomItem);
   let menuRect = { left: 12, top: 400, width: 240, height: 120 };
   let clicks = 0;
   firstButton.addEventListener('click', () => { clicks += 1; });
-  const documentRef = { querySelector: selector => (selector.includes('sidebar.footer.action') ? slot : selector === '.dsc-independent-rail' ? rail : null) };
+  const documentRef = { querySelector: selector => (selector.includes('sidebar.footer.action') ? slot : null) };
   const root = footerActionRoot(documentRef);
   assert.equal(root.host, host);
   assert.equal(root.base, base);
@@ -2967,24 +1700,11 @@ test('footer group presenter marks the native footer, restores it and follows dy
   first.textContent = '';
   presenter.sync();
   assert.equal(firstButton.getAttribute('data-dsc-app-footer-label'), '远程连接');
-  // 与分组竖向重叠的 rail 区段放行；上方按钮保持原样。
-  assert.equal(rail.getAttribute('data-dsc-app-footer-clear'), '');
-  assert.equal(rail.style.getPropertyValue('--dsc-app-footer-clear-top'), '500px');
-  assert.equal(bottomItem.getAttribute('data-dsc-app-footer-clear-item'), '');
-  assert.equal(topItem.hasAttribute('data-dsc-app-footer-clear-item'), false);
   // 原生 click handler 仍由第三方节点自持：呈现器不注册、也不代发 click。
   assert.equal(host.listeners.size, 0);
   firstButton.dispatch('click');
   assert.equal(clicks, 1);
   assert.equal(host.getAttribute('data-dsc-app-footer-host'), '');
-  // 面板不再与 rail 横向重叠时，rail 放行标记和变量恢复。
-  menuRect = { left: 60, top: 400, width: 240, height: 120 };
-  presenter.sync();
-  assert.equal(rail.hasAttribute('data-dsc-app-footer-clear'), false);
-  assert.equal(rail.style.getPropertyValue('--dsc-app-footer-clear-top'), '');
-  assert.equal(bottomItem.hasAttribute('data-dsc-app-footer-clear-item'), false);
-  menuRect = { left: 12, top: 400, width: 240, height: 120 };
-  presenter.sync();
   // 动态新增入口：下一次 sync 标记新节点，旧节点保持。
   const second = fakeNode('div', { class: 'second' });
   second.appendChild(fakeNode('button')); slot.appendChild(second);
@@ -3000,7 +1720,6 @@ test('footer group presenter marks the native footer, restores it and follows dy
   assert.equal(host.style.getPropertyValue('--dsc-app-footer-left'), '7px');
   assert.equal(host.style.getPropertyValue('--dsc-app-footer-max-height'), '');
   assert.equal(firstButton.tabIndex, 0);
-  assert.equal(rail.hasAttribute('data-dsc-app-footer-clear'), false);
   assert.equal(published.at(-1), null);
   assert.equal(host.getAttribute('data-keep'), 'host');
   presenter.dispose();
@@ -3015,11 +1734,10 @@ test('footer group stays dormant until a registration renders visible content', 
   base.appendChild(host);
   const slot = fakeNode('div', { 'data-slot': 'sidebar.footer.action' });
   host.appendChild(slot);
-  const rail = fakeNode('nav', { class: 'dsc-independent-rail' }, { left: 0, right: 52, top: 0, bottom: 900, width: 52, height: 900 });
   const zero = { left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 };
   const buttonRect = { left: 12, right: 252, top: 500, width: 240, height: 36, bottom: 536 };
   const documentRef = {
-    querySelector: selector => (selector.includes('sidebar.footer.action') ? slot : selector === '.dsc-independent-rail' ? rail : null)
+    querySelector: selector => (selector.includes('sidebar.footer.action') ? slot : null)
   };
   let entries = 2;
   const presenter = createFooterActionPresenter({
@@ -3236,6 +1954,7 @@ async function bootComposerContextFixture(styledModel = false) {
   const style = document.createElement('style');
   style.textContent = P.CSS_TEXT;
   document.head.append(style);
+  window.composerProjectionStop = P.mountComposerDomProjection?.();
   const { Context } = modules['@deepseek-ai/cordis'];
   const R = modules.react, h = R.createElement;
   const { createSnapshotStore: source } = modules['@deepseek-ai/dsh-client-store'];
@@ -3387,7 +2106,7 @@ async function composerContextBrowser(t, { styledModel = false } = {}) {
   assert.ok(start >= 0 && end > start, 'composer source seam must be present');
   plugin = plugin.slice(0, start) + composerSource + '\n' + plugin.slice(end);
   plugin = plugin.replace(/^    const CSS_TEXT = .*;$/m, () => '    const CSS_TEXT = ' + JSON.stringify(css) + ';')
-    .replace('    return module.exports;', 'module.exports.fixture = { mountComposerContext, composerContextLayout, composerContextTargets, CSS_TEXT }; return module.exports;');
+    .replace('    return module.exports;', 'module.exports.fixture = { mountComposerContext, composerContextLayout, composerContextTargets, mountComposerDomProjection: typeof mountComposerDomProjection === "function" ? mountComposerDomProjection : null, CSS_TEXT }; return module.exports;');
   routes.set('/plugin.js', ['text/javascript', plugin]);
   routes.set('/seat.js', ['text/javascript', "import '/host.js';\nawait (" + bootComposerContextFixture.toString() + ')(' + styledModel + ');']);
   routes.set('/', ['text/html', '<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/host.css"></head><body data-dsh-codex-style="fixture" data-dsc-color-scheme="light"><main id="app"></main><button type="button" id="outside" style="position:fixed;top:5px;left:5px">Outside</button><script type="module" src="/seat.js"></script></body></html>']);
@@ -4580,6 +3299,9 @@ test('composer input card uses the reference surfaces in hero and active session
   const bundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
   const cssLiteral = bundle.match(/\bconst\s+CSS_TEXT\s*=\s*("(?:\\.|[^"\\])*")\s*;/)?.[1];
   assert.ok(cssLiteral, 'generated CSS_TEXT literal must exist');
+  const projectionBundle = bundle.replace('    return module.exports;',
+    'module.exports.fixture = { mountComposerDomProjection: typeof mountComposerDomProjection === "function" ? mountComposerDomProjection : null }; return module.exports;');
+  assert.notEqual(projectionBundle, bundle, 'plugin projector fixture seam must exist');
 
   // 用原生 stylesheet 和公开标记验计算样式；不在夹具里复制输入框样式。
   const composer = phase => `<section data-conversation-content data-content-phase="${phase}">
@@ -4599,10 +3321,14 @@ test('composer input card uses the reference surfaces in hero and active session
   const html = `<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,">
     <link rel="stylesheet" href="/host.css"><link rel="stylesheet" href="/plugin.css">
     </head><body data-dsh-codex-style="fixture" style="margin:0">${composer('active')}${composer('hero')}
-    <script type="module">import '/host.js'; fixtureModules['@deepseek-ai/dsh-client-ui-conversation']; window.ready=true;</script></body></html>`;
+    <script type="module">import '/host.js'; await import('/plugin.js');
+      const projector = fixtureModules['@anthony/dsh-codex-style'].fixture.mountComposerDomProjection;
+      window.composerProjectionStop = typeof projector === 'function' ? projector() : null;
+      fixtureModules['@deepseek-ai/dsh-client-ui-conversation']; window.ready=true;</script></body></html>`;
   routes = new Map(fixtureHost.routes);
   routes.set('/', ['text/html', html]);
   routes.set('/plugin.css', ['text/css', JSON.parse(cssLiteral)]);
+  routes.set('/plugin.js', ['text/javascript', projectionBundle]);
   browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
   const page = await browser.newPage({ viewport: { width: 900, height: 760 } });
   await page.route('http://composer-card.fixture/**', route => {
@@ -6577,7 +5303,7 @@ async function archiveSettingsBrowser(t, deviceScaleFactor = 1, withCommandMenus
   routes = new Map(fixtureHost.routes);
   const bundle = (await readFile(new URL('../lib/client.js', import.meta.url), 'utf8')).replace(
     '    return module.exports;',
-    'module.exports.fixture = { registerArchiveSettings, makeSidebarChrome, makeNavigationRail, createSidebarPinMenu, createSidebarPresentation, createArchiveFlow, createArchiveNotice, ArchiveNotice, ArchiveConfirmation, createSystemNotificationsFormSource: typeof createSystemNotificationsFormSource === "function" && createSystemNotificationsFormSource, createNotificationSource: typeof createNotificationSource === "function" && createNotificationSource, CSS_TEXT }; return module.exports;'
+    'module.exports.fixture = { registerArchiveSettings, makeSidebarChrome, createSidebarPinMenu, createSidebarPresentation, createArchiveFlow, createArchiveNotice, ArchiveNotice, ArchiveConfirmation, createSystemNotificationsFormSource: typeof createSystemNotificationsFormSource === "function" && createSystemNotificationsFormSource, createNotificationSource: typeof createNotificationSource === "function" && createNotificationSource, mountKeyboardFocusMarker: typeof mountKeyboardFocusMarker === "function" && mountKeyboardFocusMarker, CSS_TEXT }; return module.exports;'
   );
   const instrumented = auditOrders ? bundle.replace('onActiveOrders(Object.fromEntries(',
     '(orders => { window.firstOrders ??= orders; onActiveOrders(orders); })(Object.fromEntries(') : bundle;
@@ -6586,7 +5312,8 @@ async function archiveSettingsBrowser(t, deviceScaleFactor = 1, withCommandMenus
 import '/host.js';
 await import('/plugin.js');
 const plugin=fixtureModules['@anthony/dsh-codex-style'];
-const {registerArchiveSettings,makeSidebarChrome,makeNavigationRail,createSidebarPinMenu,createSidebarPresentation,createArchiveFlow,createArchiveNotice,ArchiveNotice,ArchiveConfirmation,createSystemNotificationsFormSource,createNotificationSource,CSS_TEXT}=plugin.fixture;
+const {registerArchiveSettings,makeSidebarChrome,createSidebarPinMenu,createSidebarPresentation,createArchiveFlow,createArchiveNotice,ArchiveNotice,ArchiveConfirmation,createSystemNotificationsFormSource,createNotificationSource,CSS_TEXT}=plugin.fixture;
+window.focusMarkerStop = typeof plugin.fixture.mountKeyboardFocusMarker === 'function' ? plugin.fixture.mountKeyboardFocusMarker() : null;
 const React=fixtureModules.react,h=React.createElement;
 const {Switch}=fixtureModules['@deepseek-ai/dsh-client-ui-primitives'];
 const {createSnapshotStore}=fixtureModules['@deepseek-ai/dsh-client-store'];
@@ -6902,12 +5629,10 @@ window.addSearchProjects=count=>{
   ctx.workspaces.list.set({...previous,items});
 };
 window.setNotificationArchives=(phase,archivedSessionIds)=>ctx.workspaces.list.set({...ctx.workspaces.list.getSnapshot(),phase,archivedSessionIds});
-window.showNotificationPreview=()=>sidebar.show('home');
 window.selectNotificationSidePage=id=>ctx.layout.selectPanel(id);
 window.mountNotificationFeed();
 const Sidebar=makeSidebarChrome(ctx,sidebar,archive,archiveFallback,notifications);
-const Rail=withCommandMenus ? makeNavigationRail(ctx,sidebar) : null;
-if(Rail) sidebar.pinMenu=createSidebarPinMenu();
+sidebar.pinMenu=createSidebarPinMenu();
 function Fixture(){
   const [detail,setDetail]=React.useState(true);
   const [historyPermission,setHistoryPermission]=React.useState(undefined);
@@ -6922,7 +5647,7 @@ function Fixture(){
       h('button',{type:'button',id:'before-archive-setting'},'介绍后的焦点起点'),
       h('section',{'data-plugin-config':''},h(Settings,{view:'page'})),
       h('section',{'aria-label':'包含的组件'},h(Switch,{label:'现有组件',checked:true,onChange(){}})))),
-    Rail && h(Rail), h(ArchiveNotice,{notice}),h(ArchiveConfirmation,{archive,locale:archiveLocale,workspaces:ctx.workspaces.list}));
+    h(ArchiveNotice,{notice}),h(ArchiveConfirmation,{archive,locale:archiveLocale,workspaces:ctx.workspaces.list}));
 }
 const root=fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture'));
 window.remountArchiveSidebar=()=>{
@@ -7183,6 +5908,55 @@ test('notification retention selector writes allowed day values and reports fail
   assert.deepEqual(errors, []);
 });
 
+test('streaming highlight reveal setting writes accepted Host values and reports failures', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors } = await archiveSettingsBrowser(t);
+  const control = page.getByRole('switch', { name: '流式正文纯高亮揭示', exact: true });
+  const state = (checked, disabled) => page.waitForFunction(({ checked, disabled }) => {
+    const node = document.querySelector('[role="switch"][aria-label="流式正文纯高亮揭示"]');
+    return node?.getAttribute('aria-checked') === String(checked) && node.disabled === disabled;
+  }, { checked, disabled });
+  const configure = (value, writable = true, revision = 1) => page.evaluate(
+    ({ value, writable, revision }) => setNotificationSnapshot({
+      status: 'ready',
+      value: { notifications: true, notificationRetentionDays: 3, streamingHighlightReveal: value },
+      writable,
+      revision
+    }),
+    { value, writable, revision }
+  );
+
+  await control.waitFor();
+  await state(false, true);
+  await configure(true, false);
+  await state(true, true);
+  await configure(true, true);
+  await state(true, false);
+  assert.equal(await control.evaluate(node => getComputedStyle(node).width), '28px');
+  await page.getByText('开启后新到文字立即占位并以淡入显示，减少逐帧布局测量；关闭后恢复原来的裁剪式逐字平滑。切换立即生效，不会重放当前内容。').waitFor();
+
+  await control.click();
+  await state(true, true);
+  assert.deepEqual(await page.evaluate(() => notificationWrites), [['streamingHighlightReveal', false]]);
+  await page.evaluate(() => finishNotificationWrite(false));
+  await state(true, false);
+  await page.getByRole('alert').filter({ hasText: '无法更改流式正文纯高亮揭示' }).waitFor();
+
+  await control.click();
+  await page.evaluate(() => finishNotificationWrite('throw'));
+  await state(true, false);
+  await page.getByRole('alert').filter({ hasText: 'fixture write refused' }).waitFor();
+
+  await control.click();
+  await state(true, true);
+  await configure(false, true, 2);
+  await page.evaluate(() => finishNotificationWrite(true));
+  await state(false, false);
+  assert.equal(await page.getByRole('alert').count(), 0);
+
+  await page.evaluate(() => unmountArchiveFixture());
+  assert.deepEqual(errors, []);
+});
+
 test('pending notification rows render status copy without requesting history', { skip: modelPickerBrowserSkip }, async t => {
   const { page, errors } = await archiveSettingsBrowser(t);
   await page.evaluate(() => pushNotifications([
@@ -7366,8 +6140,11 @@ test('sidebar notifications opens without marking read and keeps sidebar overlay
   assert.equal(await page.evaluate(() => document.activeElement.id), 'before-archive-setting');
   await bell.click();
   await panel.waitFor();
-  await page.evaluate(() => selectNotificationSidePage('plugins'));
+  await page.keyboard.press('Escape');
   await panel.waitFor({ state: 'hidden' });
+  await page.evaluate(() => selectNotificationSidePage('plugins'));
+  assert.equal(await page.locator('#dsc-sidebar-card').getAttribute('data-open'), 'true',
+    'switching panels keeps the persistent sidebar open');
   await page.evaluate(() => selectNotificationSidePage(null));
   await bell.click();
   await panel.waitFor();
@@ -7513,22 +6290,18 @@ test('search window protects IME Enter and keeps input focus during keyboard nav
   assert.deepEqual(errors, []);
 });
 
-test('search window keeps a floating sidebar open across blur and mask dismissal', { skip: modelPickerBrowserSkip }, async t => {
+test('search window survives window blur and mask dismissal in the persistent sidebar', { skip: modelPickerBrowserSkip }, async t => {
   const { page, errors } = await archiveSettingsBrowser(t);
-  await page.evaluate(() => {
-    document.getElementById('archive-frame').setAttribute('data-sidebar-collapsed', '');
-    window.dispatchEvent(new Event('resize'));
-    window.showNotificationPreview();
-  });
-  await page.waitForFunction(() => document.querySelector('#dsc-sidebar-card')?.dataset.mode === 'floating');
   const shell = page.locator('#dsc-sidebar-card');
+  await shell.waitFor();
+  assert.equal(await shell.getAttribute('data-mode'), 'docked');
   assert.equal(await shell.getAttribute('data-open'), 'true');
   const trigger = page.getByRole('button', { name: '搜索对话与项目', exact: true });
   await trigger.click();
   const dialog = page.getByRole('dialog', { name: '搜索对话与项目', exact: true });
   await dialog.waitFor();
   await page.evaluate(() => window.dispatchEvent(new Event('blur')));
-  assert.equal(await dialog.isVisible(), true, 'window blur must not close search or its floating chrome');
+  assert.equal(await dialog.isVisible(), true, 'window blur must not close search or the persistent sidebar');
   assert.equal(await shell.getAttribute('data-open'), 'true');
   await page.locator('.dsc-modal__mask').click({ position: { x: 2, y: 2 } });
   await dialog.waitFor({ state: 'detached' });
@@ -8046,19 +6819,12 @@ test('sidebar notifications discards a late active archive confirmation for an e
   assert.deepEqual(errors, []);
 });
 
-for (const floating of [false, true]) {
-  test(`sidebar notifications hands active archive to the existing confirmation (${floating ? 'floating' : 'docked'})`, { skip: modelPickerBrowserSkip }, async t => {
+test('sidebar notifications hands active archive to the existing confirmation', { skip: modelPickerBrowserSkip }, async t => {
     const { page, errors } = await archiveSettingsBrowser(t);
     const bell = page.getByRole('button', { name: /^通知(?:，|$)/ });
     const shell = page.locator('#dsc-sidebar-card');
     const panel = page.getByRole('dialog', { name: '通知', exact: true });
     const confirmation = page.getByRole('dialog', { name: '停止并归档此聊天？', exact: true });
-    if (floating) {
-      await page.evaluate(() => document.querySelector('#archive-frame').setAttribute('data-sidebar-collapsed',''));
-      await page.locator('#dsc-sidebar-card[data-open="false"]').waitFor({ state: 'attached' });
-      await page.evaluate(() => showNotificationPreview());
-      await page.locator('#dsc-sidebar-card[data-mode="floating"][data-open="true"]').waitFor();
-    }
     await page.evaluate(() => {
       configureNotificationWorkspaceActions();
       window.notificationArchiveActivity=[{kind:'subagent',items:[{id:'child'}]}];
@@ -8092,8 +6858,7 @@ for (const floating of [false, true]) {
     await page.waitForFunction(() => notificationReadCalls.length === 1);
     assert.deepEqual(await page.evaluate(() => notificationReadCalls), [{ id: fixtureCompletionId('ordinary', 20) }]);
     assert.deepEqual(errors, []);
-  });
-}
+});
 
 test('sidebar notifications waits for the archive baseline before offering navigation', { skip: modelPickerBrowserSkip }, async t => {
   const { page } = await archiveSettingsBrowser(t);
@@ -8186,24 +6951,21 @@ test('sidebar notifications marks only successful navigation or a stale target a
   assert.deepEqual(errors, []);
 });
 
-test('sidebar notifications stays interactive in a floating sidebar and fits a narrow viewport', { skip: modelPickerBrowserSkip }, async t => {
+test('sidebar notifications stays interactive in a narrow viewport', { skip: modelPickerBrowserSkip }, async t => {
   const { page, errors } = await archiveSettingsBrowser(t, 1.5);
   const shell = page.locator('#dsc-sidebar-card');
   const bell = page.getByRole('button', { name: /^通知(?:，|$)/ });
   const panel = page.getByRole('dialog', { name: '通知', exact: true });
   await page.setViewportSize({ width: 292, height: 300 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
+  await shell.waitFor();
+  assert.equal(await shell.getAttribute('data-mode'), 'docked');
+  assert.equal(await shell.getAttribute('data-open'), 'true');
   await page.evaluate(() => {
     document.body.dataset.dscColorScheme='dark';
-    document.querySelector('#archive-frame').setAttribute('data-sidebar-collapsed','');
-  });
-  await page.locator('#dsc-sidebar-card[data-open="false"]').waitFor({ state: 'attached' });
-  await page.evaluate(() => {
-    showNotificationPreview();
     setNotificationDirectory('ready','极长的无空格会话标题'.repeat(18));
     pushNotifications(Array.from({length:20},(_,seq)=>({sessionId:'ordinary',seq,time:Date.now()-seq,read:false})));
   });
-  await page.locator('#dsc-sidebar-card[data-mode="floating"][data-open="true"]').waitFor();
   await bell.click();
   await panel.getByRole('listitem').first().waitFor();
   const measurements = await panel.evaluate(node => {
@@ -8223,13 +6985,11 @@ test('sidebar notifications stays interactive in a floating sidebar and fits a n
   await panel.waitFor({ state: 'hidden' });
   assert.equal(await bell.evaluate(el => el === document.activeElement), true);
   assert.equal(await shell.getAttribute('data-open'), 'true', 'one Escape closes only the inbox');
-  await page.keyboard.press('Escape');
-  await page.locator('#dsc-sidebar-card[data-open="false"]').waitFor({ state: 'attached' });
   await page.evaluate(() => unmountArchiveFixture());
   assert.deepEqual(errors, []);
 });
 
-test('floating sidebar holds open command menu and releases on close', { skip: modelPickerBrowserSkip }, async t => {
+test('sidebar command menu stays interactive across outside pointer gaps', { skip: modelPickerBrowserSkip }, async t => {
   const { page, errors } = await archiveSettingsBrowser(t, 1, true);
   const shell = page.locator('#dsc-sidebar-card');
   const room = shell.locator('.dsc-thread-main').filter({ hasText: '普通对话' }).last();
@@ -8239,25 +6999,20 @@ test('floating sidebar holds open command menu and releases on close', { skip: m
   const child = page.getByRole('menu', { name: '复制', exact: true });
   const copy = thread.getByRole('menuitem', { name: '复制', exact: true });
   const outside = page.locator('#before-archive-setting');
-  const closed = page.locator('#dsc-sidebar-card[data-open="false"]');
-  const show = async () => {
-    await page.evaluate(() => showNotificationPreview());
-    await page.locator('#dsc-sidebar-card[data-mode="floating"][data-open="true"]').waitFor();
-  };
+  await shell.waitFor();
+  assert.equal(await shell.getAttribute('data-mode'), 'docked');
+  assert.equal(await shell.getAttribute('data-open'), 'true');
   const waitAcrossGap = async panel => {
     const box = await shell.boundingBox();
     const menu = await panel.boundingBox();
     const x = box.x + box.width + 12, y = Math.max(1, menu.y - 14);
     assert.equal(await page.evaluate(([x,y]) => !!document.elementFromPoint(x,y)?.closest('#dsc-sidebar-card,[role="menu"]'), [x,y]), false);
     await page.mouse.move(x,y);
-    await page.waitForTimeout(210); // crosses the unchanged 140ms sidebar leave delay
+    await page.waitForTimeout(210); // moving through the gap must not dismiss the command menu
     assert.equal(await shell.getAttribute('data-open'), 'true');
     assert.equal(await panel.isVisible(), true);
   };
   const selected = () => page.evaluate(() => floatingCommandCalls.nativeMenuSelections.map(x => x.actionId));
-  await page.evaluate(() => document.querySelector('#archive-frame').setAttribute('data-sidebar-collapsed',''));
-  await closed.waitFor({ state: 'attached' });
-  await show();
   await room.waitFor();
   await room.click({ button: 'right' });
   await thread.waitFor();
@@ -8285,9 +7040,8 @@ test('floating sidebar holds open command menu and releases on close', { skip: m
   assert.equal(await shell.getAttribute('data-open'), 'true');
   await room.hover();
   await outside.hover();
-  await closed.waitFor({ state: 'attached' });
+  assert.equal(await shell.getAttribute('data-open'), 'true', 'the persistent sidebar stays open when focus leaves it');
 
-  await show();
   await shell.getByRole('button', { name: '浮动项目', exact: true }).hover();
   await workspace.click();
   await project.waitFor();
@@ -8306,43 +7060,14 @@ test('floating sidebar holds open command menu and releases on close', { skip: m
   assert.equal(await project.isVisible(), true);
   await page.evaluate(() => resetFloatingCommands());
   await project.waitFor({ state: 'detached' });
-  await closed.waitFor({ state: 'attached' });
+  assert.equal(await shell.getAttribute('data-open'), 'true');
   assert.equal(await outside.evaluate(node => node === document.activeElement), true);
   assert.deepEqual(await page.evaluate(() => [floatingCommandCalls.nativeMenuTargets.length,
     floatingCommandCalls.nativeMenuDisposals.length,floatingCommandCalls.nativeMenuDetaches.length]), [8,8,8]);
   assert.deepEqual(errors, []);
 });
 
-test('floating sidebar command menu survives leaving the home rail', { skip: modelPickerBrowserSkip }, async t => {
-  const { page, errors } = await archiveSettingsBrowser(t, 1, true);
-  const shell = page.locator('#dsc-sidebar-card');
-  const home = page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '首页', exact: true });
-  const workspace = shell.getByRole('button', { name: '项目菜单', exact: true });
-  const project = page.getByRole('menu', { name: '项目菜单', exact: true });
-  const closed = page.locator('#dsc-sidebar-card[data-open="false"]');
-  await page.locator('#archive-frame').evaluate(node => {
-    node.style.marginLeft = '64px'; // Keep the actual rail unobscured by the fixture's column.
-    node.setAttribute('data-sidebar-collapsed', '');
-  });
-  await closed.waitFor({ state: 'attached' });
-  await home.hover();
-  await page.locator('#dsc-sidebar-card[data-mode="floating"][data-open="true"]').waitFor();
-  await workspace.press('Enter');
-  await project.waitFor();
-  await home.hover();
-  await page.mouse.move(820, 550);
-  await page.waitForTimeout(210); // Exceeds the unchanged floating leave delay.
-  assert.equal(await shell.getAttribute('data-open'), 'true', 'leaving the rail does not release the command menu hold');
-  assert.equal(await project.isVisible(), true);
-  await page.keyboard.press('Escape');
-  await project.waitFor({ state: 'detached' });
-  await home.hover();
-  await page.mouse.move(820, 550);
-  await closed.waitFor({ state: 'attached' });
-  assert.deepEqual(errors, []);
-});
-
-test('floating sidebar Escape dismisses command menu after notification archive cancellation', { skip: modelPickerBrowserSkip }, async t => {
+test('sidebar Escape dismisses command menu after notification archive cancellation', { skip: modelPickerBrowserSkip }, async t => {
   const { page, errors } = await archiveSettingsBrowser(t, 1, true);
   const shell = page.locator('#dsc-sidebar-card');
   const bell = shell.getByRole('button', { name: /^通知(?:，|$)/ });
@@ -8350,15 +7075,14 @@ test('floating sidebar Escape dismisses command menu after notification archive 
   const project = page.getByRole('menu', { name: '项目菜单', exact: true });
   const inbox = page.getByRole('dialog', { name: '通知', exact: true });
   const confirmation = page.getByRole('dialog', { name: '停止并归档此聊天？', exact: true });
+  await shell.waitFor();
+  assert.equal(await shell.getAttribute('data-mode'), 'docked');
+  assert.equal(await shell.getAttribute('data-open'), 'true');
   await page.evaluate(() => {
-    document.querySelector('#archive-frame').setAttribute('data-sidebar-collapsed','');
     configureNotificationWorkspaceActions();
     window.notificationArchiveActivity=[{kind:'subagent',items:[{id:'child'}]}];
     pushNotifications([{sessionId:'ordinary',seq:20,time:20,read:false}]);
   });
-  await page.locator('#dsc-sidebar-card[data-open="false"]').waitFor({ state: 'attached' });
-  await page.evaluate(() => showNotificationPreview());
-  await page.locator('#dsc-sidebar-card[data-mode="floating"][data-open="true"]').waitFor();
   await workspace.press('Enter');
   await project.waitFor();
   await bell.press('Enter');
@@ -8370,15 +7094,13 @@ test('floating sidebar Escape dismisses command menu after notification archive 
   assert.equal(await project.isVisible(), true);
   await page.keyboard.press('Escape');
   await project.waitFor({ state: 'detached' });
-  assert.equal(await shell.getAttribute('data-open'), 'true', 'Escape closes the command menu before the sidebar');
+  assert.equal(await shell.getAttribute('data-open'), 'true', 'Escape closes the command menu without hiding the sidebar');
   assert.equal(await workspace.evaluate(node => node === document.activeElement), true);
-  await page.keyboard.press('Escape');
-  await page.locator('#dsc-sidebar-card[data-open="false"]').waitFor({ state: 'attached' });
   assert.deepEqual(await page.evaluate(() => archiveMutations), [['archive', 'ordinary', false]]);
   assert.deepEqual(errors, []);
 });
 
-test('floating sidebar preserves the notification inbox when a command menu closes', { skip: modelPickerBrowserSkip }, async t => {
+test('sidebar preserves the notification inbox when a command menu closes', { skip: modelPickerBrowserSkip }, async t => {
   const { page, errors } = await archiveSettingsBrowser(t, 1, true);
   const shell = page.locator('#dsc-sidebar-card');
   const bell = shell.getByRole('button', { name: /^通知(?:，|$)/ });
@@ -8386,16 +7108,15 @@ test('floating sidebar preserves the notification inbox when a command menu clos
   const project = page.getByRole('menu', { name: '项目菜单', exact: true });
   const inbox = page.getByRole('dialog', { name: '通知', exact: true });
   const confirmation = page.getByRole('dialog', { name: '停止并归档此聊天？', exact: true });
+  await shell.waitFor();
+  assert.equal(await shell.getAttribute('data-mode'), 'docked');
+  assert.equal(await shell.getAttribute('data-open'), 'true');
   await page.evaluate(() => {
-    document.querySelector('#archive-frame').setAttribute('data-sidebar-collapsed','');
     configureNotificationWorkspaceActions();
     window.notificationArchiveActivity=[{kind:'subagent',items:[{id:'child'}]}];
     window.holdNotificationArchive=true;
     pushNotifications([{sessionId:'ordinary',seq:20,time:20,read:false}]);
   });
-  await page.locator('#dsc-sidebar-card[data-open="false"]').waitFor({ state: 'attached' });
-  await page.evaluate(() => showNotificationPreview());
-  await page.locator('#dsc-sidebar-card[data-mode="floating"][data-open="true"]').waitFor();
   await workspace.press('Enter');
   await project.waitFor();
   await bell.press('Enter'); // No outside pointerdown closes the command menu.
@@ -8404,8 +7125,8 @@ test('floating sidebar preserves the notification inbox when a command menu clos
   await page.locator('#before-archive-setting').hover();
   await page.evaluate(() => removeFloatingCommandWorkspace());
   await project.waitFor({ state: 'detached' });
-  await page.waitForTimeout(210); // Exceeds the unchanged floating leave delay.
-  assert.equal(await shell.getAttribute('data-open'), 'true', 'the inbox still holds the sidebar');
+  await page.waitForTimeout(210);
+  assert.equal(await shell.getAttribute('data-open'), 'true', 'the persistent sidebar stays open while the inbox is visible');
   assert.equal(await inbox.isVisible(), true);
   await page.evaluate(() => {
     window.holdNotificationArchive = false;
@@ -8437,7 +7158,7 @@ async function headerOpticalBrowser(t, { withHostTheme = false } = {}) {
   const returnAnchor = '    return module.exports;';
   assert.ok(raw.includes(returnAnchor), 'plugin bundle export must be discoverable');
   routes.set('/plugin.js', ['text/javascript', raw.replace(returnAnchor,
-    'module.exports.fixture={makeCollapsedNewChat,headerPresentation,CSS_TEXT,HEADER_CSS_TEXT}; return module.exports;')]);
+    'module.exports.fixture={makeCollapsedNewChat,headerPresentation,CSS_TEXT,HEADER_CSS_TEXT,mountBodyDomProjection: typeof mountBodyDomProjection === "function" ? mountBodyDomProjection : null}; return module.exports;')]);
 
   async function setup() {
     await import('/host.js');
@@ -8574,16 +7295,24 @@ async function conversationSurfaceBrowser(t, { nativeSurfaces = false } = {}) {
         'data-message-bubble': true
       }, '气泡测试'));
       createRoot(outsideHost).render(h(primitives.MarkdownText, { text: '`非助手正文`' }));
-      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      const inline = response.querySelector('code');
-      const fence = codeHost.firstElementChild;
-      const bubble = bubbleHost.firstElementChild;
-      const outside = outsideHost.querySelector('code');
-      const codeHeader = fence?.querySelector('[data-code-block-banner="true"]');
-      const copyButton = codeHeader?.querySelector('button[aria-label="复制代码"]');
-      const pre = fence?.querySelector('pre');
+      const waitFor = async (read, label) => {
+        for (let attempt = 0; attempt < 120; attempt++) {
+          const value = read();
+          if (value) return value;
+          await new Promise(resolve => requestAnimationFrame(resolve));
+        }
+        throw Error('timed out waiting for native surface node: ' + label);
+      };
+      const inline = await waitFor(() => response.querySelector('code'), 'inline');
+      const fence = await waitFor(() => codeHost.firstElementChild, 'fence');
+      const bubble = await waitFor(() => bubbleHost.firstElementChild, 'bubble');
+      const outside = await waitFor(() => outsideHost.querySelector('code'), 'outside');
+      const codeHeader = await waitFor(() => fence.querySelector('[data-code-block-banner="true"]'), 'codeHeader');
+      const copyButton = await waitFor(() => codeHeader.querySelector('button[aria-label="复制代码"]'), 'copyButton');
+      const pre = await waitFor(() => fence.querySelector('pre'), 'pre');
       if (!inline || !fence || !bubble || !outside || !codeHeader || !copyButton || !pre) {
-        throw Error('rc1 conversation primitives did not render native surface DOM');
+        throw Error('rc1 conversation primitives did not render native surface DOM: ' +
+          JSON.stringify({ inline: !!inline, fence: !!fence, bubble: !!bubble, outside: !!outside, codeHeader: !!codeHeader, copyButton: !!copyButton, pre: !!pre }));
       }
       inline.id = 'surface-inline';
       fence.id = 'surface-code';
@@ -8598,8 +7327,7 @@ async function conversationSurfaceBrowser(t, { nativeSurfaces = false } = {}) {
         embedded.append(embeddedResponse);
         document.getElementById('surface-flow').append(embedded);
         createRoot(embeddedResponse).render(h(primitives.MarkdownText, { text: '`nested`' }));
-        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-        const embeddedCode = embeddedResponse.querySelector('code');
+        const embeddedCode = await waitFor(() => embeddedResponse.querySelector('code'), 'embeddedCode');
         if (!embeddedCode) throw Error('embedded rc1 MarkdownText did not render');
         embeddedCode.id = 'embedded-code';
       };
@@ -8621,6 +7349,8 @@ async function conversationSurfaceBrowser(t, { nativeSurfaces = false } = {}) {
         code.replaceWith(paragraph); paragraph.append(code);
       }
     }
+    const projector = window.fixtureModules['@anthony/dsh-codex-style'].fixture.mountBodyDomProjection;
+    window.surfaceProjectionStop = typeof projector === 'function' ? projector() : null;
     window.surfaceTheme = mode => {
       document.body.setAttribute('data-dsc-color-scheme', mode);
       document.body.toggleAttribute('data-ds-dark-theme', mode === 'dark');
@@ -8867,2306 +7597,6 @@ test('conversation header aligns folder ink with the current title', {
   assert.deepEqual(errors, []);
 });
 
-async function summaryBrowser(t, { deviceScaleFactor = 1, forgeResponse, defaultOpen = true, liveForge = false, livePanelResponse, changesResponse, nativeFace = false } = {}) {
-  const fixtureHost = createDsh03Host(asarPath, { packages: ['@deepseek-ai/dsh-client-ui-primitives'] });
-  let browser, routes;
-  t.after(async () => { try { await browser?.close(); } finally { routes?.clear(); fixtureHost.close(); } });
-  routes = new Map(fixtureHost.routes);
-  const composerSource = await readFile(new URL('../src/session-summary.js', import.meta.url), 'utf8');
-  const composerBlock = /function summaryComposerSeat\([\s\S]*?(?=function useSummaryRemovedControlFocus\()/;
-  const sourceComposer = composerSource.match(composerBlock)?.[0];
-  assert.ok(sourceComposer, 'the summary fixture must exercise the current source composer lookup and observer');
-  const generatedBundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
-  assert.match(generatedBundle, composerBlock);
-  const nativeMode = nativeFace === true || typeof nativeFace === 'object';
-  const bundle = generatedBundle.replace(composerBlock, () => sourceComposer).replace(
-    '    return module.exports;',
-    'module.exports.fixture = { makeSessionSummaryEntry, makeSessionSummaryEntryWithNative, summaryComposerSeat, summaryEditableComposer, createConversationHeaderPresenter, CSS_TEXT, SESSION_SUMMARY_CSS_TEXT, SESSION_SUMMARY_MESSAGES }; return module.exports;'
-  );
-  const html = `<!doctype html><html lang="zh"><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/host.css"></head>
-<body data-dsh-codex-style="fixture" data-dsc-codex-header="" data-dsc-color-scheme="light"><main id="fixture"></main><script type="module">
-import '/host.js';
-await import('/plugin.js');
-const plugin=fixtureModules['@anthony/dsh-codex-style'];
-const React=fixtureModules.react,h=React.createElement,P=plugin.fixture;
-const style=document.createElement('style');
-style.textContent=P.CSS_TEXT+'\\n'+P.SESSION_SUMMARY_CSS_TEXT+'\\n#fixture [data-composer-seat]{position:fixed;inset:auto 0 0;}';
-document.head.append(style);
-const makeStore=value=>{const listeners=new Set();return {getSnapshot:()=>value,subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},set(next){value=next;for(const listener of [...listeners])listener()},count:()=>listeners.size}};
-const summaryDefault=makeStore(${defaultOpen});
-const forgeCapability=makeStore(undefined), changeTabs=makeStore(undefined), reviewClaim=makeStore(undefined);
-const nativeCaps=${nativeMode ? 'createFixtureNativeCapabilities()' : 'undefined'};
-const fileClaim=makeStore(false), fileDefinition={kind:'text-preview'};
-const candidateSnapshots=[[],[fileDefinition]];
-const reviewRegistry={
-  get:kind=>kind==='forge-changes'||kind==='changes-review' ? reviewClaim.getSnapshot() : undefined,
-  entries:()=>candidateSnapshots[Number(fileClaim.getSnapshot())],
-  candidates:address=>address.startsWith('dsh-resource://file/session/') ? reviewRegistry.entries() : [],
-  subscribe:listener=>{
-    const offReview=reviewClaim.subscribe(listener),offFile=fileClaim.subscribe(listener);
-    return ()=>{offReview();offFile()};
-  }
-};
-let forgeController;
-window.forgeCalls=[];window.forgeSignals=[];window.forgeFollowCalls=0;window.forgeFollowSignals=[];
-let summaryPanelNext=null,summaryPanelWake=null,summaryPanelEnded=false,summaryPanelError=null;
-const wakeSummaryPanel=()=>{if(summaryPanelWake){const wake=summaryPanelWake;summaryPanelWake=null;wake();}};
-window.pushSummaryPanel=state=>{summaryPanelNext=state;wakeSummaryPanel();};
-window.endSummaryFollow=()=>{summaryPanelEnded=true;wakeSummaryPanel();};
-window.failSummaryFollow=()=>{summaryPanelError=Error('fixture follow failure');wakeSummaryPanel();};
-const followPanel=async function*(sessionId,signal){
-  window.forgeFollowCalls++;window.forgeFollowSignals.push(signal);
-  summaryPanelEnded=false;summaryPanelError=null;
-  const initial=await window.fixtureForgePanel(sessionId);
-  if(initial)yield initial;
-  while(!signal.aborted){
-    if(summaryPanelEnded)return;
-    if(summaryPanelError){const error=summaryPanelError;summaryPanelError=null;throw error;}
-    if(summaryPanelNext!=null){const state=summaryPanelNext;summaryPanelNext=null;yield state;continue;}
-    await new Promise(resolve=>{
-      summaryPanelWake=resolve;
-      signal.addEventListener('abort',()=>{
-        if(summaryPanelWake===resolve)summaryPanelWake=null;
-        resolve();
-      },{once:true});
-    });
-  }
-};
-const forgePanel={localDiff:async(sessionId,scope,signal)=>{
-  const call={sessionId,scope};
-  window.forgeCalls.push(call);window.forgeSignals.push(signal);
-  return window.fixtureForgeResponse(call);
-},${liveForge ? 'follow:followPanel' : ''}};
-const fixtureNativeSources={
-  panel:makeStore({state:null,disconnected:false}),
-  activityItems:makeStore(new Map()),
-  sections:makeStore(${nativeMode ? "[{kind:'activity',id:'subagents',title:'子智能体'},{kind:'activity',id:'background-jobs',title:'后台任务'}]" : '[]'}),
-  jobs:makeStore({rows:{},observed:{}})
-};
-window.fixtureNative={sources:fixtureNativeSources,observations:[],actions:[]};
-function createFixtureNativeCapabilities(){
-  const listeners=new Set();
-  const value={
-    getSnapshot:()=>({
-      activityEntry:${nativeMode ? "{ module: '@deepseek-ai/dsh-client-ui-session-panel', options: {}, inject: () => ({ hooks: { activityItems: fixtureNativeSources.activityItems, sections: fixtureNativeSources.sections }, watchActivityItems: () => () => {} }) }" : 'undefined'},
-      changeRequestsEntry:${nativeMode ? "{ module: '@deepseek-ai/dsh-experimental-client-ui-forge', options: { id: 'change-requests' }, inject: sessionId => ({ hooks: { panel: fixtureNativeSources.panel }, markReady: entry => { window.fixtureNative.actions.push(['markReady', entry]); return Promise.resolve(); }, merge: (entry, request) => { window.fixtureNative.actions.push(['merge', entry, request]); return Promise.resolve(); }, autoMerge: (entry, request) => { window.fixtureNative.actions.push(['autoMerge', entry, request]); return Promise.resolve(); }, rerunChecks: (entry, request) => { window.fixtureNative.actions.push(['rerunChecks', entry, request]); return Promise.resolve(); }, requestReviews: (entry, reviewers) => { window.fixtureNative.actions.push(['requestReviews', entry, reviewers]); return Promise.resolve(); }, updateBranch: (entry, request) => { window.fixtureNative.actions.push(['updateBranch', entry, request]); return Promise.resolve(); }, readChecks: (url, headSha, signal) => { window.fixtureNative.actions.push(['readChecks', url, headSha]); window.fixtureNative.lastChecksSignal = signal; return Promise.resolve(window.fixtureNative.checks || { checks: [], checksTruncated: false, checksRollup: 'success' }); }, reviewerCandidates: (url, query, signal) => { window.fixtureNative.actions.push(['reviewerCandidates', url, query]); window.fixtureNative.lastCandidatesSignal = signal; return Promise.resolve(window.fixtureNative.candidates || []); }, refresh: () => { window.fixtureNative.actions.push(['refresh']); return Promise.resolve(); }, remove: entry => { window.fixtureNative.actions.push(['remove', entry]); }, openLink: url => { window.fixtureNative.actions.push(['openLink', url]); }, copyText: text => { window.fixtureNative.actions.push(['copyText', text]); }, viewChanges: entry => { window.fixtureNative.actions.push(['viewChanges', entry]); } }) }" : 'undefined'},
-      forgeLocalEntry:${nativeMode ? "{ module: '@deepseek-ai/dsh-experimental-client-ui-forge', options: { id: 'forge.local' }, inject: () => ({ hooks: { panel: fixtureNativeSources.panel } }) }" : 'undefined'},
-      forgeCheckoutEntry:undefined,forgeConnectionEntry:undefined,
-      jobOutputEntry:${nativeMode ? "{ module: '@deepseek-ai/dsh-client-ui-jobs', options: { key: 'background-jobs' }, inject: () => ({ hooks: { jobs: fixtureNativeSources.jobs }, observe: (sessionId, jobId) => { window.fixtureNative.observations.push(['observe', sessionId, jobId]); return () => window.fixtureNative.observations.push(['release', sessionId, jobId]); } }) }" : 'undefined'}
-    }),
-    subscribe(listener){listeners.add(listener);return()=>listeners.delete(listener)}
-  };
-  const getSnapshot=value.getSnapshot;
-  value.getSnapshot=()=>getSnapshot();
-  window.fixtureNative = window.fixtureNative || {};
-  window.fixtureNative.capabilities = value;
-  return value;
-}
-window.setFixtureNativePanel=panel=>fixtureNativeSources.panel.set(panel);
-window.setFixtureNativeActivity=(sessionId,activityId,rows)=>fixtureNativeSources.activityItems.set(new Map([[sessionId,new Map([[activityId,rows]])]]));
-window.setFixtureNativeJobs=(rows,observed={})=>fixtureNativeSources.jobs.set({rows,observed});
-const mounted=makeStore('a'), list=makeStore({
-  projectionsBySession:{a:{state:'ready',values:{subagentCatalog:[{id:'child',mode:'continuable',label:'Poincare'},{id:'remote',mode:'external',name:'Ramanujan'}]}}},
-  byId:{a:{cwd:'D:/repo'},child:{projectionValues:{subagentTiming:{lastTurnCompleted:true}}}}
-});
-const baseNodes=[
-  {kind:'user',anchorSeq:1,data:{content:[{type:'file',attachment:{attachmentId:'file',name:'notes.md'}}]}},
-  {kind:'tool-call',data:{root:{kind:'tool-result',isError:false,call:{name:'web_search',argsRaw:'{"queries":["dsh"]}'},meta:{truncated:false,sources:[{url:'https://example.org/pub',title:'Research'}]}}}}
-];
-const usedBindings=[], resets=new Set();
-const makeBinding=(id,file,nodes=[])=>{
-  const session=makeStore({openState:'open',historyLoadStatus:'idle'});
-  const chat=makeStore({
-    timeline:{turnOrder:[1],turns:new Map([[1,{data:new Map([['deliverables',{presented:[{path:file,seq:21,index:2}]}]])}]])},
-    nodes:{values:()=>nodes}
-  });
-  const eventSource=makeStore({change:{kind:'replace',entries:[]}});
-  const binding={id,ctx:{},session,chat,eventSource};
-  usedBindings.push(binding);
-  return binding;
-};
-const bindings={a:makeBinding('a','reports/report.md',baseNodes),b:makeBinding('b','other.md')};
-const retained={a:makeStore({}),b:makeStore({})};
-const registry=row=>{const entries=[row];return {entries:()=>entries,subscribe:()=>()=>{}}};
-const ctx={
-  sidebarRight:{mounted,openResource:(address,options)=>{
-    if(window.summaryReviewFailure)throw Error('Review unavailable');
-    window.reviews.push([address,options]);
-  }}, on:(name,listener)=>{if(name==='connection/reset')resets.add(listener);return ()=>resets.delete(listener)},
-  sessions:{list,binding:id=>bindings[id],retainInfo:id=>retained[id],refreshProjections:async id=>window.refreshes.push(id),
-    subagentAddress:id=>{
-      const parentSessionId=mounted.getSnapshot();
-      const row=list.getSnapshot().projectionsBySession[parentSessionId]?.values.subagentCatalog?.find(item=>item.id===id);
-      return row&&row.mode!=='external'?{parentSessionId,childSessionId:id,mode:row.mode}:undefined;
-    }},
-  uiConversation:{views:registry({target:'chat'}),events:registry({kind:'deliverables'}),binding:binding=>({target:()=>binding.chat})},
-  uiWorkspace:{openSession:address=>window.opened.push(address)},
-  conversation:{input:{for:()=>({focus:()=>{
-    if(window.summaryComposerFailure)throw Error('Composer unavailable');
-    document.querySelector('[data-composer-input]').focus();
-  }}),requestDraftInitialization:(active,opts)=>{
-    window.drafts.push([active===bindings[mounted.getSnapshot()],opts]);
-    return window.summaryDraftBlocked ? 'blocked' : 'preserved';
-  }}}
-};
-const makeEntry=()=>{
-  const lifetime=new AbortController();
-  return {lifetime,Entry:${nativeMode
-    ? 'P.makeSessionSummaryEntryWithNative(ctx,lifetime.signal,{forge:forgeCapability,tabs:changeTabs},summaryDefault,nativeCaps)'
-    : 'P.makeSessionSummaryEntry(ctx,lifetime.signal,{forge:forgeCapability,tabs:changeTabs},summaryDefault)'}};
-};
-const status=makeStore(new Map());
-const t=key=>P.SESSION_SUMMARY_MESSAGES.zh[key];
-const useSessionStatus=read=>read(React.useSyncExternalStore(status.subscribe,status.getSnapshot));
-const { Menu }=fixtureModules['@deepseek-ai/dsh-client-ui-primitives'];
-function ViewsMoreFixture(){
-  const [open,setOpen]=React.useState(false);
-  return h(Menu,{open,onClose:()=>setOpen(false),portal:true,autoFocus:true,listClassName:'fixture-summary-views-menu',
-    anchor:h('button',{type:'button','aria-haspopup':'menu','aria-expanded':open,'aria-label':'更多视图',onClick:()=>setOpen(!open)},'…')},
-    h('button',{type:'button',role:'menuitem',onClick:()=>window.moreSelections++},'第三方视图'));
-}
-function Fixture(){
-  const [selected,setSelected]=React.useState('chat'), [summary,setSummary]=React.useState(makeEntry), [tabRow,showTabs]=React.useState(true);
-  const [sessionId,setSessionId]=React.useState('a'), header=React.useRef(null);
-  React.useLayoutEffect(()=>{const presenter=P.createConversationHeaderPresenter({header:header.current,window,document});return ()=>presenter.dispose()},[]);
-  window.disable=()=>{summary?.lifetime.abort();setSummary(null)};
-  window.enable=()=>setSummary(makeEntry());
-  window.selectSession=id=>{mounted.set(id);setSessionId(id)};
-  window.replaceTabs=(visible=false)=>showTabs(visible);
-  return h(React.Fragment,null,
-    h('div',{'data-slot':'conversation.header',style:{display:'contents'}},
-      h('header',{ref:header,'data-window-drag':''},
-        h('div',{'data-conversation-header-leading':''}),
-        h('div',null,h('div',null,h('nav',{'aria-label':'会话层级'},h('span',null,'Current session')),
-          h('div',null,h('div',{'data-slot':'conversation.session.header.actions',style:{display:'contents'}}))),
-          h('div',null,h('div',{'data-slot':'conversation.session.header.utilities',style:{display:'contents'}},summary&&h(summary.Entry,{sessionId,t,useSessionStatus}))),
-          h('div',{'data-conversation-header-corner':''},h('button',{type:'button','aria-label':'打开右侧边栏'},'□'))),
-        tabRow&&h('div',null,h('div',{role:'tablist','data-conversation-tabs':''},
-          ...['chat','trajectory'].map((id,i)=>h('button',{type:'button',role:'tab','aria-selected':selected===id,onClick:()=>setSelected(id),key:id},['对话','轨迹'][i]))),
-          h(ViewsMoreFixture)))),
-     h('div',{'data-slot-factory':'conversation.content'},
-       h('div',{'data-conversation-content':'','data-conversation-variant':'embedded','data-conversation-session':sessionId}),
-       h('div',{'data-conversation-content':'','data-conversation-variant':'main','data-conversation-session':'other-session'}),
-       h('div',{'data-conversation-content':'','data-conversation-variant':'main','data-conversation-session':sessionId},
-         h('div',{'data-conversation-scroll':''},
-           h('div',{'data-composer-seat':''},h('div',{'data-composer-input':'',role:'textbox',contentEditable:true,suppressContentEditableWarning:true},'保留这段草稿'))))),
-    h('button',{type:'button',id:'outside',style:{position:'fixed',bottom:8,left:8}},'外部按钮'));
-}
-window.drafts=[];window.refreshes=[];window.opened=[];window.reviews=[];window.moreSelections=0;
-window.setSummaryForge=available=>{
-  forgeController?.abort();
-  forgeController=available ? new AbortController() : undefined;
-  forgeCapability.set(available ? {remote:forgePanel,signal:forgeController.signal} : undefined);
-};
-window.emitSummaryForge=(id,change={kind:'append',entries:[{type:'event',event:{type:'tool/result'}}]})=>
-  bindings[id].eventSource.set({change});
-window.setSummaryTabs=available=>changeTabs.set(available ? reviewRegistry : undefined);
-window.setSummaryReview=(available,canOpen=true)=>{
-  reviewClaim.set(available ? {canOpen:()=>canOpen} : undefined);
-  if(available && !changeTabs.getSnapshot()) changeTabs.set(reviewRegistry);
-};
-window.setSummaryFilePreview=available=>{
-  fileClaim.set(available);
-  if(available && !changeTabs.getSnapshot()) changeTabs.set(reviewRegistry);
-};
-window.setSummaryDeliverables=(id,turn,value)=>{
-  const chat=bindings[id].chat,snapshot=chat.getSnapshot();
-  const turns=new Map(snapshot.timeline.turns),slot=turns.get(turn),data=new Map(slot?.data);
-  data.set('deliverables',value);
-  turns.set(turn,{...slot,data});
-  const turnOrder=Array.from(new Set([...snapshot.timeline.turnOrder,turn]));
-  chat.set({...snapshot,timeline:{turnOrder,turns}});
-};
-window.setSummaryHistory=(id,patch)=>{
-  const source=bindings[id].session;
-  source.set({...source.getSnapshot(),...patch});
-};
-window.setSummaryDefault=value=>summaryDefault.set(value);
-window.summarySubscribers=()=>[mounted.count(),summaryDefault.count(),list.count(),resets.size,status.count(),
-  forgeCapability.count(),changeTabs.count(),reviewClaim.count(),fileClaim.count(),...Object.values(retained).map(store=>store.count()),
-  ...usedBindings.flatMap(({session,chat,eventSource})=>[session.count(),chat.count(),eventSource.count()])];
-window.summaryChatReaders=()=>usedBindings.filter(({chat})=>chat.count()).map(({id})=>id);
-window.replaceSummaryBinding=(id,file)=>{
-  bindings[id]=file ? makeBinding(id,file) : undefined;
-  retained[id].set({});
-};
-window.resetSummary=()=>{for(const listener of [...resets])listener()};
-window.setSummaryAgents=(rows,state='ready')=>{
-  const subagentCatalog=rows?.map(({id,label,name,mode})=>({id,label,name,mode:mode??'continuable'}));
-  const byId=Object.fromEntries((rows??[]).map(({id,updatedAt,running,completed,active,formatStatus,displayTitle})=>[id,{
-    updatedAt,running,formatStatus,displayTitle,projectionValues:{subagentTiming:{lastTurnCompleted:completed,active}}
-  }]));
-  list.set({projectionsBySession:{a:{state,values:{subagentCatalog}}},byId});
-};
-window.setSummaryAgentStatus=entries=>status.set(new Map(entries));
-window.setSummaryNodes=nodes=>{
-  const chat=bindings.a.chat;
-  chat.set({...chat.getSnapshot(),nodes:{values:()=>nodes}});
-};
-window.addSources=()=>{
-  const chat=bindings.a.chat;
-  chat.set({...chat.getSnapshot(),nodes:{values:()=>[...baseNodes,...Array.from({length:30},(_,i)=>({
-    kind:'steering',anchorSeq:i+10,data:{content:[{type:'file',attachment:{attachmentId:'extra-'+i,name:'extra-'+i+'.txt'}}]}
-  }))]}});
-};
-fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture')).render(h(Fixture));
-</script></body></html>`;
-  routes.set('/fixture/', ['text/html', html]);
-  routes.set('/plugin.js', ['text/javascript', bundle]);
-  browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-proxy-server'] });
-  const page = await browser.newPage({ viewport: { width: 870, height: 660 }, deviceScaleFactor });
-  page.setDefaultTimeout(5000);
-  const errors = [], requests = [], changeRequests = [], changeDiffRequests = [], forgeRequests = [];
-  page.on('pageerror', error => errors.push(error.message));
-  await page.route('**/*', route => {
-    const url = new URL(route.request().url());
-    if (url.pathname === '/fixture/api/changes.summary') {
-      const params = Object.fromEntries(url.searchParams);
-      changeRequests.push({ method: route.request().method(), params });
-      const value = changesResponse?.(params);
-      return route.fulfill(value === undefined
-        ? { status: 404 }
-        : { status: 200, contentType: 'application/json', body: JSON.stringify(value) });
-    }
-    if (url.pathname === '/fixture/api/changes.diff') changeDiffRequests.push(url.href);
-    if (url.pathname === '/fixture/api/present.open') {
-      requests.push({ method: route.request().method(), params: Object.fromEntries(url.searchParams) });
-      return route.fulfill({ status: requests.length === 1 ? 502 : 422 });
-    }
-    const item = routes.get(url.pathname);
-    return item ? route.fulfill({ contentType: item[0], body: item[1] }) : route.fulfill({ status: 404 });
-  });
-  await page.exposeFunction('fixtureForgeResponse', call => {
-    forgeRequests.push(call);
-    return forgeResponse ? forgeResponse(call, forgeRequests.length) : summaryForgeResult();
-  });
-  await page.exposeFunction('fixtureForgePanel', sessionId => {
-    assert.equal(typeof livePanelResponse, 'function', 'a live Forge test must provide its initial panel');
-    return livePanelResponse(sessionId);
-  });
-  await page.goto('http://summary.fixture/fixture/');
-  const toggle = page.getByRole('button', { name: '会话摘要', exact: true });
-  const panel = page.getByRole('dialog', { name: '会话摘要', exact: true });
-  await toggle.waitFor({ state: 'visible' }).catch(error => { throw Error(error.message + '; ' + errors.join(' | ')); });
-  const waitForPanel = () => panel.waitFor({ state: 'visible' }).catch(error => {
-    throw Error(error.message + '; page errors: ' + (errors.join(' | ') || 'none'));
-  });
-  return { page, toggle, panel, waitForPanel, errors, requests, changeRequests, changeDiffRequests, forgeRequests };
-}
-
-test('summary composer ignores same-session main previews under an unrelated nested header', { skip: modelPickerBrowserSkip }, async t => {
-  const { page, panel, waitForPanel, errors } = await summaryBrowser(t);
-  await waitForPanel();
-  const selection = await page.evaluate(() => {
-    const P = fixtureModules['@anthony/dsh-codex-style'].fixture;
-    const marker = document.querySelector('[data-slot="conversation.session.header.utilities"] span[hidden]');
-    const header = marker.closest('[data-slot="conversation.header"]');
-    const root = header.parentElement;
-    const factory = [...root.children].find(node => node.matches('[data-slot-factory="conversation.content"]'));
-    const main = [...factory.children].find(node => node.dataset.conversationVariant === 'main' && node.dataset.conversationSession === 'a');
-    const seat = main.querySelector('[data-composer-seat]');
-    const foreign = document.createElement('section');
-    foreign.hidden = true;
-    foreign.innerHTML = '<div data-slot="conversation.header"><header data-window-drag><div data-slot-factory="conversation.content"></div></header></div>';
-    foreign.querySelector('[data-slot-factory]').append(main.cloneNode(true));
-    header.prepend(foreign);
-    const selected = P.summaryComposerSeat(marker, 'a');
-    return {
-      mainOrder: [...root.querySelectorAll('[data-conversation-content][data-conversation-variant="main"][data-conversation-session="a"]')].map(node => foreign.contains(node) ? 'preview' : 'root-owned'),
-      selectedPreview: foreign.contains(selected), selectedRootOwned: selected === seat,
-      selectedEditable: Boolean(P.summaryEditableComposer(marker, 'a')),
-      rootOwnedEditable: Boolean(P.summaryEditableComposer(marker, 'a', seat))
-    };
-  });
-  assert.deepEqual(selection, {
-    mainOrder: ['preview', 'root-owned'], selectedPreview: false, selectedRootOwned: true,
-    selectedEditable: true, rootOwnedEditable: true
-  });
-  const createOutput = panel.getByRole('button', { name: '创建输出内容', exact: true });
-  const addSource = panel.getByRole('button', { name: '前往输入框添加附件', exact: true });
-  await createOutput.waitFor();
-  await addSource.waitFor();
-  const panelNode = await panel.elementHandle();
-  const composer = page.locator('#fixture > [data-slot-factory="conversation.content"] > [data-conversation-content][data-conversation-variant="main"][data-conversation-session="a"] [data-composer-input]');
-  await composer.evaluate(node => { node.contentEditable = 'false'; });
-  await createOutput.waitFor({ state: 'detached' });
-  assert.equal(await addSource.count(), 0);
-  await composer.evaluate(node => { node.contentEditable = 'true'; });
-  await createOutput.waitFor();
-  await addSource.waitFor();
-  assert.equal(await panel.evaluate((node, original) => node === original, panelNode), true, 'composer observation must not remount the summary scope');
-  assert.deepEqual(await page.evaluate(() => window.refreshes), ['a']);
-  assert.deepEqual(errors, []);
-});
-
-test('summary composer fails closed for unknown root and factory wrappers', { skip: modelPickerBrowserSkip }, async t => {
-  const { page, waitForPanel, errors } = await summaryBrowser(t);
-  await waitForPanel();
-  const result = await page.evaluate(() => {
-    const P = fixtureModules['@anthony/dsh-codex-style'].fixture;
-    const marker = document.querySelector('[data-slot="conversation.session.header.utilities"] span[hidden]');
-    const root = marker.closest('[data-slot="conversation.header"]').parentElement;
-    const factory = [...root.children].find(node => node.matches('[data-slot-factory="conversation.content"]'));
-    const main = [...factory.children].find(node => node.dataset.conversationVariant === 'main' && node.dataset.conversationSession === 'a');
-    const seat = main.querySelector('[data-composer-seat]');
-    const wrapper = document.createElement('section');
-    root.insertBefore(wrapper, factory);
-    wrapper.append(factory);
-    const unknownRoot = P.summaryComposerSeat(marker, 'a');
-    root.insertBefore(factory, wrapper);
-    wrapper.remove();
-    factory.insertBefore(wrapper, main);
-    wrapper.append(main);
-    const unknownFactory = P.summaryComposerSeat(marker, 'a');
-    factory.insertBefore(main, wrapper);
-    wrapper.remove();
-    return { unknownRoot: unknownRoot === null, unknownFactory: unknownFactory === null,
-      restored: P.summaryComposerSeat(marker, 'a') === seat, wrongSession: P.summaryComposerSeat(marker, 'other') === null };
-  });
-  assert.deepEqual(result, { unknownRoot: true, unknownFactory: true, restored: true, wrongSession: true });
-  assert.deepEqual(errors, []);
-});
-
-test('summary source names agree in preview and detail', { skip: modelPickerBrowserSkip }, async t => {
-  const { page, panel, waitForPanel, errors, requests, changeRequests } = await summaryBrowser(t);
-  const attachments = [
-    { type: 'file', attachment: { attachmentId: 'doc', name: '路线图.md' } },
-    { type: 'image', attachment: { attachmentId: 'shot', name: '截图.__dsc_ia_01234567-89ab-4cde-8fab-0123456789ab__.png' } },
-    { type: 'image', attachment: { attachmentId: 'opaque-clipboard-id' } },
-    { type: 'file', attachment: { attachmentId: 'raw' } },
-    { type: 'image', attachment: { attachmentId: 'png', name: 'design.png' } }
-  ];
-  const names = ['路线图.md', '截图.png', '未命名附件', '未命名附件', 'design.png'];
-  const labelPairs = root => root.locator('.dsc-summary-row[title]').evaluateAll(rows =>
-    rows.map(row => [row.querySelector('.dsc-summary-label').textContent, row.title]));
-  await waitForPanel();
-  await page.evaluate(content => window.setSummaryNodes([{ kind: 'user', anchorSeq: 4, data: { content } }]), attachments);
-  const overview = panel.getByRole('region', { name: '来源', exact: true });
-  const viewAll = overview.getByRole('button', { name: '查看全部' });
-  await viewAll.waitFor();
-  assert.deepEqual(await labelPairs(overview), names.slice(0, 3).map(name => [name, name]));
-  await viewAll.click();
-  const details = panel.getByRole('region', { name: '来源详情' });
-  await details.waitFor();
-  assert.deepEqual(await labelPairs(details), names.map(name => [name, name]));
-  assert.doesNotMatch(await details.textContent(), /__dsc_ia_|opaque-clipboard-id|图片附件/);
-  assert.deepEqual(requests, []);
-  assert.deepEqual(changeRequests, []);
-  assert.deepEqual(errors, []);
-});
-
-test('summary source names hide only recognizable clipped image annotation carriers', { skip: modelPickerBrowserSkip }, async t => {
-  const { page, panel, waitForPanel, errors, requests, changeRequests } = await summaryBrowser(t);
-  const limit = 255;
-  const marker = '.__dsc_ia_';
-  const token = '01234567-89ab-4cde-8fab-0123456789ab';
-  const carrier = base => base + marker + token + '__.png';
-  const uuidClippedBase = '长截图' + 'a'.repeat(207);
-  const extensionClippedBase = '长截图' + 'b'.repeat(203);
-  const uuidClipped = carrier(uuidClippedBase).slice(0, limit);
-  const extensionClipped = carrier(extensionClippedBase).slice(0, limit);
-  assert.equal(uuidClipped.slice(uuidClippedBase.length), marker + token.slice(0, 35));
-  assert.equal(extensionClipped.slice(extensionClippedBase.length), marker + token + '__.');
-  const ordinarySuffix = marker + '01234567-89ab-5';
-  const ordinaryImage = 'x'.repeat(limit - ordinarySuffix.length) + ordinarySuffix;
-  const belowLimit = uuidClipped.slice(0, -1);
-  const shortSuffix = marker + '01234567';
-  const ambiguousImage = 'z'.repeat(limit - shortSuffix.length) + shortSuffix;
-  const cases = [
-    ['image', uuidClipped, uuidClippedBase],
-    ['image', extensionClipped, extensionClippedBase],
-    ['image', ordinaryImage, ordinaryImage],
-    ['image', belowLimit, belowLimit],
-    ['image', ambiguousImage, ambiguousImage],
-    ['file', uuidClipped, uuidClipped]
-  ];
-  const content = cases.map(([type, name], index) => ({ type, attachment: { attachmentId: 'clip-' + index, name } }));
-  const expected = cases.map(([, , name]) => [name, name]);
-  const labelPairs = root => root.locator('.dsc-summary-row[title]').evaluateAll(rows =>
-    rows.map(row => [row.querySelector('.dsc-summary-label').textContent, row.title]));
-  await waitForPanel();
-  await page.evaluate(content => window.setSummaryNodes([{ kind: 'user', anchorSeq: 4, data: { content } }]), content);
-  const overview = panel.getByRole('region', { name: '来源', exact: true });
-  const viewAll = overview.getByRole('button', { name: '查看全部' });
-  await viewAll.waitFor();
-  const preview = await labelPairs(overview);
-  await viewAll.click();
-  const details = panel.getByRole('region', { name: '来源详情' });
-  await details.waitFor();
-  assert.deepEqual({ preview, detail: await labelPairs(details) }, { preview: expected.slice(0, 3), detail: expected });
-  assert.deepEqual(requests, []);
-  assert.deepEqual(changeRequests, []);
-  assert.deepEqual(errors, []);
-});
-
-test('summary outputs exclude produced-only edits and open only overlapping presented delivery', { skip: modelPickerBrowserSkip }, async t => {
-  const { page, panel, toggle, waitForPanel, requests, changeRequests, changeDiffRequests, errors } = await summaryBrowser(t);
-  const outputs = panel.getByRole('region', { name: '输出内容', exact: true });
-  const set = value => page.evaluate(value => window.setSummaryDeliverables('a', 1, value), value);
-  const paths = ['D:/trees/fix/src/a #.md', 'D:/trees/fix/src/b.md', 'D:/trees/fix/src/a #.md'];
-  const produced = paths.map(path => ({ path }));
-  await waitForPanel();
-  await page.evaluate(() => window.setSummaryFilePreview(true));
-  await set({ produced });
-  await outputs.getByRole('button', { name: 'report.md', exact: true }).waitFor({ state: 'detached' });
-  assert.equal(await outputs.count(), 0, 'editing signals do not create an Outputs section');
-  assert.equal(await panel.getByRole('region', { name: '来源', exact: true }).count(), 1);
-  assert.equal(await panel.getByRole('region', { name: '子智能体', exact: true }).count(), 1);
-
-  await page.evaluate(() => {
-    window.setSummaryNodes([]);
-    window.setSummaryAgents([]);
-  });
-  await panel.waitFor({ state: 'detached', timeout: 1600 }).catch(() => assert.fail('produced-only summary must detach when other facts are empty'));
-  assert.equal(await panel.count(), 0);
-  assert.equal(await outputs.count(), 0);
-  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
-  assert.equal(await toggle.getAttribute('aria-controls'), null);
-  assert.deepEqual([requests, changeRequests, changeDiffRequests, await page.evaluate(() => window.reviews)], [[], [], [], []]);
-
-  await set({ produced, presented: [{ path: paths[0], seq: 33, index: 4 }] });
-  const delivered = outputs.getByRole('button', { name: 'a #.md', exact: true });
-  await delivered.waitFor();
-  assert.equal(await delivered.getAttribute('title'), paths[0]);
-  assert.deepEqual(await outputs.locator('.dsc-summary-row').allTextContents(), ['a #.md'],
-    'overlapping edits contribute no extra delivery rows');
-  assert.equal(await outputs.getByText('b.md', { exact: true }).count(), 0);
-  await delivered.click();
-  await page.waitForFunction(() => document.querySelector('.dsc-session-summary [role=status]')?.textContent.includes('打开失败'));
-  assert.deepEqual(requests, [{ method: 'POST', params: { sessionId: 'a', seq: '33', index: '4' } }]);
-  assert.deepEqual([changeRequests, changeDiffRequests, await page.evaluate(() => window.reviews), errors], [[], [], [], []]);
-});
-
-test('summary detaches its panel until data is renderable', { skip: modelPickerBrowserSkip }, async t => {
-  const { page, panel, toggle, errors, changeRequests } = await summaryBrowser(t);
-  const active = locator => locator.evaluate(node => node === document.activeElement);
-  const outside = page.getByRole('button', { name: '外部按钮' });
-  const visibleRow = panel.getByRole('button', { name: 'only.md', exact: true });
-  const empty = async () => {
-    await panel.waitFor({ state: 'detached', timeout: 1600 }).catch(() => assert.fail('empty summary dialog must detach'));
-    assert.equal(await panel.count(), 0);
-    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
-    assert.equal(await toggle.getAttribute('aria-controls'), null);
-    assert.equal(await toggle.getAttribute('data-dsc-summary-pinned'), null);
-  };
-  const set = on => page.evaluate(on => window.setSummaryDeliverables('a', 1, on
-    ? { presented: [{ path: 'only.md', seq: 21, index: 0 }] } : {}), on);
-  await page.evaluate(() => {
-    window.setSummaryNodes([]);
-    window.setSummaryAgents([]);
-    window.setSummaryDeliverables('a', 1, {});
-  });
-  await empty();
-  assert.deepEqual(await page.evaluate(() => window.summaryChatReaders()), ['a']);
-  await outside.focus();
-  await set(true);
-  await visibleRow.waitFor();
-  assert.equal(await active(outside), true, 'automatic mount does not steal outside focus');
-
-  await visibleRow.focus();
-  await set(false);
-  await empty();
-  await page.waitForFunction(() => document.activeElement?.hasAttribute('data-dsc-session-summary-trigger'));
-  assert.equal(await active(toggle), true);
-  await set(true);
-  await visibleRow.waitFor();
-  await outside.focus();
-  await set(false);
-  await empty();
-  assert.equal(await active(outside), true);
-  assert.deepEqual(await page.evaluate(() => window.refreshes), ['a']);
-
-  await toggle.press('Enter'); // clear the open intent while there are no rows
-  await page.waitForFunction(() => window.summaryChatReaders().length === 0);
-  await set(true);
-  await empty();
-  await toggle.press('Enter');
-  await visibleRow.waitFor();
-  await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'dialog');
-  assert.deepEqual(await page.evaluate(() => window.refreshes), ['a', 'a']);
-  assert.deepEqual([changeRequests, errors], [[], []]);
-});
-
-test('summary renders only nonempty sections', { skip: modelPickerBrowserSkip }, async t => {
-  const { page, panel, toggle, waitForPanel, errors, requests, changeRequests } = await summaryBrowser(t, {
-    forgeResponse: () => summaryForgeResult([], { omitted: 7 })
-  });
-  const expectSections = async (...names) => {
-    assert.deepEqual(await panel.getByRole('region').evaluateAll(rows =>
-      rows.map(row => row.getAttribute('aria-label'))), names);
-    assert.deepEqual(await panel.getByRole('heading').allTextContents(), names);
-    assert.equal(await panel.getByRole('status').count(), 0);
-    assert.equal(await panel.getByText('仅显示已加载的历史').count(), 0);
-  };
-  const output = panel.getByRole('button', { name: 'report.md' });
-  await waitForPanel();
-  await output.waitFor();
-  await page.evaluate(() => {
-    window.setSummaryHistory('a', { hasMore: true });
-    window.setSummaryNodes([]);
-    window.setSummaryAgents([]);
-  });
-  await panel.getByText('notes.md').waitFor({ state: 'detached' });
-  await expectSections('输出内容');
-
-  await output.focus();
-  await page.evaluate(() => window.setSummaryDeliverables('a', 1, { produced: [{ path: 'ordinary-write.md' }] }));
-  await panel.waitFor({ state: 'detached' });
-  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
-  assert.equal(await toggle.getAttribute('aria-controls'), null);
-  await page.waitForFunction(() => document.activeElement?.hasAttribute('data-dsc-session-summary-trigger'));
-  assert.deepEqual(await page.evaluate(() => window.summaryChatReaders()), ['a']);
-
-  await page.evaluate(() => window.setSummaryNodes([{
-    kind: 'tool-call', data: { root: { kind: 'tool-result', isError: false,
-      call: { name: 'web_search', argsRaw: JSON.stringify({ queries: ['dsh'] }) },
-      meta: { truncated: true, sources: [] } } }
-  }]));
-  await panel.getByText('网页搜索', { exact: true }).waitFor();
-  await expectSections('来源');
-  assert.equal(await panel.getByRole('button', { name: '查看全部' }).count(), 0);
-
-  await page.evaluate(() => {
-    window.setSummaryNodes([]);
-    window.setSummaryAgents([{ id: 'online', running: true }]);
-  });
-  await panel.getByRole('button', { name: /online/ }).waitFor();
-  await expectSections('子智能体');
-
-  await page.evaluate(() => {
-    window.setSummaryAgents(undefined, 'ready');
-    window.setSummaryForge(true);
-    window.setSummaryReview(true);
-  });
-  await panel.waitFor({ state: 'detached' });
-  assert.equal(await panel.getByRole('region', { name: '变更', exact: true }).count(), 0);
-  assert.deepEqual(changeRequests, []);
-  assert.equal(await page.evaluate(() => window.forgeCalls.length), 1);
-  assert.deepEqual(requests, []);
-  assert.deepEqual(errors, []);
-});
-
-test('summary keeps source navigation and action feedback scoped', { skip: modelPickerBrowserSkip }, async t => {
-  const { page, panel, waitForPanel, errors, requests, changeRequests } = await summaryBrowser(t, {
-    forgeResponse: () => summaryForgeResult([summaryForgeFile({ path: 'changed.md', additions: 1, deletions: 0 })])
-  });
-  const region = name => panel.getByRole('region', { name, exact: true });
-  const sources = region('来源'), outputs = region('输出内容'), changes = region('变更');
-  const details = region('来源详情');
-  const all = sources.getByRole('button', { name: '查看全部' });
-  const back = details.getByRole('button', { name: '返回' });
-  const sourceAction = sources.getByRole('button', { name: '前往输入框添加附件' });
-  const createOutput = outputs.getByRole('button', { name: '创建输出内容' });
-  const review = changes.getByRole('button', { name: '查看 changed.md 的变更' });
-  const status = root => root.getByRole('status');
-  const active = locator => locator.evaluate(node => node === document.activeElement);
-
-  await waitForPanel();
-  await page.evaluate(() => {
-    window.setSummaryForge(true);
-    window.setSummaryReview(true);
-    window.summaryReviewFailure = true;
-    window.summaryComposerFailure = true;
-    window.summaryDraftBlocked = true;
-  });
-  await review.click();
-  assert.equal(await status(changes).count(), 0);
-  assert.doesNotMatch(await changes.innerText(), /打开|失败|不可用|重试/);
-  assert.equal(await status(outputs).count(), 0);
-  assert.equal(await status(sources).count(), 0);
-  await sourceAction.click();
-  await status(sources).getByText('当前不可用').waitFor();
-  assert.equal(await status(outputs).count(), 0);
-  await createOutput.click();
-  await status(outputs).getByText('当前无法准备输出草稿').waitFor();
-  assert.equal(await status(sources).count(), 0);
-  await page.evaluate(() => {
-    window.summaryComposerFailure = false;
-    window.summaryDraftBlocked = false;
-  });
-  await createOutput.click();
-  await status(outputs).waitFor({ state: 'detached' });
-  const composer = page.getByRole('textbox');
-  assert.equal(await active(composer), true);
-  assert.equal(await composer.textContent(), '保留这段草稿');
-
-  await all.press('Enter');
-  await back.waitFor();
-  assert.equal(await active(back), true);
-  const link = details.getByRole('link', { name: 'Research' });
-  await link.focus();
-  await page.evaluate(() => window.setSummaryNodes([]));
-  await link.waitFor({ state: 'detached' });
-  assert.equal(await details.getByRole('button').count(), 1);
-  assert.equal(await back.isVisible(), true);
-  assert.equal(await details.locator('.dsc-summary-row, [role="status"]').count(), 0);
-  assert.equal(await active(panel), true, 'removing a focused source link falls back to the dialog');
-  await back.press('Enter');
-  await details.waitFor({ state: 'detached' });
-  assert.equal(await sources.count(), 0);
-  assert.equal(await active(panel), true, 'Back without its overview entry stays in the dialog');
-
-  await page.evaluate(() => window.addSources());
-  await all.focus();
-  await page.evaluate(() => window.setSummaryNodes([]));
-  await all.waitFor({ state: 'detached' });
-  assert.equal(await active(panel), true, 'removing the overview entry stays in the dialog');
-  await page.evaluate(() => window.addSources());
-  await sourceAction.focus();
-  await page.evaluate(() => window.setSummaryNodes([]));
-  await sourceAction.waitFor({ state: 'detached' });
-  assert.equal(await active(panel), true, 'removing the source add action stays in the dialog');
-  await page.evaluate(() => window.addSources());
-  await all.waitFor();
-  const outside = page.getByRole('button', { name: '外部按钮' });
-  await outside.focus();
-  await page.evaluate(() => window.setSummaryNodes([]));
-  await sources.waitFor({ state: 'detached' });
-  assert.equal(await active(outside), true, 'live changes do not steal outside focus');
-  assert.deepEqual(changeRequests, []);
-  assert.equal(await page.evaluate(() => window.forgeCalls.length), 1);
-  assert.deepEqual(requests, []);
-  assert.deepEqual(errors, []);
-});
-
-test('summary Forge UI branch statuses keep identical Changes and Outputs paths independent', { skip: modelPickerBrowserSkip }, async t => {
-  const files = [summaryForgeFile({ path: 'report.md', previousPath: 'old/report.md', status: 'renamed' }),
-    summaryForgeFile({ path: 'gone.md', status: 'deleted' }), summaryForgeFile({ path: 'new.md', status: 'added', untracked: true })];
-  const { page, panel, waitForPanel, requests, changeRequests, changeDiffRequests, errors } = await summaryBrowser(t, {
-    forgeResponse: () => summaryForgeResult(files)
-  });
-  await waitForPanel();
-  await page.evaluate(() => {
-    window.setSummaryDeliverables('a', 1, { presented: [{ path: 'report.md', seq: 7, index: 2 }], produced: [{ path: 'report.md' }] });
-    window.setSummaryForge(true); window.setSummaryReview(true);
-  });
-  const changes = panel.getByRole('region', { name: '变更', exact: true });
-  const outputs = panel.getByRole('region', { name: '输出内容', exact: true });
-  const renamed = changes.getByRole('button', { name: '查看 report.md 的变更', exact: true });
-  await renamed.click();
-  await outputs.getByRole('button', { name: 'report.md', exact: true }).click();
-  await outputs.getByRole('status').waitFor();
-  assert.deepEqual(await page.evaluate(() => window.reviews), [['dsh-resource://forge-changes/a/local', { params: { path: 'report.md' } }]]);
-  assert.deepEqual(requests, [{ method: 'POST', params: { sessionId: 'a', seq: '7', index: '2' } }]);
-  assert.equal(await outputs.locator('.dsc-summary-row').count(), 1);
-  assert.deepEqual([changeRequests, changeDiffRequests, errors], [[], [], []]);
-  assert.doesNotMatch(await changes.innerText(), /工作树|当前分支|分支差异|变更请求|PR #/);
-  assert.deepEqual(await changes.locator('.dsc-summary-change-stats').first().locator('span').allTextContents(), ['+12', '−6']);
-  assert.match(await renamed.innerText(), /已重命名/);
-  assert.match(await renamed.getAttribute('aria-description') ?? '', /已重命名/);
-  assert.match(await renamed.getAttribute('aria-description') ?? '', /原路径：old\/report\.md/);
-  assert.match(await changes.getByRole('button', { name: '查看 gone.md 的变更' }).getAttribute('aria-description') ?? '', /已删除/);
-  assert.match(await changes.getByRole('button', { name: '查看 new.md 的变更' }).getAttribute('aria-description') ?? '', /未跟踪/);
-  assert.ok((await renamed.getAttribute('title')).includes('report.md'));
-  assert.ok((await renamed.getAttribute('title')).includes('old/report.md'));
-  assert.match(await changes.getByRole('button', { name: '查看 gone.md 的变更' }).innerText(), /已删除/);
-  assert.match(await changes.getByRole('button', { name: '查看 new.md 的变更' }).innerText(), /未跟踪/);
-});
-
-test('summary Forge UI partial branch results show only returned diff rows without omitted copy', { skip: modelPickerBrowserSkip }, async t => {
-  const unknown = summaryForgeFile({ path: 'unknown.md' }); delete unknown.additions; delete unknown.deletions;
-  let response = summaryForgeResult([summaryForgeFile({ path: 'binary.bin', binary: true, additions: 0, deletions: 0 }),
-    summaryForgeFile({ path: 'huge.txt', oversized: true, additions: 0, deletions: 0 }), unknown], { omitted: 5 });
-  const { page, panel, waitForPanel, errors, changeRequests } = await summaryBrowser(t, { forgeResponse: () => response });
-  await waitForPanel();
-  await page.evaluate(() => { window.setSummaryForge(true); window.setSummaryReview(true); });
-  const changes = panel.getByRole('region', { name: '变更', exact: true });
-  await changes.getByRole('button', { name: '查看 unknown.md 的变更' }).waitFor();
-  assert.doesNotMatch(await changes.innerText(), /工作树|当前分支|分支差异|已返回|另有|变更请求|PR #/);
-  for (const [name, marker] of [['binary.bin', '二进制'], ['huge.txt', '文件过大'], ['unknown.md', null]]) {
-    const row = changes.getByRole('button', { name: '查看 ' + name + ' 的变更' });
-    assert.equal(await row.locator('.dsc-summary-change-stats').count(), 0);
-    if (marker) {
-      assert.match(await row.innerText(), new RegExp(marker));
-      assert.match(await row.getAttribute('aria-description') ?? '', new RegExp(marker));
-    }
-  }
-  assert.doesNotMatch(await changes.innerText(), /undefined|\+0|−0/);
-  response = summaryForgeResult([summaryForgeFile({ path: 'known.md', additions: 7, deletions: 2 })], { omitted: 4 });
-  await page.evaluate(() => window.emitSummaryForge('a'));
-  await changes.getByRole('button', { name: '查看 known.md 的变更' }).waitFor();
-  assert.doesNotMatch(await changes.innerText(), /已返回|另有|分支差异/);
-  assert.deepEqual(await changes.locator('.dsc-summary-change-stats').first().locator('span').allTextContents(), ['+7', '−2']);
-  response = summaryForgeResult([], { omitted: 9 });
-  await page.evaluate(() => window.emitSummaryForge('a'));
-  await changes.waitFor({ state: 'detached' });
-  assert.equal(await changes.count(), 0);
-  assert.deepEqual([changeRequests, errors], [[], []]);
-});
-
-test('summary Forge UI long paths and safe large counters fit desktop narrow and dark panels', { skip: modelPickerBrowserSkip }, async t => {
-  const path = 'very-long-directory/'.repeat(20) + 'report.md', count = 100000000000000;
-  const files = [summaryForgeFile({ path, status: 'renamed', previousPath: 'old/' + path, additions: count, deletions: count }),
-    ...['deleted.md', 'new.md', 'fourth.md'].map(path => summaryForgeFile({ path, additions: count, deletions: count }))];
-  const { page, panel, toggle, waitForPanel, errors } = await summaryBrowser(t, { forgeResponse: () => summaryForgeResult(files) });
-  await waitForPanel();
-  await page.evaluate(() => { window.setSummaryForge(true); window.setSummaryReview(true); });
-  const changes = panel.getByRole('region', { name: '变更', exact: true });
-  const row = changes.getByRole('button', { name: '查看 ' + path + ' 的变更', exact: true });
-  await row.waitFor();
-  for (const [width, theme] of [[870, 'light'], [300, 'light'], [260, 'dark']]) {
-    await page.evaluate(theme => { document.body.dataset.dscColorScheme = theme; }, theme);
-    await page.setViewportSize({ width, height: 660 });
-    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    const metrics = await changes.evaluate(region => {
-      const panel = region.closest('[role=dialog]'), box = panel.getBoundingClientRect();
-      return { panel: [box.left, box.right, panel.scrollWidth, panel.clientWidth], rows: [...region.querySelectorAll('.dsc-summary-row')].map(row => {
-        const box = row.getBoundingClientRect();
-        return { width: row.clientWidth, scroll: row.scrollWidth, spans: [...row.querySelectorAll('.dsc-summary-meta, .dsc-summary-change-stats span')].map(span => {
-          const rect = span.getBoundingClientRect(); return [rect.left - box.left, rect.right - box.right];
-        }) };
-      }) };
-    });
-    assert.ok(metrics.panel[0] >= 0 && metrics.panel[1] <= width, JSON.stringify(metrics));
-    assert.ok(metrics.panel[2] <= metrics.panel[3] + 1, JSON.stringify(metrics));
-    for (const metric of metrics.rows) {
-      assert.ok(metric.scroll <= metric.width + 1, JSON.stringify({ width, metric }));
-      assert.ok(metric.spans.every(([left, right]) => left >= 0 && right <= 1), JSON.stringify({ width, metric }));
-    }
-  }
-  assert.ok((await row.getAttribute('title')).includes(path));
-  assert.equal(await row.locator('.dsc-summary-change-stats').getAttribute('title'), '+' + count + ' / −' + count);
-  await row.focus();
-  assert.equal(await row.evaluate(node => node === document.activeElement), true);
-  assert.notEqual(await row.evaluate(node => getComputedStyle(node).outlineStyle), 'none');
-  assert.equal(await toggle.getAttribute('aria-controls'), await panel.getAttribute('id'));
-  await changes.getByRole('button', { name: '在审阅中查看其余 1 个文件', exact: true }).click();
-  assert.deepEqual(await page.evaluate(() => window.reviews), [['dsh-resource://forge-changes/a/local', { params: { path: 'fourth.md' } }]]);
-  assert.deepEqual(errors, []);
-});
-
-test('summary Forge browser keeps Changes separate and opens native file paths', { skip: modelPickerBrowserSkip }, async t => {
-  const files = ['x/a.md', 'y/a.md', 'z/b.md', 'whole/c.md'].map(path =>
-    summaryForgeFile({ path, additions: 2, deletions: 1 }));
-  const { page, panel, waitForPanel, errors, requests, changeRequests, changeDiffRequests, forgeRequests } = await summaryBrowser(t, {
-    forgeResponse: () => summaryForgeResult(files, { omitted: 3 })
-  });
-  await waitForPanel();
-  await page.evaluate(() => {
-    window.setSummaryDeliverables('a', 1, { produced: [{ path: 'ordinary-write.md' }] });
-    window.setSummaryForge(true);
-  });
-  const changes = panel.getByRole('region', { name: '变更', exact: true });
-  await changes.getByText('y/a.md', { exact: true }).waitFor();
-  assert.equal(await changes.getByRole('button', { name: '查看 y/a.md 的变更', exact: true }).count(), 0,
-    'data renders even before the native review tab is registered');
-  assert.deepEqual(forgeRequests, [{ sessionId: 'a', scope: { kind: 'branch', base: null, commits: null } }]);
-  await page.evaluate(() => window.setSummaryReview(true));
-  const review = changes.getByRole('button', { name: '查看 y/a.md 的变更', exact: true });
-  await review.waitFor();
-  assert.doesNotMatch(await changes.innerText(), /工作树|当前分支|分支差异|已返回|另有|变更请求|PR #/);
-  assert.equal(await changes.locator('.dsc-summary-notice').count(), 0);
-  assert.equal(await panel.getByRole('region', { name: '输出内容' }).count(), 0);
-  assert.deepEqual(await review.locator('.dsc-summary-change-stats span').allTextContents(), ['+2', '−1']);
-  assert.deepEqual(await changes.locator('.dsc-summary-change-stats').first().locator('span').allTextContents(), ['+8', '−4']);
-  await review.click();
-  await changes.getByRole('button', { name: '在审阅中查看其余 1 个文件', exact: true }).click();
-  assert.deepEqual(await page.evaluate(() => window.reviews), ['y/a.md', 'whole/c.md'].map(path =>
-    ['dsh-resource://forge-changes/a/local', { params: { path } }]));
-  assert.deepEqual(forgeRequests, [{ sessionId: 'a', scope: { kind: 'branch', base: null, commits: null } }]);
-  assert.deepEqual([changeRequests, changeDiffRequests, requests, errors], [[], [], [], []]);
-});
-
-test('summary workspace changes fallback shows host files when Forge has no diff', { skip: modelPickerBrowserSkip }, async t => {
-  const summary = {
-    turn: 1,
-    total: 2,
-    added: 5,
-    deleted: 3,
-    files: [
-      { path: 'src/App.vue', display: 'src/App.vue', added: 4, deleted: 1, binary: false, oversized: false },
-      { path: 'src/main.js', display: 'src/main.js', added: 1, deleted: 2, binary: false, oversized: false }
-    ]
-  };
-  const { page, panel, waitForPanel, errors, forgeRequests, changeRequests } = await summaryBrowser(t, {
-    forgeResponse: () => ({ ok: false, error: { code: 'forgePanel/not-git' } }),
-    changesResponse: params => {
-      assert.equal(params.sessionId, 'a');
-      assert.equal(params.seq, '21');
-      return summary;
-    }
-  });
-  await waitForPanel();
-  await page.evaluate(() => {
-    window.setSummaryDeliverables('a', 1, { changes: { seq: 21 }, presented: [] });
-    window.setSummaryForge(true);
-    window.setSummaryReview(true);
-  });
-  const changes = panel.getByRole('region', { name: '变更', exact: true });
-  await changes.getByText('src/App.vue', { exact: true }).waitFor();
-  assert.deepEqual(await changes.locator('.dsc-summary-change-stats').first().locator('span').allTextContents(), ['+5', '−3']);
-  assert.equal(await changes.getByRole('button', { name: '查看 src/App.vue 的变更', exact: true }).count(), 1);
-  await changes.getByRole('button', { name: '查看 src/App.vue 的变更', exact: true }).click();
-  assert.deepEqual(await page.evaluate(() => window.reviews),
-    [['dsh-resource://changes-review/session/a/21/1', { params: { index: 0 } }]]);
-  assert.equal(forgeRequests.length, 1);
-  assert.deepEqual(changeRequests, [{ method: 'GET', params: { sessionId: 'a', seq: '21' } }]);
-  assert.deepEqual(errors, []);
-});
-
-const summaryLivePanel = (sessionId, linked, files) => ({
-  directory: linked ? `D:/repo/.agents/worktrees/${sessionId}` : 'D:/repo',
-  repository: { forge: 'github', host: 'github.com', owner: 'owner', name: 'factoryHR' },
-  checkout: { state: 'ready', checkout: {
-    root: linked ? `D:/repo/.agents/worktrees/${sessionId}` : 'D:/repo',
-    branch: linked ? `dsh-${sessionId}` : 'main',
-    linked,
-    commit: 'abc1234'
-  } },
-  local: { base: 'origin/main', files }
-});
-
-test('summary panel live Forge source starts one follow stream and skips localDiff', { skip: modelPickerBrowserSkip }, async t => {
-  const initial = summaryLivePanel('a', false, [{ path: 'src/a.js', additions: 7, deletions: 2, binary: false }]);
-  const next = summaryLivePanel('a', true, [{ path: 'src/b.js', additions: 1, deletions: 0, binary: false }]);
-  const zero = summaryLivePanel('a', true, [{ path: 'src/zero.js', additions: 0, deletions: 0, binary: false }]);
-  const { page, panel, waitForPanel, forgeRequests, errors } = await summaryBrowser(t, {
-    liveForge: true,
-    livePanelResponse: () => initial
-  });
-  await waitForPanel();
-  await page.evaluate(() => { window.setSummaryForge(true); window.setSummaryReview(true); });
-  const changes = panel.getByRole('region', { name: '变更', exact: true });
-  const first = changes.getByRole('button', { name: '查看 src/a.js 的变更', exact: true });
-  await first.waitFor();
-  const sourceRow = changes.locator('.dsc-summary-row').first();
-  await sourceRow.getByText('factoryHR · main', { exact: true }).waitFor();
-  const sourceIcon = sourceRow.locator('svg');
-  assert.equal(await sourceIcon.count(), 1);
-  assert.equal(await sourceIcon.getAttribute('viewBox'), '0 0 20 20');
-  assert.equal(await sourceIcon.locator('path').count(), 4);
-  assert.match(await sourceIcon.locator('path').first().getAttribute('d') ?? '', /^M2\.54004 0C3\.94284/);
-  assert.deepEqual(await changes.locator('.dsc-summary-change-stats').first().locator('span').allTextContents(), ['+7', '−2']);
-  assert.equal(await page.evaluate(() => window.forgeFollowCalls), 1);
-  assert.deepEqual(await page.evaluate(() => window.forgeCalls.length), 0);
-  assert.doesNotMatch(await changes.innerText(), /工作树|当前分支|分支差异|变更请求|PR #|无法打开|不可用|已返回|另有|加载/);
-  await page.evaluate(state => window.pushSummaryPanel(state), next);
-  const second = changes.getByRole('button', { name: '查看 src/b.js 的变更', exact: true });
-  await second.waitFor();
-  await first.waitFor({ state: 'detached' });
-  await changes.locator('.dsc-summary-row').first().getByText('factoryHR · dsh-a', { exact: true }).waitFor();
-  assert.deepEqual(await changes.locator('.dsc-summary-change-stats').first().locator('span').allTextContents(), ['+1', '−0']);
-  assert.doesNotMatch(await changes.innerText(), /工作树|当前分支|分支差异|变更请求|PR #|无法打开|不可用|已返回|另有|加载/);
-  await second.click();
-  assert.deepEqual(await page.evaluate(() => window.reviews),
-    [['dsh-resource://forge-changes/a/local', { params: { path: 'src/b.js' } }]]);
-  await page.evaluate(state => window.pushSummaryPanel(state), zero);
-  await changes.getByRole('button', { name: '查看 src/zero.js 的变更', exact: true }).waitFor();
-  await changes.locator('.dsc-summary-row').first().getByText('factoryHR · dsh-a', { exact: true }).waitFor();
-  assert.deepEqual(await changes.locator('.dsc-summary-change-stats').first().locator('span').allTextContents(), ['+0', '−0']);
-  assert.doesNotMatch(await changes.innerText(), /工作树|当前分支|分支差异|变更请求|PR #|无法打开|不可用|已返回|另有|加载/);
-  assert.equal(await page.evaluate(() => window.forgeFollowCalls), 1);
-  assert.deepEqual(forgeRequests, []);
-  assert.deepEqual(errors, []);
-});
-
-test('summary panel live source clears stale diff when follow ends or fails', { skip: modelPickerBrowserSkip }, async t => {
-  const livePanelResponse = sessionId => summaryLivePanel(sessionId, false, [
-    { path: sessionId + '.md', additions: 3, deletions: 2, binary: false }
-  ]);
-  const { page, panel, waitForPanel, errors } = await summaryBrowser(t, {
-    liveForge: true,
-    livePanelResponse
-  });
-  const changes = panel.getByRole('region', { name: '变更', exact: true });
-  const row = changes.getByRole('button', { name: '查看 a.md 的变更', exact: true });
-  await waitForPanel();
-  await page.evaluate(() => { window.setSummaryForge(true); window.setSummaryReview(true); });
-  await row.waitFor();
-  await page.evaluate(() => window.endSummaryFollow());
-  await changes.waitFor({ state: 'detached' });
-  await page.evaluate(() => window.resetSummary());
-  await page.waitForFunction(() => window.forgeFollowSignals.length >= 2 && !window.forgeFollowSignals[1].aborted);
-  await row.waitFor();
-  await page.evaluate(() => window.failSummaryFollow());
-  await changes.waitFor({ state: 'detached' });
-  assert.equal(await page.evaluate(() => window.forgeFollowCalls), 2);
-  assert.equal(await page.evaluate(() => window.forgeCalls.length), 0);
-  assert.deepEqual(errors, []);
-});
-
-test('summary panel live source aborts on close, removal and session switch', { skip: modelPickerBrowserSkip, timeout: 30000 }, async t => {
-  const livePanelResponse = sessionId => summaryLivePanel(sessionId, false, [
-    { path: sessionId + '.md', additions: 1, deletions: 1, binary: false }
-  ]);
-  const { page, panel, toggle, waitForPanel, errors } = await summaryBrowser(t, {
-    liveForge: true,
-    livePanelResponse
-  });
-  const changes = panel.getByRole('region', { name: '变更', exact: true });
-  const opened = () => page.evaluate(() => window.forgeFollowSignals.length > 0 &&
-    window.forgeFollowSignals.every(signal => !signal.aborted));
-  const abortedCount = expected => page.waitForFunction(expected => {
-    const signals = window.forgeFollowSignals;
-    return signals.length >= expected && signals.slice(0, expected).every(signal => signal.aborted);
-  }, expected);
-  await waitForPanel();
-  await page.evaluate(() => { window.setSummaryForge(true); window.setSummaryReview(true); });
-  await changes.getByText('a.md', { exact: true }).waitFor();
-  assert.equal(await opened(), true);
-  await toggle.click();
-  await panel.waitFor({ state: 'detached' });
-  await abortedCount(1);
-  await toggle.click();
-  await changes.getByText('a.md', { exact: true }).waitFor();
-  await page.waitForFunction(() => window.forgeFollowSignals.length >= 2 && !window.forgeFollowSignals[1].aborted);
-  await page.evaluate(() => window.setSummaryForge(false));
-  await changes.waitFor({ state: 'detached' });
-  await abortedCount(2);
-  await page.evaluate(() => { window.setSummaryForge(true); window.setSummaryReview(true); });
-  await changes.getByText('a.md', { exact: true }).waitFor();
-  await page.waitForFunction(() => window.forgeFollowSignals.length >= 3 && !window.forgeFollowSignals[2].aborted);
-  await page.evaluate(() => window.resetSummary());
-  await changes.getByText('a.md', { exact: true }).waitFor();
-  await page.waitForFunction(() => window.forgeFollowSignals.length >= 4 && window.forgeFollowSignals[2].aborted &&
-    !window.forgeFollowSignals[3].aborted);
-  await page.evaluate(() => window.selectSession('b'));
-  await changes.getByText('b.md', { exact: true }).waitFor();
-  await page.waitForFunction(() => window.forgeFollowSignals.length >= 5 && window.forgeFollowSignals[3].aborted);
-  assert.equal(await page.evaluate(() => window.forgeCalls.length), 0);
-  assert.deepEqual(errors, []);
-});
-
-test('summary Forge browser hides unavailable and empty diffs and renders without a live review tab', { skip: modelPickerBrowserSkip }, async t => {
-  let response = summaryForgeResult([
-    summaryForgeFile({ path: '空 格/binary.bin', binary: true }),
-    summaryForgeFile({ path: 'long.txt', oversized: true })
-  ]);
-  const { page, panel, waitForPanel, forgeRequests, changeRequests, changeDiffRequests, errors } = await summaryBrowser(t, {
-    forgeResponse: () => response
-  });
-  const changes = panel.getByRole('region', { name: '变更', exact: true });
-  const settled = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  await waitForPanel();
-  await page.evaluate(() => { window.setSummaryForge(true); window.emitSummaryForge('a'); });
-  await changes.getByText('空 格/binary.bin', { exact: true }).waitFor();
-  assert.equal(await changes.getByRole('button', { name: '查看 空 格/binary.bin 的变更' }).count(), 0,
-    'diff data is visible before a native review tab exists');
-  assert.equal(forgeRequests.length, 1);
-  await page.evaluate(() => window.setSummaryReview(true));
-  const binary = changes.getByRole('button', { name: '查看 空 格/binary.bin 的变更' });
-  await binary.waitFor();
-  assert.equal(await changes.getByText('二进制').count(), 1);
-  assert.equal(await changes.getByText('文件过大').count(), 1);
-  assert.doesNotMatch(await changes.innerText(), /工作树|当前分支|分支差异|变更请求|PR #/);
-  await binary.focus();
-  await page.evaluate(() => window.setSummaryReview(false));
-  await binary.waitFor({ state: 'detached' });
-  assert.equal(await changes.count(), 1);
-  assert.equal(await panel.evaluate(node => node === document.activeElement), true);
-  await page.evaluate(() => window.setSummaryReview(true, false));
-  await settled();
-  assert.equal(await changes.count(), 1);
-  assert.equal(await changes.getByRole('button', { name: '查看 空 格/binary.bin 的变更' }).count(), 0);
-  await page.evaluate(() => window.setSummaryReview(true));
-  await binary.waitFor();
-  await page.evaluate(() => window.setSummaryTabs(false));
-  await binary.waitFor({ state: 'detached' });
-  assert.equal(await changes.count(), 1);
-  await page.evaluate(() => window.setSummaryTabs(true));
-  await binary.waitFor();
-  for (const [next, count] of [
-    [{ ok: false, error: { code: 'forgePanel/not-git' } }, 0],
-    [{ ok: true, value: { base: null, files: [], omitted: -1 } }, 0],
-    [summaryForgeResult(), 0], [summaryForgeResult([], { omitted: 3 }), 0]
-  ]) {
-    response = next;
-    const before = forgeRequests.length;
-    await page.evaluate(() => window.emitSummaryForge('a'));
-    await page.waitForFunction(before => window.forgeCalls.length === before + 1, before);
-    await settled();
-    assert.equal(await changes.count(), count);
-  }
-  const unknown = summaryForgeFile(); delete unknown.additions;
-  response = summaryForgeResult([unknown]);
-  await page.evaluate(() => window.emitSummaryForge('a'));
-  await changes.getByRole('button', { name: '查看 src/a.js 的变更' }).waitFor();
-  await settled();
-  assert.equal((await changes.textContent()).includes('undefined'), false);
-  assert.deepEqual(await changes.locator('.dsc-summary-change-stats').first().locator('span').allTextContents(), ['−2']);
-  assert.deepEqual([changeRequests, changeDiffRequests, errors], [[], [], []]);
-});
-
-test('summary Forge browser aborts stale reads on durable refresh, switch, reset and removal', { skip: modelPickerBrowserSkip, timeout: 30000 }, async t => {
-  let held, release;
-  const hold = () => new Promise(resolve => { held = resolve; });
-  const { page, panel, waitForPanel, forgeRequests, changeRequests, errors } = await summaryBrowser(t, {
-    forgeResponse: ({ sessionId }, index) => {
-      if (held) {
-        const accept = held; held = undefined;
-        return new Promise(resolve => accept(() => resolve(summaryForgeResult([summaryForgeFile({ path: 'discard-' + index + '.md' })]))));
-      }
-      return summaryForgeResult([summaryForgeFile({ path: sessionId + '-current.md' })]);
-    }
-  });
-  const changes = panel.getByRole('region', { name: '变更', exact: true });
-  const current = id => changes.getByText(id + '-current.md', { exact: true });
-  const settled = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  const signalAborted = index => page.evaluate(index => window.forgeSignals[index].aborted, index);
-  await waitForPanel();
-  let pending = hold();
-  await page.evaluate(() => { window.setSummaryForge(true); window.setSummaryReview(true); });
-  release = await pending;
-  assert.equal(await changes.count(), 0);
-  assert.deepEqual(forgeRequests.map(call => call.sessionId), ['a']);
-  await page.evaluate(() => window.selectSession('b'));
-  await current('b').waitFor(); assert.equal(await signalAborted(0), true);
-  await release(); await settled();
-  assert.equal(await changes.getByText('discard-1.md').count(), 0);
-  pending = hold();
-  await page.evaluate(() => window.selectSession('a')); release = await pending;
-  await page.evaluate(() => window.resetSummary());
-  await current('a').waitFor(); assert.equal(await signalAborted(2), true);
-  await release(); await settled(); assert.equal(await changes.getByText('discard-3.md').count(), 0);
-  const before = forgeRequests.length;
-  await page.evaluate(() => {
-    window.emitSummaryForge('a', { kind: 'append', entries: [{ type: 'transient', event: { type: 'tool/result' } }] });
-    window.emitSummaryForge('a', { kind: 'append', entries: [{ type: 'event', event: { type: 'assistant/message' } }] });
-    window.emitSummaryForge('a', { kind: 'prepend', entries: [{ type: 'event', event: { type: 'tool/result' } }] });
-  });
-  await settled(); assert.equal(forgeRequests.length, before);
-  for (const kind of ['refresh', 'forge']) {
-    pending = hold(); const index = forgeRequests.length;
-    await page.evaluate(() => window.emitSummaryForge('a')); release = await pending;
-    await page.evaluate(kind => {
-      if (kind === 'refresh') window.emitSummaryForge('a', { kind: 'replace', entries: [] });
-      if (kind === 'forge') window.setSummaryForge(false);
-      if (kind === 'tab') window.setSummaryTabs(false);
-    }, kind);
-    if (kind === 'refresh') await current('a').waitFor(); else await changes.waitFor({ state: 'detached' });
-    assert.equal(await signalAborted(index), true);
-    await release(); await settled();
-    assert.equal(await changes.getByText('discard-' + (index + 1) + '.md').count(), 0);
-    if (kind !== 'refresh') {
-      await page.evaluate(kind => kind === 'forge' ? window.setSummaryForge(true) : window.setSummaryTabs(true), kind);
-      await current('a').waitFor();
-    }
-  }
-  assert.deepEqual([changeRequests, errors], [[], []]);
-});
-
-test('summary toggle remembers manual visibility independently of the default and other sessions', { skip: modelPickerBrowserSkip }, async t => {
-  const { page, toggle, panel, waitForPanel, errors } = await summaryBrowser(t);
-  const active = locator => locator.evaluate(node => node === document.activeElement);
-  const closed = async () => {
-    await panel.waitFor({ state: 'detached' });
-    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
-    assert.equal(await toggle.getAttribute('data-dsc-summary-pinned'), null);
-    await page.waitForFunction(() => window.summarySubscribers().slice(2).every(count => count === 0));
-  };
-  await waitForPanel();
-  assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
-  assert.equal(await toggle.getAttribute('data-dsc-summary-pinned'), '');
-  await toggle.click();
-  await closed();
-  assert.equal(await active(toggle), true);
-
-  await page.evaluate(() => window.selectSession('b'));
-  await panel.getByRole('button', { name: 'other.md' }).waitFor();
-  assert.equal(await active(panel), false, 'following the default does not take focus');
-  await page.evaluate(() => window.setSummaryDefault(false));
-  await closed();
-  await toggle.press('Space');
-  await panel.getByRole('button', { name: 'other.md' }).waitFor();
-  await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'dialog');
-  const outside = page.getByRole('button', { name: '外部按钮' });
-  await outside.focus();
-  const manuallyOpened = await panel.elementHandle();
-  await page.evaluate(() => window.setSummaryDefault(true));
-  await page.evaluate(() => window.setSummaryDefault(false));
-  assert.equal(await panel.evaluate((node, prior) => node === prior, manuallyOpened), true, 'B stays manually open');
-  await manuallyOpened.dispose();
-  assert.equal(await active(outside), true);
-
-  await page.evaluate(() => {
-    window.setSummaryDefault(true);
-    window.selectSession('a');
-    window.resetSummary();
-  });
-  await closed(); // A stays manually closed even when the default is open.
-  await page.evaluate(() => window.resetSummary());
-  await closed();
-  await page.evaluate(() => window.selectSession('b'));
-  await panel.getByRole('button', { name: 'other.md' }).waitFor();
-  await page.evaluate(() => window.resetSummary());
-  await page.waitForFunction(() => window.refreshes.join(',') === 'a,b,b,b,b');
-  assert.deepEqual(await page.evaluate(() => window.summaryChatReaders()), ['b']);
-
-  await page.evaluate(() => { window.selectSession('a'); window.disable(); });
-  await toggle.waitFor({ state: 'detached' });
-  await page.waitForFunction(() => window.summarySubscribers().every(count => !count));
-  await page.evaluate(() => window.enable());
-  await panel.getByRole('button', { name: 'report.md' }).waitFor();
-  assert.deepEqual(errors, []);
-});
-
-test('summary Forge browser toggle aborts a pending read and reopens the current diff', { skip: modelPickerBrowserSkip, timeout: 30000 }, async t => {
-  let accept;
-  const pending = new Promise(resolve => { accept = resolve; });
-  const { page, toggle, panel, forgeRequests, changeRequests, errors } = await summaryBrowser(t, {
-    defaultOpen: false,
-    forgeResponse: (_call, index) => index === 1 ? new Promise(resolve =>
-      accept(() => resolve(summaryForgeResult([summaryForgeFile({ path: 'late.md' })]))))
-      : summaryForgeResult([summaryForgeFile({ path: 'current.md' })])
-  });
-  await page.evaluate(() => { window.setSummaryForge(true); window.setSummaryReview(true); });
-  assert.deepEqual(forgeRequests, []);
-  await toggle.click(); const release = await pending;
-  await toggle.click(); await panel.waitFor({ state: 'detached' });
-  assert.equal(await toggle.evaluate(node => node === document.activeElement), true);
-  assert.equal(await page.evaluate(() => window.forgeSignals[0].aborted), true);
-  await page.waitForFunction(() => window.summarySubscribers().slice(2).every(count => count === 0));
-  await page.evaluate(() => { window.emitSummaryForge('a'); window.resetSummary(); });
-  assert.equal(forgeRequests.length, 1);
-  await toggle.press('Enter');
-  await panel.getByRole('button', { name: '查看 current.md 的变更' }).waitFor();
-  await release();
-  assert.equal(await panel.getByText('late.md').count(), 0);
-  assert.equal(forgeRequests.length, 2);
-  assert.deepEqual([changeRequests, errors], [[], []]);
-});
-
-test('summary popover keeps host tabs and independent keyboard focus', { skip: modelPickerBrowserSkip }, async t => {
-  const { page, toggle, panel, waitForPanel, errors } = await summaryBrowser(t);
-  const tablist = page.getByRole('tablist');
-  assert.equal(await tablist.getByRole('button', { name: '会话摘要' }).count(), 0);
-  assert.equal(await tablist.getByRole('tab').count(), 2);
-  assert.equal(await toggle.evaluate(button =>
-    button.parentElement.querySelector('[data-conversation-tabs]') !== null &&
-    button.previousElementSibling?.querySelector('button')?.getAttribute('aria-label') === '更多视图'), true);
-  await waitForPanel();
-  assert.equal(await panel.evaluate(node => node === document.activeElement), false, 'auto-open must not take focus');
-  await toggle.press('Enter');
-  await panel.waitFor({ state: 'detached' });
-  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
-  await toggle.press('Enter');
-  await waitForPanel();
-  assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
-  assert.equal(await toggle.getAttribute('aria-pressed'), null);
-  assert.equal(await toggle.getAttribute('aria-controls'), await panel.getAttribute('id'));
-  assert.equal(await panel.getAttribute('aria-modal'), null);
-  assert.ok(Math.abs((await panel.boundingBox()).width - 300) <= 1);
-  assert.equal(await tablist.getByRole('tab', { selected: true }).textContent(), '对话');
-  assert.deepEqual(await panel.getByRole('heading', { level: 2 }).allTextContents(), ['输出内容', '子智能体', '来源']);
-  assert.equal(await panel.getByRole('button', { name: 'report.md' }).count(), 1);
-  assert.equal(await panel.getByRole('button', { name: /Poincare/ }).count(), 0);
-  assert.equal(await panel.getByRole('button', { name: /^1 完成/ }).count(), 1);
-  assert.equal(await panel.getByRole('button', { name: /Ramanujan/ }).count(), 0);
-  assert.equal(await panel.getByText('notes.md').count(), 1);
-  assert.equal(await panel.getByText('网页搜索', { exact: true }).count(), 1);
-  await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'dialog');
-  const createOutput = panel.getByRole('button', { name: '创建输出内容', exact: true });
-  const output = panel.getByRole('button', { name: 'report.md' });
-  await page.keyboard.press('Tab');
-  assert.equal(await createOutput.evaluate(node => node === document.activeElement), true);
-  await page.keyboard.press('ArrowDown');
-  assert.equal(await createOutput.evaluate(node => node === document.activeElement), true, 'dialog must not handle menu arrows');
-  await page.keyboard.press('Tab');
-  assert.equal(await output.evaluate(node => node === document.activeElement), true);
-  await page.keyboard.press('Shift+Tab');
-  assert.equal(await createOutput.evaluate(node => node === document.activeElement), true);
-  await page.keyboard.press('Escape');
-  assert.equal(await toggle.evaluate(node => node === document.activeElement), true);
-  assert.equal(await panel.isVisible(), true);
-  await toggle.press('Space');
-  await panel.waitFor({ state: 'detached' });
-  assert.equal(await toggle.evaluate(node => node === document.activeElement), true);
-  await toggle.press('Space');
-  await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'dialog');
-  const outside = page.getByRole('button', { name: '外部按钮' });
-  await outside.click();
-  assert.equal(await panel.isVisible(), true);
-  await outside.press('Escape');
-  assert.equal(await outside.evaluate(node => node === document.activeElement), true);
-  await tablist.getByRole('tab', { name: '轨迹' }).click();
-  assert.equal(await tablist.getByRole('tab', { selected: true }).textContent(), '轨迹');
-  assert.equal(await panel.getByRole('button', { name: 'report.md' }).count(), 1);
-  assert.deepEqual(errors, []);
-});
-
-for (const [variant, withChanges] of [['without optional capabilities', false], ['alongside Changes', true]]) {
-  test('summary keeps native actions and fits a cramped viewport ' + variant, { skip: modelPickerBrowserSkip }, async t => {
-    const { page, toggle, panel, waitForPanel, errors, requests, changeRequests } = await summaryBrowser(t, {
-      deviceScaleFactor: 1.25,
-      forgeResponse: withChanges ? () => summaryForgeResult([summaryForgeFile({ path: 'worktree.md', additions: 1, deletions: 0 })]) : undefined
-    });
-    await waitForPanel();
-    if (withChanges) {
-      await page.evaluate(() => {
-        window.setSummaryForge(true);
-        window.setSummaryReview(true);
-      });
-      await panel.getByRole('button', { name: '查看 worktree.md 的变更' }).waitFor();
-    }
-    assert.equal(await page.evaluate(() => devicePixelRatio), 1.25);
-    for (const locator of [toggle, panel]) {
-      assert.equal(await locator.evaluate(node => getComputedStyle(node).getPropertyValue('-webkit-app-region')), 'no-drag');
-    }
-    const output = panel.getByRole('button', { name: 'report.md' });
-    await output.click();
-    await panel.getByText('打开失败，再次点击重试').waitFor();
-    await output.click();
-    await panel.getByText('当前宿主不支持原生打开').waitFor();
-    assert.equal(await output.isDisabled(), true);
-    assert.deepEqual(requests, [0, 1].map(() => ({ method: 'POST', params: { sessionId: 'a', seq: '21', index: '2' } })));
-    await panel.getByRole('button', { name: '创建输出内容' }).click();
-    assert.equal(await panel.isVisible(), true);
-    const composer = page.getByRole('textbox');
-    assert.equal(await composer.evaluate(node => node === document.activeElement), true);
-    assert.equal(await composer.textContent(), '保留这段草稿');
-    const drafts = await page.evaluate(() => window.drafts);
-    assert.equal(drafts.length, 1);
-    assert.equal(drafts[0][0], true);
-    assert.equal(drafts[0][1].whenDraftExists, 'keep');
-    await panel.getByRole('button', { name: '前往输入框添加附件' }).click();
-    assert.equal(await panel.isVisible(), true);
-    assert.equal(await composer.evaluate(node => node === document.activeElement), true);
-    assert.deepEqual(await page.evaluate(() => window.drafts), drafts);
-    await composer.evaluate(node => { node.contentEditable = 'false'; });
-    await panel.getByRole('button', { name: '创建输出内容' }).waitFor({ state: 'detached' });
-    assert.equal(await panel.getByRole('button', { name: '前往输入框添加附件' }).count(), 0);
-    assert.equal(await panel.isVisible(), true);
-    await composer.evaluate(node => { node.contentEditable = 'true'; });
-    await panel.getByRole('button', { name: '创建输出内容' }).waitFor();
-    await panel.getByRole('button', { name: /^1 完成/ }).click();
-    await panel.getByRole('region', { name: '子智能体详情' }).getByRole('button', { name: /Poincare/ }).click();
-    await panel.getByRole('button', { name: '返回' }).click();
-    assert.equal(await panel.isVisible(), true);
-    assert.deepEqual(await page.evaluate(() => window.opened), [{ parentSessionId: 'a', childSessionId: 'child', mode: 'continuable' }]);
-    const lightFill = await panel.evaluate(node => getComputedStyle(node).backgroundColor);
-    await page.evaluate(() => { document.body.dataset.dscColorScheme = 'dark'; window.addSources(); });
-    await page.emulateMedia({ reducedMotion: 'reduce' });
-    await page.setViewportSize({ width: 290, height: 310 });
-    await panel.getByRole('button', { name: '查看全部' }).click();
-    await panel.getByRole('heading', { name: '来源详情' }).waitFor();
-    assert.equal(await panel.getByRole('button', { name: '返回' }).evaluate(node => node === document.activeElement), true);
-    assert.equal(await panel.getByText('extra-29.txt').count(), 1);
-    const link = panel.getByRole('link', { name: 'Research' });
-    assert.equal(await link.getAttribute('href'), 'https://example.org/pub');
-    assert.equal(await link.getAttribute('rel'), 'noopener noreferrer');
-    await page.waitForFunction(() => {
-      const node = document.querySelector('.dsc-session-summary');
-      const rect = node?.getBoundingClientRect();
-      return rect && rect.left >= 7 && rect.right <= window.innerWidth - 7 &&
-        rect.top >= 7 && rect.bottom <= window.innerHeight - 7 && node.scrollHeight > node.clientHeight;
-    });
-    assert.equal(await panel.evaluate(node => getComputedStyle(node).animationName), 'none');
-    assert.notEqual(await panel.evaluate(node => getComputedStyle(node).backgroundColor), lightFill);
-    await panel.getByRole('button', { name: '返回' }).click();
-    await panel.getByRole('heading', { name: '来源' }).waitFor();
-    assert.equal(await panel.getByRole('button', { name: '查看全部' }).evaluate(node => node === document.activeElement), true);
-    await page.evaluate(() => window.disable());
-    await panel.waitFor({ state: 'detached' });
-    await toggle.waitFor({ state: 'detached' });
-    await page.waitForFunction(() => window.summarySubscribers().every(count => count === 0));
-    assert.deepEqual(changeRequests, []);
-    assert.equal(await page.evaluate(() => window.forgeCalls.length), withChanges ? 1 : 0);
-    assert.deepEqual(errors, []);
-  });
-}
-
-test('summary follows only the visible session and recovers after binding changes', { skip: modelPickerBrowserSkip }, async t => {
-  const { page, toggle, panel, waitForPanel, errors } = await summaryBrowser(t);
-  const file = name => panel.getByRole('button', { name, exact: true });
-  await waitForPanel();
-  await file('report.md').waitFor();
-  assert.deepEqual(await page.evaluate(() => window.summaryChatReaders()), ['a']);
-  await page.evaluate(() => window.selectSession('b'));
-  await file('other.md').waitFor();
-  assert.equal(await file('report.md').count(), 0);
-  assert.equal(await panel.count(), 1);
-  assert.deepEqual(await page.evaluate(() => window.summaryChatReaders()), ['b']);
-  await page.evaluate(() => window.selectSession('a'));
-  await file('report.md').waitFor();
-  assert.deepEqual(await page.evaluate(() => window.summaryChatReaders()), ['a']);
-
-  await page.evaluate(() => window.replaceSummaryBinding('a', 'replacement.md'));
-  await file('replacement.md').waitFor();
-  assert.equal(await file('report.md').count(), 0);
-  assert.deepEqual(await page.evaluate(() => window.summaryChatReaders()), ['a']);
-  await page.waitForFunction(() => window.refreshes.join(',') === 'a,b,a,a');
-  await page.evaluate(() => window.resetSummary());
-  await page.waitForFunction(() => window.refreshes.join(',') === 'a,b,a,a,a');
-  assert.equal(await file('replacement.md').count(), 1);
-
-  await page.evaluate(() => window.replaceSummaryBinding('a'));
-  await page.waitForFunction(() => window.summaryChatReaders().length === 0);
-  await panel.waitFor({ state: 'detached' });
-  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
-  assert.equal(await toggle.getAttribute('aria-controls'), null);
-  await page.evaluate(() => window.replaceSummaryBinding('a', 'ready.md'));
-  await file('ready.md').waitFor();
-
-  await page.evaluate(() => window.selectSession(undefined));
-  await panel.waitFor({ state: 'detached' });
-  await toggle.waitFor({ state: 'detached' });
-  await page.waitForFunction(() => window.summaryChatReaders().length === 0);
-  await page.evaluate(() => window.selectSession('b'));
-  await file('other.md').waitFor();
-  await page.evaluate(() => window.disable());
-  await panel.waitFor({ state: 'detached' });
-  await page.waitForFunction(() => window.summarySubscribers().every(count => count === 0));
-  const outside = page.getByRole('button', { name: '外部按钮' });
-  await outside.focus();
-  await page.evaluate(() => window.enable());
-  await file('other.md').waitFor();
-  assert.equal(await outside.evaluate(node => node === document.activeElement), true);
-  assert.deepEqual(errors, []);
-});
-
-test('summary avoids the current composer and reanchors without restarting its scope', { skip: modelPickerBrowserSkip }, async t => {
-  const { page, toggle, panel, waitForPanel, errors } = await summaryBrowser(t);
-  await waitForPanel();
-  await page.waitForFunction(() => window.refreshes.length === 1);
-  const initialPanel = await panel.elementHandle();
-  await page.setViewportSize({ width: 830, height: 370 });
-  const seat = page.locator('[data-composer-seat]');
-  await seat.evaluate(node => Object.assign(node.style, {
-    position: 'fixed', left: '0', right: '0', bottom: '0', height: '190px'
-  }));
-  const waitForClearance = () => page.waitForFunction(() => {
-    const box = document.querySelector('.dsc-session-summary')?.getBoundingClientRect();
-    const seatBounds = document.querySelector('[data-composer-seat]').getBoundingClientRect();
-    const header = document.querySelector('header').getBoundingClientRect();
-    return box?.height > 0 && box.left < seatBounds.right && box.right > seatBounds.left &&
-      box.bottom <= seatBounds.top - 7 && (box.top >= header.bottom + 7 || box.bottom <= header.top - 7);
-  });
-  await waitForClearance();
-  const box = await panel.boundingBox();
-  const composer = page.getByRole('textbox');
-  const input = await composer.boundingBox();
-  await composer.click({ position: { x: box.x - input.x + 4, y: 7 } });
-  assert.equal(await composer.evaluate(node => node === document.activeElement), true);
-  assert.equal(await panel.evaluate(node => node.scrollHeight > node.clientHeight), true);
-
-  await seat.evaluate(node => { node.style.height = '230px'; });
-  await waitForClearance();
-  await seat.evaluate(node => { node.style.height = '100vh'; });
-  await panel.waitFor({ state: 'hidden' });
-  await seat.evaluate(node => { node.style.height = '190px'; });
-  await waitForPanel();
-  assert.equal(await panel.evaluate((node, previous) => node === previous, initialPanel), true);
-
-  await page.setViewportSize({ width: 870, height: 660 });
-  await seat.evaluate(node => node.removeAttribute('style'));
-  const utilities = page.locator('[data-slot="conversation.session.header.utilities"]');
-  const waitForAnchor = () => page.waitForFunction(() => {
-    const panel = document.querySelector('.dsc-session-summary')?.getBoundingClientRect();
-    const anchor = document.querySelector('[data-dsc-session-summary-trigger]')?.getBoundingClientRect();
-    const header = document.querySelector('header').getBoundingClientRect();
-    return panel && anchor && Math.abs(panel.right - Math.max(panel.width + 8, anchor.right)) <= 1 &&
-      Math.abs(panel.top - Math.max(header.bottom, anchor.bottom) - 8) <= 1;
-  });
-  await page.evaluate(() => window.replaceTabs());
-  await utilities.getByRole('button', { name: '会话摘要' }).waitFor();
-  await waitForAnchor();
-  assert.equal(await toggle.count(), 1);
-  await page.evaluate(() => window.replaceTabs(true));
-  await page.waitForFunction(() => document.querySelector('[data-dsc-header-view-row] > [data-dsc-session-summary-trigger]'));
-  await waitForAnchor();
-  const anchor = page.locator('[data-dsc-session-summary-trigger]');
-  await anchor.evaluate(node => { node.style.display = 'none'; });
-  await panel.waitFor({ state: 'hidden' });
-  assert.deepEqual(await page.evaluate(() => window.summaryChatReaders()), ['a']);
-  await anchor.evaluate(node => { node.style.removeProperty('display'); });
-  await waitForPanel();
-  await waitForAnchor();
-  assert.equal(await panel.evaluate((node, previous) => node === previous, initialPanel), true);
-  assert.equal(await toggle.count(), 1);
-  assert.deepEqual(await page.evaluate(() => window.refreshes), ['a']);
-  assert.deepEqual(errors, []);
-});
-
-test('summary stays behind a native View menu without owning its Escape', { skip: modelPickerBrowserSkip }, async t => {
-  const { page, panel, waitForPanel, errors } = await summaryBrowser(t);
-  await waitForPanel();
-  const more = page.getByRole('button', { name: '更多视图' });
-  await more.click();
-  const item = page.getByRole('menuitem', { name: '第三方视图' });
-  await item.waitFor();
-  // Force overlap so that a raised summary cannot pass just because the menu chose another side.
-  const box = await panel.boundingBox();
-  await page.addStyleTag({ content: '.fixture-summary-views-menu { position: fixed !important; inset: auto !important; left: ' +
-    (box.x + 10) + 'px !important; top: ' + (box.y + 8) + 'px !important; transform: none !important; }' });
-  const bounds = await item.boundingBox();
-  assert.ok(bounds && bounds.x < box.x + box.width && bounds.y < box.y + box.height &&
-    bounds.x + bounds.width > box.x && bounds.y + bounds.height > box.y);
-  await item.click();
-  assert.equal(await page.evaluate(() => window.moreSelections), 1);
-  await page.keyboard.press('Escape');
-  await item.waitFor({ state: 'hidden' });
-  assert.equal(await panel.isVisible(), true);
-  assert.deepEqual(errors, []);
-});
-
-test('summary subagents aggregates completed agents and pages named rows', { skip: modelPickerBrowserSkip }, async t => {
-  const { page, panel, waitForPanel, errors } = await summaryBrowser(t, { deviceScaleFactor: 1.25 });
-  const setRows = (rows, state) => page.evaluate(([rows, state]) => window.setSummaryAgents(rows, state), [rows, state]);
-  const agents = panel.getByRole('region', { name: '子智能体', exact: true });
-  const rowIds = root => root.locator('[data-dsc-summary-agent-id]').evaluateAll(nodes => nodes.map(node => node.dataset.dscSummaryAgentId));
-  const agentCount = (count, root = agents) => root.getByRole('button', { name: new RegExp('^' + count + ' 完成') });
-  const overflow = agents.locator('button[aria-expanded]');
-  const waitForRows = n => page.waitForFunction(count =>
-    document.querySelectorAll('.dsc-session-summary [data-dsc-summary-agent-id]').length === count, n);
-  const done = Array.from({ length: 7 }, (_, i) => ({ id: 'd' + i, completed: true, updatedAt: 1000 + i }));
-  const runners = Array.from({ length: 107 }, (_, i) => ({
-    id: 'r' + i, label: i === 1 ? '很长的子智能体标题'.repeat(40) : i < 3 ? '相同名称' : 'Agent ' + i,
-    running: true, updatedAt: i < 3 ? 999 : 900 - i
-  }));
-
-  await waitForPanel();
-  await setRows([]);
-  await agents.waitFor({ state: 'detached' });
-  assert.equal(await panel.getByText('0 完成', { exact: true }).count(), 0);
-  for (const n of [1, 3, 4, 7]) {
-    await setRows(done.slice(0, n));
-    const count = agentCount(n);
-    await count.waitFor();
-    assert.equal(await count.getByText(n + ' 完成', { exact: true }).count(), 1);
-    const avatars = count.locator('svg.dsc-summary-agent-avatar');
-    assert.equal(await avatars.count(), Math.min(4, n));
-    for (const avatar of await avatars.all()) {
-      assert.equal(await avatar.getAttribute('viewBox'), '0 0 16 16');
-      assert.equal(await avatar.getAttribute('aria-hidden'), 'true');
-      assert.deepEqual(await avatar.evaluate(node => {
-        const { width, height } = node.getBoundingClientRect();
-        return [width, height, node.querySelectorAll('path[d]').length];
-      }), [16, 16, 2]);
-    }
-    if (n === 1) {
-      const appearance = () => avatars.first().evaluate(node => ({
-        variant: node.dataset.variant,
-        paths: [...node.querySelectorAll('path')].map(path => path.getAttribute('d')),
-        color: getComputedStyle(node).color
-      }));
-      const light = await appearance();
-      await page.evaluate(() => { document.body.dataset.dscColorScheme = 'dark'; });
-      const dark = await appearance();
-      assert.equal(dark.variant, light.variant);
-      assert.deepEqual(dark.paths, light.paths);
-      assert.notEqual(dark.color, light.color);
-      await page.evaluate(() => { document.body.dataset.dscColorScheme = 'light'; });
-    }
-    assert.equal(await count.evaluate(node => node.querySelectorAll('button, a, [tabindex]').length), 0);
-    assert.deepEqual(await rowIds(agents), []);
-    assert.equal(await overflow.count(), 0);
-  }
-
-  for (const n of [5, 6, 7, 57, 107]) {
-    await setRows([...done, ...runners.slice(0, n)]);
-    await waitForRows(Math.min(n, 6));
-    await agentCount(7).waitFor();
-    assert.deepEqual(await rowIds(agents), runners.slice(0, Math.min(n, 6)).map(row => row.id));
-    if (n <= 6) {
-      assert.equal(await overflow.count(), 0);
-      continue;
-    }
-    const label = '再显示 ' + Math.min(n - 6, 50) + ' 个';
-    await agents.getByRole('button', { name: label, exact: true }).waitFor();
-    assert.equal(await overflow.getAttribute('aria-expanded'), 'false');
-    assert.equal(await overflow.evaluate(button => Boolean(document.getElementById(button.getAttribute('aria-controls')))), true);
-    if (n === 7) continue;
-    const handle = await overflow.elementHandle();
-    await overflow.press('Enter');
-    await waitForRows(56);
-    assert.equal(await overflow.getAttribute('aria-expanded'), 'true');
-    assert.equal(await page.evaluate(node => node === document.activeElement, handle), true, 'reveal keeps the same focused button');
-    await overflow.press('Space');
-    await waitForRows(Math.min(n, 106));
-    if (n === 107) {
-      await agents.getByRole('button', { name: '再显示 1 个', exact: true }).waitFor();
-      await overflow.press('Enter');
-      await waitForRows(107);
-    }
-    await agents.getByRole('button', { name: '收起' }).press('Enter');
-    await waitForRows(6);
-    assert.equal(await overflow.getAttribute('aria-expanded'), 'false');
-    assert.equal(await page.evaluate(node => node === document.activeElement, handle), true, 'collapse keeps the button');
-    await handle.dispose();
-  }
-  const longRow = agents.locator('[data-dsc-summary-agent-id="r1"]');
-  assert.equal(await longRow.getAttribute('title'), runners[1].label);
-  assert.equal(await longRow.locator('.dsc-summary-label').evaluate(node => node.scrollWidth > node.clientWidth &&
-    getComputedStyle(node).textOverflow === 'ellipsis'), true);
-  assert.equal(await panel.evaluate(node => node.scrollWidth === node.clientWidth), true);
-
-  const unknowns = [
-    { id: 'pending', running: false, completed: true, active: true },
-    { id: 'ext', label: 'External agent', mode: 'external', running: true, completed: true },
-    { id: 'migrate', label: 'Migration required', formatStatus: 'migration-required' }
-  ];
-  await setRows([...runners.slice(0, 7), ...done, ...unknowns], 'loading');
-  const unknown = agents.getByRole('button', { name: /^状态未知 · 3/ });
-  await unknown.waitFor();
-  assert.equal(await agents.getByRole('status').count(), 0);
-  assert.deepEqual(await agents.evaluate(region => [...region.children].flatMap(node => {
-    if (node.matches('[role="list"]')) return ['running-list'];
-    if (node.matches('.dsc-summary-agent-disclosure')) return ['disclosure'];
-    const status = node.dataset.dscSummaryAgentAggregate;
-    return status ? [status] : [];
-  })), ['running-list', 'disclosure', 'completed', 'unknownStatus']);
-  await unknown.press('Enter');
-  const details = panel.getByRole('region', { name: '子智能体详情' });
-  await details.waitFor();
-  assert.deepEqual((await rowIds(details)).slice(0, 3), ['pending', 'ext', 'migrate']);
-  for (const name of ['External agent', 'Migration required']) {
-    assert.equal(await details.getByRole('button', { name: new RegExp(name) }).count(), 0);
-    assert.equal(await details.getByText(name, { exact: true }).count(), 1);
-  }
-  const back = details.getByRole('button', { name: '返回' });
-  assert.equal(await back.evaluate(node => node === document.activeElement), true);
-  await back.press('Enter');
-  await unknown.waitFor();
-  assert.equal(await unknown.evaluate(node => node === document.activeElement), true);
-  await setRows(undefined, 'loading');
-  await agents.waitFor({ state: 'detached' });
-  await setRows([{ id: 'temporary', running: true }]);
-  await agents.getByRole('button', { name: /temporary/ }).waitFor();
-  await setRows(undefined, 'ready');
-  await agents.waitFor({ state: 'detached' });
-  await setRows([{ id: 'temporary', running: true }]);
-  await agents.getByRole('button', { name: /temporary/ }).waitFor();
-  await setRows([]);
-  await agents.waitFor({ state: 'detached' });
-  assert.deepEqual(await page.evaluate(() => ({ opened: window.opened, reviews: window.reviews, refreshes: window.refreshes })),
-    { opened: [], reviews: [], refreshes: ['a'] });
-  assert.deepEqual(errors, []);
-});
-
-test('summary subagents keeps navigation and focus scoped during live changes', { skip: modelPickerBrowserSkip }, async t => {
-  const { page, panel, waitForPanel, errors, changeRequests } = await summaryBrowser(t, {
-    forgeResponse: () => summaryForgeResult()
-  });
-  const rows = [
-    ...Array.from({ length: 8 }, (_, i) => ({ id: 'r' + i, running: true, completed: true, updatedAt: 90 - i })),
-    ...Array.from({ length: 4 }, (_, i) => ({ id: 'd' + i, completed: true, updatedAt: 100 + i }))
-  ];
-  Object.assign(rows[0], { name: 'reviewer', label: 'Review changes', displayTitle: 'Message title' });
-  Object.assign(rows[1], { label: 'Check focus', displayTitle: 'Focus message title' });
-  Object.assign(rows.find(row => row.id === 'd0'), { displayTitle: 'Historical message title' });
-  const agents = panel.getByRole('region', { name: '子智能体', exact: true });
-  const details = panel.getByRole('region', { name: '子智能体详情', exact: true });
-  const agent = (root, id) => root.locator('[data-dsc-summary-agent-id="' + id + '"]');
-  const count = n => agents.getByRole('button', { name: new RegExp('^' + n + ' 完成') });
-  const overflow = agents.locator('button[aria-expanded]');
-  const back = details.getByRole('button', { name: '返回' });
-  const status = (...entries) => page.evaluate(entries => window.setSummaryAgentStatus(entries), entries);
-  const active = locator => locator.evaluate(node => node === document.activeElement);
-
-  await waitForPanel();
-  await page.evaluate(rows => {
-    window.setSummaryAgents(rows);
-    window.setSummaryForge(true);
-    window.setSummaryReview(true);
-  }, rows);
-  await page.waitForFunction(() => window.forgeCalls.length === 1);
-  assert.equal(await panel.getByRole('region', { name: '变更' }).count(), 0);
-  await overflow.press('Enter');
-  await agent(agents, 'r7').waitFor();
-  const avatarIdentity = root => agent(root, 'r0').locator('svg.dsc-summary-agent-avatar')
-    .evaluate(node => [node.dataset.variant, ...[...node.querySelectorAll('path')].map(path => path.getAttribute('d'))]);
-  const runningAvatar = await avatarIdentity(agents);
-  const names = (root, ids) => Promise.all(ids.map(id => agent(root, id).evaluate(node =>
-    [node.querySelector('.dsc-summary-label').textContent, node.title])));
-  const overviewNames = await names(agents, ['r0', 'r1']);
-  await agent(agents, 'r0').focus();
-  await status(['r0', { running: false }]); // Live false wins over the catalog status.
-  await count(5).waitFor();
-  assert.equal(await agent(agents, 'r0').count(), 0);
-  assert.equal(await active(count(5)), true, 'focus follows the moved row to its visible aggregate');
-  await count(5).press('Enter');
-  await details.waitFor();
-  assert.equal(await active(back), true);
-  assert.deepEqual(await details.locator('[data-dsc-summary-agent-id]').evaluateAll(nodes => nodes.map(n => n.dataset.dscSummaryAgentId)),
-    ['d3', 'd2', 'd1', 'd0', 'r0', 'r1']);
-  assert.deepEqual(await avatarIdentity(details), runningAvatar, 'completion keeps the running avatar identity');
-  assert.deepEqual({ overview: overviewNames, detail: await names(details, ['r0', 'r1', 'd0']) }, {
-    overview: [['Review changes', 'Review changes'], ['Check focus', 'Check focus']],
-    detail: [['Review changes', 'Review changes'], ['Check focus', 'Check focus'], ['d0', 'd0']]
-  });
-  await agent(details, 'r0').focus();
-  await status(['r0', { running: true }]);
-  assert.equal(await active(agent(details, 'r0')), true, 'a still-visible row keeps focus after reordering');
-
-  const outside = page.getByRole('button', { name: '外部按钮' });
-  await outside.focus();
-  await status(['r0', { running: false }]);
-  assert.equal(await active(outside), true, 'live changes do not steal outside focus');
-  await back.press('Enter');
-  await count(5).waitFor();
-  assert.equal(await active(count(5)), true);
-  assert.equal(await overflow.getAttribute('aria-expanded'), 'true');
-  assert.equal(await page.evaluate(() => window.forgeCalls.length), 1, 'detail entry and Back do not refetch Changes');
-  assert.deepEqual(changeRequests, []);
-
-  await overflow.focus();
-  await status(['r0', { running: false }], ['r1', { running: false }]);
-  await count(6).waitFor();
-  assert.equal(await overflow.count(), 0);
-  assert.equal(await active(agents.getByRole('heading')), true, 'removed disclosure falls back to section title');
-  await status();
-  await agents.getByRole('button', { name: '再显示 2 个' }).waitFor();
-  assert.equal(await overflow.getAttribute('aria-expanded'), 'false');
-  await overflow.press('Shift+Tab');
-  assert.equal(await active(agent(agents, 'r5')), true);
-  await page.keyboard.press('Tab');
-  assert.equal(await active(overflow), true);
-  await count(4).press('Enter');
-  await details.waitFor();
-  await page.evaluate(() => window.setSummaryAgents([]));
-  await agent(details, 'd3').waitFor({ state: 'detached' });
-  assert.equal(await details.getByRole('status').count(), 0);
-  await back.press('Enter');
-  await agents.waitFor({ state: 'detached' });
-  assert.equal(await active(panel), true, 'missing aggregate and section fall back to the open panel');
-
-  await page.evaluate(rows => window.setSummaryAgents(rows), rows);
-  await count(4).click();
-  await details.waitFor();
-  await page.evaluate(() => window.selectSession('b'));
-  await panel.getByRole('button', { name: 'other.md' }).waitFor();
-  await page.evaluate(() => window.selectSession('a'));
-  await count(4).waitFor();
-  assert.equal(await details.count(), 0);
-  assert.equal(await overflow.getAttribute('aria-expanded'), 'false');
-  await count(4).click();
-  await details.waitFor();
-  await page.evaluate(() => window.resetSummary());
-  await count(4).waitFor();
-  assert.equal(await details.count(), 0);
-  assert.deepEqual(await page.evaluate(() => window.refreshes), ['a', 'b', 'a', 'a']);
-  await page.evaluate(() => window.disable());
-  await panel.waitFor({ state: 'detached' });
-  await page.waitForFunction(() => window.summarySubscribers().every(count => !count));
-  assert.deepEqual(errors, []);
-});
-
-test('summary native forge panel renders branch and change requests without legacy reads', { skip: modelPickerBrowserSkip }, async t => {
-  const { page, panel, waitForPanel, errors, forgeRequests, changeRequests } = await summaryBrowser(t, {
-    nativeFace: true,
-    forgeResponse: () => summaryForgeResult()
-  });
-  await waitForPanel();
-  await page.evaluate(() => {
-    window.setFixtureNativePanel({
-      state: {
-        directory: 'D:/repo',
-        checkout: { state: 'ready', checkout: { root: 'D:/repo', branch: 'main', linked: false, commit: 'abc1234' } },
-        repository: { forge: 'github', host: 'github.com', owner: 'owner', name: 'factoryHR' },
-        readiness: { state: 'ready', message: null, signIn: null },
-        local: { base: 'origin/main', files: [] },
-        changeRequests: [{
-          url: 'https://github.com/owner/factoryHR/pull/12',
-          ref: { repository: { forge: 'github', host: 'github.com', owner: 'owner', name: 'factoryHR' }, number: 12 },
-          forge: { forge: 'github', label: 'GitHub', noun: 'pull-request' },
-          snapshot: {
-            ref: { repository: { forge: 'github', host: 'github.com', owner: 'owner', name: 'factoryHR' }, number: 12 },
-            url: 'https://github.com/owner/factoryHR/pull/12', title: 'Add summary', state: 'open',
-            draft: false, headSha: 'deadbeef', headBranch: 'feature/summary', baseBranch: 'main',
-            additions: 5, deletions: 2, mergeability: 'clean', mergeReady: false, mergeMethods: ['squash'],
-            branchUpdates: [], reviewDecision: 'none', reviewers: [], canRequestReviews: true,
-            checks: [], checksRollup: 'none', checksTruncated: false, canRerunChecks: false,
-            unresolvedThreads: 0, updatedAt: '2026-12-17T00:00:00Z', closedAt: null
-          },
-          reviewRevision: 0,
-          update: null
-        }]
-      },
-      disconnected: false
-    });
-  });
-  const changes = panel.getByRole('region', { name: '变更', exact: true });
-  await changes.waitFor();
-  assert.match(await changes.innerText(), /factoryHR · main/);
-  const requests = panel.getByRole('region', { name: '变更请求', exact: true });
-  await requests.waitFor();
-  assert.match(await requests.innerText(), /Add summary/);
-  assert.deepEqual(await page.evaluate(() => ({
-    forgeRequests: window.forgeCalls.length,
-    follow: window.forgeFollowCalls
-  })), { forgeRequests: 0, follow: 0 });
-  assert.deepEqual([changeRequests, forgeRequests, errors], [[], [], []]);
-});
-
-test('summary native jobs render, confirm stop once, and observe output only while expanded', { skip: modelPickerBrowserSkip }, async t => {
-  const { page, panel, waitForPanel, errors } = await summaryBrowser(t, { nativeFace: true });
-  await waitForPanel();
-  await page.evaluate(() => {
-    window.fixtureNative.jobs = null;
-    window.fixtureNative.stopCalls = 0;
-    window.setFixtureNativeJobs({
-      a: [{ id: 7, label: 'npm test', status: 'running', exitCode: undefined, startedAt: Date.now(), output: { total: 2 } }]
-    }, { 7: { text: 'line one\\nline two', gapBefore: true } });
-    window.setFixtureNativeActivity('a', 'background-jobs', [{
-      id: '7', status: 'running', text: 'npm test', time: Date.now(),
-      action: { kind: 'expand' },
-      onStop: () => { window.fixtureNative.stopCalls++; return Promise.resolve(); }
-    }]);
-  });
-  const jobs = panel.getByRole('region', { name: '后台任务', exact: true });
-  await jobs.waitFor();
-  assert.equal(await page.evaluate(() => window.fixtureNative.observations.length), 0, 'collapsed output must not observe');
-  const stop = jobs.getByRole('button', { name: '停止', exact: true });
-  await stop.click();
-  assert.equal(await page.evaluate(() => window.fixtureNative.stopCalls), 0, 'first press only arms');
-  await jobs.getByRole('button', { name: '再次点击停止', exact: true }).click();
-  await page.waitForFunction(() => window.fixtureNative.stopCalls === 1);
-  assert.equal(await page.evaluate(() => window.fixtureNative.stopCalls), 1, 'second press executes exactly once');
-  await page.evaluate(() => window.setFixtureNativeActivity('a', 'background-jobs', [{
-    id: '7', status: 'running', text: 'npm test', time: Date.now(),
-    action: { kind: 'expand' },
-    onStop: () => Promise.resolve()
-  }]));
-  await jobs.getByRole('button', { name: 'npm test', exact: true }).click();
-  await page.waitForFunction(() => window.fixtureNative.observations.some(row => row[0] === 'observe'));
-  assert.equal(await page.evaluate(() => window.fixtureNative.observations.filter(row => row[0] === 'observe').length), 1);
-  await jobs.getByRole('button', { name: 'npm test', exact: true }).click();
-  await page.waitForFunction(() => window.fixtureNative.observations.some(row => row[0] === 'release'));
-  // Switching between two expanded jobs releases the previous observation before starting the next.
-  await page.evaluate(() => {
-    window.setFixtureNativeJobs({
-      a: [
-        { id: 7, label: 'npm test', status: 'running', output: { total: 2 } },
-        { id: 8, label: 'npm run build', status: 'running', output: { total: 1 } }
-      ]
-    }, { 7: { text: 'job7' }, 8: { text: 'job8' } });
-    window.setFixtureNativeActivity('a', 'background-jobs', [
-      { id: '7', status: 'running', text: 'npm test', action: { kind: 'expand' } },
-      { id: '8', status: 'running', text: 'npm run build', action: { kind: 'expand' } }
-    ]);
-  });
-  await jobs.getByRole('button', { name: 'npm test', exact: true }).click();
-  await page.waitForFunction(() => window.fixtureNative.observations.some(row => row[0] === 'observe' && row[2] === 7));
-  await jobs.getByRole('button', { name: 'npm run build', exact: true }).click();
-  await page.waitForFunction(() => window.fixtureNative.observations.some(row => row[0] === 'release' && row[2] === 7));
-  assert.equal(await page.evaluate(() => window.fixtureNative.observations.some(row => row[0] === 'observe' && row[2] === 8)), true);
-  await jobs.getByRole('button', { name: 'npm run build', exact: true }).click();
-  await page.waitForFunction(() => window.fixtureNative.observations.some(row => row[0] === 'release' && row[2] === 8));
-  // An item without permission (no onStop) never offers Stop.
-  await page.evaluate(() => window.setFixtureNativeActivity('a', 'background-jobs', [
-    { id: '7', status: 'running', text: 'npm test', action: { kind: 'expand' } }
-  ]));
-  await jobs.getByText('npm test', { exact: true }).waitFor();
-  assert.equal(await jobs.getByRole('button', { name: '停止', exact: true }).count(), 0, 'onStop is the permission gate');
-  // Promise false is reported as failure and never optimistically turns the item into canceled.
-  await page.evaluate(() => window.setFixtureNativeActivity('a', 'background-jobs', [{
-    id: '7', status: 'running', text: 'npm test', action: { kind: 'expand' },
-    onStop: () => Promise.resolve(false)
-  }]));
-  await jobs.getByRole('button', { name: '停止', exact: true }).click();
-  await jobs.getByRole('button', { name: '再次点击停止', exact: true }).click();
-  await jobs.getByText('停止失败，请重试', { exact: true }).waitFor();
-  assert.equal(await jobs.getByText('运行中', { exact: true }).count(), 1, 'failure never pretends cancellation');
-  assert.deepEqual(errors, []);
-});
-
-test('summary native scope keeps current activity selections stable across unrelated session publishes', async () => {
-  const { createDerivedSource, createSummaryNativeScope, SUMMARY_ABSENT } = await loadClientExports(
-    'createDerivedSource: typeof createDerivedSource === "function" ? createDerivedSource : undefined, ' +
-    'createSummaryNativeScope: typeof createSummaryNativeScope === "function" ? createSummaryNativeScope : undefined, ' +
-    'SUMMARY_ABSENT: typeof SUMMARY_ABSENT !== "undefined" ? SUMMARY_ABSENT : undefined'
-  );
-  const makeSource = value => {
-    const listeners = new Set();
-    let current = value;
-    return {
-      getSnapshot: () => current,
-      subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
-      set(next) { current = next; for (const listener of [...listeners]) listener(); }
-    };
-  };
-  const rows = Object.freeze([Object.freeze({ id: 'child', status: 'running', text: 'Task', time: 10 })]);
-  const otherRows = Object.freeze([Object.freeze({ id: 'other', status: 'done', text: 'Other', time: 20 })]);
-  const inner = new Map([['subagents', rows]]);
-  const bySession = makeSource(new Map([['a', inner], ['b', new Map()]]));
-  const activityItems = bySession;
-  const sections = makeSource([{ kind: 'activity', id: 'subagents' }]);
-  const jobs = makeSource({ rows: {}, observed: {} });
-  const panel = makeSource({ state: null, disconnected: false });
-  const activityItemsSource = {
-    getSnapshot: () => activityItems.getSnapshot(),
-    subscribe: listener => activityItems.subscribe(listener)
-  };
-  const caps = makeSource({
-    activityEntry: { module: '@deepseek-ai/dsh-client-ui-session-panel', options: {}, inject: () => ({
-      hooks: { activityItems: activityItemsSource, sections }, watchActivityItems: () => () => {}
-    }) },
-    jobOutputEntry: { module: '@deepseek-ai/dsh-client-ui-jobs', options: { key: 'background-jobs' }, inject: () => ({
-      hooks: { jobs }, observe: () => () => {}
-    }) },
-    changeRequestsEntry: undefined, forgeLocalEntry: undefined, forgeCheckoutEntry: undefined, forgeConnectionEntry: undefined
-  });
-  const signal = new AbortController();
-  const scope = { sessionId: 'a', binding: {}, signal: signal.signal, isCurrent: () => !signal.signal.aborted };
-  const native = createSummaryNativeScope(scope, caps);
-  const snapshot = native.getSnapshot();
-  const selected = createDerivedSource(snapshot.activityItems, value =>
-    value?.get('a')?.get('subagents'));
-  let notifications = 0;
-  const off = selected.subscribe(() => { notifications++; });
-  const initial = selected.getSnapshot();
-  assert.equal(initial, rows);
-  // 1000 publishes for another session keep the current session's inner Map and array identity.
-  for (let i = 0; i < 1000; i++) {
-    activityItems.set(new Map([['a', inner], ['b', new Map([['subagents', otherRows]])]]));
-  }
-  assert.equal(selected.getSnapshot(), initial, 'the current activity selection keeps its array reference');
-  assert.equal(notifications, 0, 'unrelated session publishes must not notify the current selection');
-  // A real current-session change updates once and preserves item references.
-  const nextRows = Object.freeze([rows[0]]);
-  activityItems.set(new Map([['a', new Map([['subagents', nextRows]])], ['b', new Map()]]));
-  assert.equal(notifications, 1);
-  assert.equal(selected.getSnapshot(), nextRows);
-  assert.equal(selected.getSnapshot()[0], rows[0]);
-  off();
-  native.dispose();
-});
-
-test('summary jobs clock uses one second timer only for numeric visible activity time', async () => {
-  const { summaryNativeTimeIsLive } = await loadClientExports(
-    'summaryNativeTimeIsLive: typeof summaryNativeTimeIsLive === "function" ? summaryNativeTimeIsLive : undefined'
-  );
-  assert.equal(typeof summaryNativeTimeIsLive, 'function');
-  assert.equal(summaryNativeTimeIsLive(1000), true);
-  assert.equal(summaryNativeTimeIsLive(Number.NaN), false);
-  assert.equal(summaryNativeTimeIsLive('just now'), false);
-  assert.equal(summaryNativeTimeIsLive(null), false);
-  assert.equal(summaryNativeTimeIsLive(undefined), false);
-});
-
-test('summary lifecycle survives 50 provider withdraw and restore cycles without leaked subscriptions', async t => {
-  const { page, panel, waitForPanel, errors } = await summaryBrowser(t, { nativeFace: true });
-  await waitForPanel();
-  await page.evaluate(() => {
-    window.setFixtureNativePanel({
-      state: {
-        directory: 'D:/repo',
-        checkout: { state: 'ready', checkout: { root: 'D:/repo', branch: 'main', linked: false, commit: 'abc1234' } },
-        repository: null, readiness: null, local: null, changeRequests: []
-      },
-      disconnected: false
-    });
-  });
-  const before = await page.evaluate(() => window.summarySubscribers());
-  for (let i = 0; i < 50; i++) {
-    await page.evaluate(() => window.setFixtureNativePanel({ state: null, disconnected: false }));
-    await page.evaluate(() => window.setFixtureNativePanel({
-      state: {
-        directory: 'D:/repo',
-        checkout: { state: 'ready', checkout: { root: 'D:/repo', branch: 'main', linked: false, commit: 'abc1234' } },
-        repository: null, readiness: null, local: null, changeRequests: []
-      },
-      disconnected: false
-    }));
-  }
-  const after = await page.evaluate(() => window.summarySubscribers());
-  assert.deepEqual(after, before, 'repeated provider updates keep plugin-owned subscription counts at baseline');
-  await panel.waitFor();
-  assert.deepEqual(errors, []);
-});
-
-test('summary source keeps legacy change hooks inside a mutually exclusive subtree and uses one activity upstream', async () => {
-  const source = await readFile(new URL('../src/session-summary.js', import.meta.url), 'utf8');
-  const start = source.indexOf('function SessionSummaryContent(');
-  const end = source.indexOf('\nfunction makeSessionSummaryEntry(', start);
-  assert.ok(start >= 0 && end > start, 'SessionSummaryContent body is present');
-  const content = source.slice(start, end);
-  assert.ok(content.includes('SessionSummaryContent'));
-  // Legacy data hooks must live only in a component mounted when native Forge is absent.
-  assert.doesNotMatch(content, /useSummaryChanges\(/, 'legacy Forge hook must not run in the native content body');
-  assert.doesNotMatch(content, /useSummaryWorkspaceChanges\(/, 'legacy workspace hook must not run in the native content body');
-  assert.doesNotMatch(content, /useSessionStatus\(/, 'legacy status subscription must stay in the legacy activity subtree');
-  assert.match(source, /function NativeSummaryData|function LegacySummaryData/);
-  const legacy = source.slice(source.indexOf('function LegacySummaryData('), source.indexOf('function NativeSummaryData('));
-  assert.match(legacy, /useSummaryChanges\(/);
-  assert.match(legacy, /useSummaryWorkspaceChanges\(/);
-  assert.match(legacy, /useSessionStatus\(/);
-  // At most one combined activity derived source for the content.
-  assert.ok((content.match(/createDerivedSource\(/g) ?? []).length <= 0, 'activity selection must be shared from the native scope or a single combined upstream');
-});
-
-test('summary clock mode is live for running numeric times and settled for stopped numeric times only', async () => {
-  const { summaryNativeClockInterval } = await loadClientExports(
-    'summaryNativeClockInterval: typeof summaryNativeClockInterval === "function" ? summaryNativeClockInterval : undefined'
-  );
-  assert.equal(typeof summaryNativeClockInterval, 'function');
-  assert.equal(summaryNativeClockInterval([{ status: 'running', time: 1000 }]), 1000);
-  assert.equal(summaryNativeClockInterval([{ status: 'attention', time: 1000 }]), 1000);
-  assert.equal(summaryNativeClockInterval([{ status: 'done', time: 1000 }]), 30000);
-  assert.equal(summaryNativeClockInterval([{ status: 'failed', time: 1000 }]), 30000);
-  assert.equal(summaryNativeClockInterval([{ status: 'running', time: 'just now' }]), null);
-  assert.equal(summaryNativeClockInterval([{ status: 'running', time: null }]), null);
-  assert.equal(summaryNativeClockInterval([{ status: 'done' }]), null);
-  assert.equal(summaryNativeClockInterval([]), null);
-});
-
-test('summary native change file guard compares stable decoded file fields instead of decoder identity', async () => {
-  const { summaryNativeChangeStillCurrent, decodeSummaryNativeForgePanel } = await loadClientExports(
-    'summaryNativeChangeStillCurrent: typeof summaryNativeChangeStillCurrent === "function" ? summaryNativeChangeStillCurrent : undefined, ' +
-    'decodeSummaryNativeForgePanel: typeof decodeSummaryNativeForgePanel === "function" ? decodeSummaryNativeForgePanel : undefined'
-  );
-  assert.equal(typeof summaryNativeChangeStillCurrent, 'function');
-  assert.equal(typeof decodeSummaryNativeForgePanel, 'function');
-  const snapshot = {
-    state: {
-      directory: 'D:/repo',
-      checkout: { state: 'ready', checkout: { root: 'D:/repo', branch: 'main', linked: false, commit: 'a' } },
-      repository: null, readiness: null,
-      local: { base: 'origin/main', files: [{ path: 'src/a.js', additions: 2, deletions: 1, binary: false }] }
-    },
-    disconnected: false
-  };
-  const panel = { getSnapshot: () => snapshot };
-  const native = {
-    isCurrent: () => true,
-    getSnapshot: () => ({ panel })
-  };
-  const scope = { isCurrent: () => true };
-  const request = { kind: 'native', scope, panel, snapshot };
-  const decoded = decodeSummaryNativeForgePanel(snapshot);
-  const file = decoded.data.files[0];
-  assert.equal(summaryNativeChangeStillCurrent(native, request, decoded.data, file), true,
-    'a fresh decode with identical file facts must remain clickable');
-  const changed = { ...snapshot, state: { ...snapshot.state, local: { base: 'origin/main', files: [{ path: 'src/a.js', additions: 9, deletions: 1, binary: false }] } } };
-  const changedPanel = { getSnapshot: () => changed };
-  const changedNative = { isCurrent: () => true, getSnapshot: () => ({ panel: changedPanel }) };
-  assert.equal(summaryNativeChangeStillCurrent(changedNative, { ...request, panel: changedPanel, snapshot: changed }, decoded.data, file), false);
-});
-
-test('summary source keeps one jobs upstream listener with output derived from section', async () => {
-  const source = await readFile(new URL('../src/session-summary.js', import.meta.url), 'utf8');
-  assert.doesNotMatch(source, /function SummaryJobOutput[\s\S]*?createDerivedSource/,
-    'output must not create its own jobs subscription');
-  assert.match(source, /function SummaryJobsSection[\s\S]*?useSource\(/);
-});
-
-test('summary native jobs stop is reentrancy-safe and clears armed state when the item ends', { skip: modelPickerBrowserSkip }, async t => {
-  const { page, panel, waitForPanel, errors } = await summaryBrowser(t, { nativeFace: true });
-  await waitForPanel();
-  await page.evaluate(() => {
-    window.fixtureNative.pendingStops = 0;
-    window.fixtureNative.resolveStop = null;
-    window.setFixtureNativeJobs({ a: [{ id: 9, label: 'long task', status: 'running', output: { total: 0 } }] });
-    window.setFixtureNativeActivity('a', 'background-jobs', [{
-      id: '9', status: 'running', text: 'long task', action: { kind: 'expand' },
-      onStop: () => new Promise(resolve => { window.fixtureNative.pendingStops++; window.fixtureNative.resolveStop = resolve; })
-    }]);
-  });
-  const jobs = panel.getByRole('region', { name: '后台任务', exact: true });
-  await jobs.waitFor();
-  await jobs.getByRole('button', { name: '停止', exact: true }).click();
-  await jobs.getByRole('button', { name: '再次点击停止', exact: true }).click();
-  await page.waitForFunction(() => window.fixtureNative.pendingStops === 1);
-  assert.equal(await jobs.getByText('正在停止…', { exact: true }).count(), 1);
-  // Item ends while the stop promise is still pending.
-  await page.evaluate(() => window.setFixtureNativeActivity('a', 'background-jobs', [{
-    id: '9', status: 'done', text: 'long task', action: { kind: 'expand' }
-  }]));
-  await jobs.getByText('long task', { exact: true }).waitFor();
-  assert.equal(await jobs.getByText('正在停止…', { exact: true }).count(), 0, 'settled item clears the stopping state');
-  await page.evaluate(() => window.fixtureNative.resolveStop(true));
-  assert.deepEqual(errors, []);
-});
-
-test('summary native sign-in state is specific and copy feedback stays local', { skip: modelPickerBrowserSkip }, async t => {
-  const { page, panel, waitForPanel, errors } = await summaryBrowser(t, { nativeFace: true });
-  await waitForPanel();
-  await page.evaluate(() => {
-    window.setFixtureNativePanel({ state: {
-      directory: 'D:/repo', checkout: { state: 'ready', checkout: { root: 'D:/repo', branch: 'main', linked: false, commit: 'a' } },
-      repository: { forge: 'github', host: 'github.com', owner: 'o', name: 'r' },
-      readiness: { state: 'tool-missing', message: 'gh not found', signIn: { command: 'gh auth login' } },
-      local: null, changeRequests: []
-    }, disconnected: false });
-  });
-  const requests = panel.getByRole('region', { name: '变更请求', exact: true });
-  await requests.waitFor();
-  assert.match(await requests.innerText(), /缺少 github 工具/i);
-  await requests.getByRole('button', { name: '复制登录命令', exact: true }).click();
-  assert.equal(await requests.getByRole('button', { name: '已复制', exact: true }).count(), 1);
-  assert.deepEqual(errors, []);
-});
-
-test('summary native jobs release output observation while the document is hidden and resume when visible', { skip: modelPickerBrowserSkip }, async t => {
-  const { page, panel, waitForPanel, errors } = await summaryBrowser(t, { nativeFace: true });
-  await waitForPanel();
-  await page.evaluate(() => {
-    window.fixtureNative.observations.length = 0;
-    window.setFixtureNativeJobs({ a: [{ id: 21, label: 'tail -f', status: 'running', output: { total: 1 } }] }, { 21: { text: 'hello' } });
-    window.setFixtureNativeActivity('a', 'background-jobs', [{ id: '21', status: 'running', text: 'tail -f', action: { kind: 'expand' } }]);
-  });
-  const jobs = panel.getByRole('region', { name: '后台任务', exact: true });
-  await jobs.waitFor();
-  await jobs.getByRole('button', { name: 'tail -f', exact: true }).click();
-  await page.waitForFunction(() => window.fixtureNative.observations.some(row => row[0] === 'observe'));
-  await page.evaluate(() => {
-    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
-    document.dispatchEvent(new Event('visibilitychange'));
-  });
-  await page.waitForFunction(() => window.fixtureNative.observations.some(row => row[0] === 'release'));
-  await page.evaluate(() => {
-    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
-    document.dispatchEvent(new Event('visibilitychange'));
-  });
-  await page.waitForFunction(() => window.fixtureNative.observations.filter(row => row[0] === 'observe').length === 2);
-  assert.deepEqual(errors, []);
-});
-
-test('summary native reviewer search debounces non-empty queries and aborts on close', { skip: modelPickerBrowserSkip }, async t => {
-  const { page, panel, waitForPanel, errors } = await summaryBrowser(t, { nativeFace: true });
-  await waitForPanel();
-  await page.evaluate(() => {
-    window.fixtureNative.actions.length = 0;
-    window.fixtureNative.candidates = [{ kind: 'user', login: 'octocat', name: 'Octo', avatarUrl: null, suggested: true }];
-    window.setFixtureNativePanel({ state: {
-      directory: 'D:/repo', checkout: { state: 'ready', checkout: { root: 'D:/repo', branch: 'main', linked: false, commit: 'a' } },
-      repository: { forge: 'github', host: 'github.com', owner: 'o', name: 'r' }, readiness: null, local: null,
-      changeRequests: [{
-        url: 'https://github.com/o/r/pull/1', ref: { forge: 'github', host: 'github.com', owner: 'o', name: 'r', number: 1 },
-        forge: { forge: 'github', label: 'GitHub', noun: 'pull-request' },
-        snapshot: { url: 'https://github.com/o/r/pull/1', title: 'Review me', state: 'open', draft: false, headSha: 'h1', mergeMethods: [], branchUpdates: [],
-          checks: [], checksTruncated: false, canRequestReviews: true, reviewers: [], mergeReady: false },
-        reviewRevision: 0, update: null
-      }]
-    }, disconnected: false });
-  });
-  const requests = panel.getByRole('region', { name: '变更请求', exact: true });
-  await requests.waitFor();
-  await requests.getByRole('button', { name: '展开变更请求详情', exact: true }).click();
-  await requests.getByRole('button', { name: '搜索评审人', exact: true }).click();
-  await page.waitForFunction(() => window.fixtureNative.actions.some(row => row[0] === 'reviewerCandidates' && row[2] === ''));
-  const input = requests.getByRole('searchbox');
-  await input.fill('a');
-  await input.fill('ab');
-  await input.fill('abc');
-  const before = await page.evaluate(() => window.fixtureNative.actions.filter(row => row[0] === 'reviewerCandidates').length);
-  await page.waitForFunction(() => window.fixtureNative.actions.some(row => row[0] === 'reviewerCandidates' && row[2] === 'abc'));
-  const calls = await page.evaluate(() => window.fixtureNative.actions.filter(row => row[0] === 'reviewerCandidates').map(row => row[2]));
-  assert.equal(calls.includes('a'), false, 'short-lived queries are coalesced by debounce');
-  assert.equal(calls.includes('ab'), false);
-  assert.equal(calls[calls.length - 1], 'abc');
-  await requests.getByRole('button', { name: '取消', exact: true }).click();
-  assert.equal(await requests.getByRole('searchbox').count(), 0);
-  assert.deepEqual(errors, []);
-});
-
-test('summary native job observability follows official running/stopping/output.total rules', async () => {
-  const { summaryNativeJobObservable } = await loadClientExports(
-    'summaryNativeJobObservable: typeof summaryNativeJobObservable === "function" ? summaryNativeJobObservable : undefined'
-  );
-  assert.equal(typeof summaryNativeJobObservable, 'function');
-  assert.equal(summaryNativeJobObservable({ status: 'running', output: { total: 0 } }), true);
-  assert.equal(summaryNativeJobObservable({ status: 'stopping', output: { total: 0 } }), true);
-  assert.equal(summaryNativeJobObservable({ status: 'completed', output: { total: 1 } }), true);
-  assert.equal(summaryNativeJobObservable({ status: 'completed', output: { total: 0 } }), false);
-  assert.equal(summaryNativeJobObservable({ status: 'failed', output: { total: 0 } }), false);
-  assert.equal(summaryNativeJobObservable({ status: 'killed' }), false);
-  assert.equal(summaryNativeJobObservable(null), false);
-});
-
-test('summary native change request reads pass AbortSignal and stay alive for same-head updates', { skip: modelPickerBrowserSkip }, async t => {
-  const { page, panel, waitForPanel, errors } = await summaryBrowser(t, { nativeFace: true });
-  await waitForPanel();
-  const panelValue = headSha => ({
-    state: {
-      directory: 'D:/repo', checkout: { state: 'ready', checkout: { root: 'D:/repo', branch: 'main', linked: false, commit: 'a' } },
-      repository: { forge: 'github', host: 'github.com', owner: 'o', name: 'r' }, readiness: null, local: null,
-      changeRequests: [{
-        url: 'https://github.com/o/r/pull/1', ref: { forge: 'github', host: 'github.com', owner: 'o', name: 'r', number: 1 },
-        forge: { forge: 'github', label: 'GitHub', noun: 'pull-request' },
-        snapshot: { url: 'https://github.com/o/r/pull/1', title: 'Checks', state: 'open', draft: false, headSha, mergeMethods: [], branchUpdates: [],
-          checks: [{ name: 'ci', state: 'failure', rerun: 'ci' }], checksTruncated: true, checksRollup: 'failure', canRerunChecks: true },
-        reviewRevision: 0, update: null
-      }]
-    }, disconnected: false
-  });
-  await page.evaluate(value => { window.fixtureNative.checks = { checks: [{ name: 'ci', state: 'success' }], checksTruncated: false, checksRollup: 'success' }; window.setFixtureNativePanel(value); }, panelValue('headA'));
-  const requests = panel.getByRole('region', { name: '变更请求', exact: true });
-  await requests.waitFor();
-  await requests.getByRole('button', { name: '展开变更请求详情', exact: true }).click();
-  await requests.getByRole('button', { name: '读取完整检查', exact: true }).click();
-  await page.waitForFunction(() => window.fixtureNative.actions.some(row => row[0] === 'readChecks'));
-  assert.equal(await page.evaluate(() => typeof window.fixtureNative.lastChecksSignal), 'object');
-  assert.equal(await page.evaluate(() => window.fixtureNative.lastChecksSignal.aborted), false);
-  // Same-head panel publication must not abort the in-flight check read.
-  await page.evaluate(value => window.setFixtureNativePanel(value), panelValue('headA'));
-  await page.waitForTimeout(80);
-  assert.equal(await page.evaluate(() => window.fixtureNative.lastChecksSignal.aborted), false,
-    'same-head panel updates keep the detail read alive');
-  assert.deepEqual(errors, []);
-});
-
-test('summary native subagents render official recursive items with stable navigation guard', { skip: modelPickerBrowserSkip }, async t => {
-  const { page, panel, waitForPanel, errors, changeRequests, forgeRequests } = await summaryBrowser(t, { nativeFace: true });
-  await waitForPanel();
-  await page.evaluate(() => {
-    window.fixtureNative.opened = [];
-    window.fixtureNative.goto = 0;
-    window.setFixtureNativeActivity('a', 'subagents', [
-      { id: 'child', status: 'running', text: 'Poincare', action: { kind: 'goto', onClick: () => { window.fixtureNative.goto++; } } },
-      { id: 'grandchild', status: 'done', text: 'Ramanujan', time: 'just now' }
-    ]);
-  });
-  const agents = panel.getByRole('region', { name: '子智能体', exact: true });
-  await agents.waitFor();
-  assert.equal(await agents.getByText('Poincare', { exact: true }).count(), 1);
-  assert.equal(await agents.locator('[data-dsc-summary-agent-status="running"]').count(), 1);
-  const done = agents.getByRole('button', { name: /^1 完成/ });
-  await done.waitFor();
-  await done.click();
-  const details = panel.getByRole('region', { name: '子智能体详情', exact: true });
-  await details.waitFor();
-  assert.equal(await details.getByText('Ramanujan', { exact: true }).count(), 1);
-  assert.equal(await details.locator('[data-dsc-summary-agent-status="done"]').count(), 1);
-  assert.deepEqual(await page.evaluate(() => ({
-    refreshes: window.refreshes, forgeFollow: window.forgeFollowCalls
-  })), { refreshes: [], forgeFollow: 0 });
-  // Removing the current activity before a click must not invoke the removed item's closure.
-  await page.evaluate(() => window.setFixtureNativeActivity('a', 'subagents', []));
-  await agents.waitFor({ state: 'detached' });
-  assert.equal(await page.evaluate(() => window.fixtureNative.goto), 0);
-  assert.deepEqual([changeRequests, forgeRequests, errors], [[], [], []]);
-});
-
-test('summary native change request sections stay distinct, copy auth command, and retry explicitly', { skip: modelPickerBrowserSkip }, async t => {
-  const { page, panel, waitForPanel, errors } = await summaryBrowser(t, { nativeFace: true });
-  await waitForPanel();
-  await page.evaluate(() => {
-    window.setFixtureNativePanel({
-      state: {
-        directory: 'D:/repo',
-        checkout: { state: 'ready', checkout: { root: 'D:/repo', branch: 'main', linked: false, commit: 'abc1234' } },
-        repository: { forge: 'github', host: 'github.com', owner: 'owner', name: 'factoryHR' },
-        readiness: { state: 'unauthenticated', message: 'Sign in to GitHub', signIn: { command: 'gh auth login' } },
-        local: null,
-        changeRequests: [{
-          url: 'https://github.com/owner/factoryHR/pull/9',
-          ref: { repository: { forge: 'github', host: 'github.com', owner: 'owner', name: 'factoryHR' }, number: 9 },
-          forge: { forge: 'github', label: 'GitHub', noun: 'pull-request' },
-          snapshot: null,
-          reviewRevision: 0,
-          update: { key: 'x', fetchedAt: 1, failure: { code: 'tool-missing', message: 'gh missing' } }
-        }]
-      },
-      disconnected: false
-    });
-  });
-  const requests = panel.getByRole('region', { name: '变更请求', exact: true });
-  await requests.waitFor();
-  assert.match(await requests.innerText(), /gh auth login/);
-  assert.match(await requests.innerText(), /读取失败/);
-  await requests.getByRole('button', { name: '复制登录命令', exact: true }).click();
-  await requests.getByRole('button', { name: '展开变更请求详情', exact: true }).click();
-  assert.match(await requests.innerText(), /gh missing|读取失败/);
-  await requests.getByRole('button', { name: '重试', exact: true }).click();
-  assert.deepEqual(await page.evaluate(() => window.fixtureNative.actions.map(row => row[0])), ['copyText', 'refresh']);
-  assert.deepEqual(errors, []);
-});
-
-test('summary native change request list separates preview folding from detail expansion', { skip: modelPickerBrowserSkip }, async t => {
-  const { page, panel, waitForPanel, errors } = await summaryBrowser(t, { nativeFace: true });
-  await waitForPanel();
-  await page.evaluate(() => {
-    const make = n => ({
-      url: 'https://github.com/o/r/pull/' + n,
-      ref: { repository: { forge: 'github', host: 'github.com', owner: 'o', name: 'r' }, number: n },
-      forge: { forge: 'github', label: 'GitHub', noun: 'pull-request' },
-      snapshot: { title: 'Request ' + n, state: 'open', draft: false, headSha: 'h' + n, mergeMethods: [], branchUpdates: [], checks: [], checksTruncated: false },
-      reviewRevision: 0, update: null
-    });
-    window.setFixtureNativePanel({ state: {
-      directory: 'D:/repo', checkout: { state: 'ready', checkout: { root: 'D:/repo', branch: 'main', linked: false, commit: 'a' } },
-      repository: { forge: 'github', host: 'github.com', owner: 'o', name: 'r' }, readiness: null, local: null,
-      changeRequests: [make(1), make(2), make(3), make(4)]
-    }, disconnected: false });
-  });
-  const requests = panel.getByRole('region', { name: '变更请求', exact: true });
-  await requests.waitFor();
-  assert.equal(await requests.locator('button.dsc-summary-request-main').count(), 3, 'default preview is 3');
-  await requests.getByRole('button', { name: /再显示 1 个请求/ }).click();
-  assert.equal(await requests.locator('button.dsc-summary-request-main').count(), 4);
-  assert.equal(await requests.getByRole('button', { name: '展开变更请求详情', exact: true }).count(), 4,
-    'showing more requests must not expand their details');
-  assert.deepEqual(errors, []);
-});
-
-test('summary native change request removes optimistic success and keeps read action busy guards', { skip: modelPickerBrowserSkip }, async t => {
-  const { page, panel, waitForPanel, errors } = await summaryBrowser(t, { nativeFace: true });
-  await waitForPanel();
-  await page.evaluate(() => {
-    window.fixtureNative.actions.length = 0;
-    window.fixtureNative.candidates = [{ kind: 'user', login: 'octocat', name: 'Octo', avatarUrl: null, suggested: true }];
-    window.setFixtureNativePanel({ state: {
-      directory: 'D:/repo', checkout: { state: 'ready', checkout: { root: 'D:/repo', branch: 'main', linked: false, commit: 'a' } },
-      repository: { forge: 'github', host: 'github.com', owner: 'o', name: 'r' }, readiness: null, local: null,
-      changeRequests: [{
-        url: 'https://github.com/o/r/pull/1', ref: { repository: { forge: 'github', host: 'github.com', owner: 'o', name: 'r' }, number: 1 },
-        forge: { forge: 'github', label: 'GitHub', noun: 'pull-request' },
-        snapshot: { url: 'https://github.com/o/r/pull/1', title: 'Draft', state: 'open', draft: true, headSha: 'h1', mergeMethods: ['merge'], branchUpdates: [],
-          checks: [{ name: 'ci', state: 'failure', rerun: 'ci' }], checksTruncated: true, checksRollup: 'failure', canRerunChecks: true, canRequestReviews: true, reviewers: [], mergeReady: false },
-        reviewRevision: 0, update: null
-      }]
-    }, disconnected: false });
-  });
-  const requests = panel.getByRole('region', { name: '变更请求', exact: true });
-  await requests.waitFor();
-  assert.equal(await page.evaluate(() => window.fixtureNative.actions.length), 0, 'collapsed render performs no read or write actions');
-  await requests.getByRole('button', { name: '展开变更请求详情', exact: true }).click();
-  assert.equal(await page.evaluate(() => window.fixtureNative.actions.length), 0,
-    'expanding details does not prefetch checks or reviewers');
-  await requests.getByRole('button', { name: '搜索评审人', exact: true }).click();
-  await page.waitForFunction(() => window.fixtureNative.actions.some(row => row[0] === 'reviewerCandidates'));
-  assert.equal(await page.evaluate(() => window.fixtureNative.actions.some(row => row[0] === 'reviewerCandidates')), true);
-  await requests.getByRole('button', { name: '标记为可审阅', exact: true }).click();
-  await page.waitForFunction(() => window.fixtureNative.actions.some(row => row[0] === 'markReady'));
-  await page.waitForTimeout(50);
-  assert.equal(await requests.getByText('已标记为可审阅', { exact: true }).count(), 0,
-    'a resolved write promise is transport completion, not claimed business success');
-  assert.deepEqual(errors, []);
-});
-
-test('summary native change request actions require current head confirmation', { skip: modelPickerBrowserSkip }, async t => {
-  const { page, panel, waitForPanel, errors } = await summaryBrowser(t, { nativeFace: true });
-  const baseSnapshot = {
-    ref: { repository: { forge: 'github', host: 'github.com', owner: 'owner', name: 'factoryHR' }, number: 3 },
-    url: 'https://github.com/owner/factoryHR/pull/3', title: 'Ready PR', state: 'open', draft: false,
-    headSha: 'head000', headBranch: 'feature', baseBranch: 'main', additions: 1, deletions: 1,
-    mergeability: 'clean', mergeReady: true, mergeMethods: ['squash', 'merge'], branchUpdates: [],
-    reviewDecision: 'none', reviewers: [], canRequestReviews: true, checks: [], checksRollup: 'none',
-    checksTruncated: true, canRerunChecks: false, unresolvedThreads: 0, updatedAt: '2026-12-17T00:00:00Z', closedAt: null
-  };
-  const panelValue = (headSha, extras = {}) => ({
-    state: {
-      directory: 'D:/repo',
-      checkout: { state: 'ready', checkout: { root: 'D:/repo', branch: 'main', linked: false, commit: 'abc1234' } },
-      repository: { forge: 'github', host: 'github.com', owner: 'owner', name: 'factoryHR' },
-      readiness: { state: 'ready', message: null, signIn: null }, local: null,
-      changeRequests: [{
-        url: baseSnapshot.url, ref: baseSnapshot.ref, forge: { forge: 'github', label: 'GitHub', noun: 'pull-request' },
-        snapshot: { ...baseSnapshot, ...extras, headSha }, reviewRevision: 0, update: null
-      }]
-    },
-    disconnected: false
-  });
-  await waitForPanel();
-  await page.evaluate(panel => window.setFixtureNativePanel(panel), panelValue('head000'));
-  const requests = panel.getByRole('region', { name: '变更请求', exact: true });
-  await requests.waitFor();
-  await requests.getByRole('button', { name: '展开变更请求详情', exact: true }).click();
-  await requests.getByRole('button', { name: /合并（压缩合并）/ }).click();
-  await page.evaluate(panel => window.setFixtureNativePanel(panel), panelValue('head111'));
-  await requests.getByRole('button', { name: '确认', exact: true }).click();
-  assert.deepEqual(await page.evaluate(() => window.fixtureNative.actions), []);
-  assert.match(await requests.innerText(), /提交已更新/);
-  await requests.getByRole('button', { name: /合并（压缩合并）/ }).click();
-  await requests.getByRole('button', { name: '确认', exact: true }).click();
-  await page.waitForFunction(() => window.fixtureNative.actions.some(row => row[0] === 'merge'));
-  const merge = await page.evaluate(() => window.fixtureNative.actions.find(row => row[0] === 'merge'));
-  assert.equal(merge[2].method, 'squash');
-  assert.equal(merge[2].headSha, 'head111');
-  assert.deepEqual(errors, []);
-});
-
 test('composer context entries derive the computer and current project', async () => {
   const { composerContextEntries } = await loadClientExports('composerContextEntries');
   const root = { workspaceId: 'default-workspace', title: '默认工作区', path: 'C:/Users' };
@@ -11380,185 +7810,170 @@ ${bootScript}
   return { page, errors, consoleErrors, failedRequests };
 }
 
-async function navMeasureBrowser(t) {
-  return clientComponentFixture(t, 'useNativeExtensionNavigation', String.raw`
-const stage = document.createElement('section');
-stage.style.cssText = 'width:200px;position:relative';
-stage.innerHTML = '<div id="nm-host" data-slot="sidebar"><div id="nm-geometry" style="font:14px/20px monospace;overflow-wrap:anywhere">x</div><div id="nm-noise" style="position:fixed;left:-10000px;width:20px;height:20px;overflow:hidden">x</div><nav><div id="nm-extension-entry"><button aria-label="Extension"><span data-slot="sidebar.panellist"><svg width="20" height="20"></svg></span><span>Extension</span></button><button aria-label="Unpin">Pin</button></div><button aria-haspopup="menu">More</button></nav></div><div id="nm-anchor" style="width:64px;height:180px"></div><input id="nm-focus"><div id="nm-seat"></div>';
-document.body.append(stage);
-const host = stage.querySelector('#nm-host'), nav = host.querySelector('nav');
-const anchor = stage.querySelector('#nm-anchor');
-const noise = stage.querySelector('#nm-noise').firstChild;
-const geometry = stage.querySelector('#nm-geometry').firstChild;
-const raf = window.requestAnimationFrame.bind(window);
-const paint = async () => { for (let i = 0; i < 3; i++) await new Promise(r => raf(r)); };
-const counts = { syncs: 0, geometryReads: 0, styleWrites: 0 };
-const reset = () => { for (const key of Object.keys(counts)) counts[key] = 0; };
-const query = host.querySelectorAll.bind(host);
-host.querySelectorAll = selector => {
-  if (selector === '[data-slot="sidebar.panellist"]') counts.syncs++;
-  return query(selector);
-};
-const read = anchor.getBoundingClientRect.bind(anchor);
-anchor.getBoundingClientRect = () => { counts.geometryReads++; return read(); };
-const rect = () => { const b = read(); return { left: b.left, top: b.top, width: b.width, height: b.height }; };
-const write = nav.style.setProperty.bind(nav.style);
-nav.style.setProperty = (...args) => { counts.styleWrites++; return write(...args); };
-write('--dsc-extension-left', '11px', 'important');
-const attrs = ['data-dsc-extension-nav','data-dsc-extension-entry','data-dsc-extension-hidden','data-dsc-extension-row','data-dsc-extension-pin','data-dsc-extension-glyph','data-dsc-extension-label','data-dsc-extension-empty','title'];
-const props = ['--dsc-extension-left','--dsc-extension-top','--dsc-extension-width','--dsc-extension-height','--dsc-extension-content-height'];
-const nodes = [nav, ...nav.querySelectorAll('*'), anchor];
-const snapshot = () => nodes.map(node => ({
-  attrs: attrs.map(key => [key, node.getAttribute(key)]),
-  props: props.map(key => [key, node.style.getPropertyValue(key), node.style.getPropertyPriority(key)])
-}));
-const before = snapshot();
-const sidebar = { hide() {}, pins: { canPin: () => true }, pinMenu: { open() {} } };
-const target = { current: anchor };
-const panels = [{ id: 'ext', label: 'Extension', available: true }];
-const pins = { available: true, unpinned: [] };
-function Seat() { P.useNativeExtensionNavigation(sidebar, target, panels, pins, true, true); return null; }
-const root = fixtureModules['react-dom/client'].createRoot(stage.querySelector('#nm-seat'));
-root.render(h(Seat));
-await paint();
-window.navMeasure = {
-  paint, rect, counts, reset, geometry, nav, anchor, before, snapshot,
-  removeExtension: () => { stage.querySelector('#nm-extension-entry')?.remove(); },
-  focus: () => stage.querySelector('#nm-focus').focus({ preventScroll: true }),
-  unmount: () => root.unmount(),
-  async workload(name, n) {
-    await paint(); reset(); const start = performance.now();
-    if (name === 'outside-burst') {
-      for (let i = 0; i < n; i++) noise.data = 'burst ' + i;
-    } else if (name === 'outside-per-frame') {
-      for (let i = 0; i < n; i++) { noise.data = 'frame ' + i; await new Promise(r => raf(r)); }
-    } else { throw Error(name); }
-    await paint();
-    return { name, updates: n, elapsedMs: performance.now() - start, counts: { ...counts } };
-  }
-};
+test('native Session panel entry delegates to host toggle, blocks overlay outside-dismiss and bridges focus', { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors, consoleErrors, failedRequests } = await clientComponentFixture(t,
+    'makeNativeSessionPanelEntry', String.raw`
+const mounted = { getSnapshot: () => 'a', subscribe: () => () => {} };
+const Entry = P.makeNativeSessionPanelEntry({ sidebarRight: { mounted } });
+let outsidePointerDowns = 0;
+document.addEventListener('pointerdown', event => {
+  if (!event.target?.closest?.('#native-toggle')) outsidePointerDowns += 1;
+});
+function Harness() {
+  const [expanded, setExpanded] = React.useState(false);
+  const [showToggle, setShowToggle] = React.useState(true);
+  const clicks = React.useRef(0);
+  window.__nativeEntry = {
+    get clicks() { return clicks.current; },
+    get outsidePointerDowns() { return outsidePointerDowns; },
+    removeToggle() { setShowToggle(false); },
+    focusToggle() { document.getElementById('native-toggle')?.focus(); }
+  };
+  return h('header', { id: 'head', 'data-window-drag': '' },
+    h('div', { 'data-conversation-header-leading': '' }),
+    h('div', { 'data-slot': 'conversation.session.header.utilities' },
+      showToggle && h('button', {
+        id: 'native-toggle', 'data-session-panel-toggle': '',
+        'aria-expanded': expanded,
+        'aria-controls': expanded ? 'native-panel' : undefined,
+        'aria-label': 'Session panel',
+        onClick: () => { clicks.current += 1; setExpanded(value => !value); }
+      }, 'host'),
+      h(Entry, { sessionId: 'a' })
+    ),
+    h('div', { id: 'view-row', 'data-dsc-header-view-row': '' },
+      h('div', { 'data-conversation-tabs': '' }, h('button', { role: 'tab', 'aria-selected': true }, '对话')))
+  );
+}
+fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture')).render(h(Harness));
 window.ready = true;
 `);
-}
-
-test('native nav workload records external mutations', { skip: modelPickerBrowserSkip }, async t => {
-  const { page, errors, consoleErrors, failedRequests } = await navMeasureBrowser(t);
-  const samples = [];
-  for (const [name, n] of [['outside-burst', 1000], ['outside-per-frame', 30]]) {
-    const result = await page.evaluate(([name, n]) => navMeasure.workload(name, n), [name, n]);
-    samples.push(result);
-    assert.ok(result.counts.syncs > 0, 'HOLD baseline still syncs on external mutations');
-    assert.equal(result.counts.geometryReads, result.counts.syncs);
-    assert.equal(result.counts.styleWrites, result.counts.syncs * 4);
-  }
-  t.diagnostic('[dsc-perf] ' + JSON.stringify({ case: 'nav',
-    elapsedMs: samples.reduce((sum, sample) => sum + sample.elapsedMs, 0), counts: { samples } }));
-  assert.deepEqual(errors, []);
-  assert.deepEqual(consoleErrors, []);
-  assert.deepEqual(failedRequests, []);
-});
-
-test('native nav keeps position-only shifts with unchanged target size', { skip: modelPickerBrowserSkip }, async t => {
-  const { page, errors, consoleErrors, failedRequests } = await navMeasureBrowser(t);
-  const result = await page.evaluate(async () => {
-    const f = navMeasure;
-    await f.paint(); f.focus();
-    const before = f.rect(), focus = document.activeElement;
-    const scroll = document.scrollingElement.scrollTop;
-    f.reset();
-    f.geometry.data = 'geometry text '.repeat(15);
-    await f.paint();
-    return { before, after: f.rect(), top: f.nav.style.getPropertyValue('--dsc-extension-top'),
-      counts: { ...f.counts }, focusKept: document.activeElement === focus,
-      scrollKept: document.scrollingElement.scrollTop === scroll };
+  await page.waitForSelector('[data-dsc-session-panel-trigger]');
+  await page.click('[data-dsc-session-panel-trigger]');
+  assert.equal(await page.evaluate(() => window.__nativeEntry.clicks), 1);
+  await page.waitForFunction(() => {
+    const trigger = document.querySelector('[data-dsc-session-panel-trigger]');
+    return trigger?.getAttribute('aria-expanded') === 'true' &&
+      trigger?.getAttribute('aria-controls') === 'native-panel';
   });
-  assert.equal(result.before.width, result.after.width);
-  assert.equal(result.before.height, result.after.height);
-  assert.notEqual(result.before.top, result.after.top, 'outside text shifts position only');
-  assert.ok(Math.abs(parseFloat(result.top) - result.after.top) < 0.01);
-  assert.ok(result.counts.syncs > 0);
-  assert.ok(result.focusKept); assert.ok(result.scrollKept);
-  assert.deepEqual(errors, []); assert.deepEqual(consoleErrors, []); assert.deepEqual(failedRequests, []);
-});
-
-test('native nav restores attributes styles and cancels pending RAF on cleanup', { skip: modelPickerBrowserSkip }, async t => {
-  const { page, errors, consoleErrors, failedRequests } = await navMeasureBrowser(t);
-  const result = await page.evaluate(async () => {
-    const f = navMeasure;
-    f.geometry.data = 'pending';
-    await Promise.resolve();
-    f.unmount(); f.reset();
-    await f.paint();
-    return { expected: f.before, actual: f.snapshot(), counts: { ...f.counts } };
-  });
-  assert.deepEqual(result.actual, result.expected, 'restore values and CSS priorities');
-  assert.deepEqual(result.counts, { syncs: 0, geometryReads: 0, styleWrites: 0 });
-  assert.deepEqual(errors, []); assert.deepEqual(consoleErrors, []); assert.deepEqual(failedRequests, []);
-});
-
-test('native nav releases replaced controls and restores marks on reattachment', { skip: modelPickerBrowserSkip }, async t => {
-  const { page, errors, consoleErrors, failedRequests } = await navMeasureBrowser(t);
-  const result = await page.evaluate(async () => {
-    const f = navMeasure;
-    const entry = document.getElementById('nm-extension-entry');
-    const pin = entry.querySelector('[aria-label="Unpin"]');
-    const label = entry.querySelector('[data-dsc-extension-label]');
-    const marked = () => [pin.hasAttribute('data-dsc-extension-pin'), label.hasAttribute('data-dsc-extension-label')];
-    const before = marked();
-    entry.remove();
-    await f.paint();
-    const removed = marked();
-    f.nav.prepend(entry);
-    await f.paint();
-    const back = marked();
-    f.unmount();
-    return { before, removed, back, restored: f.snapshot(), original: f.before };
-  });
-  assert.deepEqual(result.before, [true, true]);
-  assert.deepEqual(result.removed, [false, false]);
-  assert.deepEqual(result.back, result.before);
-  assert.deepEqual(result.restored, result.original);
+  assert.equal(await page.evaluate(() => window.__nativeEntry.outsidePointerDowns), 0,
+    'pointerdown must not reach document overlay dismissal before toggle click');
+  await page.evaluate(() => window.__nativeEntry.focusToggle());
+  await page.waitForFunction(() =>
+    document.activeElement?.hasAttribute('data-dsc-session-panel-trigger'));
+  await page.evaluate(() => window.__nativeEntry.removeToggle());
+  await page.waitForSelector('[data-dsc-session-panel-trigger]', { state: 'detached' });
   assert.deepEqual([...errors, ...consoleErrors, ...failedRequests], []);
 });
 
-test('native extension anchor reserves row height and clears the empty state', {
-  skip: modelPickerBrowserSkip
-}, async t => {
-  const { page, errors, consoleErrors, failedRequests } = await navMeasureBrowser(t);
-  const result = await page.evaluate(async () => {
-    const f = navMeasure;
-    await f.paint();
-    const mounted = {
-      height: f.anchor.style.getPropertyValue('--dsc-extension-content-height'),
-      empty: f.anchor.hasAttribute('data-dsc-extension-empty')
-    };
-    f.removeExtension();
-    await f.paint();
-    return {
-      mounted,
-      empty: {
-        height: f.anchor.style.getPropertyValue('--dsc-extension-content-height'),
-        marked: f.anchor.hasAttribute('data-dsc-extension-empty')
-      }
-    };
-  });
-  assert.deepEqual(result.mounted, { height: '36px', empty: false });
-  assert.deepEqual(result.empty, { height: '0px', marked: true });
-  assert.deepEqual(errors, []);
-  assert.deepEqual(consoleErrors, []);
-  assert.deepEqual(failedRequests, []);
+test('first-level navigation keeps pinned destinations and moves secondary entries into More', async () => {
+  const { buildSidebarNavigation } = await loadClientExports('buildSidebarNavigation');
+  const panels = [
+    { id: 'plugins', order: 0, label: '插件', available: true },
+    { id: 'schedules', order: 10, label: '自动化任务', available: true },
+    { id: 'review', order: 20, label: '代码评审', available: true }
+  ];
+  const actions = [{ options: { id: 'entry-customization' } }];
+  const model = buildSidebarNavigation(
+    { activePanelId: 'schedules' }, panels,
+    { available: true, unpinned: ['review'] }, actions, true
+  );
+  assert.deepEqual(model.primaryRows.map(row => row.id), ['plugins', 'schedules']);
+  assert.deepEqual(model.unpinnedRows.map(row => row.id), ['review']);
+  assert.deepEqual(model.moreRows.map(row => row.id), ['review', 'codex-style-skills']);
+  assert.equal(model.activePanelId, 'schedules');
+  assert.equal(model.hasMore, true);
+  assert.equal(model.canPin, true);
+  const noPins = buildSidebarNavigation(
+    { activePanelId: null }, panels,
+    { available: false, unpinned: [] }, actions, false
+  );
+  assert.deepEqual(noPins.primaryRows.map(row => row.id), ['plugins', 'schedules', 'review']);
+  assert.equal(noPins.unpinnedRows.length, 0);
+  assert.equal(noPins.moreRows.length, 0);
+  assert.equal(noPins.hasMore, true);
 });
 
-test('rail extension slot keeps native row rhythm and collapses when empty', async () => {
-  const { CSS_TEXT } = await loadClientExports('CSS_TEXT');
-  assert.match(
-    CSS_TEXT,
-    /\.dsc-extension-navigation-anchor--above-more\s*\{[^}]*flex:\s*0 1 var\(--dsc-extension-content-height/
-  );
-  assert.match(
-    CSS_TEXT,
-    /\.dsc-extension-navigation-anchor--above-more\[data-dsc-extension-empty\]\s*\{\s*display:\s*none/
-  );
+test('fitSideMenuPosition aligns the first menu item with the trigger row and clamps to viewport', async () => {
+  const { fitSideMenuPosition } = await loadClientExports('fitSideMenuPosition');
+  const side = { left: 0, right: 352, top: 0, bottom: 800 };
+  const box = { left: 8, top: 150, right: 328, bottom: 182, height: 32 };
+  const aligned = fitSideMenuPosition({
+    box, side, width: 184, height: 220, vw: 1280, vh: 800,
+    placement: 'right-start', gap: 4, anchorGap: 9,
+    alignFirstItem: true, firstItemHeight: 36, panelPaddingTop: 8
+  });
+  assert.equal(aligned.position, 'fixed');
+  assert.equal(aligned.left, 356);
+  assert.equal(aligned.top, 140);
+  assert.equal(aligned.width, 184);
+  const clamped = fitSideMenuPosition({
+    box: { ...box, top: 12 }, side, width: 184, height: 220, vw: 1280, vh: 800,
+    placement: 'right-start', gap: 4, anchorGap: 9,
+    alignFirstItem: true, firstItemHeight: 36, panelPaddingTop: 8
+  });
+  assert.equal(clamped.top, 8);
+});
+
+test('More secondary menu sits beside the sidebar, aligns its first item and keeps pin actions local',
+  { skip: modelPickerBrowserSkip }, async t => {
+  const { page, errors, consoleErrors, failedRequests } = await clientComponentFixture(t,
+    'SidebarMoreMenu, CSS_TEXT', `
+document.body.setAttribute('data-dsc-color-scheme', 'light');
+const style = document.createElement('style'); style.textContent = P.CSS_TEXT; document.head.append(style);
+document.getElementById('fixture').style.cssText = 'position:relative;width:900px;height:760px';
+window.__calls = [];
+function Harness() {
+  const [open, setOpen] = React.useState(true);
+  const sideRef = React.useRef(null);
+  const anchorRef = React.useRef(null);
+  const rows = [
+    { id: 'review', label: '代码评审', pinnable: true },
+    { id: 'codex-style-skills', label: '技能', pinnable: false, skills: true }
+  ];
+  return h('div', null,
+    h('aside', { ref: sideRef, id: 'side', style: { position: 'fixed', left: 0, top: 0, width: 352, height: 760, background: '#fcfcfc' } }),
+    h('button', {
+      ref: anchorRef, id: 'more-anchor',
+      style: { position: 'fixed', left: 8, top: 150, width: 320, height: 32 },
+      'aria-haspopup': 'menu', 'aria-expanded': open, onClick: () => setOpen(value => !value)
+    }, '更多'),
+    open && h(P.SidebarMoreMenu, {
+      id: 'fixture-more-menu', anchor: anchorRef, sideAlignRef: sideRef, rows, hasCustomization: true,
+      onClose: () => setOpen(false),
+      onSelect: id => window.__calls.push(['select', id]),
+      onPin: (id, pinned) => window.__calls.push(['pin', id, pinned]),
+      onBrowsePlugins: () => window.__calls.push(['browse']),
+      onCreatePlugin: () => window.__calls.push(['create'])
+    }));
+}
+fixtureModules['react-dom/client'].createRoot(document.getElementById('fixture')).render(h(Harness));
+window.ready = true;
+`);
+  await page.waitForSelector('.dsc-sidebar-secondary-menu');
+  const geometry = await page.evaluate(() => {
+    const side = document.getElementById('side').getBoundingClientRect();
+    const anchor = document.getElementById('more-anchor').getBoundingClientRect();
+    const menu = document.querySelector('.dsc-sidebar-secondary-menu').getBoundingClientRect();
+    const first = document.querySelector('.dsc-sidebar-secondary-menu [role="menuitem"]').getBoundingClientRect();
+    const style = getComputedStyle(document.querySelector('.dsc-sidebar-secondary-menu'));
+    return { side, anchor, menu, first, paddingTop: parseFloat(style.paddingTop) };
+  });
+  assert.ok(Math.abs(geometry.menu.left - (geometry.side.right + 4)) <= 1);
+  assert.ok(Math.abs(geometry.menu.top -
+    (geometry.anchor.top + geometry.anchor.height / 2 - geometry.paddingTop - geometry.first.height / 2)) <= 1);
+  assert.ok(Math.abs(geometry.first.height - 36) <= 1);
+  await page.locator('.dsc-sidebar-secondary-menu__pin').click();
+  assert.deepEqual(await page.evaluate(() => window.__calls), [['pin', 'review', true]]);
+  assert.equal(await page.locator('.dsc-sidebar-secondary-menu').count(), 1);
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.dsc-sidebar-secondary-menu', { state: 'detached' });
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'more-anchor');
+  await page.click('#more-anchor');
+  await page.waitForSelector('.dsc-sidebar-secondary-menu');
+  await page.locator('.dsc-sidebar-secondary-menu__item').first().click();
+  assert.deepEqual(await page.evaluate(() => window.__calls), [['pin', 'review', true], ['select', 'review']]);
+  assert.deepEqual([...errors, ...consoleErrors, ...failedRequests], []);
 });
 
 test('closed notification panel does not subscribe to the full items store', { skip: modelPickerBrowserSkip }, async t => {
@@ -13603,12 +10018,10 @@ test('host window shell: settings keeps its own scroll regions and frame layout'
   // Exercise the current source stylesheet without rebuilding or altering the native ASAR routes.
   const sourceCSS = await readFile(new URL('../src/host-windows.css', import.meta.url), 'utf8');
   await page.evaluate(css => {
-    const generated = fixtureModules['@anthony/dsh-codex-style'].fixture.CSS_TEXT;
-    const marker = css.split(/\r?\n/, 1)[0];
-    const start = generated.lastIndexOf(marker);
-    const style = Array.from(document.querySelectorAll('style')).find(node => node.textContent === generated);
-    if (start < 0 || !style) throw Error('the fixture must retain its generated plugin stylesheet');
-    style.textContent = generated.slice(0, start) + css;
+    const style = document.createElement('style');
+    style.dataset.dscHostWindowsTest = '';
+    style.textContent = css;
+    document.head.appendChild(style);
   }, sourceCSS);
   const trigger = page.getByRole('button', { name: 'Open settings' });
   const panel = page.getByRole('dialog', { name: 'Settings', exact: true });
@@ -17264,766 +13677,6 @@ test('runtime derived source publishes only selected changes and releases upstre
   assert.equal(upstream.size, 0, 'custom listener releases upstream');
 });
 
-const summaryAuditPlain = value => JSON.parse(JSON.stringify(value));
-
-function summaryProjectorAuditFixture(nodeCount = 6, turnCount = 2) {
-  const observable = initial => {
-    let value = initial;
-    const listeners = new Set();
-    return {
-      getSnapshot: () => value,
-      subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
-      set(next) { value = next; for (const listener of [...listeners]) listener(); },
-      count: () => listeners.size
-    };
-  };
-  const calls = { nodeGet: 0, nodeSource: 0, nodeValues: 0,
-    turnGet: 0, turnValues: 0, turnSource: 0 };
-  const nodeRows = new Map(), nodeSources = new Map(), nodeOverrides = new Map();
-  const turnRows = new Map(), turnSources = new Map();
-  const addNode = node => {
-    nodeRows.set(node.key, node);
-    const source = observable(node);
-    nodeSources.set(node.key, source);
-    return source;
-  };
-  const addTurn = (turn, value) => {
-    const source = observable(value);
-    turnSources.set(turn, source);
-    turnRows.set(turn, { data: {
-      get: key => key === 'deliverables' ? source.getSnapshot() : undefined,
-      source: key => { calls.turnSource++; return key === 'deliverables' ? source : undefined; }
-    } });
-    return source;
-  };
-  for (let i = 0; i < nodeCount; i++) addNode(i % 3 === 0 ? {
-    key: 'n' + i, kind: 'assistant-step', anchorSeq: i, data: { blocks: [] }
-  } : {
-    key: 'n' + i, kind: 'user', anchorSeq: i, data: { content: [{
-      type: 'file', attachment: { attachmentId: 'n' + i, name: 'n' + i + '.txt' }
-    }] }
-  });
-  for (let turn = 1; turn <= turnCount; turn++) addTurn(turn, {
-    presented: [{ path: 'out/' + turn + '.md', seq: turn, index: 0 }],
-    changes: { seq: turn }
-  });
-  const nodes = {
-    get(key) { calls.nodeGet++; return nodeRows.get(key); },
-    source(key) { calls.nodeSource++; return nodeOverrides.has(key) ? nodeOverrides.get(key) : nodeSources.get(key); },
-    values() { calls.nodeValues++; return [...nodeRows.values()]; }
-  };
-  const turns = {
-    get(turn) { calls.turnGet++; return turnRows.get(turn); },
-    values() { calls.turnValues++; return [...turnRows.values()]; }
-  };
-  const root = observable({ order: [...nodeRows.keys()], nodes,
-    timeline: { turnOrder: [...turnRows.keys()], turns } });
-  return { root, nodes, turns, nodeRows, nodeSources, nodeOverrides, turnRows,
-    turnSources, calls, addNode, addTurn,
-    publish(patch = {}) { root.set({ ...root.getSnapshot(), ...patch }); },
-    resetCalls() { for (const key of Object.keys(calls)) calls[key] = 0; } };
-}
-
-test('summary projector audit detects same-reference node source downgrade', async () => {
-  const { collectSummaryChatFacts, createSummaryFactsProjector } =
-    await loadClientExports('collectSummaryChatFacts, createSummaryFactsProjector');
-  const f = summaryProjectorAuditFixture();
-  const projector = createSummaryFactsProjector(f.root);
-  const off = projector.subscribe(() => {});
-  try {
-    const before = f.root.getSnapshot();
-    f.nodeRows.set('n1', { ...f.nodeRows.get('n1'), data: { content: [] } });
-    f.nodeOverrides.set('n1', { getSnapshot: () => f.nodeRows.get('n1') });
-    f.publish();
-    assert.equal(f.root.getSnapshot().order, before.order);
-    assert.equal(f.root.getSnapshot().timeline.turnOrder, before.timeline.turnOrder);
-    assert.deepEqual(summaryAuditPlain(projector.getSnapshot()),
-      summaryAuditPlain(collectSummaryChatFacts(f.root.getSnapshot())));
-    for (const s of [...f.nodeSources.values(), ...f.turnSources.values()]) assert.equal(s.count(), 0);
-  } finally { off(); projector.dispose(); }
-  assert.equal(f.root.count(), 0);
-});
-
-test('summary projector audit detects same-reference turn source downgrade', async () => {
-  const { collectSummaryChatFacts, createSummaryFactsProjector } =
-    await loadClientExports('collectSummaryChatFacts, createSummaryFactsProjector');
-  const f = summaryProjectorAuditFixture();
-  const projector = createSummaryFactsProjector(f.root);
-  const off = projector.subscribe(() => {});
-  try {
-    const before = f.root.getSnapshot();
-    const replacement = { presented: [{ path: 'fallback/new.md', seq: 99, index: 0 }], changes: { seq: 100 } };
-    f.turnRows.set(1, { data: { get: key => key === 'deliverables' ? replacement : undefined } });
-    f.publish();
-    assert.equal(f.root.getSnapshot().order, before.order);
-    assert.equal(f.root.getSnapshot().timeline.turnOrder, before.timeline.turnOrder);
-    assert.deepEqual(summaryAuditPlain(projector.getSnapshot()),
-      summaryAuditPlain(collectSummaryChatFacts(f.root.getSnapshot())));
-    for (const s of [...f.nodeSources.values(), ...f.turnSources.values()]) assert.equal(s.count(), 0);
-  } finally { off(); projector.dispose(); }
-  assert.equal(f.root.count(), 0);
-});
-
-test('summary projector audit preserves structural facts and subscription lifecycle', async () => {
-  const { collectSummaryChatFacts, createSummaryFactsProjector } =
-    await loadClientExports('collectSummaryChatFacts, createSummaryFactsProjector');
-  const f = summaryProjectorAuditFixture();
-  const projector = createSummaryFactsProjector(f.root);
-  assert.equal(f.root.count(), 0);
-  const initial = projector.getSnapshot();
-  const off = projector.subscribe(() => {});
-  try {
-    assert.equal(projector.getSnapshot(), initial);
-    const addedNode = f.addNode({ key: 'added', kind: 'steering', anchorSeq: 99,
-      data: { content: [{ type: 'image', attachment: { attachmentId: 'added-image', name: 'image.png' } }] } });
-    const addedTurn = f.addTurn(3, { presented: [{ path: 'out/added.md', seq: 9, index: 0 }], changes: { seq: 12 } });
-    f.publish({ order: [...f.nodeRows.keys()], timeline: { turnOrder: [...f.turnRows.keys()], turns: f.turns } });
-    assert.deepEqual(summaryAuditPlain(projector.getSnapshot()),
-      summaryAuditPlain(collectSummaryChatFacts(f.root.getSnapshot())));
-    assert.equal(addedNode.count(), 1);
-    assert.equal(addedTurn.count(), 1);
-    assert.equal(f.nodeSources.get('n0').count(), 0);
-    f.nodeRows.delete('added'); f.turnRows.delete(3);
-    f.publish({ order: [...f.nodeRows.keys()], timeline: { turnOrder: [...f.turnRows.keys()], turns: f.turns } });
-    assert.equal(addedNode.count(), 0); assert.equal(addedTurn.count(), 0);
-    assert.deepEqual(summaryAuditPlain(projector.getSnapshot()),
-      summaryAuditPlain(collectSummaryChatFacts(f.root.getSnapshot())));
-  } finally { off(); }
-  assert.equal(f.root.count(), 0);
-  const offAgain = projector.subscribe(() => {});
-  assert.equal(f.root.count(), 1);
-  for (const key of ['n1', 'n2', 'n4', 'n5']) assert.equal(f.nodeSources.get(key).count(), 1);
-  for (const key of ['n0', 'n3', 'added']) assert.equal(f.nodeSources.get(key).count(), 0);
-  for (const turn of [1, 2]) assert.equal(f.turnSources.get(turn).count(), 1);
-  assert.equal(f.turnSources.get(3).count(), 0);
-  f.root.set(undefined);
-  for (const s of [...f.nodeSources.values(), ...f.turnSources.values()]) assert.equal(s.count(), 0);
-  assert.deepEqual(summaryAuditPlain(projector.getSnapshot()), summaryAuditPlain(collectSummaryChatFacts(undefined)));
-  offAgain(); projector.dispose();
-  assert.equal(f.root.count(), 0);
-});
-
-test('summary capability workload records root scan cost', async t => {
-  const { createSummaryFactsProjector } = await loadClientExports('createSummaryFactsProjector');
-  const f = summaryProjectorAuditFixture(5000, 300);
-  const projector = createSummaryFactsProjector(f.root);
-  let notifications = 0;
-  const off = projector.subscribe(() => notifications++);
-  try {
-    const before = projector.getSnapshot();
-    f.resetCalls();
-    const start = performance.now();
-    for (let i = 0; i < 200; i++) f.publish();
-    const elapsedMs = performance.now() - start;
-    assert.deepEqual(f.calls, { nodeGet: 1000000, nodeSource: 666600, nodeValues: 0,
-      turnGet: 0, turnValues: 200, turnSource: 60000 });
-    assert.equal(projector.getSnapshot(), before);
-    assert.equal(notifications, 0);
-    t.diagnostic('[dsc-perf] ' + JSON.stringify({ case: 'summary', elapsedMs,
-      counts: { nodes: 5000, turns: 300, publications: 200, notifications, ...f.calls } }));
-  } finally { off(); projector.dispose(); }
-  assert.equal(f.root.count(), 0);
-});
-
-test('summary capability separates root from node-only updates', async () => {
-  const { createSummaryFactsProjector } = await loadClientExports('createSummaryFactsProjector');
-  for (const mode of ['assistant-node-only', 'assistant-with-root', 'relevant-node-only']) {
-    const f = summaryProjectorAuditFixture(5000, 300);
-    const projector = createSummaryFactsProjector(f.root);
-    let notifications = 0;
-    const off = projector.subscribe(() => notifications++);
-    try {
-      const before = projector.getSnapshot();
-      f.resetCalls();
-      for (let i = 0; i < 200; i++) {
-        const key = mode === 'relevant-node-only' ? 'n1' : 'n0';
-        const value = f.nodeRows.get(key);
-        const next = key === 'n0'
-          ? { ...value, data: { blocks: [{ kind: 'text', text: 'token ' + i }] } }
-          : { ...value, token: i };
-        f.nodeRows.set(key, next);
-        f.nodeSources.get(key).set(next);
-        if (mode === 'assistant-with-root') f.publish();
-      }
-      const expected = mode === 'assistant-with-root'
-        ? { nodeGet: 1000000, nodeSource: 666600, nodeValues: 0,
-            turnGet: 0, turnValues: 200, turnSource: 60000 }
-        : { nodeGet: mode === 'relevant-node-only' ? 200 : 0,
-            nodeSource: 0, nodeValues: 0, turnGet: 0, turnValues: 0, turnSource: 0 };
-      assert.deepEqual(f.calls, expected, mode);
-      assert.equal(projector.getSnapshot(), before, mode);
-      assert.equal(notifications, 0, mode);
-    } finally { off(); projector.dispose(); }
-    assert.equal(f.root.count(), 0, mode);
-    for (const source of [...f.nodeSources.values(), ...f.turnSources.values()]) {
-      assert.equal(source.count(), 0, mode + ': release keyed listeners');
-    }
-  }
-});
-
-test('summary facts projector ignores assistant token publications', async () => {
-  const { createSummaryFactsProjector } = await loadClientExports(
-    'createSummaryFactsProjector: typeof createSummaryFactsProjector === "function" ? createSummaryFactsProjector : undefined'
-  );
-  assert.equal(typeof createSummaryFactsProjector, 'function', 'missing summary facts projector');
-
-  const observable = initial => {
-    let value = initial;
-    const listeners = new Set();
-    return {
-      getSnapshot: () => value,
-      subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
-      set(next) { value = next; for (const listener of [...listeners]) listener(); },
-      count: () => listeners.size
-    };
-  };
-
-  const root = observable(undefined);
-  let nodeValues = new Map();
-  const nodeSources = new Map();
-  const nodeSource = key => {
-    let source = nodeSources.get(key);
-    if (!source) {
-      source = observable(nodeValues.get(key));
-      nodeSources.set(key, source);
-    }
-    return source;
-  };
-  const turnLocations = new Map();
-  const turnSources = new Map();
-  const deliverablesSource = turn => {
-    let source = turnSources.get(turn);
-    if (!source) {
-      source = observable(undefined);
-      turnSources.set(turn, source);
-    }
-    return source;
-  };
-  const chatNodes = {
-    get: key => nodeValues.get(key),
-    source: key => nodeSource(key),
-    values: () => [...nodeValues.values()]
-  };
-  const emptyTimeline = { turnOrder: [], turns: turnLocations };
-  const chat = {
-    order: [],
-    nodes: chatNodes,
-    timeline: emptyTimeline
-  };
-  const projector = createSummaryFactsProjector(root);
-  const plain = value => JSON.parse(JSON.stringify(value));
-  assert.equal(root.count(), 0, 'projector construction must not subscribe during render');
-  const snapshots = [];
-  const off = projector.subscribe(() => snapshots.push(projector.getSnapshot()));
-  assert.equal(root.count(), 1, 'first listener starts one root subscription');
-
-  const setNode = (key, node) => {
-    const value = { ...node, key };
-    nodeValues.set(key, value);
-    let source = nodeSources.get(key);
-    if (!source) {
-      source = observable(value);
-      nodeSources.set(key, source);
-    } else {
-      source.set(value);
-    }
-  };
-
-  setNode('u1', {
-    kind: 'user',
-    anchorSeq: 1,
-    data: { content: [{ type: 'file', attachment: { attachmentId: 'a1', name: 'report.pdf' } }] }
-  });
-  const orderWithUser = ['u1'];
-  root.set({ ...chat, order: orderWithUser });
-  assert.deepEqual(plain(projector.getSnapshot().attachments.map(row => row.name)), ['report.pdf']);
-
-  setNode('t1', {
-    kind: 'tool-call',
-    anchorSeq: 2,
-    data: {
-      root: {
-        kind: 'tool-result', isError: false,
-        call: { name: 'web_search', argsRaw: '{"queries":["fixture"]}' },
-        meta: { truncated: false, sources: [
-          { url: 'https://example.com/a#one', title: 'A' },
-          { url: 'https://example.com/a#two', title: 'B' },
-          { url: 'javascript:alert(1)', title: 'bad' }
-        ] }
-      }
-    }
-  });
-  const orderWithTool = ['u1', 't1'];
-  root.set({ ...chat, order: orderWithTool, timeline: emptyTimeline });
-  assert.deepEqual(plain(projector.getSnapshot().webSources), [{ url: 'https://example.com/a#one', title: 'A' }]);
-
-  const t2Node = {
-    kind: 'tool-call',
-    anchorSeq: 3,
-    data: {
-      root: {
-        kind: 'tool-result', isError: false,
-        call: { name: 'web_search', argsRaw: '{"queries":["second"]}' },
-        meta: { truncated: false, sources: [{ url: 'https://example.com/b', title: 'B' }] }
-      }
-    }
-  };
-  setNode('t2', t2Node);
-  const orderWithTwoTools = ['u1', 't1', 't2'];
-  root.set({ ...chat, order: orderWithTwoTools, timeline: emptyTimeline });
-  assert.deepEqual(plain(projector.getSnapshot().webSources.map(row => row.url)),
-    ['https://example.com/a#one', 'https://example.com/b']);
-
-  // Full fallback ordering follows nodes.values(), regardless of chat.order.
-  const orderReordered = ['u1', 't2', 't1'];
-  root.set({ ...chat, order: orderReordered, timeline: emptyTimeline });
-  assert.deepEqual(plain(projector.getSnapshot().webSources.map(row => row.url)),
-    ['https://example.com/a#one', 'https://example.com/b']);
-  setNode('t2', t2Node);
-  assert.deepEqual(plain(projector.getSnapshot().webSources.map(row => row.url)),
-    ['https://example.com/a#one', 'https://example.com/b'],
-    'a reordered node source update must keep the current value-order index');
-
-  const beforeToken = snapshots.length;
-  const orderWithAssistant = ['u1', 't2', 't1', 'a1'];
-
-  setNode('a1', { kind: 'assistant-step', anchorSeq: 2, data: { status: 'running', blocks: [{ kind: 'text', text: 'token' }] } });
-  root.set({ ...chat, order: orderWithAssistant, timeline: emptyTimeline });
-  assert.equal(nodeSources.get('a1').count(), 0, 'assistant node sources must never be subscribed');
-  assert.equal(snapshots.length, beforeToken, 'assistant nodes do not contribute summary facts');
-  const factsAfterAssistant = projector.getSnapshot();
-  setNode('a1', { kind: 'assistant-step', anchorSeq: 2, data: { status: 'running', blocks: [{ kind: 'text', text: 'token two' }] } });
-  assert.equal(snapshots.length, beforeToken, 'assistant token source updates must not publish facts');
-  assert.equal(projector.getSnapshot(), factsAfterAssistant, 'assistant token updates must preserve facts identity');
-  root.set({ ...chat, order: orderWithAssistant, timeline: emptyTimeline });
-  assert.equal(snapshots.length, beforeToken, 'token-only root publications must not publish facts');
-
-  turnLocations.set(1, { data: { get: () => deliverablesSource(1).getSnapshot(), source: () => deliverablesSource(1) } });
-  const finalTimeline = { turnOrder: [1], turns: turnLocations };
-  root.set({ ...chat, order: orderWithAssistant, timeline: finalTimeline });
-  deliverablesSource(1).set({
-    presented: [{ path: 'out/result.md', seq: 7, index: 0 }],
-    changes: { seq: 11 }
-  });
-  assert.deepEqual(plain(projector.getSnapshot().outputs), [{ path: 'out/result.md', seq: 7, index: 0 }]);
-  assert.deepEqual(plain(projector.getSnapshot().workspaceChange), { turn: 1, seq: 11 });
-
-  turnLocations.set(1, { data: { get: () => deliverablesSource(1).getSnapshot() } });
-  root.set({ ...chat, order: orderWithAssistant, timeline: finalTimeline });
-  assert.deepEqual(plain(projector.getSnapshot().outputs), [{ path: 'out/result.md', seq: 7, index: 0 }],
-    'same-reference capability downgrade must switch to full fallback');
-  assert.deepEqual(plain(projector.getSnapshot().workspaceChange), { turn: 1, seq: 11 });
-  assert.equal(nodeSources.get('u1').count(), 0, 'fallback must release keyed node subscriptions');
-  assert.equal(turnSources.get(1).count(), 0, 'fallback must release keyed turn subscriptions');
-
-  off();
-  projector.dispose();
-  assert.equal(root.count(), 0, 'root subscription must be released');
-  assert.equal(nodeSources.get('u1').count(), 0, 'node subscription must be released');
-  assert.equal(nodeSources.get('t1').count(), 0, 'tool node subscription must be released');
-  assert.equal(turnSources.get(1).count(), 0, 'turn subscription must be released');
-});
-
-test('summary facts projector falls back and releases keyed sources on mixed capability hosts', async () => {
-  const { createSummaryFactsProjector } = await loadClientExports(
-    'createSummaryFactsProjector: typeof createSummaryFactsProjector === "function" ? createSummaryFactsProjector : undefined'
-  );
-  const observable = initial => {
-    let value = initial;
-    const listeners = new Set();
-    return {
-      getSnapshot: () => value,
-      subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
-      set(next) { value = next; for (const listener of [...listeners]) listener(); },
-      count: () => listeners.size
-    };
-  };
-  const emptyNodeSource = observable(undefined);
-  const root = observable(undefined);
-  const turn = {
-    data: {
-      get: key => key === 'deliverables'
-        ? { presented: [{ path: 'fallback/result.md', seq: 9, index: 0 }], changes: { seq: 12 } }
-        : undefined
-    }
-  };
-  const chat = {
-    order: [],
-    nodes: {
-      get: () => undefined,
-      source: () => emptyNodeSource,
-      values: () => []
-    },
-    timeline: { turnOrder: [1], turns: new Map([[1, turn]]) }
-  };
-  const projector = createSummaryFactsProjector(root);
-  const plain = value => JSON.parse(JSON.stringify(value));
-  const seen = [];
-  const off = projector.subscribe(() => seen.push(projector.getSnapshot()));
-  root.set(chat);
-  assert.deepEqual(plain(projector.getSnapshot().outputs),
-    [{ path: 'fallback/result.md', seq: 9, index: 0 }]);
-  assert.deepEqual(plain(projector.getSnapshot().workspaceChange), { turn: 1, seq: 12 });
-  assert.equal(emptyNodeSource.count(), 0,
-    'mixed capabilities must release keyed subscriptions and use the full fallback');
-  off();
-  projector.dispose();
-  assert.equal(root.count(), 0);
-});
-
-test('summary facts projector matches full fallback insertion order and first keyed publication', async () => {
-  const { collectSummaryChatFacts, createSummaryFactsProjector } = await loadClientExports(
-    'collectSummaryChatFacts: typeof collectSummaryChatFacts === "function" ? collectSummaryChatFacts : undefined, ' +
-    'createSummaryFactsProjector: typeof createSummaryFactsProjector === "function" ? createSummaryFactsProjector : undefined'
-  );
-  const observable = initial => {
-    let value = initial;
-    const listeners = new Set();
-    return {
-      getSnapshot: () => value,
-      subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
-      set(next) { value = next; for (const listener of [...listeners]) listener(); },
-      count: () => listeners.size
-    };
-  };
-  const attachment = (id, name) => ({ type: 'file', attachment: { attachmentId: id, name } });
-  const web = (key, anchorSeq, url) => ({
-    key,
-    kind: 'tool-call',
-    anchorSeq,
-    data: { root: {
-      kind: 'tool-result', isError: false,
-      call: { name: 'web_search', argsRaw: '{"queries":["order"]}' },
-      meta: { truncated: false, sources: [{ url, title: key }] }
-    } }
-  });
-  const nodeValues = new Map([
-    ['t2', web('t2', 3, 'https://example.com/b')],
-    ['u2', { key: 'u2', kind: 'user', anchorSeq: 1, data: { content: [
-      attachment('z', 'z.txt'), attachment('dup')
-    ] } }],
-    ['t1', web('t1', 2, 'https://example.com/a#one')],
-    ['u1', { key: 'u1', kind: 'user', anchorSeq: 1, data: { content: [
-      attachment('a', 'a.txt'), attachment('dup', 'named.txt')
-    ] } }]
-  ]);
-  const nodeSources = new Map();
-  const nodes = {
-    get: key => nodeValues.get(key),
-    source: key => {
-      let source = nodeSources.get(key);
-      if (!source) { source = observable(nodeValues.get(key)); nodeSources.set(key, source); }
-      return source;
-    },
-    values: () => [...nodeValues.values()]
-  };
-  const deliverables = observable({
-    presented: [{ path: 'out/report.md', seq: 7, index: 0 }],
-    changes: { seq: 11 }
-  });
-  const turns = new Map([[1, {
-    data: {
-      get: key => key === 'deliverables' ? deliverables.getSnapshot() : undefined,
-      source: key => key === 'deliverables' ? deliverables : observable(undefined)
-    }
-  }]]);
-  const chat = {
-    order: ['u1', 't1', 'u2', 't2'],
-    nodes,
-    timeline: { turnOrder: [1], turns }
-  };
-  const plain = value => JSON.parse(JSON.stringify(value));
-  const expected = plain(collectSummaryChatFacts(chat));
-  assert.deepEqual(expected.webSources.map(row => row.url),
-    ['https://example.com/b', 'https://example.com/a#one']);
-  assert.deepEqual(expected.attachments, [
-    { id: 'z', type: 'file', name: 'z.txt' },
-    { id: 'dup', type: 'file', name: 'named.txt' },
-    { id: 'a', type: 'file', name: 'a.txt' }
-  ]);
-  assert.deepEqual(expected.outputs, [{ path: 'out/report.md', seq: 7, index: 0 }]);
-  assert.deepEqual(expected.workspaceChange, { turn: 1, seq: 11 });
-
-  const root = observable(chat);
-  const projector = createSummaryFactsProjector(root);
-  assert.deepEqual(plain(projector.getSnapshot()), expected,
-    'constructor initialization must match the full fallback');
-  const snapshots = [];
-  const off = projector.subscribe(() => snapshots.push(plain(projector.getSnapshot())));
-  assert.equal(snapshots.length, 0,
-    'first keyed synchronization must not expose an incomplete facts snapshot');
-  assert.deepEqual(plain(projector.getSnapshot()), expected,
-    'first keyed synchronization must preserve the complete full-scan facts');
-  off();
-  projector.dispose();
-});
-
-test('summary facts projector validates workspace turns like the full selector', async () => {
-  const { collectSummaryChatFacts, createSummaryFactsProjector } = await loadClientExports(
-    'collectSummaryChatFacts: typeof collectSummaryChatFacts === "function" ? collectSummaryChatFacts : undefined, ' +
-    'createSummaryFactsProjector: typeof createSummaryFactsProjector === "function" ? createSummaryFactsProjector : undefined'
-  );
-  const observable = initial => {
-    let value = initial;
-    const listeners = new Set();
-    return {
-      getSnapshot: () => value,
-      subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
-      set(next) { value = next; for (const listener of [...listeners]) listener(); },
-      count: () => listeners.size
-    };
-  };
-  const turnOrder = [0, 5, 3, 7.5, '9', 8, 2, 1, -1];
-  const turns = new Map(turnOrder.map(turn => {
-    const source = observable({
-      presented: [],
-      changes: { seq: Number.isFinite(Number(turn)) ? Math.abs(Number(turn)) * 10 : 0 }
-    });
-    return [turn, {
-      data: {
-        get: key => key === 'deliverables' ? source.getSnapshot() : undefined,
-        source: key => key === 'deliverables' ? source : observable(undefined)
-      }
-    }];
-  }));
-  const emptyNodeSource = observable(undefined);
-  const chat = {
-    order: [],
-    nodes: {
-      get: () => undefined,
-      source: () => emptyNodeSource,
-      values: () => []
-    },
-    timeline: { turnOrder, turns }
-  };
-  const plain = value => JSON.parse(JSON.stringify(value));
-  const expected = plain(collectSummaryChatFacts(chat).workspaceChange);
-  assert.deepEqual(expected, { turn: 8, seq: 80 });
-  const root = observable(chat);
-  const projector = createSummaryFactsProjector(root);
-  const off = projector.subscribe(() => {});
-  assert.deepEqual(plain(projector.getSnapshot().workspaceChange), expected);
-  off();
-  projector.dispose();
-});
-
-test('summary source fallback equals full facts when keyed sources are unusable', async () => {
-  const { collectSummaryChatFacts, createSummaryFactsProjector } = await loadClientExports(
-    'collectSummaryChatFacts: typeof collectSummaryChatFacts === "function" ? collectSummaryChatFacts : undefined, ' +
-    'createSummaryFactsProjector: typeof createSummaryFactsProjector === "function" ? createSummaryFactsProjector : undefined'
-  );
-  const observable = initial => {
-    let value = initial;
-    const listeners = new Set();
-    return {
-      getSnapshot: () => value,
-      subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
-      set(next) { value = next; for (const listener of [...listeners]) listener(); },
-      count: () => listeners.size
-    };
-  };
-  const plain = value => JSON.parse(JSON.stringify(value));
-  const attachment = { type: 'file', attachment: { attachmentId: 'turn-fallback', name: 'fallback.txt' } };
-  const deliverables = {
-    presented: [{ path: 'fallback/result.md', seq: 9, index: 0 }],
-    changes: { seq: 12 }
-  };
-  const run = chat => {
-    const expected = plain(collectSummaryChatFacts(chat));
-    const root = observable(undefined);
-    const projector = createSummaryFactsProjector(root);
-    const snapshots = [];
-    const off = projector.subscribe(() => snapshots.push(plain(projector.getSnapshot())));
-    root.set(chat);
-    assert.deepEqual(snapshots, [expected],
-      'an unusable declared source must publish only the complete full-fallback facts');
-    assert.deepEqual(plain(projector.getSnapshot()), expected);
-    off();
-    projector.dispose();
-    assert.equal(root.count(), 0);
-  };
-
-  const turnNode = {
-    key: 'u1', kind: 'user', anchorSeq: 1, data: { content: [attachment] }
-  };
-  const turnNodeSource = observable(turnNode);
-  const missingTurnSource = {
-    data: {
-      get: key => key === 'deliverables' ? deliverables : undefined,
-      source: key => key === 'deliverables' ? undefined : undefined
-    }
-  };
-  const turnChat = {
-    order: ['u1'],
-    nodes: {
-      get: key => key === 'u1' ? turnNode : undefined,
-      source: key => key === 'u1' ? turnNodeSource : undefined,
-      values: () => [turnNode]
-    },
-    timeline: { turnOrder: [1], turns: new Map([[1, missingTurnSource]]) }
-  };
-  run(turnChat);
-  assert.equal(turnNodeSource.count(), 0,
-    'turn-source fallback must release node subscriptions made during reconciliation');
-
-  const nodeTurnSource = observable(deliverables);
-  const invalidNode = {
-    key: 'u1', kind: 'user', anchorSeq: 1, data: { content: [attachment] }
-  };
-  const invalidNodeSource = { getSnapshot: () => invalidNode };
-  const nodeChat = {
-    order: ['u1'],
-    nodes: {
-      get: key => key === 'u1' ? invalidNode : undefined,
-      source: key => key === 'u1' ? invalidNodeSource : undefined,
-      values: () => [invalidNode]
-    },
-    timeline: {
-      turnOrder: [1],
-      turns: new Map([[1, {
-        data: {
-          get: key => key === 'deliverables' ? nodeTurnSource.getSnapshot() : undefined,
-          source: key => key === 'deliverables' ? nodeTurnSource : undefined
-        }
-      }]])
-    }
-  };
-  run(nodeChat);
-  assert.equal(nodeTurnSource.count(), 0,
-    'node-source fallback must release turn subscriptions made during reconciliation');
-});
-
-test('summary projector tolerates malformed node content', async () => {
-  const { createSummaryFactsProjector } = await loadClientExports(
-    'createSummaryFactsProjector: typeof createSummaryFactsProjector === "function" ? createSummaryFactsProjector : undefined'
-  );
-  const observable = initial => {
-    let value = initial;
-    const listeners = new Set();
-    return {
-      getSnapshot: () => value,
-      subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
-      set(next) { value = next; for (const listener of [...listeners]) listener(); },
-      count: () => listeners.size
-    };
-  };
-  const nodeValues = new Map();
-  const nodeSources = new Map();
-  const nodeSource = key => {
-    let source = nodeSources.get(key);
-    if (!source) {
-      source = observable(nodeValues.get(key));
-      nodeSources.set(key, source);
-    }
-    return source;
-  };
-  const malformed = { key: 'u1', kind: 'user', anchorSeq: 1, data: { content: {} } };
-  nodeValues.set('u1', malformed);
-  const root = observable({
-    order: ['u1'],
-    nodes: {
-      get: key => nodeValues.get(key),
-      source: nodeSource,
-      values: () => [...nodeValues.values()]
-    },
-    timeline: { turnOrder: [], turns: new Map() }
-  });
-  const projector = createSummaryFactsProjector(root);
-  assert.deepEqual(JSON.parse(JSON.stringify(projector.getSnapshot().attachments)), [],
-    'construction must treat non-array content as an empty attachment contribution');
-  const off = projector.subscribe(() => {});
-  const valid = { ...malformed, data: { content: [
-    { type: 'file', attachment: { attachmentId: 'malformed-valid', name: 'valid.txt' } }
-  ] } };
-  nodeValues.set('u1', valid);
-  nodeSource('u1').set(valid);
-  assert.deepEqual(JSON.parse(JSON.stringify(projector.getSnapshot().attachments)),
-    [{ id: 'malformed-valid', type: 'file', name: 'valid.txt' }]);
-  const later = { ...malformed, data: { content: [] } };
-  nodeValues.set('u1', later);
-  assert.doesNotThrow(() => nodeSource('u1').set(later));
-  assert.deepEqual(JSON.parse(JSON.stringify(projector.getSnapshot().attachments)), [],
-    'a later source update with non-array content must remove the prior fact');
-  off();
-  projector.dispose();
-});
-
-test('summary lifecycle releases removed sources and isolates listeners', async () => {
-  const { createSummaryFactsProjector } = await loadClientExports(
-    'createSummaryFactsProjector: typeof createSummaryFactsProjector === "function" ? createSummaryFactsProjector : undefined'
-  );
-  const observable = initial => {
-    let value = initial;
-    const listeners = new Set();
-    return {
-      getSnapshot: () => value,
-      subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
-      set(next) { value = next; for (const listener of [...listeners]) listener(); },
-      count: () => listeners.size
-    };
-  };
-  const nodeValue = {
-    key: 'u1', kind: 'user', anchorSeq: 1,
-    data: { content: [{ type: 'file', attachment: { attachmentId: 'lifecycle', name: 'life.txt' } }] }
-  };
-  let currentNode = nodeValue;
-  const nodeSource = observable(nodeValue);
-  const deliverables = observable({
-    presented: [{ path: 'lifecycle/result.md', seq: 3, index: 0 }],
-    changes: { seq: 4 }
-  });
-  const turn = {
-    data: {
-      get: key => key === 'deliverables' ? deliverables.getSnapshot() : undefined,
-      source: key => key === 'deliverables' ? deliverables : undefined
-    }
-  };
-  const nodes = {
-    get: key => key === 'u1' ? currentNode : undefined,
-    source: key => key === 'u1' ? nodeSource : undefined,
-    values: () => [currentNode]
-  };
-  const emptyTimeline = { turnOrder: [], turns: new Map() };
-  const chat = { order: ['u1'], nodes, timeline: { turnOrder: [1], turns: new Map([[1, turn]]) } };
-  const root = observable(chat);
-  const projector = createSummaryFactsProjector(root);
-  const first = [], second = [];
-  const offFirst = projector.subscribe(() => { first.push(1); throw new Error('listener failure'); });
-  const offSecond = projector.subscribe(() => second.push(1));
-  assert.equal(root.count(), 1);
-  currentNode = { ...nodeValue, data: { content: [] } };
-  nodeSource.set(currentNode);
-  assert.equal(second.length, 1, 'one throwing listener must not block later listeners');
-  assert.equal(first.length, 1);
-  offFirst();
-  assert.equal(root.count(), 1, 'one listener unsubscribe must keep shared sources alive');
-  assert.equal(nodeSource.count(), 1);
-  assert.equal(deliverables.count(), 1);
-  offSecond();
-  assert.equal(root.count(), 0, 'the last listener must release the root source');
-  assert.equal(nodeSource.count(), 0, 'the last listener must release keyed node sources');
-  assert.equal(deliverables.count(), 0, 'the last listener must release keyed turn sources');
-
-  const removalRoot = observable(chat);
-  const removal = createSummaryFactsProjector(removalRoot);
-  const offRemoval = removal.subscribe(() => {});
-  currentNode = nodeValue;
-  nodeSource.set(nodeValue);
-  assert.deepEqual(JSON.parse(JSON.stringify(removal.getSnapshot().attachments)),
-    [{ id: 'lifecycle', type: 'file', name: 'life.txt' }]);
-  assert.deepEqual(JSON.parse(JSON.stringify(removal.getSnapshot().outputs)),
-    [{ path: 'lifecycle/result.md', seq: 3, index: 0 }]);
-  removalRoot.set({ order: [], nodes, timeline: emptyTimeline });
-  assert.equal(nodeSource.count(), 0, 'node removal must release its keyed source');
-  assert.equal(deliverables.count(), 0, 'turn removal must release its keyed source');
-  assert.deepEqual(JSON.parse(JSON.stringify(removal.getSnapshot().attachments)), []);
-  assert.deepEqual(JSON.parse(JSON.stringify(removal.getSnapshot().outputs)), []);
-  assert.equal(removal.getSnapshot().workspaceChange, null);
-  offRemoval();
-  removal.dispose();
-  projector.dispose();
-});
-
 test('image annotation runtime notifies only the changed attachment key', async () => {
   const { createImageAnnotationIntegrationRuntime } = await loadClientExports(
     'createImageAnnotationIntegrationRuntime: typeof createImageAnnotationIntegrationRuntime === "function" ? createImageAnnotationIntegrationRuntime : undefined'
@@ -18524,15 +14177,12 @@ test('local orders publish the last complete snapshot through the manual order m
     assert.deepEqual(errors,[]);
   });
 
-test('local geometry reanchors a floating inbox without changing the shell box',
+test('local geometry reanchors the inbox on resize without changing the sidebar shell box',
   {skip:modelPickerBrowserSkip},async t=>{
     const {page,errors}=await archiveSettingsBrowser(t,1);
     await page.setViewportSize({width:960,height:800});
     await page.emulateMedia({reducedMotion:'reduce'});
-    await page.evaluate(()=>document.querySelector('#archive-frame').setAttribute('data-sidebar-collapsed',''));
-    await page.locator('#dsc-sidebar-card[data-open="false"]').waitFor({state:'attached'});
-    await page.evaluate(()=>showNotificationPreview());
-    const shell=page.locator('#dsc-sidebar-card[data-mode="floating"][data-open="true"]');
+    const shell=page.locator('#dsc-sidebar-card[data-mode="docked"][data-open="true"]');
     await shell.waitFor();
     const bell=page.locator('.dsc-notification-trigger');
     const panel=page.getByRole('dialog',{name:'通知',exact:true});
@@ -18544,10 +14194,9 @@ test('local geometry reanchors a floating inbox without changing the shell box',
       el.getBoundingClientRect=()=>{
         const r=read(); return new DOMRect(r.x,r.y+17,r.width,r.height);
       };
-      const frame=document.querySelector('#archive-frame');
-      frame.setAttribute('data-sidebar-collapsed',frame.getAttribute('data-sidebar-collapsed'));
     });
     try {
+      await page.evaluate(()=>window.dispatchEvent(new Event('resize')));
       await page.waitForFunction(y=>Math.abs(document.querySelector('.dsc-notification-panel')
         .getBoundingClientRect().top-y-17)<1,top,{timeout:2500});
       assert.deepEqual(await shell.boundingBox(),a);
@@ -18595,3 +14244,24 @@ window.ready = true;
       .evaluate(el => getComputedStyle(el).animationName), 'dsc-title-scroll');
     assert.deepEqual([...errors, ...consoleErrors, ...failedRequests], []);
   });
+
+test('sidebar rows use CSS offscreen skipping while preserving 30px row geometry', { skip: modelPickerBrowserSkip }, async t => {
+  const { page } = await workspaceOverlayFixture(t);
+  await page.waitForSelector('.dsc-thread');
+  const styles = await page.evaluate(() => {
+    const thread = document.querySelector('.dsc-thread');
+    const project = document.querySelector('.dsc-project');
+    return {
+      threadVisibility: getComputedStyle(thread).contentVisibility,
+      projectVisibility: project ? getComputedStyle(project).contentVisibility : '',
+      threadHeight: thread.getBoundingClientRect().height,
+      threadCount: document.querySelectorAll('.dsc-thread').length,
+      projectCount: document.querySelectorAll('.dsc-project').length
+    };
+  });
+  assert.equal(styles.threadVisibility, 'auto');
+  assert.equal(styles.projectVisibility, 'auto');
+  assert.equal(styles.threadHeight, 30);
+  assert.ok(styles.threadCount > 0, 'CSS skipping must not unmount rows');
+  assert.ok(styles.projectCount > 0, 'project rows must be present for CSS verification');
+});

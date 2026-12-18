@@ -115,7 +115,6 @@
      以真实 Codex 窗口截图（1988×1292 @1.5x）实测回填：
      侧栏 288、标题栏 44、输入栈 710，详见 02-开发日志 第 10 轮。 */
   --cx-titlebar-h: 44px;
-  --cx-rail-w: 52px;
   --cx-sidebar-w: 288px;
   --cx-thread-max: 768px;
   --cx-right-w: 667px;

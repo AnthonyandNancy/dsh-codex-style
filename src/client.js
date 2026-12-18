@@ -246,6 +246,12 @@ function ArchiveNotice({ notice }) {
     const timer = setTimeout(() => notice.leave(id), ARCHIVE_NOTICE_HOLD_MS);
     return () => clearTimeout(timer);
   }, [id, phase, pending, error, notice]);
+  const active = Boolean(current);
+  useLayoutEffect(() => {
+    if (active) document.body.setAttribute('data-dsc-archive-notice', '');
+    else document.body.removeAttribute('data-dsc-archive-notice');
+    return () => { document.body.removeAttribute('data-dsc-archive-notice'); };
+  }, [active]);
   if (!current) return null;
   return createPortal(h('div', { key: current.id, className: 'dsc-ui dsc-archive-notice', 'data-phase': current.phase, role: 'status', 'aria-live': 'polite' },
     h('div', { className: 'dsc-archive-notice-body' },
@@ -526,6 +532,13 @@ function ArchiveConfirmation({ archive, locale, workspaces }) {
     return () => { observer.disconnect(); unsubscribe(); };
   }, [archive, request, workspaces]);
   const error = useSource(archive.failure);
+  useLayoutEffect(() => {
+    if (!error) return undefined;
+    const alert = document.querySelector('[data-dsc-archive-confirm-failure]')?.closest('[role="alert"]');
+    if (!alert) return undefined;
+    alert.setAttribute('data-dsc-archive-failure-alert', '');
+    return () => { alert.removeAttribute('data-dsc-archive-failure-alert'); };
+  }, [error]);
   const language = useSource(locale).active;
   const failureText = /^zh(?:-|$)/i.test(language)
     ? '未能确认归档结果。请检查会话的归档状态。'
@@ -543,7 +556,8 @@ function Option({ title, detail, icon, leading, selected, onClick, disabled, war
   const menuKey = disabled ? undefined : accessKeyHint;
   const selection = typeof selected === 'boolean';
   return h('button', { ref: buttonRef, type: 'button', className: 'dsc-option', role: selection ? 'menuitemradio' : 'menuitem', 'aria-checked': selection ? selected : undefined, 'aria-disabled': disabled ? 'true' : undefined,
-    'data-dsc-menu-key': menuKey, 'aria-keyshortcuts': menuKey, 'data-warning': !!warning, onClick: e => { if (disabled) return; onClick?.(e); } },
+    'data-dsc-menu-key': menuKey, 'aria-keyshortcuts': menuKey, 'data-warning': !!warning,
+    'data-dsc-option-trailing': menuKey ? '' : undefined, onClick: e => { if (disabled) return; onClick?.(e); } },
     leading ?? (icon && h(Icon, { name: icon })),
     h('span', { className: 'dsc-option-copy' }, h('span', null, title), detail && h('small', null, detail)),
     selected === true && h(Icon, { name: 'check' }),
@@ -572,7 +586,7 @@ function menuFocusItems(primary, extras) {
 }
 
 // 齿轮菜单可随窗口缩小换边；其余 Popover 调用保持原定位。
-function fitSideMenuPosition({ box, side, width, height, vw, vh, placement, gap, anchorGap }) {
+function fitSideMenuPosition({ box, side, width, height, vw, vh, placement, gap, anchorGap, alignFirstItem = false, firstItemHeight = 0, panelPaddingTop = 0 }) {
   const inset = 8, right = vw - inset, bottom = vh - inset;
   const w = Math.min(width, right - inset);
   if (w <= 0 || bottom - inset < 40) return null; // 至少容纳一行和面板内距。
@@ -584,7 +598,10 @@ function fitSideMenuPosition({ box, side, width, height, vw, vh, placement, gap,
   if (placement === 'right-start') {
     const maxHeight = bottom - inset;
     const left = sideLeft ?? leftClamp(side.right - w);
-    const top = Math.max(inset, Math.min(box.top, bottom - Math.min(height, maxHeight)));
+    const alignedTop = alignFirstItem
+      ? box.top + box.height / 2 - panelPaddingTop - (firstItemHeight > 0 ? firstItemHeight / 2 : 0)
+      : box.top;
+    const top = Math.max(inset, Math.min(alignedTop, bottom - Math.min(height, maxHeight)));
     return { position: 'fixed', left, top, width: w, maxHeight };
   }
   const end = Math.max(inset, Math.min(bottom, sideLeft === null ? box.top - anchorGap : box.bottom - 2));
@@ -598,7 +615,7 @@ function fitSideMenuPosition({ box, side, width, height, vw, vh, placement, gap,
 // placement: 'top' 为默认（上方优先、右缘对齐），'top-start' 为左缘对齐，
 // 'top-center' 在锚点上方居中，并按可用高度换边；'bottom-start' 左缘对齐。
 // 'right' 用于行尾菜单；'right-start' 可与父面板横向对齐；'right-end' 为齿轮底对齐。
-function Popover({ anchor, point, onClose, onEscape = onClose, deferEscape, anchorEscapeWithin, restoreAnchorOnEscape = true, onPanelKeyDown, onFocus, onPointerEnter, onPointerLeave, label, width = 300, children, className = '', autoFocus = true, initialFocus, focusMenuWhenEmpty = false, role = 'menu', placement = 'top', anchorGap = 9, extraRoots = [], pointerRoots = [], panelRef, gap, sideAlignRef, localKeys = false, keyboardMode = 'menu', fitAnchorViewport = false, onUnfit = onClose, pinned = false, anchorRevision, avoidElement, id, exiting }) {
+function Popover({ anchor, point, onClose, onEscape = onClose, deferEscape, anchorEscapeWithin, restoreAnchorOnEscape = true, onPanelKeyDown, onFocus, onPointerEnter, onPointerLeave, label, width = 300, children, className = '', autoFocus = true, initialFocus, focusMenuWhenEmpty = false, role = 'menu', placement = 'top', anchorGap = 9, extraRoots = [], pointerRoots = [], panelRef, gap, sideAlignRef, localKeys = false, keyboardMode = 'menu', fitAnchorViewport = false, onUnfit = onClose, pinned = false, anchorRevision, avoidElement, id, exiting, alignFirstItem = false }) {
   const localRef = useRef(null);
   const ref = panelRef || localRef;
   const extras = useRef(extraRoots);
@@ -626,10 +643,16 @@ function Popover({ anchor, point, onClose, onEscape = onClose, deferEscape, anch
       const box = anchor.current.getBoundingClientRect();
       const panel = ref.current;
       if (fitSideMenu) {
+        const firstItem = alignFirstItem ? panel.querySelector('[role="menuitem"]') : null;
+        const panelPaddingTop = alignFirstItem
+          ? (parseFloat(getComputedStyle(panel).paddingTop) || 0)
+          : 0;
+        const firstItemHeight = firstItem?.getBoundingClientRect().height || 0;
         const next = fitSideMenuPosition({
           box, side: sideAlignRef?.current?.getBoundingClientRect() ?? box,
           width, height: panel.scrollHeight + panel.offsetHeight - panel.clientHeight,
-          vw: window.innerWidth, vh: window.innerHeight, placement, gap: gap ?? 4, anchorGap
+          vw: window.innerWidth, vh: window.innerHeight, placement, gap: gap ?? 4, anchorGap,
+          alignFirstItem, firstItemHeight, panelPaddingTop
         });
         if (!next) {
           onUnfit();
@@ -775,7 +798,7 @@ function Popover({ anchor, point, onClose, onEscape = onClose, deferEscape, anch
     window.addEventListener('resize', place);
     window.addEventListener('scroll', place, true);
     return () => { observer.disconnect(); movement?.disconnect(); window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); };
-  }, [anchor, point, width, placement, anchorGap, panelRef, gap, sideAlignRef, fitAnchorViewport, fitSideMenu, fitSideMenu ? onUnfit : null, pinned, anchorRevision, avoidElement, fitAnchorViewport && !pinned ? onClose : null, exiting]);
+  }, [anchor, point, width, placement, anchorGap, panelRef, gap, sideAlignRef, fitAnchorViewport, fitSideMenu, fitSideMenu ? onUnfit : null, pinned, anchorRevision, avoidElement, fitAnchorViewport && !pinned ? onClose : null, exiting, alignFirstItem]);
   useEffect(() => {
     // 首次定位前菜单 visibility:hidden；等位置就绪再聚焦，冷启动从输入卡打开也能用 Escape。
     if (!autoFocus || exiting || position.visibility === 'hidden') return;
@@ -1638,6 +1661,110 @@ function SessionRowStatus({ source, sessionId, active, render }) {
   return render(status);
 }
 
+function createSidebarProjectionCache() {
+  let membershipKey = null;
+  let memberships = new Map();
+  const rowKeys = new Map();
+  const rows = new Map();
+  const orderKeys = new Map();
+  const orders = new Map();
+  return {
+    memberships(workspaces) {
+      const key = workspaces.map(workspace => [
+        workspace.workspaceId,
+        workspace.title || '',
+        workspace.path || '',
+        workspace.sessionIds.join(',')
+      ].join('\u0001')).join('\u0002');
+      if (key === membershipKey) return memberships;
+      membershipKey = key;
+      const next = new Map();
+      for (const workspace of workspaces) {
+        for (const id of new Set(workspace.sessionIds)) {
+          if (!next.has(id)) next.set(id, []);
+          next.get(id).push(workspace);
+        }
+      }
+      memberships = next;
+      return memberships;
+    },
+    row(session, workspaceId) {
+      const id = session.id;
+      const title = session.title || session.displayTitle;
+      const signature = [
+        title ?? '',
+        session.updatedAt ?? '',
+        workspaceId ?? '',
+        session.origin ?? '',
+        session.blank ? '1' : '0',
+        session.running ? '1' : '0',
+        session.status ?? ''
+      ].join('\u0000');
+      const cacheKey = id + '\u0000' + (workspaceId ?? '');
+      if (rowKeys.get(cacheKey) === signature) return rows.get(cacheKey);
+      const row = {
+        ...session,
+        sessionId: id,
+        title,
+        workspaceId,
+        updatedAtNumber: sessionUpdatedAt(session)
+      };
+      rowKeys.set(cacheKey, signature);
+      rows.set(cacheKey, row);
+      return row;
+    },
+    ordered(catalog, memberIndex) {
+      const next = [];
+      for (const id of catalog.ids) {
+        const session = catalog.byId[id];
+        if (!session || session.origin === 'subagent' || session.blank) continue;
+        next.push(this.row(session, memberIndex.get(id)?.[0]?.workspaceId));
+      }
+      const signature = next.map(row => row.sessionId + ':' + row.updatedAtNumber).join('|');
+      if (orderKeys.get('ordered') === signature) {
+        const previous = orders.get('ordered') ?? [];
+        const byId = new Map(next.map(row => [row.sessionId, row]));
+        if (previous.length === next.length && previous.every(row => byId.has(row.sessionId))) {
+          const updated = previous.map(row => byId.get(row.sessionId));
+          orders.set('ordered', updated);
+          return updated;
+        }
+      }
+      next.sort((a, b) => (b.updatedAtNumber || 0) - (a.updatedAtNumber || 0));
+      orderKeys.set('ordered', signature);
+      orders.set('ordered', next);
+      return next;
+    },
+    projectOrders(workspaceId, members, saved, pinnedOrder, archived, manual) {
+      const signature = [
+        manual ? '1' : '0',
+        saved?.join(',') ?? '',
+        [...pinnedOrder.keys()].join(','),
+        [...archived].sort().join(','),
+        members.map(row => row.sessionId + ':' + row.updatedAtNumber).join(',')
+      ].join('|');
+      const memberById = new Map(members.map(row => [row.sessionId, row]));
+      const sameSignature = orderKeys.get(workspaceId) === signature;
+      const cached = orders.get(workspaceId);
+      if (sameSignature && cached && cached.rows.length === members.length
+          && cached.rows.every(row => memberById.get(row.sessionId) === cached.byId.get(row.sessionId))) {
+        return cached.rows;
+      }
+      let ids = sameSignature && cached ? cached.ids : null;
+      if (!ids) {
+        const sorted = sortProjectMembers(
+          members.slice(), saved, pinnedOrder, archived, row => row.updatedAtNumber, manual
+        );
+        ids = sorted.map(row => row.sessionId);
+        orderKeys.set(workspaceId, signature);
+      }
+      const nextRows = ids.map(id => memberById.get(id)).filter(Boolean);
+      orders.set(workspaceId, { ids, rows: nextRows, byId: memberById });
+      return nextRows;
+    }
+  };
+}
+
 function makeWorkspaceTree(ctx, completionStore, archive) {
   // 浮动侧栏隐藏会卸载确认视图，不会撤回宿主请求；两个入口共用尚未完成的请求。
   const pendingRemovals = new Map();
@@ -1860,6 +1987,7 @@ function makeWorkspaceTree(ctx, completionStore, archive) {
     } });
     const copyRow = copyChoices.length > 1 ? h('button', {
       key: 'copy-trigger', ref: copyAnchor, type: 'button', className: 'dsc-option dsc-sidebar-copy-trigger', role: 'menuitem',
+      'data-dsc-option-trailing': '',
       'aria-haspopup': 'menu', 'aria-expanded': copyOpen, 'aria-controls': copyOpen ? copyPanelId : undefined,
       onPointerEnter: () => enterCopy(false), onPointerLeave: leaveCopy,
       onClick: () => enterCopy(true), onKeyDown: event => {
@@ -1881,19 +2009,18 @@ function makeWorkspaceTree(ctx, completionStore, archive) {
     const manual = view?.orderBy === 'manual';
     const flatGrouping = view?.groupBy === 'flat';
     // 一次建立归属索引；保留多项目引用时的旧呈现，以及搜索/详情使用首个项目的语义。
-    const memberships = useMemo(() => {
-      const index = new Map();
-      for (const workspace of workspaces.items) for (const id of new Set(workspace.sessionIds)) {
-        if (!index.has(id)) index.set(id, []);
-        index.get(id).push(workspace);
-      }
-      return index;
-    }, [workspaces.items]);
+    const projectionCacheRef = useRef(null);
+    if (!projectionCacheRef.current) projectionCacheRef.current = createSidebarProjectionCache();
+    const projectionCache = projectionCacheRef.current;
+    const memberships = useMemo(
+      () => projectionCache.memberships(workspaces.items),
+      [workspaces.items, projectionCache]
+    );
     const workspaceOf = id => memberships.get(id)?.[0];
-    const ordered = useMemo(() => catalog.ids.map(id => catalog.byId[id])
-      .filter(s => s && s.origin !== 'subagent' && !s.blank)
-      .map(s => ({ ...s, sessionId: s.id, title: s.title || s.displayTitle, workspaceId: memberships.get(s.id)?.[0]?.workspaceId }))
-      .sort((a, b) => sessionUpdatedAt(b) - sessionUpdatedAt(a)), [catalog.ids, catalog.byId, memberships]);
+    const ordered = useMemo(
+      () => projectionCache.ordered(catalog, memberships),
+      [catalog, memberships, projectionCache]
+    );
     const currentId = useMemo(() => catalog.ids.find(id => (catalog.byId[id]?.retainedBy?.mainView ?? 0) > 0), [catalog.ids, catalog.byId]);
     const searchText = query.trim().toLowerCase();
     const visible = useMemo(() => ordered.filter(s => {
@@ -1908,27 +2035,22 @@ function makeWorkspaceTree(ctx, completionStore, archive) {
         const members = workspace.sessionIds
           .map(id => catalog.byId[id])
           .filter(session => session && session.origin !== 'subagent' && !session.blank)
-          .map(session => ({
-            ...session,
-            sessionId: session.id,
-            title: session.title || session.displayTitle,
-            workspaceId: workspace.workspaceId
-          }));
+          .map(session => projectionCache.row(session, workspace.workspaceId));
         index.set(workspace.workspaceId, members);
       }
       return index;
-    }, [catalog.byId, workspaces.items]);
+    }, [catalog.byId, workspaces.items, projectionCache]);
     const activeProjectOrders = useMemo(() => {
       const orders = new Map();
       const pinnedOrder = new Map(workspaces.pinnedSessionIds.map((id, index) => [id, index]));
       for (const [workspaceId, members] of projectMembers) {
         const saved = view?.sessionOrderByAccount?.[workspaceId];
-        orders.set(workspaceId, sortProjectMembers(
-          members, saved, pinnedOrder, archived, sessionUpdatedAt, manual
+        orders.set(workspaceId, projectionCache.projectOrders(
+          workspaceId, members, saved, pinnedOrder, archived, manual
         ));
       }
       return orders;
-    }, [projectMembers, view?.sessionOrderByAccount, workspaces.pinnedSessionIds, archived, manual]);
+    }, [projectMembers, view?.sessionOrderByAccount, workspaces.pinnedSessionIds, archived, manual, projectionCache]);
     const groups = useMemo(() => {
       const projects = new Map(), pins = [];
       for (const session of visible) if (pinned.has(session.sessionId)) pins.push(session);
@@ -2942,8 +3064,20 @@ function apply(ctx) {
     const previous = document.body.getAttribute('data-dsh-codex-style');
     document.body.setAttribute('data-dsh-codex-style', PLUGIN_VERSION);
     const style = document.createElement('style'); style.dataset.dshCodexStyle = PLUGIN_VERSION; style.textContent = CSS_TEXT; document.head.appendChild(style);
+    const tooltipStyle = document.createElement('style'); tooltipStyle.dataset.dscComposerTooltipTint = ''; tooltipStyle.textContent = TOOLTIP_TINT_CSS_TEXT; document.head.appendChild(tooltipStyle);
+    if (tooltipStyle.sheet) tooltipStyle.sheet.disabled = true;
+    const supportedHostWindows = ctx.get('modules')?.manifest?.release?.version === HOST_WINDOWS_RELEASE;
+    const hostWindowsStyle = supportedHostWindows ? document.createElement('style') : null;
+    if (hostWindowsStyle) {
+      hostWindowsStyle.dataset.dscHostWindows = '';
+      hostWindowsStyle.textContent = HOST_WINDOWS_CSS_TEXT;
+      document.head.appendChild(hostWindowsStyle);
+    }
     const skillsStyle = document.createElement('style'); skillsStyle.dataset.dshCodexSkills = PLUGIN_VERSION; skillsStyle.textContent = SKILLS_CSS_TEXT; document.head.appendChild(skillsStyle);
-    return () => { style.remove(); skillsStyle.remove(); if (previous === null) document.body.removeAttribute('data-dsh-codex-style'); else document.body.setAttribute('data-dsh-codex-style', previous); };
+    return () => {
+      style.remove(); tooltipStyle.remove(); hostWindowsStyle?.remove(); skillsStyle.remove();
+      if (previous === null) document.body.removeAttribute('data-dsh-codex-style'); else document.body.setAttribute('data-dsh-codex-style', previous);
+    };
   }, 'codex-style: stylesheet');
   registerSkillsPage(ctx);
   const register = (scope, name, component, inject) => scope.slots.inject(name, () => {

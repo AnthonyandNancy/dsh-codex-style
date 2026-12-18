@@ -9,7 +9,7 @@ const sources = {
   todo: await readFile(new URL('../src/todo.js', import.meta.url), 'utf8'),
   queue: await readFile(new URL('../src/queue.js', import.meta.url), 'utf8'),
   client: await readFile(new URL('../src/client.js', import.meta.url), 'utf8'),
-  summary: await readFile(new URL('../src/session-summary.js', import.meta.url), 'utf8'),
+  header: await readFile(new URL('../src/header.js', import.meta.url), 'utf8'),
 };
 
 const SITE_VIEWBOX = {
@@ -70,7 +70,7 @@ test('project folders use two distinct local 16px outline assets', () => {
   assert.match(sources.client, /open \? 'projectFolderOpen' : 'projectFolderClosed'/);
 });
 
-test('summary uses a local two-dot glyph on the 12px reference grid', () => {
+test('native Session panel header entry reuses the local summary glyph', () => {
   const svg = icons.siteSessionSummary;
   assert.ok(svg, 'summary asset missing');
   assert.match(svg, /viewBox="0 0 12 12"/);
@@ -78,7 +78,7 @@ test('summary uses a local two-dot glyph on the 12px reference grid', () => {
   assert.match(svg, /aria-hidden="true"/);
   assert.equal([...svg.matchAll(/<circle\b/g)].length, 2);
   assert.equal([...svg.matchAll(/<rect\b/g)].length, 2);
-  assert.match(sources.summary, /PrototypeIcon, \{ name: 'siteSessionSummary'/);
+  assert.match(sources.header, /PrototypeIcon, \{ name: 'siteSessionSummary'/);
 });
 
 test('archive confirmation uses a local cross glyph on the 21px grid', () => {
@@ -139,8 +139,8 @@ test('session pin and archive consumers use sprite assets', () => {
 test('plugins and more have no invented filled variants', () => {
   assert.equal(icons.sitePluginsFill, undefined);
   assert.equal(icons.siteMoreFill, undefined);
-  assert.match(sources.chrome, /'sitePlugins', 'sitePlugins'/);
-  assert.match(sources.chrome, /'siteMore', 'siteMore'/);
+  assert.match(sources.chrome, /'sitePlugins'/);
+  assert.match(sources.chrome, /'siteMore'/);
 });
 
 test('Todo status icons use local currentColor artwork on the 16px grid', () => {

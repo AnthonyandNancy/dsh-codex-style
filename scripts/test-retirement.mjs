@@ -22,6 +22,26 @@ test('retired update modules are neither built nor left in lib', async () => {
   for (const name of lib) assert(!/^(updater|update-(common|install|host-install))\.js$/.test(name), name);
 });
 
+test('retired plugin summary panel is neither bundled nor a default component', async () => {
+  const bundle = await read('lib/client.js');
+  for (const marker of [
+    'SESSION_SUMMARY_CSS_TEXT',
+    'SESSION_SUMMARY_MESSAGES',
+    'mountCodexSessionSummary',
+    'dsc-summary-section'
+  ]) {
+    assert.equal(bundle.includes(marker), false, marker);
+  }
+  const patch = await read('cordis.patch.yml');
+  assert.doesNotMatch(patch, /id:\s*codex-style-session-summary/);
+  const manifest = JSON.parse(await read('package.json'));
+  assert.equal(manifest.exports['./session-summary'], './lib/session-summary.js');
+  assert.equal(manifest.exports['./session-summary/locale/*.json'], './locale/session-summary/*.json');
+  await access(join(product, 'lib/session-summary.js'));
+  await access(join(product, 'locale/session-summary/zh.json'));
+  await access(join(product, 'locale/session-summary/en.json'));
+});
+
 test('client bundle keeps only the DSH desktop update and drops every self-update marker', async () => {
   const bundle = await read('lib/client.js');
   for (const marker of markers) assert.equal(bundle.includes(marker), false, marker);

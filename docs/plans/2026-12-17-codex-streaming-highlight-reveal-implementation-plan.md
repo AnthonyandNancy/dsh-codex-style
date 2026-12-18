@@ -3663,27 +3663,28 @@ git status --short --branch
 
 ## 4. Changed Files Tracking
 
-初始文件修改记录（执行时每改完一个文件立即更新本表；若需新增/删除文件，先走 Plan Adjustment）：
+按实际工作树修改结果记录（`git status --short` 与最终 diff 核对；未修改文件不列入）：
 
-| File | Action | Reason |
+| File | Action | Change |
 | ---- | ------ | ------ |
-| `src/host.mjs` | Modify | 在 `Config` schema 中新增 volatile `streamingHighlightReveal`（默认 `true`） |
-| `src/notifications.js` | Modify | 在插件设置卡新增纯高亮 Switch、禁用/能力提示与错误反馈 |
-| `src/body.js` | Modify | 新增 Highlight API 能力检测、模式源、纯高亮引擎（会话基线与颜色标记回收）、双引擎控制器、共享帧调度器、OFF 文本索引缓存/降级、聊天行跳过高缓存，并接入 `mountCodexBody` |
-| `src/body.css` | Modify | 增加已布局聊天行的 `content-visibility:auto` 规则（不卸载 DOM） |
-| `src/client.js` | Modify | 在 `makeWorkspaceTree` 接入 `createSidebarProjectionCache`，复用成员/行/项目顺序派生 |
-| `src/style.css` | Modify | 为侧栏滚动树固定 30px 行增加 `content-visibility:auto` 与内高 |
-| `src/image-annotations-integration.js` | Modify | 历史图片视口懒加载、共享加载租约 LRU、targets/baseBytes 有界、token 反向索引、recall 按需 |
-| `src/session-summary.js` | Modify | `refreshProjections` 按 `(binding, sessionId)` 的 TTL 缓存、单飞、durable 事件失效与 scope 释放，替换重复挂载 effect |
-| `scripts/test-host-signatures.mjs` | Modify | 增加 Host Config schema 合同测试 |
-| `scripts/test-client.mjs` | Modify | 设置页 Switch 浏览器测试、侧栏行 CSS 断言、摘要刷新单飞/分桶/TTL/失效/重试单测 |
-| `scripts/test-body-smoothing.mjs` | Modify | 模式源、高亮引擎、热切换、减少动效、共享帧调度器、文本索引缓存、聊天行跳过浏览器测试 |
-| `scripts/test-sidebar-recents.mjs` | Modify | 暴露并验证 `createSidebarProjectionCache` 的成员/行/项目顺序复用与重命名后新鲜度 |
-| `scripts/test-image-annotations-integration.mjs` | Modify | 图片加载租约 LRU 与视口懒加载/去重测试；harness 支持可选 IntersectionObserver 与对象 ref 占位 |
-| `README.md` | Modify | 正文揭示默认行为、插件设置页开关与长会话性能说明 |
-| `CHANGELOG.md` | Modify | 记录六项性能治理、兼容回退与边界 |
-| `lib/client.js` | Modify | `npm run build` 生成的客户端产物（禁止手工编辑） |
+| `src/host.mjs` | Modify | Host `Config` schema 新增 volatile `streamingHighlightReveal`（默认 `true`），与通知字段共享 schema |
+| `src/notifications.js` | Modify | 设置卡新增纯高亮 Switch、能力提示/禁用与三字段保存错误映射 |
+| `src/body.js` | Modify | 新增模式源/能力检测、高亮辅助与纯高亮引擎（会话基线、颜色标记回收）、互斥控制器、共享帧调度器、OFF 文本索引/慢帧降级、聊天行跳过高缓存；接入 `mountCodexBody` |
+| `src/body.css` | Modify | 为 `[data-chat-flow-kind][data-dsc-chat-laid-out]` 增加 `content-visibility:auto` |
+| `src/client.js` | Modify | 新增 `createSidebarProjectionCache` 并接入 `makeWorkspaceTree` 的成员/行/排序/项目顺序派生 |
+| `src/style.css` | Modify | 为侧栏滚动树固定 30px 行增加 `content-visibility:auto` 与 `contain-intrinsic-size:auto 30px` |
+| `src/image-annotations-integration.js` | Modify | 图片视口观察与懒加载、租约 LRU、targets/baseBytes 有界、token 反向索引与按需 recall；历史加载失败重试 |
+| `src/session-summary.js` | Modify | 新增 `(binding, sessionId)` 刷新缓存、单飞、durable 事件失效与 scope 清理，替换两个 legacy 组件的重复 refresh effect |
+| `scripts/test-host-signatures.mjs` | Modify | 新增 Host schema `streamingHighlightReveal` 合同测试 |
+| `scripts/test-client.mjs` | Modify | 新增设置页 Switch 浏览器测试、侧栏 CSS 断言、摘要刷新缓存单测；更新 4 个既有摘要浏览器测试的 RPC 计数断言以匹配 TTL 缓存 |
+| `scripts/test-body-smoothing.mjs` | Modify | 新增模式源、纯高亮/热切换/减少动效/会话基线、共享帧调度、文本索引缓存、聊天行跳过浏览器测试 |
+| `scripts/test-sidebar-recents.mjs` | Modify | 暴露 `createSidebarProjectionCache` 并测试成员/行/项目顺序复用与重命名新鲜度 |
+| `scripts/test-image-annotations-integration.mjs` | Modify | 新增加载租约 LRU 与视口懒加载测试；harness 增加可选 IntersectionObserver 与对象 ref 占位 |
+| `README.md` | Modify | 更新默认纯高亮揭示/设置入口说明并新增长会话性能与资源管理说明 |
+| `CHANGELOG.md` | Modify | 记录纯高亮开关、共享帧调度、聊天/侧栏跳过、图片懒加载、摘要缓存 |
+| `lib/client.js` | Modify | `npm run build` 生成的客户端 bundle（禁止手工编辑） |
 | `lib/host.js` | Modify | `npm run build` 生成的 Host 入口（禁止手工编辑） |
+| `docs/plans/2026-12-17-codex-streaming-highlight-reveal-implementation-plan.md` | Add | 当前执行分支从 `main` 补入 Implementation Plan，并记录本次实际修改、验证结果与执行日志 |
 
 ---
 
@@ -3799,6 +3800,14 @@ node --env-file=.investigation/local-render.env --run test
 7. **Step 15 摘要刷新：** 原缓存只按 binding 键并在 session 不匹配时覆盖，不能正确表示 `(binding, sessionId)`；原 `invalidate` 后在途 Promise resolve 会重新写回过期缓存；原 hook 也没有利用 `binding.eventSource` 失效与 scope abort 清理。修正为 `WeakMap<binding, Map<sessionId, entry>>`、在途失效不复活、失败删除可重试、事件源 durable 事件失效、scope abort 释放订阅，并扩充单测。
 8. **Step 12 行跳过：** 明确与补充方案 §8 的冲突处理——保留用户六项第 2 项确认的机制，但独立可关闭并按焦点/选区/查找/滚动锚定/tooltip 回归设 HOLD 门；新增 CSS 不含 `:has()`。
 
+### 执行期调整记录（2026-12-17，Coding 中）
+
+1. **既有摘要浏览器测试断言与 Step 15 新缓存语义冲突：**
+   - 原计划：Step 15.3 只列出新增刷新器单测，要求既有摘要生命周期用例保持通过。
+   - 新发现：4 个既有浏览器测试（`summary detaches its panel until data is renderable`、`summary toggle remembers manual visibility independently of the default and other sessions`、`summary follows only the visible session and recovers after binding changes`、`summary subagents keeps navigation and focus scoped during live changes`）的 `window.refreshes` 断言假设每次重开/reset/切回都会重新调用 `refreshProjections`；这与 Step 15 明确要求的“TTL 内同一 `(binding, sessionId)` 不重复 RPC”相冲突。
+   - 调整：只更新这 4 个测试的刷新次数断言为缓存后的预期（例如 `a,b,b,b,b` → `a,b`），保留面板显隐、焦点、chat reader 与绑定替换数据新鲜度断言；新增 Step 15.3 刷新器单测继续锁定失效/重试/在途不复活语义。属于 `scripts/test-client.mjs`（Plan §4 已列文件）内部的测试期望校正，没有扩大产品修改范围。
+2. **执行分支补齐计划文档：** 当前 `codex-local-rendering` 分支不包含 `docs/plans/2026-12-17-codex-streaming-highlight-reveal-implementation-plan.md`（仅 `main` 的 docs 提交含该文件）；为完成用户要求的 Changed Files Tracking / Execution Log 更新，从 `main` 将该文档补入当前分支并更新实际记录。产品源码与 `main` 一致，无接口设计变化。
+
 ### 执行期调整规则
 
 执行过程中若出现以下任一情况，必须先在本节记录“原计划 / 新发现 / 为什么调整 / 新增修改范围”，暂停并等待用户确认后再继续：
@@ -3815,22 +3824,93 @@ node --env-file=.investigation/local-render.env --run test
 
 ## Execution Log
 
-> 当前尚未进入 Coding，以下为执行阶段模板；每完成一个 Step 按实际结果追加记录，禁止预填通过结果。
+> 执行分支：`codex-local-rendering`（用户指定在本分支直接执行）；执行前工作树干净，源码与 `main` 一致。
 
-### Step N Completed（执行时填写）
+### Steps 1–8 Completed（设置与双揭示引擎）
 
 Modified:
 
-- `file/path`
+- `src/host.mjs`、`src/notifications.js`、`src/body.js`
+- `scripts/test-host-signatures.mjs`、`scripts/test-client.mjs`、`scripts/test-body-smoothing.mjs`
 
 Changes:
 
-- 修改内容
-
-Reason:
-
-- 修改原因
+- Host `Config` 新增 volatile `streamingHighlightReveal`；设置页新增 Switch 与错误映射。
+- 新增高亮能力检测、模式源（含 `ctx.inject` fiber 释放）、高亮辅助/引擎（会话基线、8 档范围、颜色标记回收、块级淡入、慢帧让步）、互斥控制器与 `mountCodexBody` 接线。
 
 Verification:
 
-- 实际执行的命令与结果
+- `node --check` 上述源文件/测试：PASS
+- `node --test --test-name-pattern="streamingHighlightReveal" scripts/test-host-signatures.mjs`：1 pass
+- `DSC_BROWSER_CHANNEL=chrome node --env-file=.investigation/local-render.env --test --test-name-pattern="streaming highlight reveal setting|notifications settings uses|notification retention selector" scripts/test-client.mjs`：3 pass
+- 全量 `scripts/test-body-smoothing.mjs`：27 pass / 0 fail
+
+### Steps 9–10 Completed（Phase A 文档与构建检查点）
+
+- 更新 `README.md`、`CHANGELOG.md`；`npm run build` 成功；Host schema、设置页与 `mountCodexBody` 单 MutationObserver 用例通过。
+
+### Step 11 Completed（共享帧调度 + OFF 文本索引/降级）
+
+Modified:
+
+- `src/body.js`、`scripts/test-body-smoothing.mjs`
+
+Changes:
+
+- 新增 `createBodyFrameScheduler()`（read→write、取消、错误隔离）、`dscBodyTextIndex`/`dscBodyCharRect` 缓存；`mountBodySmoothing` 接入调度器、连续慢帧降级加速；高亮/控制器接入同一 scheduler；`mountCodexBody` 创建单 scheduler。
+
+Verification:
+
+- `DSC_BROWSER_CHANNEL=chrome node --env-file=.investigation/local-render.env --test --test-name-pattern="shared frame scheduler|clip reveal caches the text-node index|pure highlight reveal|reveal mode switching" scripts/test-body-smoothing.mjs`：6 pass / 0 fail
+
+### Step 12 Completed（聊天行 CSS 跳过 + 高度缓存）
+
+Modified:
+
+- `src/body.js`、`src/body.css`、`scripts/test-body-smoothing.mjs`
+
+Changes:
+
+- 新增 `mountChatRowSkip(bus, scheduler)`、4096 LRU 高度缓存、140ms 宽度/字号稳定重排与流式/用户/隐藏/嵌套/活动/tooltip 排除；`BODY_MUTATION_ATTRIBUTES` 增加 `data-turn-process-hidden`；`mountCodexBody` 注册；新增仅已布局行生效的 `content-visibility:auto`。
+
+Verification:
+
+- `DSC_BROWSER_CHANNEL=chrome node --env-file=.investigation/local-render.env --test --test-name-pattern="chat row skipping" scripts/test-body-smoothing.mjs`：1 pass / 0 fail
+
+### Steps 13–15 Completed（侧栏、图片、摘要）
+
+Modified:
+
+- `src/client.js`、`src/style.css`
+- `src/image-annotations-integration.js`
+- `src/session-summary.js`
+- `scripts/test-sidebar-recents.mjs`、`scripts/test-client.mjs`、`scripts/test-image-annotations-integration.mjs`
+
+Changes:
+
+- 侧栏：`createSidebarProjectionCache` 接入成员/行/排序/项目顺序派生；滚动树固定 30px 行 CSS 跳过。
+- 图片：历史图片视口观察与懒加载、加载租约 LRU（64）、targets≤512/baseBytes≤16、token 反向索引、失败不缓存、运行期 observer 释放。
+- 摘要：`(binding, sessionId)` TTL 缓存 + 单飞、在途失效不复活、durable `eventSource` 失效、scope abort/卸载释放；两个 legacy 组件复用；4 个既有浏览器测试的 RPC 次数断言按缓存语义更新。
+
+Verification:
+
+- `node --test scripts/test-sidebar-recents.mjs`：70 pass / 0 fail
+- `node --test scripts/test-image-annotations-integration.mjs`：36 pass / 0 fail
+- `DSC_BROWSER_CHANNEL=chrome ... node --test --test-name-pattern="summary projection refresh is single-flight|summary capability workload|summary facts projector|sidebar rows use CSS offscreen skipping" scripts/test-client.mjs`：7 pass / 0 fail
+- 4 个更新后的摘要浏览器用例单独复跑：4 pass / 0 fail
+
+### Step 16 Completed（文档）
+
+- `README.md`、`CHANGELOG.md` 补充长会话资源说明与五项性能治理条目。
+
+### Step 17 Completed（最终构建与验证）
+
+- `npm run build`：成功（`Built @anthony/dsh-codex-style@0.6.0`，client 1,238,210 bytes）
+- 全部修改的源/测试文件 `node --check`：PASS
+- `git diff --check`：PASS
+- `scripts/test-host-signatures.mjs`：13 pass / 6 skip / 0 fail（skip 为未提供已安装宿主夹具）
+- `scripts/test-body-smoothing.mjs`：27 pass / 0 fail
+- `scripts/test-sidebar-recents.mjs`：70 pass / 0 fail
+- `scripts/test-image-annotations-integration.mjs`：36 pass / 0 fail
+- 关联套件：`test-image-annotations.mjs` 36 pass、`test-image-annotations-host.mjs` 43 pass、`test-notifications-host.mjs` 24 pass、`test-body-message-fold.mjs` 8 pass、`test-body-reasoning.mjs` 1 pass、`test-body-work-steps.mjs` 3 pass、`test-body-markdown.mjs` 2 pass
+- 完整 `npm test`（显式加载 `.investigation/local-render.env`）：**833 tests / 814 pass / 19 fail / 0 skip**；剩余 19 个失败均为既有环境/宿主版本差异（已安装 rc.3 与测试期望 rc.2/rc.1 的窗口、归档、settings launcher、conversation surface 契约），本次涉及的设置、双揭示、调度、行跳过、侧栏、图片、摘要用例均通过。

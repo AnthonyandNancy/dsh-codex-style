@@ -196,6 +196,9 @@ function createMiniReact() {
     }
     const props = { ...(node.props || {}) };
     if (props.children !== undefined) props.children = materialize(parent, props.children);
+    if (props.ref && typeof props.ref === 'object') {
+      props.ref.current = { type: node.type };
+    }
     return { type: node.type, props };
   };
 
@@ -650,6 +653,7 @@ function loadBundle(options = {}) {
     Image: browser.Image,
     URL: browser.URL,
     fetch: browser.fetch,
+    IntersectionObserver: options.IntersectionObserver,
     crypto: browser.crypto,
     localStorage: browser.localStorage,
     __IA_REACT__: mini.React,
@@ -681,7 +685,8 @@ ${integrationSource}
   imageAnnotationIntegrationStripCarrier, imageAnnotationIntegrationSplitExtension,
   imageAnnotationIntegrationContentParts, imageAnnotationIntegrationHistoryFit,
   imageAnnotationIntegrationPreparedComments, imageAnnotationIntegrationRecalledComments,
-  imageAnnotationIntegrationDroppedDirectories, imageAnnotationIntegrationFileSize
+  imageAnnotationIntegrationDroppedDirectories, imageAnnotationIntegrationFileSize,
+  imageAnnotationIntegrationCreateImageLeaseCache
 };
 `;
   const script = new vm.Script(wrapper, { filename: 'image-annotations-integration.test-bundle.js' });
@@ -2166,4 +2171,69 @@ test('禁用清理：槽位恢复宿主条目、样式/预览/监听/Remote 全�
   assert.equal(harness.browser.countListeners('document', 'dragenter'), 1, '组件仍挂载时监听保留（由外部开关统一 unmount）');
   composer.unmount();
   assert.equal(harness.browser.countListeners('document', 'dragenter'), 0);
+});
+
+test('图片加载租约缓存有界并去重同 key 加载', async () => {
+  const { api } = loadBundle();
+  const cache = api.imageAnnotationIntegrationCreateImageLeaseCache(2);
+  let loads = 0;
+  const first = cache.acquire('same', async () => { loads += 1; return 'blob:same'; });
+  const second = cache.acquire('same', async () => { loads += 1; return 'blob:other'; });
+  assert.equal(await first.promise, 'blob:same');
+  assert.equal(await second.promise, 'blob:same');
+  assert.equal(loads, 1);
+  first.release();
+  second.release();
+  const third = cache.acquire('third', async () => 'blob:third');
+  await third.promise;
+  third.release();
+  const fourth = cache.acquire('fourth', async () => 'blob:fourth');
+  await fourth.promise;
+  fourth.release();
+  assert.ok(cache.size <= 2, 'evict zero-ref LRU entries beyond limit');
+  const failing = cache.acquire('broken', async () => { throw new Error('fixture load failure'); });
+  await assert.rejects(failing.promise, /fixture load failure/);
+  failing.release();
+  let retryLoads = 0;
+  const retry = cache.acquire('broken', async () => { retryLoads += 1; return 'blob:recovered'; });
+  assert.equal(await retry.promise, 'blob:recovered');
+  assert.equal(retryLoads, 1, 'a failed load is not cached as success');
+  retry.release();
+  cache.clear();
+});
+
+test('历史图片：视口外不加载；进入视口后同 key 复用加载租约', async () => {
+  const instances = [];
+  class FakeIntersectionObserver {
+    constructor(callback) { this.callback = callback; this.targets = new Set(); instances.push(this); }
+    observe(target) { this.targets.add(target); }
+    unobserve(target) { this.targets.delete(target); }
+    disconnect() { this.targets.clear(); }
+    enter(target) { this.callback([{ target, isIntersecting: true }]); }
+  }
+  const harness = createHarness({ IntersectionObserver: FakeIntersectionObserver });
+  harness.mountHostIfNeeded();
+  const loads = [];
+  const loadImage = async attachment => {
+    loads.push(attachment.attachmentId);
+    return 'blob:lazy-' + attachment.attachmentId;
+  };
+  const attachment = {
+    attachmentId: 'sha256-lazy', mediaType: 'image/png', width: 800, height: 600, bytes: 12, name: 'lazy.png'
+  };
+  const first = harness.mountHistory({ sessionId: 's1', attachment, loadImage, bytes: 'LAZY' });
+  const second = harness.mountHistory({ sessionId: 's1', attachment, loadImage, bytes: 'LAZY' });
+  await harness.settle();
+  assert.equal(loads.length, 0, 'offscreen history images must not call loadImage');
+  assert.equal(instances.length, 1, 'history cells share one IntersectionObserver');
+  for (const target of instances[0].targets) instances[0].enter(target);
+  await harness.settle();
+  assert.deepEqual(loads, ['sha256-lazy'], 'same image key must share one in-flight load');
+  assert.equal(query(first.output, node => node.type === 'img')[0].props.src, 'blob:lazy-sha256-lazy');
+  assert.equal(query(second.output, node => node.type === 'img')[0].props.src, 'blob:lazy-sha256-lazy');
+  first.unmount();
+  second.unmount();
+  await harness.settle();
+  harness.dispose();
+  assert.equal(harness.runtime.viewportObserver, null, 'runtime disposal must disconnect the shared observer');
 });

@@ -90,90 +90,69 @@ test('unsupported sidebar does not execute other registrations or manufacture pi
 });
 
 const chrome = await readFile(new URL('../src/chrome.js', import.meta.url), 'utf8');
-function renderedFixture() {
-  const pins = snapshot({ available: true, unpinned: ['schedules', 'context-b'] });
+function navigationFixture() {
+  const pinStore = snapshot({ available: true, unpinned: ['schedules', 'context-b'] });
   const calls = [];
   const panels = [
-    { id: 'plugins', label: '插件' }, { id: 'schedules', label: '自动化任务' },
-    { id: 'context-a', label: '同名插件' }, { id: 'context-b', label: '同名插件' }
+    { id: 'plugins', label: '插件', available: true },
+    { id: 'schedules', label: '自动化任务', available: true },
+    { id: 'context-a', label: '同名插件', available: true },
+    { id: 'context-b', label: '同名插件', available: true }
   ];
-  const ctx = {
-    layout: { panelInfo: snapshot({ activePanelId: 'codex-style-more' }), selectPanel: id => calls.push(['open', id]) },
-    locale: snapshot('zh'), effect() {},
-    slots: {
-      entriesOfSlot(name) {
-        if (name === 'main') return panels.map(row => ({ options: { key: row.id } }));
-        if (name === 'sidebar.panellist') return panels.map(options => ({ options }));
-        if (name === 'sidebar.panellist.actions') return [{ options: { id: 'entry-customization' } }];
-        return [];
-      }, getVersion: () => 1, subscribe: () => () => {}
+  const actions = [{ options: { id: 'entry-customization' } }];
+  const api = new Script(chrome + '\n({buildSidebarNavigation,openSidebarPinContext})').runInNewContext({
+    SKILLS_PANEL_ID: 'codex-style-skills', createSnapshotStore: snapshot, console
+  });
+  const pins = {
+    getSnapshot: pinStore.getSnapshot,
+    setPinned(id, value) {
+      calls.push(['pin', id, value]);
+      const current = pinStore.getSnapshot();
+      if (id === 'plugins' || value === !current.unpinned.includes(id)) return;
+      pinStore.set({ ...current, unpinned: value ? current.unpinned.filter(key => key !== id) : [...current.unpinned, id] });
     }
   };
   const sidebar = {
-    store: snapshot({ collapsed: false, preview: null }), hide() {},
-    pins: { store: pins, canPin: id => pins.getSnapshot().available && id !== 'plugins', setPinned(id, value) {
-      calls.push(['pin', id, value]);
-      pins.set({ available: true, unpinned: value ? pins.getSnapshot().unpinned.filter(key => key !== id) : [...pins.getSnapshot().unpinned, id] });
-    } }, pinMenu: { open: entry => calls.push(['menu', entry.id]) }
+    hide() { calls.push(['hide']); },
+    pins: { canPin: id => pinStore.getSnapshot().available && id !== 'plugins' },
+    pinMenu: { open: entry => calls.push(['menu', entry.id]) }
   };
-  const api = new Script(chrome + '\n({makeSidebarChrome,makeNavigationRail,useNavigationDirectory,openSidebarPinContext})').runInNewContext({
-    h: (type, props, ...children) => ({ type, props: props || {}, children: children.flat() }),
-    React: { Fragment: 'Fragment' }, createPortal: node => node,
-    useSource: source => source.getSnapshot(), useMemo: fn => fn(), useCallback: fn => fn,
-    useSyncExternalStore: (_, read) => read(), useRef: value => ({ current: value }), useState: value => [value, () => {}],
-    useEffect() {}, useLayoutEffect() {}, document: { body: {} }, window: { innerWidth: 1200 },
-    createSnapshotStore: snapshot, createSessionCompletionTracker: () => ({ start() {}, store: snapshot({}) }),
-    makeWorkspaceTree: () => 'Tree', Icon: 'Icon', ErrorLine: 'ErrorLine', SidebarPinContextMenu: 'PinMenu',
-    SKILLS_PANEL_ID: 'codex-style-skills', BRAND_MARK: '', errorText: String
-  });
-  const all = (node, predicate) => !node || typeof node !== 'object' ? [] : [
-    ...(predicate(node) ? [node] : []), ...(node.children || []).flatMap(child => all(child, predicate))
-  ];
-  const renderMore = () => api.makeSidebarChrome(ctx, sidebar, {})();
-  const renderRail = () => api.makeNavigationRail(ctx, sidebar)();
-  return { api, ctx, sidebar, pins, calls, all, renderMore, renderRail };
+  return { api, pinStore, pins, calls, panels, actions, sidebar };
 }
 
-test('More groups all eligible entries and toggles native pins independently of page navigation', () => {
-  const f = renderedFixture();
-  const rows = () => f.all(f.renderMore(), node => node.props.className === 'dsc-more-entry');
-  const groupRows = label => f.all(f.all(f.renderMore(), node => node.props.className === 'dsc-more-group' && node.props['aria-label'] === label)[0], node => node.props.className === 'dsc-more-entry');
-  assert.equal(rows().length, 3, 'permanently pinned plugins are excluded');
-  assert.equal(groupRows('未固定').length, 2);
-  assert.equal(groupRows('已固定').length, 1);
-  assert.equal(f.all(f.renderRail(), node => node.props['data-dsc-preview-trigger'] === 'tasks').length, 0);
-  assert.equal(f.api.useNavigationDirectory(f.ctx, f.sidebar).taskRows.length, 1, 'task page content remains available');
-  const entries = groupRows('未固定');
-  entries[1].children[0].props.onClick();
-  assert.deepEqual(f.calls, [['open', 'context-b']]);
-  entries[0].children[1].props.onClick({ stopPropagation() {} });
-  assert.deepEqual(f.calls[1], ['pin', 'schedules', true]);
-  assert.equal(f.calls.length, 2, 'pin action must not open the page');
-  assert.equal(rows().length, 3);
-  assert.equal(groupRows('未固定').length, 1);
-  assert.equal(groupRows('已固定').length, 2);
-  assert.equal(f.all(f.renderRail(), node => node.props['data-dsc-preview-trigger'] === 'tasks').length, 1);
-  const pinned = groupRows('已固定')[0].children[1];
-  assert.equal(pinned.props['aria-pressed'], true);
-  assert.equal(pinned.children[0].props.fill, 'currentColor');
-  pinned.props.onClick();
-  assert.deepEqual(f.calls[2], ['pin', 'schedules', false]);
-  assert.equal(f.calls.length, 3);
-  assert.equal(groupRows('未固定').length, 2);
-  assert.equal(groupRows('已固定').length, 1);
-  assert.equal(f.all(f.renderRail(), node => node.props['data-dsc-preview-trigger'] === 'tasks').length, 0);
-  assert.equal(groupRows('未固定')[0].children[1].props['aria-pressed'], false);
-  assert.equal(groupRows('未固定')[0].children[1].children[0].props.fill, 'none');
-  assert.ok(f.all(f.renderMore(), node => node.props.className === 'dsc-more-hint')[0].children.includes('也可右键导航图标快捷取消固定。'));
+test('sidebar navigation pins move destinations between first level and More', () => {
+  const f = navigationFixture();
+  const model = f.api.buildSidebarNavigation(
+    { activePanelId: 'schedules' }, f.panels, f.pinStore.getSnapshot(), f.actions, false
+  );
+  assert.deepEqual(model.primaryRows.map(row => row.id), ['plugins', 'context-a']);
+  assert.deepEqual(model.unpinnedRows.map(row => row.id), ['schedules', 'context-b']);
+  assert.deepEqual(model.moreRows.map(row => row.id), ['schedules', 'context-b']);
+  assert.equal(model.activePanelId, 'schedules');
+  assert.equal(model.canPin, true);
+  f.pins.setPinned('schedules', true);
+  const repinned = f.api.buildSidebarNavigation(
+    { activePanelId: 'schedules' }, f.panels, f.pinStore.getSnapshot(), f.actions, false
+  );
+  assert.deepEqual(repinned.primaryRows.map(row => row.id), ['plugins', 'schedules', 'context-a']);
+  assert.deepEqual(repinned.unpinnedRows.map(row => row.id), ['context-b']);
+  assert.deepEqual(repinned.moreRows.map(row => row.id), ['context-b']);
+  assert.deepEqual(f.calls, [['pin', 'schedules', true]]);
+  const noPins = f.api.buildSidebarNavigation(
+    { activePanelId: null }, f.panels, { available: false, unpinned: [] }, f.actions, false
+  );
+  assert.deepEqual(noPins.primaryRows.map(row => row.id), ['plugins', 'schedules', 'context-a', 'context-b']);
+  assert.equal(noPins.unpinnedRows.length, 0);
+  assert.equal(noPins.moreRows.length, 0);
 });
 
 test('context operation targets the requested id and remains unavailable without the host adapter', () => {
-  const f = renderedFixture();
+  const f = navigationFixture();
   let prevented = 0;
   const event = { type: 'keydown', preventDefault() { prevented++; }, stopPropagation() {} };
   assert.equal(f.api.openSidebarPinContext(event, f.sidebar, { id: 'context-a', label: '同名插件' }, {}), true);
   assert.deepEqual(f.calls, [['menu', 'context-a']]);
-  f.pins.set({ available: false, unpinned: [] });
+  f.pinStore.set({ available: false, unpinned: [] });
   assert.equal(f.api.openSidebarPinContext(event, f.sidebar, { id: 'context-b', label: '同名插件' }, {}), false);
   assert.equal(prevented, 1);
 });
