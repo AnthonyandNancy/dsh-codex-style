@@ -374,7 +374,15 @@ body[data-dsh-codex-style][data-dsc-codex-body]
   --dsl-code-block-border-radius: var(--dsc-conversation-card-radius);
 }
 
-/* 只跳过已完成真实布局的离屏行；未标记、流式、折叠和活动行仍按正常流布局。 */
-body[data-dsc-codex-body] [data-chat-flow-kind][data-dsc-chat-laid-out] {
+/* 宿主用 hidden="until-found" 折叠过程内容；第三方懒渲染会以作者规则覆盖
+   UA 的 content-visibility:hidden，折叠作用域内必须恢复隐藏语义并清零占位。 */
+body[data-dsc-codex-body] :is([data-slot="conversation.chat.flow"], [data-chat-flow]) > [hidden="until-found"],
+body[data-dsc-codex-body] [data-chat-group-key][hidden="until-found"] {
+  content-visibility: hidden !important;
+  contain-intrinsic-size: 0 0 !important;
+}
+
+/* 只跳过已完成真实布局且仍可见的离屏行；未标记、流式、折叠和活动行仍按正常流布局。 */
+body[data-dsc-codex-body] [data-chat-flow-kind][data-dsc-chat-laid-out]:not([hidden]):not([data-turn-process-hidden]) {
   content-visibility: auto;
 }
