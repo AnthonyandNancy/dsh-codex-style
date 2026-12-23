@@ -333,7 +333,11 @@ async function hostFixture(t, options = {}) {
         entry.called = true;
         mount(scope);
       };
-      for (const name of list) scopes.set(name, entry);
+      for (const name of list) {
+        const entries = scopes.get(name) ?? new Set();
+        entries.add(entry);
+        scopes.set(name, entries);
+      }
       entry.maybe();
     },
     profileContext: { dir: profileDir },
@@ -375,10 +379,10 @@ async function hostFixture(t, options = {}) {
     listeners,
     dispose,
     bind(name, provider) {
-      const entry = scopes.get(name);
-      if (!entry) return;
-      entry.values[name] = provider;
-      entry.maybe();
+      for (const entry of scopes.get(name) ?? []) {
+        entry.values[name] = provider;
+        entry.maybe();
+      }
     },
     updateNotifications(value) {
       notifications = value;
@@ -536,13 +540,18 @@ async function waitUntil(check, label, ms = 3000) {
 function captureToastPayloads(host, holdFirst) {
   const sent = [];
   host.bind('subprocess', { spawn(spec) {
-    const textFile = key => spec.argv[spec.argv.indexOf(key) + 1];
+    const textFile = key => {
+      const index = spec.argv.indexOf(key);
+      return index === -1 ? undefined : spec.argv[index + 1];
+    };
     const done = (async () => {
-      const pair = await Promise.all([
+      const projectFile = textFile('-ProjectFile');
+      const payload = await Promise.all([
         readFile(textFile('-TitleFile'), 'utf8'),
+        projectFile ? readFile(projectFile, 'utf8') : Promise.resolve(''),
         readFile(textFile('-BodyFile'), 'utf8'),
       ]);
-      sent.push(pair);
+      sent.push(payload);
       if (holdFirst && sent.length === 1) await Promise.race([holdFirst, aborted(spec.signal)]);
       return { exitCode: 0 };
     })();
@@ -562,6 +571,24 @@ function bindSessionTitles(host, sessions, titles, reads = []) {
     },
   });
 }
+
+function bindWorkspaceProjects(host, workspaces, reads = []) {
+  host.bind('workspaceRegistry', {
+    list() {
+      reads.push(workspaces.map(workspace => [workspace.path, workspace.title]));
+      return workspaces;
+    },
+  });
+}
+
+test('Windows Toast renders project on the line above session title in separate text nodes', async () => {
+  const script = await readFile(new URL('../src/notifications/toast.ps1', import.meta.url), 'utf8');
+  assert.match(script, /ToastGeneric"><text\/><text\/><text\/><\/binding>/);
+  assert.match(script, /\[void\]\$nodes\.Item\(1\)\.AppendChild\(\$doc\.CreateTextNode\(\$project\)\)/);
+  assert.match(script, /\[void\]\$nodes\.Item\(2\)\.AppendChild\(\$doc\.CreateTextNode\(\$body\)\)/);
+  assert.match(script, /\$unused = \$nodes\.Item\(2\)/);
+  assert.match(script, /RemoveChild\(\$unused\)/);
+});
 
 test('Windows Toast uses each session title committed for completion and pending records', async t => {
   const host = await hostFixture(t, toastOptions());
@@ -590,8 +617,8 @@ test('Windows Toast uses each session title committed for completion and pending
   await waitUntil(() => sent.length === 2, 'queued fork did not reach Toast');
 
   assert.deepEqual(sent, [
-    ['会话已完成', '修复侧栏 & <搜索> 🔍'],
-    ['会话已完成', '第二条 会话 🚀'],
+    ['会话已完成', '', '修复侧栏 & <搜索> 🔍'],
+    ['会话已完成', '', '第二条 会话 🚀'],
   ]);
   assert.deepEqual(reads, [['first', ['title']], ['fork', ['title']]]);
   const rows = await clientSnapshot(host.client('owner'));
@@ -619,11 +646,11 @@ test('Windows Toast maps every notification kind and does not resend duplicate p
   await waitUntil(() => sent.length === 5, 'all notification kinds should reach Toast');
 
   assert.deepEqual(sent, [
-    ['会话已完成', '完成会话'],
-    ['等待审批', '等待会话'],
-    ['等待回答', '等待会话'],
-    ['计划待审', '等待会话'],
-    ['等待处理', '等待会话'],
+    ['会话已完成', '', '完成会话'],
+    ['等待审批', '', '等待会话'],
+    ['等待回答', '', '等待会话'],
+    ['计划待审', '', '等待会话'],
+    ['等待处理', '', '等待会话'],
   ]);
   assert.equal((await clientSnapshot(owner)).length, 5);
 });
@@ -656,7 +683,7 @@ test('Windows Toast keeps its legacy copy without a usable title', async t => {
   await host.emit(session, end(toastCount + 1));
   host.updateNotifications(true);
   assert.equal(reads, invalidTitles.length, 'do not read while disabled or retrospectively');
-  assert.deepEqual(sent, Array.from({ length: toastCount }, () => ['DSH Codex Style', '会话已完成']));
+  assert.deepEqual(sent, Array.from({ length: toastCount }, () => ['DSH Codex Style', '', '会话已完成']));
   assert.deepEqual(
     (await clientSnapshot(host.client('owner'))).map(row => row.id),
     Array.from({ length: toastCount + 1 }, (_, i) => completion(toastCount + 1 - i).id),
@@ -672,7 +699,7 @@ test('session title lookup failure never blocks the inbox or Toast fallback', as
   await host.emit(session, end(1));
   assert.deepEqual((await clientSnapshot(host.client('owner'))).map(row => row.id), [completion(1).id]);
   await waitUntil(() => sent.length === 1, 'fallback Toast should still be sent');
-  assert.deepEqual(sent[0], ['DSH Codex Style', '会话已完成']);
+  assert.deepEqual(sent[0], ['DSH Codex Style', '', '会话已完成']);
 });
 
 test('Windows notifications honor the settings lifecycle, drop stale work, and never send history', async t => {
@@ -805,4 +832,158 @@ test('notification queue bounds pending Windows launches independently of inbox 
   const rows = await clientSnapshot(host.client('owner'));
   assert.equal(rows[0].seq, 104);
   assert.equal(rows.length, 100);
+});
+
+test('Windows Toast uses captured project and session names for every notification kind', async t => {
+  const host = await hostFixture(t, toastOptions());
+  bindSettings(host);
+  const completed = { id: 'alpha-complete', header: { cwd: 'C:\\work\\alpha' } };
+  const waiting = { id: 'alpha-waiting', header: { cwd: 'C:\\work\\alpha' } };
+  const other = { id: 'beta-complete', header: { parentSession: completed.id, cwd: 'C:\\work\\beta' } };
+  const titles = new Map([
+    [completed, '修复侧栏 & <搜索> 🔍'],
+    [waiting, '核对发布清单'],
+    [other, '修复侧栏 & <搜索> 🔍'],
+  ]);
+  const workspaces = [
+    { path: 'C:\\work\\alpha', title: '阿尔法 & 核心' },
+    { path: 'C:\\work\\beta', title: '贝塔计划' },
+  ];
+  bindSessionTitles(host, [completed, waiting, other], titles);
+  bindWorkspaceProjects(host, workspaces);
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  t.after(release);
+  const sent = captureToastPayloads(host, held);
+
+  const first = host.emit(completed, end(1));
+  titles.set(completed, '入箱前改名');
+  workspaces[0].title = '阿尔法新名称';
+  await first;
+  await waitUntil(() => sent.length === 1, 'first project Toast did not send');
+  await host.emit(other, end(2));
+  titles.set(other, '排队时改名');
+  workspaces[1].title = '排队时项目改名';
+  release();
+  await waitUntil(() => sent.length === 2, 'queued project Toast did not send');
+
+  const owner = host.client('owner');
+  const requests = [
+    pending('approval-1', 'approval', waiting.id),
+    pending('question-1', 'question', waiting.id),
+    pending('plan-1', 'plan-review', waiting.id),
+    pending('other-1', 'other', waiting.id),
+  ];
+  for (const request of requests) await owner.recordInteraction(request);
+  await owner.recordInteraction(requests[0]);
+  await waitUntil(() => sent.length === 6, 'all project-aware pending kinds should send');
+
+  assert.deepEqual(sent, [
+    ['会话已完成', '阿尔法 & 核心', '修复侧栏 & <搜索> 🔍'],
+    ['会话已完成', '贝塔计划', '修复侧栏 & <搜索> 🔍'],
+    ['等待审批', '阿尔法新名称', '核对发布清单'],
+    ['等待回答', '阿尔法新名称', '核对发布清单'],
+    ['计划待审', '阿尔法新名称', '核对发布清单'],
+    ['等待处理', '阿尔法新名称', '核对发布清单'],
+  ]);
+});
+
+test('Windows Toast combines project and session names independently and reuses sanitization', async t => {
+  const host = await hostFixture(t, toastOptions());
+  bindSettings(host);
+  const target = { id: 'partial', header: { cwd: 'C:\\work\\alpha' } };
+  const titles = new Map([[target, '可用标题']]);
+  let projectValue = '项目 <A> & B 🚀';
+  bindSessionTitles(host, [target], titles);
+  host.bind('workspaceRegistry', { list() {
+    if (projectValue instanceof Error) throw projectValue;
+    return [{ path: 'C:\\work\\alpha', title: projectValue }];
+  } });
+  const sent = captureToastPayloads(host);
+
+  await host.emit(target, end(1));
+  projectValue = '\t\u0000\uD800\uFFFE\uFFFF \n';
+  await host.emit(target, end(2));
+  projectValue = new Error('workspace lookup failed');
+  await host.emit(target, end(3));
+  projectValue = '可用项目';
+  titles.set(target, null);
+  await host.emit(target, end(4));
+  titles.set(target, undefined);
+  projectValue = '\u0000 ';
+  await host.emit(target, end(5));
+  await waitUntil(() => sent.length === 5, 'degraded project Toasts did not send');
+
+  assert.deepEqual(sent, [
+    ['会话已完成', '项目 <A> & B 🚀', '可用标题'],
+    ['会话已完成', '', '可用标题'],
+    ['会话已完成', '', '可用标题'],
+    ['会话已完成', '可用项目', ''],
+    ['DSH Codex Style', '', '会话已完成'],
+  ]);
+});
+
+test('Windows Toast reads project names only for enabled Windows completion candidates', async t => {
+  for (const options of [
+    toastOptions({ enabled: false }),
+    toastOptions({ runtime: { ...desktopRuntime, platform: 'linux' } }),
+    toastOptions({ runtime: { ...desktopRuntime, env: { SystemRoot: 'C:\\Windows' } } }),
+  ]) {
+    const host = await hostFixture(t, options);
+    bindSettings(host);
+    const target = { id: 'gated', header: { cwd: 'C:\\work\\alpha' } };
+    const reads = [];
+    bindSessionTitles(host, [target], new Map([[target, '不应投递']]));
+    bindWorkspaceProjects(host, [{ path: 'C:\\work\\alpha', title: '项目' }], reads);
+    await host.emit(target, end(1));
+    assert.equal(reads.length, 0);
+    await host.dispose();
+  }
+
+  const host = await hostFixture(t, toastOptions());
+  bindSettings(host);
+  const target = { id: 'eligible', header: { cwd: 'C:\\work\\alpha' } };
+  const reads = [];
+  bindSessionTitles(host, [target], new Map([[target, '合法会话']]));
+  bindWorkspaceProjects(host, [{ path: 'C:\\work\\alpha', title: '合法项目' }], reads);
+  const sent = captureToastPayloads(host);
+  await host.emit({ id: 'subagent', header: { origin: 'subagent' } }, end(2));
+  await host.emit(target, end(3, 'aborted'));
+  assert.equal(reads.length, 0);
+  await host.emit(target, end(4));
+  await host.emit(target, end(4));
+  await waitUntil(() => sent.length === 1, 'eligible project Toast should send once');
+  assert.deepEqual(sent, [['会话已完成', '合法项目', '合法会话']]);
+  assert.equal(reads.length, 1);
+});
+
+test('project names appear after late registry mount and only match the exact session cwd', async t => {
+  const host = await hostFixture(t, toastOptions());
+  bindSettings(host);
+  const alpha = { id: 'alpha', header: { cwd: 'C:\\work\\alpha' } };
+  const noCwd = { id: 'no-cwd', header: {} };
+  const nested = { id: 'nested', header: { cwd: 'C:\\work\\alpha\\packages\\web' } };
+  const titles = new Map([
+    [alpha, '挂载前标题'],
+    [noCwd, '没有目录的标题'],
+    [nested, '子目录中的会话'],
+  ]);
+  bindSessionTitles(host, [alpha, noCwd, nested], titles);
+  const sent = captureToastPayloads(host);
+
+  await host.emit(alpha, end(1));
+  await waitUntil(() => sent.length === 1, 'title-only Toast should work before registry mount');
+  bindWorkspaceProjects(host, [{ path: 'C:\\work\\alpha', title: '阿尔法项目' }]);
+  titles.set(alpha, '挂载后标题');
+  await host.emit(alpha, end(2));
+  await host.emit(noCwd, end(3));
+  await host.emit(nested, end(4));
+  await waitUntil(() => sent.length === 4, 'late-mounted project Toasts did not send');
+
+  assert.deepEqual(sent, [
+    ['会话已完成', '', '挂载前标题'],
+    ['会话已完成', '阿尔法项目', '挂载后标题'],
+    ['会话已完成', '', '没有目录的标题'],
+    ['会话已完成', '', '子目录中的会话'],
+  ]);
 });
