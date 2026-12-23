@@ -1,7 +1,8 @@
 # 更新记录
 
-## Unreleased
+## 0.7.0 · 2026-12-23
 
+- 同步 `0.7.0` 版本号、README、构建产物与本地发布归档，并将插件 TGZ 发布到 GitHub Releases。
 - 删除插件摘要面板及其数据投影、Forge/activity/jobs 订阅和入口 Popover；摘要入口改为打开 DSH 原生 Session Panel，只转发同一会话头内的原生 toggle，并处理 overlay pointerdown 防双触发与焦点桥。旧 `/session-summary` 保留为空 Host 兼容入口，不再是默认可选组件。
 - DSH 原生 Session Panel 采用 Codex elevated surface、紧凑行、次要文字、HoverCard 详情、Forge 卡片表面、终端输出与焦点/悬停样式；不改变宿主宽度、停靠/让位、滚动条槽、空区段规则与 enter/exit 动画。
 - 删除最左侧独立导航轨、旧二级侧栏与空白「更多」主页面；一级宿主导航保留在常驻主侧栏，未固定面板、`技能` 与浏览/创建插件动作进入 Codex 右侧「更多」弹窗，支持首项对齐、视口夹取、键盘导航与宿主 pin/unpin 状态。
@@ -11,6 +12,9 @@
 - 聊天转写离屏行采用 CSS `content-visibility: auto` 与 4096 LRU 精确高度缓存：仅已完成真实布局的非流式/非隐藏/非嵌套/非活动行参与；宽度稳定 140ms 后清缓存重排；不从 DOM 卸载宿主 React 节点。
 - 左侧会话树新增增量投影缓存（成员索引、行对象、排序/项目顺序按输入签名复用）与固定 30px 行的 CSS 跳过；不改变拖拽、置顶、归档、搜索、折叠和菜单语义。
 - 图片批注集成新增视口懒加载与有界租约缓存：历史图片在接近视口时才 `loadImage`/recall，同 key 加载 Promise 复用，targets/baseBytes/token 索引有界；宿主所有 URL 不被插件 revoke。
+- 侧栏「最近」只展示七天内更新的会话并自动到期移除；品牌标识改用内联 SVG 并移除旧 PNG、字标与徽章；激活会话标题字重调整为 500；补充子智能体主会话切换器、目录浮层与只读 composer 的主题样式。
+- Windows 完成通知分行显示项目名称与会话名称。
+- 修复更多弹窗的基础渲染，并在通知收件箱打开时于窗口失焦后关闭通知面板；外部 `content-visibility` 规则下已折叠过程组保持隐藏，行跳过仅作用于真正可见的行。
 
 ## 0.6.0 · 2026-12-14
 

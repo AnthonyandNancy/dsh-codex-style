@@ -2,7 +2,7 @@
 
 为 **DeepSeek Harness（DSH）** 提供 Codex 桌面端风格的深浅色主题。在 DSH 外观设置选择浅色或深色即可切换；选择跟随系统时，主题也跟随系统变化。
 
-本包版本 **0.6.0**。当前工作区改动删除插件摘要面板：右上入口改为打开 DSH 原生 Session Panel，并按 Codex 规范调整原生面板外观；删除最左侧独立导航轨，一级导航保留在主侧栏，原二级入口与插件动作进入 Codex 右侧「更多」弹窗。继续适配 DSH `0.3.0-rc.1` 的共享会话状态、Remote 文件能力、composer、公开 slot/factory 包装和 Windows 表面签名；文件操作优先使用 `desktopFiles.open`，并保留旧宿主回退。未知宿主版本、未知 wrapper 和签名撤回继续 fail-closed，不接管原生界面。
+本包版本 **0.7.0**。本版删除插件摘要面板：右上入口改为打开 DSH 原生 Session Panel，并按 Codex 规范调整原生面板外观；删除最左侧独立导航轨，一级导航保留在主侧栏，原二级入口与插件动作进入 Codex 右侧「更多」弹窗。侧栏「最近」仅展示七天内更新的会话，Windows 完成通知分行显示项目与会话名称。继续适配 DSH `0.3.0-rc.1` 的共享会话状态、Remote 文件能力、composer、公开 slot/factory 包装和 Windows 表面签名；文件操作优先使用 `desktopFiles.open`，并保留旧宿主回退。未知宿主版本、未知 wrapper 和签名撤回继续 fail-closed，不接管原生界面。
 
 本版在只读安装包中的官方 DSH **0.3.0-rc.1** 宿主组件上完成隔离浏览器和 Node 自动回归；这不是正式 `0.3.0` 或安装版 Electron 实机验收。完整 body/header factory 以及有效的旧版 runtime/视觉性能基线仍标记为未验证。插件允许在其他 DSH 版本上安装和加载，界面兼容性以实际使用为准。具体变更见 [更新记录](CHANGELOG.md)。
 
@@ -35,11 +35,11 @@
 
 ## 安装
 
-本版插件标识为 `@anthony/dsh-codex-style`，通过本地归档安装，不需要从插件市场下载。将 `anthony-dsh-codex-style-0.6.0-windows.zip` 完整解压，退出 DSH，运行解压目录中的 `install.cmd`（需要 Node.js 20+），完成后重新启动 DSH。
+本版插件标识为 `@anthony/dsh-codex-style`，通过本地归档安装，不需要从插件市场下载。将 `anthony-dsh-codex-style-0.7.0-windows.zip` 完整解压，退出 DSH，运行解压目录中的 `install.cmd`（需要 Node.js 20+），完成后重新启动 DSH。
 
 兼容声明使用 `engines.dsh: "*"`，手动安装器允许所有有效 DSH 版本号，包括预发布版。推荐版本是测试基线，不是强制门禁；本版不新增外观设置页。
 
-从 [GitHub 仓库](https://github.com/AnthonyandNancy/dsh-codex-style) 获取源码后，可运行 `npm run build` 构建，再运行 `npm pack` 在本地生成 `anthony-dsh-codex-style-0.6.0.tgz`；打包不等于发布。版本变更见 [更新记录](CHANGELOG.md)。
+从 [GitHub 仓库](https://github.com/AnthonyandNancy/dsh-codex-style) 获取源码后，可运行 `npm run build` 构建，再运行 `npm pack` 在本地生成 `anthony-dsh-codex-style-0.7.0.tgz`；打包不等于发布。版本变更见 [更新记录](CHANGELOG.md)。
 
 检测到 DSH Desktop 社区版时，`install.cmd` 会说明它不是 DeepSeek 官方版、效果可能一般；找到有效 runtime 后可在提示后继续安装，不因版本号超出范围而拒绝。安装记录仅保存宿主路径和版本等环境信息，用于区分实际运行的官方版与社区版。社区版中主插件每次激活会在右下角提醒一次，6 秒后自动消失；官方版不提醒，子组件开关不单独提醒。社区版的完整界面兼容性尚未实机验证。
 
