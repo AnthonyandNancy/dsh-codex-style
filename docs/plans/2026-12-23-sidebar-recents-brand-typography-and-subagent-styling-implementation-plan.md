@@ -580,4 +580,58 @@ git diff --stat
 
 ## Execution Log
 
-Coding 尚未开始，无已完成 Step。收到确认后仅按 Step 1 → Step 7 顺序执行，并在每次停止点更新本节和 Changed Files Tracking。
+### Step 1 Completed
+
+Modified: `scripts/test-sidebar-recents.mjs`
+
+Changes: dummy React 现在执行依赖变化/卸载 cleanup；夹具注入受控 `Date.now`、timer、可见性和焦点事件及计数。增加七天包含边界、+1ms 自动到期、置顶/项目保留、隐藏暂停、恢复校准、资源归零用例。
+
+Verification: 旧生成物下 70 项现有测试通过、两项新增窗口/生命周期测试按预期失败。
+
+### Step 2 Completed
+
+Modified: `src/client.js`、`lib/client.js`
+
+Changes: 增加 `RECENT_WINDOW_MS`、`isRecentSession`、`nextRecentExpiry`、`useRecentSessions`；只从 `visible` 派生 `recentRows` 用于“最近”分页，单一 timeout 指向最早到期，隐藏、折叠、搜索、平铺和卸载不保留资源。
+
+Verification: `npm run build` 成功；`node --test scripts/test-sidebar-recents.mjs` 72/72 通过。
+
+### Step 3 Completed
+
+Modified/Add/Delete: `assets/harness-logo.svg`、`scripts/build.mjs`、`src/chrome.js`、`src/client.js`、`src/style.css`、`assets/chrome.css`、`lib/client.js`、`scripts/test-client.mjs`、`scripts/test-theme.mjs`、`THIRD_PARTY_NOTICES.md`、`assets/dsh-mark.png`（删除）
+
+Changes: 构建改用 SVG 源文本嵌入 `BRAND_LOGO_SVG`；可见侧栏只渲染一个内联品牌，移除隐藏原生树的旧 PNG/文字槽覆盖和旧光栅；通过 SVG 变量处理深浅主题。
+
+Verification: 新品牌静态测试通过；真实 Chromium 测得高 24px、宽 187px、深色变量 `#F9FAFB/#353638`、浅色 `#303030/#fff`，无旧 `<img>`，生成 bundle 无 `BRAND_MARK` 或 PNG data URI。
+
+### Step 4 Completed
+
+Modified: `src/style.css`、`scripts/test-theme.mjs`、`scripts/test-client.mjs`
+
+Changes: 共享激活规则 `.dsc-thread.is-active` 的标题与文本字重从 550 调为 500，保留其它选中样式。
+
+Verification: 静态 CSS/生成 bundle 断言通过；带安装版 ASAR 的真实 Chromium 用例 `Windows selected project session title uses weight 500 without stroke` 通过，计算字重 500 且无描边、无尺寸变化。
+
+### Step 5 Completed
+
+Modified: `src/chrome.js`、`lib/client.js`、`scripts/test-client.mjs`
+
+Changes: 新增 `isSubagentMainSession` 纯判断；`ShellChrome` 用现有 `useDerivedSource` 将唯一主视图是否子智能体投影为布尔值，仅值改变才在 layout effect 写/清 `data-dsc-subagent-page`，cleanup 移除。
+
+Verification: `subagent page projection notifies only when the unique main session changes identity` 通过：普通快照更新不通知、切入/切出各通知一次、上游订阅始终一份且退订归零。
+
+### Step 6 Completed
+
+Modified: `src/header.css`、`src/style.css`、`lib/client.js`、`scripts/test-theme.mjs`、`scripts/test-client.mjs`
+
+Changes: 祖先切换器增加插件圆角、hover/focus；当前标题通过稳定 `data-subagent-action` 锚点设主文字色、600 字重与浅色值。body portal 的 `data-subagent-panel` 使用插件表面/圆角/阴影与语义行状态；只读提示通过带 `[data-slot="conversation.composer"]` 的精确路径应用 Codex 卡片表面。
+
+Verification: 生成 CSS 稳定锚点/无哈希/无 `:has()`/无 `!important` 断言通过；真实 Chromium 测得深色当前标题 `rgb(223,223,223)`/600、祖先保持 400、只读提示背景 `rgb(38,38,38)`/圆角 16px/边框渲染 1px、目录背景 `rgb(45,45,45)`/支持 corner-shape 时圆角 20px、fallback 不受影响；切浅色且减少动效后当前标题为 `rgb(48,48,48)`，品牌变量正确。重新查询失败原因为测试在 120ms 颜色过渡中途取值，改用减少动效环境验证终值，生产过渡未改。
+
+### Step 7 Completed
+
+Modified: 本计划文档；生成物由构建统一刷新。
+
+Changes: 将浏览器夹具中的历史数值时间戳改为相对 `Date.now()` 的最近时间，仅修正测试输入；实际修改清单与日志按结果更新。无计划外生产文件，无 Plan Adjustment。
+
+Verification: `npm run build` 成功（client 1085914 bytes）；`scripts/test-sidebar-recents.mjs` 72/72；`scripts/test-theme.mjs` 43/43；针对性 test-client 新用例及原先受七天过滤影响的 7 个浏览器用例均通过。带 `DSH_ASAR=D:\Program Files\DeepSeekHarness\resources\app.asar` 执行完整 `npm test`：756 tests、701 pass、24 fail、31 skipped。24 项失败为安装版 `0.3.0-rc.3` 与仓库 `rc.2` 窗口签名/几何及既有 composer 等基线差异（详见最终报告）；本次相关新增/修改用例及相关浏览器回归 0 失败。`git diff --check` 通过。仓库无独立 lint/typecheck 脚本。
