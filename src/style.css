@@ -560,9 +560,7 @@ body[data-dsh-codex-chrome] [data-dsc-frame] > [data-side="sidebar"]:is(:hover,[
 }
 .dsc-sidebar { flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
 .dsc-sidebar .dsc-sidebar__header { flex: none; }
-.dsc-sidebar .dsc-brand { min-width: 0; gap: 6px; }
-.dsc-sidebar .dsc-brand__mark { height: 19px; max-width: 25px; }
-.dsc-sidebar .dsc-brand__badge { font-size: 8px; padding: 3px 4px 2px; }
+.dsc-sidebar .dsc-brand { min-width: 0; }
 .dsc-sidebar .dsc-sidebar__header-actions { flex: none; margin-left: auto; }
 .dsc-sidebar__header-actions .dsc-icon-button {
   box-sizing: border-box; flex: none; width: 24px; height: 24px; padding: 0;
@@ -578,10 +576,6 @@ body[data-dsh-codex-chrome] [data-dsc-frame] > [data-side="sidebar"]:is(:hover,[
   width: 6px; height: 6px; border-radius: 50%; corner-shape: round;
   background: var(--cx-accent-soft); pointer-events: none;
 }
-/* 用户截图灰度：品牌字标与徽章浅底压低亮度，鲸鱼标识仅以透明度匹配；不改全局正文。 */
-.dsc-sidebar .dsc-brand__mark { opacity: .72; }
-.dsc-sidebar .dsc-brand__wordmark { color: var(--cx-sidebar-text); }
-.dsc-sidebar .dsc-brand__badge { background: #b8b8b8; }
 /* Codex：新聊天默认无底色、不显示快捷键，仅悬停时出现灰色背景。 */
 .dsc-sidebar :is(.dsc-new-chat, .dsc-sidebar-row) {
   display: flex;
@@ -724,10 +718,9 @@ body[data-dsh-codex-chrome] [data-dsc-app-footer-host] [data-dsc-app-footer-entr
 body[data-dsh-codex-chrome] [data-conversation-content][data-content-phase="hero"] span + span[data-dsc-hero-brand-dup] { display: none; }
 .dsc-empty-hero-copy { display: inline-flex; align-items: center; color: var(--cx-text-2); font-size: 26px; line-height: 34px; font-weight: 400; white-space: nowrap; }
 .dsc-empty-hero-copy h1 { margin: 0; font: inherit; color: inherit; }
-.dsc-brand-mark { width: 25px; height: 20px; object-fit: contain; }
-.dsc-brand { display: inline-flex; align-items: center; gap: 7px; }
-.dsc-brand strong { font-size: 17px; letter-spacing: -.02em; }
-.dsc-brand small { font: 700 8px/16px var(--cx-font-sans); letter-spacing: .12em; padding: 0 4px; color: #131313; background: #eee; border-radius: 3px; }
+.dsc-brand { display: inline-flex; align-items: center; }
+.dsc-brand-logo { display: inline-flex; flex: none; align-items: center; color: var(--cx-sidebar-text); --harness-logo-foreground: #F9FAFB; --harness-logo-chip-text: #353638; }
+.dsc-brand-logo > svg { display: block; height: 24px; width: auto; }
 .dsc-settings-trigger { display: inline-flex; gap: 8px; align-items: center; }
 .dsc-workspaces { height: 100%; min-height: 0; width: 100%; display: flex; flex-direction: column; background: var(--cx-sidebar); }
 .dsc-tree-tools { display: flex; gap: 4px; align-items: center; padding: 6px 8px 12px; }
@@ -764,9 +757,9 @@ body[data-dsh-codex-chrome] [data-conversation-content][data-content-phase="hero
 .dsc-thread, .dsc-project { display: flex; align-items: center; height: 30px; border-radius: var(--cx-radius-full); position: relative; }
 .dsc-project:hover { background: #ffffff0d; }
 .dsc-thread.is-active { background: var(--cx-sidebar-selected); border-radius: var(--cx-radius-full); box-shadow: 0 1px 2px rgb(0 0 0 / 0.08); }
-/* 激活会话只加重标题字重；字号继续继承 .dsc-ui，避免行高和布局跳动。 */
+/* 激活会话标题采用中等字重；字号继续继承 .dsc-ui，避免行高和布局跳动。 */
 .dsc-thread.is-active .dsc-thread-title,
-.dsc-thread.is-active .dsc-thread-title-text { font-weight: 550; }
+.dsc-thread.is-active .dsc-thread-title-text { font-weight: 500; }
 .dsc-project[data-contains-current] .dsc-project-main { color: var(--cx-text); }
 .dsc-ui .dsc-thread-main, .dsc-ui .dsc-project-main { display: flex; flex: 1; align-items: center; gap: 7px; min-width: 0; height: 100%; padding: 0 8px; text-align: left; color: var(--cx-sidebar-text); }
 .dsc-thread-title, .dsc-project-main > .dsc-project-main__title { min-width: 0; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1757,13 +1750,10 @@ body[data-dsh-codex-style][data-dsc-color-scheme="light"] [data-slot="conversati
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] :is(.dsc-sidebar .dsc-tree-scroll, [data-dsc-app-footer-host]) { scrollbar-color: #00000026 transparent; }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] :is(.dsc-sidebar .dsc-new-chat:hover, .dsc-sidebar-row:hover, .dsc-project:hover, .dsc-ui .dsc-project-more:hover, .dsc-ui .dsc-project-more:focus-visible) { background: #0000000d; }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-thread.is-active { background: var(--cx-sidebar-selected); }
-body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-sidebar .dsc-brand__badge { background: #303030; color: #fff; }
-/* 只调整单色品牌字形，不影响附件和正文图片。 */
-body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-brand__mark { filter: brightness(0); }
+body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-brand-logo { --harness-logo-foreground: #303030; --harness-logo-chip-text: #fff; }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-workspace-mark { color: #303030; }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-workspace-mark:focus-visible { outline-color: #2b68cb; }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-search { background: #00000005; }
-body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-brand small { color: #fff; background: #303030; }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] :is(.dsc-option:hover, .dsc-option:focus-visible) { background: #00000009; }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-sidebar-command-menu {
   --dsc-command-highlight: var(--cx-sidebar-selected);
@@ -1809,6 +1799,37 @@ body[data-dsh-codex-style] .dsc-workspaces .dsc-tree-scroll .dsc-thread,
 body[data-dsh-codex-style] .dsc-workspaces .dsc-tree-scroll .dsc-project {
   content-visibility: auto;
   contain-intrinsic-size: auto 30px;
+}
+
+/* 子智能体专属控件：原生导航与 composer 行为不变，只补插件表面与明暗配色。 */
+body[data-dsh-codex-style] [data-subagent-panel] {
+  --dsw-alias-label-primary: var(--cx-text);
+  --dsw-alias-label-secondary: var(--cx-text-2);
+  --dsw-alias-label-tertiary: var(--cx-text-3);
+  --dsw-alias-interactive-bg-hover: var(--cx-active);
+  background: var(--cx-popover-fill);
+  color: var(--cx-text);
+  border-radius: var(--cx-radius-2xl);
+  box-shadow: var(--cx-elevation-menu);
+}
+body[data-dsh-codex-style] [data-subagent-panel] [role="treeitem"] { border-radius: var(--cx-radius-md); }
+body[data-dsh-codex-style] [data-subagent-panel] button { border-radius: var(--cx-radius-md); }
+body[data-dsh-codex-style] [data-subagent-panel] button:focus-visible { outline: 2px solid var(--cx-focus); outline-offset: -2px; }
+@supports (corner-shape: superellipse(1.5)) {
+  body[data-dsh-codex-style] [data-subagent-panel] { border-radius: calc(var(--cx-radius-2xl) * 1.25); corner-shape: superellipse(1.5); }
+}
+body[data-dsh-codex-style][data-dsh-codex-chrome] [data-dsc-frame][data-dsc-subagent-page]
+  [data-composer-seat][data-conversation-region="composer"] > [data-slot="conversation.composer"] > [role="status"] {
+  background: var(--cx-dock-surface);
+  color: var(--cx-text-2);
+  border: 0.5px solid var(--cx-border-l1);
+  border-radius: var(--cx-radius-2xl);
+  box-shadow: none;
+}
+body[data-dsh-codex-style][data-dsh-codex-chrome] [data-dsc-frame][data-dsc-subagent-page]
+  [data-composer-seat][data-conversation-region="composer"] > [data-slot="conversation.composer"] > [role="status"] > strong {
+  color: var(--cx-text);
+  font-weight: 500;
 }
 
 /* 原生 Session Panel：Codex elevated surface + 紧凑行；不改宿主停靠/让位几何与动画。 */

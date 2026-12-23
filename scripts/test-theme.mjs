@@ -213,6 +213,49 @@ for (const [label, hostModules] of [['modules', undefined], ['manifest', {}], ['
   }
 }
 
+test('sidebar brand ships the supplied inline SVG in both color schemes', async () => {
+  const bundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
+  const logoMatch = bundle.match(/\bconst\s+BRAND_LOGO_SVG\s*=\s*("(?:\\.|[^"\\])*")\s*;/);
+  assert.ok(logoMatch, 'BRAND_LOGO_SVG literal must exist');
+  const svg = JSON.parse(logoMatch[1]);
+  assert.match(svg, /^<svg width="187" height="24" viewBox="0 0 187 24" fill="none"/);
+  assert.match(svg, /class="h-6 w-auto" aria-hidden="true"/);
+  assert.match(svg, /fill="var\(--harness-logo-foreground, #F9FAFB\)"/);
+  assert.match(svg, /fill="var\(--harness-logo-chip-text, #353638\)"/);
+  assert.match(svg, /clipPath id="harness-logo-whale"/);
+  assert.match(svg, /clipPath id="harness-logo-chip"/);
+  assert.equal((svg.match(/<path\b/g) || []).length, 17);
+  assert.doesNotMatch(svg, /<script|<image|<foreignObject|\son[a-z]+=/i);
+  assert.doesNotMatch(bundle, /\bBRAND_MARK\b|data:image\/png;base64/);
+  const cssMatch = bundle.match(/\bconst\s+CSS_TEXT\s*=\s*("(?:\\.|[^"\\])*")\s*;/);
+  assert.ok(cssMatch, 'CSS_TEXT literal must exist');
+  const css = JSON.parse(cssMatch[1]);
+  assert.match(css, /\.dsc-brand-logo\s*\{[^}]*--harness-logo-foreground:\s*#F9FAFB[^}]*--harness-logo-chip-text:\s*#353638/);
+  assert.match(css, /\.dsc-brand-logo\s*>\s*svg\s*\{[^}]*height:\s*24px[^}]*width:\s*auto/);
+  assert.match(css, /\[data-dsc-color-scheme="light"\]\s+\.dsc-brand-logo\s*\{[^}]*--harness-logo-foreground:\s*#303030[^}]*--harness-logo-chip-text:\s*#fff/);
+  assert.doesNotMatch(css, /\.dsc-brand__mark|\.dsc-brand__wordmark|\.dsc-brand__badge|\.dsc-brand-mark\b/);
+});
+
+test('subagent-only switcher, catalog, and read-only composer are themed through stable anchors', async () => {
+  const bundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
+  const cssMatch = bundle.match(/\bconst\s+CSS_TEXT\s*=\s*("(?:\\.|[^"\\])*")\s*;/);
+  const headerMatch = bundle.match(/\bconst\s+HEADER_CSS_TEXT\s*=\s*("(?:\\.|[^"\\])*")\s*;/);
+  assert.ok(cssMatch && headerMatch, 'generated style literals must exist');
+  const css = JSON.parse(cssMatch[1]), header = JSON.parse(headerMatch[1]);
+  const start = css.indexOf('/* 子智能体专属控件');
+  const end = css.indexOf('/* 原生 Session Panel', start);
+  assert.ok(start >= 0 && end > start, 'subagent style section must exist');
+  const section = css.slice(start, end);
+  assert.doesNotMatch(section, /:has\(|!important|_[A-Za-z0-9]+_(?:row|frame|menu)/);
+  assert.match(section, /\[data-subagent-panel\]\s*\{[^}]*background:\s*var\(--cx-popover-fill\)[^}]*box-shadow:\s*var\(--cx-elevation-menu\)/);
+  assert.match(section, /\[data-subagent-panel\]\s+\[role="treeitem"\]/);
+  assert.match(section, /\[data-dsc-frame\]\[data-dsc-subagent-page\]\s+\[data-composer-seat\]\[data-conversation-region="composer"\]\s*>\s*\[data-slot="conversation\.composer"\]\s*>\s*\[role="status"\]\s*\{[^}]*background:\s*var\(--cx-dock-surface\)[^}]*box-shadow:\s*none/);
+  assert.match(section, />\s*\[role="status"\]\s*>\s*strong\s*\{[^}]*color:\s*var\(--cx-text\)[^}]*font-weight:\s*500/);
+  assert.match(header, /\[data-dsc-header-navigation\]\s+\[data-subagent-action\]\s*>\s*button\s*\{[^}]*border-radius:\s*var\(--cx-radius-md\)/);
+  assert.match(header, /\[data-dsc-header-title\]\s+\[data-subagent-action\]\s*>\s*button\s*\{[^}]*color:\s*#dfdfdf[^}]*font-weight:\s*600/);
+  assert.match(header, /\[data-dsc-color-scheme="light"\]\[data-dsc-codex-header\]\s+\[data-dsc-header-title\]\s+\[data-subagent-action\]\s*>\s*button\s*\{[^}]*color:\s*#303030/);
+});
+
 test('composer width axis and active row styles ship in the generated bundle', async () => {
   const bundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
   const cssMatch = bundle.match(/\bconst\s+CSS_TEXT\s*=\s*("(?:\\.|[^"\\])*")\s*;/);
@@ -223,8 +266,9 @@ test('composer width axis and active row styles ship in the generated bundle', a
   assert.match(css, /\.dsc-thread\.is-active\s*\{[^}]*border-radius/);
   assert.doesNotMatch(css, /\.dsc-thread\.is-active\s*\{[^}]*inset\s+0\s+0\s+0/);
   assert.doesNotMatch(css, /\.dsc-thread\.is-active\s*\{[^}]*(font-size|transform|scale)/);
-  assert.match(css, /\.dsc-thread\.is-active\s+\.dsc-thread-title[^{]*\{[^}]*font-weight:\s*550/);
-  assert.match(css, /\.dsc-thread\.is-active\s+\.dsc-thread-title-text[^{]*\{[^}]*font-weight:\s*550/);
+  assert.match(css, /\.dsc-thread\.is-active\s+\.dsc-thread-title[^{]*\{[^}]*font-weight:\s*500/);
+  assert.match(css, /\.dsc-thread\.is-active\s+\.dsc-thread-title-text[^{]*\{[^}]*font-weight:\s*500/);
+  assert.doesNotMatch(css, /\.dsc-thread\.is-active\s+\.dsc-thread-title[^{]*\{[^}]*font-weight:\s*550/);
   assert.doesNotMatch(css, /\.dsc-project\[data-contains-current\][^{]*svg[^{]*\{[^}]*--cx-accent-soft/);
   assert.doesNotMatch(css, /\.dsc-project\[data-contains-current\][^{]*\.dsc-project-main[^{]*\{[^}]*font-weight/);
   assert.match(css, /\.dsc-tree-actions\s*\{[^}]*display:\s*flex/);

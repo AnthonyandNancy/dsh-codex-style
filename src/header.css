@@ -114,6 +114,20 @@ body[data-dsh-codex-style][data-dsc-color-scheme="light"][data-dsc-codex-header]
 body[data-dsh-codex-style][data-dsc-color-scheme="light"][data-dsc-codex-header] [data-dsc-view-switch] > [role="tab"][aria-selected="false"]:hover { color: #303030; }
 body[data-dsh-codex-style][data-dsc-color-scheme="light"][data-dsc-codex-header] [data-dsc-view-switch] > [role="tab"]:focus-visible { outline-color: #2b68cb; }
 
+/* 子智能体沿用原生切换器；只补当前标题与祖先分支的插件交互外观。 */
+body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-navigation] [data-subagent-action] > button {
+  border-radius: var(--cx-radius-md);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-navigation] [data-subagent-action] > button:hover { background: var(--cx-hover); }
+body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-navigation] [data-subagent-action] > button:focus-visible { outline: 2px solid var(--cx-focus); outline-offset: 1px; }
+body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-title] [data-subagent-action] > button { color: #dfdfdf; font-weight: 600; }
+body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-title] [data-subagent-action] > button:hover { color: var(--cx-text); }
+body[data-dsh-codex-style][data-dsc-color-scheme="light"][data-dsc-codex-header] [data-dsc-header-title] [data-subagent-action] > button { color: #303030; }
+@media (prefers-reduced-motion: reduce) {
+  body[data-dsh-codex-style][data-dsc-codex-header] [data-dsc-header-navigation] [data-subagent-action] > button { transition: none; }
+}
+
 /* 主会话顶部只保留画布柔边；不接管滚动、标题或视图状态。 */
 body[data-dsh-codex-style][data-dsc-codex-header]
   [data-slot="main.conversation"] > [data-phase="active"] > [data-slot="conversation.header"]

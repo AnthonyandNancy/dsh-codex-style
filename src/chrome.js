@@ -38,6 +38,13 @@ function initializeSidebarWidth(ctx) {
 function PrototypeIcon({ name, className = '' }) {
   return h('span', { className: 'dsc-proto-icon ' + className, 'aria-hidden': true, dangerouslySetInnerHTML: { __html: PROTOTYPE_ICONS[name] } });
 }
+function BrandLogo() {
+  return h('span', {
+    className: 'dsc-brand-logo',
+    'aria-hidden': true,
+    dangerouslySetInnerHTML: { __html: BRAND_LOGO_SVG }
+  });
+}
 function useSlotVersion(ctx, names) {
   const axis = names.join('|');
   const subscribe = useCallback(listener => {
@@ -708,7 +715,7 @@ function makeSidebarChrome(ctx, sidebar, archive, archiveFallback, notifications
     },
       h('aside', { ref: sidebarRef, className: 'dsc-sidebar', 'aria-label': '项目与对话' },
         h('div', { className: 'dsc-sidebar__header' },
-          h('div', { className: 'dsc-brand' }, h('img', { className: 'dsc-brand__mark', src: BRAND_MARK, alt: '' }), h('span', { className: 'dsc-brand__wordmark' }, 'deepseek'), h('span', { className: 'dsc-brand__badge' }, 'HARNESS')),
+          h('div', { className: 'dsc-brand' }, h(BrandLogo)),
           h('div', { className: 'dsc-sidebar__header-actions' },
             notifications && h('button', {
               type: 'button', ref: notificationAnchor, className: 'dsc-icon-button dsc-notification-trigger',
@@ -813,10 +820,27 @@ function makeSidebarChrome(ctx, sidebar, archive, archiveFallback, notifications
   };
 }
 
+function isSubagentMainSession(sessions, sessionsService) {
+  const sessionId = currentMainSessionId(sessions);
+  return sessionId !== null && sessionsService.subagentAddress(sessionId) !== undefined;
+}
+
 function makeShellChrome(ctx, sidebar) {
   const Toggle = makeSidebarToggle(ctx);
   return function ShellChrome() {
     const marker = useRef(null);
+    const selectSubagentMain = useCallback(
+      sessions => isSubagentMainSession(sessions, ctx.sessions),
+      [ctx]
+    );
+    const subagentPage = useDerivedSource(ctx.sessions.list, selectSubagentMain, Object.is);
+    useLayoutEffect(() => {
+      const frame = marker.current?.closest('[data-shell-overlay]')?.parentElement;
+      if (!frame) return undefined;
+      if (subagentPage) frame.setAttribute('data-dsc-subagent-page', '');
+      else frame.removeAttribute('data-dsc-subagent-page');
+      return () => frame.removeAttribute('data-dsc-subagent-page');
+    }, [subagentPage]);
     useLayoutEffect(() => {
       // 由公开 overlay/slot 锚点找到它们所属的列，
       // 外壳仅增加插件标记；宽度通过已有布局动作初始化，不改写 grid 或搬移 DOM。

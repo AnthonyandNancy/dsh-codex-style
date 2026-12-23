@@ -1351,6 +1351,8 @@ function createSessionCompletionTracker(ctx) {
 const PROJECT_LIMIT = 5;
 const PROJECT_SESSION_LIMIT = 5;
 const SESSION_PAGE_SIZE = 20;
+const RECENT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const RECENT_TIMER_MAX_DELAY = 0x7fffffff;
 const SEARCH_RECENT_SESSION_LIMIT = 5;
 const SEARCH_RECENT_PROJECT_LIMIT = 2;
 const SEARCH_QUERY_SESSION_LIMIT = 20;
@@ -1358,6 +1360,61 @@ const SEARCH_QUERY_PROJECT_LIMIT = 8;
 
 function sessionUpdatedAt(session) {
   return Number(session.updatedAt) || Date.parse(session.updatedAt) || 0;
+}
+
+function isRecentSession(session, now) {
+  const updatedAt = session?.updatedAtNumber;
+  return Number.isFinite(updatedAt) && updatedAt > 0
+    && now - updatedAt <= RECENT_WINDOW_MS;
+}
+
+function nextRecentExpiry(sessions, now) {
+  let expiry = Infinity;
+  for (const session of sessions) {
+    if (!isRecentSession(session, now)) continue;
+    const expiresAt = session.updatedAtNumber + RECENT_WINDOW_MS + 1;
+    if (expiresAt > now && expiresAt < expiry) expiry = expiresAt;
+  }
+  return expiry;
+}
+
+function useRecentSessions(rows, enabled) {
+  const [now, setNow] = useState(() => Date.now());
+  useLayoutEffect(() => {
+    if (!enabled) return undefined;
+    let timer;
+    const arm = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      const current = Date.now();
+      setNow(current);
+      const expiry = nextRecentExpiry(rows, current);
+      if (Number.isFinite(expiry)) {
+        timer = setTimeout(arm, Math.max(1, Math.min(expiry - current, RECENT_TIMER_MAX_DELAY)));
+      }
+    };
+    const resume = () => {
+      if (document.visibilityState === 'hidden') {
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+        return;
+      }
+      arm();
+    };
+    arm();
+    document.addEventListener('visibilitychange', resume);
+    window.addEventListener('focus', resume);
+    return () => {
+      if (timer !== undefined) clearTimeout(timer);
+      document.removeEventListener('visibilitychange', resume);
+      window.removeEventListener('focus', resume);
+    };
+  }, [rows, enabled]);
+  return useMemo(() => rows.filter(row => isRecentSession(row, now)), [rows, now]);
 }
 
 function searchTimestamp(value) {
@@ -2028,6 +2085,8 @@ function makeWorkspaceTree(ctx, completionStore, archive) {
       if (!onlyArchived && !showArchivedRows && archived.has(s.sessionId)) return false;
       return !searchText || `${s.title || ''} ${memberships.get(s.sessionId)?.[0]?.title || ''}`.toLowerCase().includes(searchText);
     }), [ordered, archived, onlyArchived, showArchivedRows, searchText, memberships]);
+    const recentEnabled = active && recentOpen && !query && !flatGrouping;
+    const recentRows = useRecentSessions(visible, recentEnabled);
     const visibleIds = useMemo(() => new Set(visible.map(session => session.sessionId)), [visible]);
     const projectMembers = useMemo(() => {
       const index = new Map();
@@ -2499,9 +2558,9 @@ function makeWorkspaceTree(ctx, completionStore, archive) {
                   setRecentOpen(value => !value);
                 } }, '最近', h(Icon, { name: 'chevron', size: 12 }))),
               h(ProjectFold, { open: recentOpen }, () => h('div', { className: 'dsc-recent-list' },
-                visible.slice(0, recentLimit).map(s => row(s, active && recentOpen)),
-                visible.length > SESSION_PAGE_SIZE && moreButton('recent', recentLimit >= visible.length,
-                  () => setRecentLimit(limit => limit >= visible.length ? SESSION_PAGE_SIZE : limit + SESSION_PAGE_SIZE)))))),
+                recentRows.slice(0, recentLimit).map(s => row(s, active && recentOpen)),
+                recentRows.length > SESSION_PAGE_SIZE && moreButton('recent', recentLimit >= recentRows.length,
+                  () => setRecentLimit(limit => limit >= recentRows.length ? SESSION_PAGE_SIZE : limit + SESSION_PAGE_SIZE)))))),
         !visible.length && catalog.phase === 'ready' && h('div', { className: 'dsc-empty' }, query ? '没有匹配的对话' : '选择项目，开始新对话'),
         catalog.phase !== 'ready' && h('div', { className: 'dsc-empty', role: 'status' }, '正在加载会话…')),
       threadOpen && h(Popover, { key: menu.key, anchor: menu.anchor, point: menu.point, onClose: closeThreadMenu,
@@ -3085,8 +3144,6 @@ function apply(ctx) {
     return scope.slots.register({ name, priority: Math.min(0, ...priorities) - 1, ...(inject ? { inject } : {}) }, component);
   });
   const components = {
-    'sidebar.brand.mark': () => h('img', { className: 'dsc-brand-mark', src: BRAND_MARK, alt: '' }),
-    'sidebar.brand.name': () => h('span', { className: 'dsc-ui dsc-brand' }, h('strong', null, 'deepseek'), h('small', null, 'HARNESS')),
     'settings.trigger': () => h('span', { className: 'dsc-ui dsc-settings-trigger' }, h(Icon, { name: 'settings', size: 18 }), '设置')
   };
   for (const [name, component] of Object.entries(components)) register(ctx, name, component);

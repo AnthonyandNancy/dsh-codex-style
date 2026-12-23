@@ -9,12 +9,71 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 // Browser layout and effects are checked separately; this fixture owns no host data.
 async function fixture(input) {
   const treeStates = [], settingsStates = [], archiveReaderStates = [];
-  let states = treeStates, cursor = 0, plugin;
+  let states = treeStates, cursor = 0, effectCursor = 0, plugin;
+  const clock = { now: input?.now ?? 604_800_100 };
+  const timers = new Map(); let timerSequence = 0;
+  const setTimeout = (fn, delay = 0) => {
+    const id = ++timerSequence;
+    timers.set(id, { at: clock.now + Math.max(0, Number(delay) || 0), fn });
+    return id;
+  };
+  const clearTimeout = id => { timers.delete(id); };
+  const advance = ms => {
+    const target = clock.now + Math.max(0, Number(ms) || 0);
+    for (let count = 0; count < 10000; count++) {
+      let dueId, due;
+      for (const [id, timer] of timers) if (timer.at <= target && (!due || timer.at < due.at)) { dueId = id; due = timer; }
+      if (!due) { clock.now = target; return; }
+      timers.delete(dueId); clock.now = due.at;
+      due.fn();
+    }
+    throw new Error('fixture timers did not settle');
+  };
+  const RealDate = Date;
+  class FakeDate extends RealDate {
+    constructor(...args) { super(...(args.length ? args : [clock.now])); }
+    static now() { return clock.now; }
+  }
+  const listeners = { window: new Map(), document: new Map() };
+  const addListener = (scope, type, fn) => {
+    const bucket = listeners[scope]; if (!bucket.has(type)) bucket.set(type, new Set());
+    bucket.get(type).add(fn);
+  };
+  const removeListener = (scope, type, fn) => { listeners[scope].get(type)?.delete(fn); };
+  const listenerCount = () => [...listeners.window.values(), ...listeners.document.values()]
+    .reduce((sum, entries) => sum + entries.size, 0);
+  const windowObject = {
+    __ModuleLoader__: { load: definition => {
+      plugin = definition.factory(name => {
+        if (name === 'react') return React;
+        if (name === '@deepseek-ai/dsh-client-store') return { createSnapshotStore: store };
+        if (name === '@deepseek-ai/dsh-client-ui-primitives') return { Switch, ...(input?.archivePrimitives ?? { useModalLayer() {}, Toast() {} }) };
+        return {};
+      });
+    } },
+    addEventListener(type, fn) { addListener('window', type, fn); },
+    removeEventListener(type, fn) { removeListener('window', type, fn); }
+  };
+  const documentObject = input?.document ?? { activeElement: null };
+  documentObject.visibilityState ??= 'visible';
+  documentObject.addEventListener ??= function (type, fn) { addListener('document', type, fn); };
+  documentObject.removeEventListener ??= function (type, fn) { removeListener('document', type, fn); };
+  const effects = new Map();
+  const runEffect = kind => (fn, deps) => {
+    const key = kind + ':' + effectCursor++;
+    const previous = effects.get(key);
+    const same = previous && deps && previous.deps
+      && deps.length === previous.deps.length && deps.every((value, index) => Object.is(value, previous.deps[index]));
+    if (same) return;
+    previous?.cleanup?.();
+    const cleanup = fn();
+    effects.set(key, { deps, cleanup: typeof cleanup === 'function' ? cleanup : undefined });
+  };
   const Switch = 'fixture-native-switch';
   const store = value => {
-    const listeners = new Set();
-    return { getSnapshot: () => value, subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
-      set(next) { value = next; for (const listener of [...listeners]) listener(); } };
+    const listenerSet = new Set();
+    return { getSnapshot: () => value, subscribe(fn) { listenerSet.add(fn); return () => listenerSet.delete(fn); },
+      set(next) { value = next; for (const listener of [...listenerSet]) listener(); } };
   };
   const React = {
     Component: class {}, Fragment: 'fragment',
@@ -22,7 +81,7 @@ async function fixture(input) {
     useState(initial) { const index = cursor++; if (!(index in states)) states[index] = typeof initial === 'function' ? initial() : initial; return [states[index], next => { states[index] = typeof next === 'function' ? next(states[index]) : next; }]; },
     useMemo: fn => fn(), useCallback: fn => fn,
     useRef(current) { const index = cursor++; return states[index] ??= { current }; },
-    useEffect(fn) { fn(); }, useLayoutEffect(fn) { fn(); },
+    useEffect: runEffect('effect'), useLayoutEffect: runEffect('layout'),
     useSyncExternalStore: (_, snapshot) => snapshot(), useId: () => 'fixture'
   };
   const bundle = (await readFile(process.env.DSH_RECENTS_BUNDLE || new URL('../lib/client.js', import.meta.url), 'utf8'))
@@ -35,14 +94,8 @@ async function fixture(input) {
         createSidebarProjectionCache: typeof createSidebarProjectionCache === 'function' ? createSidebarProjectionCache : undefined
       }; return module.exports;
     `);
-  new Script(bundle).runInNewContext({ window: { __ModuleLoader__: { load: definition => {
-    plugin = definition.factory(name => {
-      if (name === 'react') return React;
-      if (name === '@deepseek-ai/dsh-client-store') return { createSnapshotStore: store };
-      if (name === '@deepseek-ai/dsh-client-ui-primitives') return { Switch, ...(input?.archivePrimitives ?? { useModalLayer() {}, Toast() {} }) };
-      return {};
-    });
-  } } }, document: input?.document, __DSH_DIRECTORY_PICKER__: input?.desktop, clearTimeout, setTimeout, console });
+  new Script(bundle).runInNewContext({ window: windowObject, document: documentObject, Date: FakeDate,
+    __DSH_DIRECTORY_PICKER__: input?.desktop, clearTimeout, setTimeout, console });
   const sessions = input?.sessions ?? [
     { id: 'a', title: 'Alpha', updatedAt: 100, retainedBy: { mainView: 1 } },
     { id: 'b', title: 'Beta', updatedAt: 300 },
@@ -138,8 +191,12 @@ async function fixture(input) {
   const archive = createArchiveFlow(ctx, notice);
   const Tree = makeWorkspaceTree(ctx, completions, archive);
   const render = (props = {}) => {
-    states = treeStates; cursor = 0;
+    states = treeStates; cursor = 0; effectCursor = 0;
     return Tree({ onSessionOrder, onActiveOrders, archivedFilter: (props.view ?? view).archivedFilter, ...props });
+  };
+  const unmount = () => {
+    for (const effect of [...effects.values()].reverse()) effect.cleanup?.();
+    effects.clear();
   };
   const renderSettings = () => {
     assert.equal(typeof ArchiveSettingsSection, 'function', 'the archive settings entry is implemented');
@@ -149,7 +206,14 @@ async function fixture(input) {
   return {
     archive, notice, searchWindowProjection, createSidebarProjectionCache,
     catalog, workspaces, opened, status, completions, inserted, sessionInserted,
-    sessionOrders, activeOrders, view, viewActions, archiveWrites, archiveCalls, render,
+    sessionOrders, activeOrders, view, viewActions, archiveWrites, archiveCalls, render, unmount,
+    clock, advance, document: documentObject,
+    timerCount: () => timers.size, listenerCount,
+    setVisibility: state => {
+      documentObject.visibilityState = state;
+      for (const fn of [...(listeners.document.get('visibilitychange') ?? [])]) fn();
+    },
+    focusWindow: () => { for (const fn of [...(listeners.window.get('focus') ?? [])]) fn(); },
     setArchiveError: error => { archiveError = error; },
     renderArchiveSwitch: () => all(renderSettings(), node => node.type === Switch)[0],
     renderArchiveError: () => all(renderSettings(), node => node.type === ErrorLine)[0].props.text,
@@ -520,6 +584,60 @@ test('project collapse leaves recent available and both entries open the same se
   tree = f.render();
   assert.equal(all(tree, n => n.props.className === 'dsc-projects-toggle')[0].props['aria-expanded'], false);
   assert.deepEqual(ids(recent(tree)), ['b', 'p', 'a']);
+});
+
+test('recent keeps the inclusive seven-day boundary and drops expired rows automatically', async () => {
+  const f = await fixture();
+  const snapshot = f.catalog.getSnapshot();
+  f.catalog.set({ ...snapshot, ids: [...snapshot.ids, 'invalid'], byId: {
+    ...snapshot.byId,
+    invalid: { id: 'invalid', title: 'Invalid time', updatedAt: 'not-a-date' }
+  } });
+  let tree = f.render({ active: true });
+  assert.deepEqual(ids(recent(tree)), ['b', 'p', 'a'], 'exactly 168 hours stays; archived, blank, child and invalid timestamps do not');
+  assert.equal(f.timerCount(), 1, 'one timer targets the earliest expiry');
+  assert.equal(f.listenerCount(), 2);
+  f.advance(1);
+  tree = f.render({ active: true });
+  assert.deepEqual(ids(recent(tree)), ['b', 'p'], 'the boundary row disappears without a host update');
+  assert.ok(ids(treeSection(tree, 'pinned')).includes('p'), 'expired pinned rows remain in the pinned section');
+  openProject(tree, 'one');
+  tree = f.render({ active: true });
+  assert.ok(ids(project(tree, 'one')).includes('p'), 'expired pinned rows remain in their project');
+  assert.equal(f.timerCount(), 1, 'the next earliest expiry is already armed');
+  f.advance(700_000_000);
+  assert.deepEqual(ids(recent(f.render({ active: true }))), []);
+  assert.equal(f.timerCount(), 0, 'no timer remains when no visible recent row can expire');
+  f.unmount();
+  assert.equal(f.timerCount(), 0);
+  assert.equal(f.listenerCount(), 0);
+});
+
+test('recent pauses its timer when hidden, resynchronizes on resume, and cleans up on unmount', async () => {
+  const f = await fixture();
+  assert.equal(f.render({ active: false }).props.className, 'dsc-ui dsc-workspaces');
+  assert.equal(f.timerCount(), 0, 'an inactive sidebar owns no timer');
+  assert.equal(f.listenerCount(), 0);
+  f.render({ active: true });
+  assert.equal(f.timerCount(), 1);
+  assert.equal(f.listenerCount(), 2);
+  f.focusWindow();
+  assert.equal(f.timerCount(), 1, 'focus recalibration replaces rather than accumulates timers');
+  f.setVisibility('hidden');
+  assert.equal(f.timerCount(), 0, 'a hidden document releases the expiry timer');
+  f.focusWindow();
+  assert.equal(f.timerCount(), 0, 'focus while hidden does not rearm');
+  f.clock.now += 700_000_000;
+  f.setVisibility('visible');
+  assert.equal(f.timerCount(), 0, 'resume uses the new clock and finds all rows expired');
+  assert.deepEqual(ids(recent(f.render({ active: true }))), []);
+  f.setVisibility('visible');
+  const again = await fixture();
+  again.render({ active: true });
+  assert.equal(again.timerCount(), 1);
+  again.unmount();
+  assert.equal(again.timerCount(), 0, 'unmount clears the timeout');
+  assert.equal(again.listenerCount(), 0, 'unmount removes visibility and focus listeners');
 });
 
 test('recent follows rename, activity, timestamps, archive visibility and removals', async () => {

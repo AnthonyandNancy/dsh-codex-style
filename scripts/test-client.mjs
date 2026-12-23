@@ -5362,7 +5362,8 @@ window.mountArchiveView=id=>{
 window.applyArchiveMode=(id,mode)=>views[id].actions.setArchivedFilter(mode);
 window.archiveSubscribers=()=>[views.first.count(),views.next.count()];
 const withCommandMenus=${withCommandMenus};
-const allSessions=[{id:'ordinary',title:'普通对话',updatedAt:200,cwd:withCommandMenus?'D:/session':undefined},{id:'archived',title:'已归档样本',updatedAt:100}];
+const fixtureNow=Date.now();
+const allSessions=[{id:'ordinary',title:'普通对话',updatedAt:fixtureNow-200,cwd:withCommandMenus?'D:/session':undefined},{id:'archived',title:'已归档样本',updatedAt:fixtureNow-100}];
 const commandCalls=window.floatingCommandCalls={nativeMenuTargets:[],nativeMenuSelections:[],nativeMenuDisposals:[],nativeMenuDetaches:[],nativeMenuOpens:0};
 const commandMenus=withCommandMenus && (${sidebarNativeMenuFixture.toString()})(createSnapshotStore,commandCalls,['session','sessionHeader','directory','workspace']);
 const fixtureWorkspaces=withCommandMenus?[{workspaceId:'floating',title:'浮动项目',path:'D:/project',sessionIds:['ordinary']}]:[];
@@ -5372,9 +5373,11 @@ window.removeFloatingCommandWorkspace=()=>{
   ctx.workspaces.list.set({...ctx.workspaces.list.getSnapshot(),items:[]});
 };
 window.publishOrderFixture=(title,updatedAt)=>{
-  const sessions=Array.from({length:8},(_,i)=>({id:'m'+i,title:'成员 '+i,updatedAt:900-i*50}));
-  sessions[7]={id:'m7',title,updatedAt};
-  sessions.push({id:'archived',title:'已归档样本',updatedAt:825});
+  const recentNow=Date.now();
+  const fresh=value=>recentNow-(1000-value);
+  const sessions=Array.from({length:8},(_,i)=>({id:'m'+i,title:'成员 '+i,updatedAt:fresh(900-i*50)}));
+  sessions[7]={id:'m7',title,updatedAt:fresh(updatedAt)};
+  sessions.push({id:'archived',title:'已归档样本',updatedAt:fresh(825)});
   const ids=sessions.map(s=>s.id);
   ctx.sessions.list.set({phase:'ready',ids,byId:Object.fromEntries(sessions.map(s=>[s.id,s]))});
   const workspaces=ctx.workspaces.list;
@@ -8194,8 +8197,8 @@ const store=value=>{
 const a={workspaceId:'a',title:'项目 A',sessionIds:[]};
 const b={workspaceId:'b',title:'项目 B，带非常长的中文名称'.repeat(4),path:'C:/test/project-b/'+'a-long-path/'.repeat(12),sessionIds:['s1','s2']};
 const catalog=store({phase:'ready',ids:['s1','s2'],byId:{
-  s1:{id:'s1',title:'会话摘要 Alpha',updatedAt:100,retainedBy:{mainView:1}},
-  s2:{id:'s2',title:'会话摘要 Beta',cwd:'C:/test/session-beta',updatedAt:200}
+  s1:{id:'s1',title:'会话摘要 Alpha',updatedAt:Date.now()-100,retainedBy:{mainView:1}},
+  s2:{id:'s2',title:'会话摘要 Beta',cwd:'C:/test/session-beta',updatedAt:Date.now()-200}
 }});
 const calls=window.calls={reveal:[],order:[],delete:[],rename:[],archive:[],unarchive:[],fork:[],pins:[],openSession:[],nativeMenuTargets:[],nativeMenuSelections:[],nativeMenuDisposals:[],nativeMenuDetaches:[],nativeMenuOpens:0,permission:[]};
 const nativeKinds=${JSON.stringify(nativeMenuTargets ?? null)};
@@ -8407,7 +8410,7 @@ test('title measurement stale cleanup cannot remove a replacement entry', async 
   assert.equal(observers[0].targets.size, 0);
 });
 
-test('Windows selected project session title uses weight 550 without stroke', { skip: modelPickerBrowserSkip }, async t => {
+test('Windows selected project session title uses weight 500 without stroke', { skip: modelPickerBrowserSkip }, async t => {
   const { page } = await workspaceOverlayFixture(t);
   const project = '.dsc-project-children > .dsc-thread';
   const recent = '[data-dsc-sidebar-section="recent"] .dsc-thread';
@@ -8450,7 +8453,7 @@ test('Windows selected project session title uses weight 550 without stroke', { 
   await activeRecentBeta.waitFor();
   const active = await readTitle(betaProject);
   assert.equal(active.stroke, 0, 'the Windows selected project title must not have a text stroke');
-  assert.equal(active.weight, '550');
+  assert.equal(active.weight, '500');
   assert.equal(await activeAlpha.count(), 0);
   assert.equal((await readTitle(alphaProject)).stroke, 0);
   assert.equal((await readTitle(activeRecentBeta)).stroke, 0);
@@ -8499,8 +8502,8 @@ test('sidebar titles share one observer and keep idle overflow state', { skip: m
       phase: 'ready',
       ids: ['s1', 's2'],
       byId: {
-        s1: { id: 's1', title, updatedAt: 200, retainedBy: { mainView: 1 } },
-        s2: { id: 's2', title: '会话摘要 Beta', cwd: 'C:/test/session-beta', updatedAt: 100 }
+        s1: { id: 's1', title, updatedAt: Date.now() - 100, retainedBy: { mainView: 1 } },
+        s2: { id: 's2', title: '会话摘要 Beta', cwd: 'C:/test/session-beta', updatedAt: Date.now() - 200 }
       }
     });
     window.overlayFixture.unmountTree();
@@ -8540,8 +8543,8 @@ test('sidebar titles share one observer and keep idle overflow state', { skip: m
     phase: 'ready',
     ids: ['s1', 's2'],
     byId: {
-      s1: { id: 's1', title: '短标题', updatedAt: 200, retainedBy: { mainView: 1 } },
-      s2: { id: 's2', title: '会话摘要 Beta', cwd: 'C:/test/session-beta', updatedAt: 100 }
+      s1: { id: 's1', title: '短标题', updatedAt: Date.now() - 100, retainedBy: { mainView: 1 } },
+      s2: { id: 's2', title: '会话摘要 Beta', cwd: 'C:/test/session-beta', updatedAt: Date.now() - 200 }
     }
   }));
   const shortRow = page.locator('[data-dsc-sidebar-section="recent"] .dsc-thread')
@@ -8613,8 +8616,8 @@ test('sidebar tree resumes with the latest catalog and status snapshots', { skip
     phase: 'ready',
     ids: ['s1', 's2'],
     byId: {
-      s1: { id: 's1', title, updatedAt: 200, retainedBy: { mainView: 1 } },
-      s2: { id: 's2', title: '隐藏期间开始运行的会话', updatedAt: 100 }
+      s1: { id: 's1', title, updatedAt: Date.now() - 100, retainedBy: { mainView: 1 } },
+      s2: { id: 's2', title: '隐藏期间开始运行的会话', updatedAt: Date.now() - 200 }
     }
   }), hiddenTitle);
   await page.evaluate(() => window.overlayFixture.setStatus('s2', { running: true }));
@@ -13823,7 +13826,7 @@ async function sharedStatusSourceBundle(oldInjection = false) {
     'src/style.css', 'assets/tokens.css', 'assets/chrome.css', 'src/host-windows.css', 'assets/icons.json',
   ].map(file => readFile(new URL('../' + file, import.meta.url), 'utf8')));
   const [chrome, pins, notifications, skills, style, tokens, chromeCss, windowsCss, icons] = inputs;
-  const mark = await readFile(new URL('../assets/dsh-mark.png', import.meta.url));
+  const brandLogoSvg = await readFile(new URL('../assets/harness-logo.svg', import.meta.url), 'utf8');
   const css = tokens.replace(':root', 'body[data-dsh-codex-style]') + '\n'
     + chromeCss.replace(/\.(rail[\w-]*|sidebar[\w-]*|brand[\w-]*|new-chat)\b/g, (_, name) => '.dsc-' + name)
     + '\n' + style + '\n' + windowsCss;
@@ -13831,7 +13834,7 @@ async function sharedStatusSourceBundle(oldInjection = false) {
   const bundle = `window.__ModuleLoader__.load({id:${JSON.stringify(id)},factory:function(require){
     const module={exports:{}},exports=module.exports;
     const CSS_TEXT=${JSON.stringify(css)},PROTOTYPE_ICONS=${icons};
-    const BRAND_MARK=${JSON.stringify('data:image/png;base64,' + mark.toString('base64'))};
+    const BRAND_LOGO_SVG=${JSON.stringify(brandLogoSvg)};
     const PLUGIN_PACKAGE=${JSON.stringify(id)},PLUGIN_VERSION='shared-status-fixture';
     ${chrome}\n${pins}\n${source.slice(0, apply)}\n${notifications}\n${skills}
     function apply(ctx){
@@ -14264,4 +14267,88 @@ test('sidebar rows use CSS offscreen skipping while preserving 30px row geometry
   assert.equal(styles.threadHeight, 30);
   assert.ok(styles.threadCount > 0, 'CSS skipping must not unmount rows');
   assert.ok(styles.projectCount > 0, 'project rows must be present for CSS verification');
+});
+
+test('subagent page projection notifies only when the unique main session changes identity', async () => {
+  const exports = await loadClientExports('createDerivedSource: createDerivedSource, isSubagentMainSession: isSubagentMainSession');
+  const listeners = new Set();
+  let snapshot = { ids: ['main', 'child'], byId: {
+    main: { id: 'main', origin: 'main', title: 'Main', retainedBy: { mainView: 1 } },
+    child: { id: 'child', origin: 'subagent', title: 'Child' }
+  } };
+  const source = {
+    getSnapshot: () => snapshot,
+    subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); }
+  };
+  const sessionsService = { subagentAddress: id => id === 'child' ? { childSessionId: id } : undefined };
+  const derived = exports.createDerivedSource(source, state => exports.isSubagentMainSession(state, sessionsService), Object.is);
+  const seen = [];
+  const off = derived.subscribe(() => seen.push(derived.getSnapshot()));
+  assert.equal(derived.getSnapshot(), false, 'an ordinary main session is not scoped as a subagent page');
+  assert.equal(listeners.size, 1);
+  snapshot = { ...snapshot, byId: { ...snapshot.byId, main: { ...snapshot.byId.main, title: 'Renamed', updatedAt: 2 } } };
+  for (const listener of [...listeners]) listener();
+  assert.deepEqual(seen, [], 'unrelated snapshot updates do not notify the shell');
+  snapshot = { ...snapshot, byId: { ...snapshot.byId, main: { ...snapshot.byId.main, retainedBy: { mainView: 0 } }, child: { ...snapshot.byId.child, retainedBy: { mainView: 1 } } } };
+  for (const listener of [...listeners]) listener();
+  assert.deepEqual(seen, [true], 'switching the unique main view to a child notifies once');
+  snapshot = { ...snapshot, byId: { ...snapshot.byId, child: { ...snapshot.byId.child, title: 'Child updated', updatedAt: 3 } } };
+  for (const listener of [...listeners]) listener();
+  assert.deepEqual(seen, [true], 'child updates without an identity change do not notify again');
+  assert.equal(listeners.size, 1, 'the derived source keeps one upstream subscription');
+  snapshot = { ...snapshot, byId: { ...snapshot.byId, child: { ...snapshot.byId.child, retainedBy: { mainView: 0 } }, main: { ...snapshot.byId.main, retainedBy: { mainView: 1 } } } };
+  for (const listener of [...listeners]) listener();
+  assert.deepEqual(seen, [true, false], 'switching back publishes false');
+  off();
+  assert.equal(listeners.size, 0, 'unsubscribing releases the upstream listener');
+});
+
+test('brand and subagent controls compute plugin styles without touching ordinary controls', {
+  skip: !chromium || !browserPath ? 'Playwright/Chromium unavailable' : false,
+}, async t => {
+  const styles = await loadClientExports('CSS_TEXT: CSS_TEXT, HEADER_CSS_TEXT: HEADER_CSS_TEXT, BRAND_LOGO_SVG: BRAND_LOGO_SVG');
+  const browser = await chromium.launch({ executablePath: browserPath, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 980, height: 680 } });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setContent(`<style>body{margin:0} ${styles.CSS_TEXT}\n${styles.HEADER_CSS_TEXT}</style>
+    <body data-dsh-codex-style="test" data-dsh-codex-chrome="test" data-dsc-codex-header data-dsc-color-scheme="dark">
+      <div class="dsc-sidebar"><div class="dsc-sidebar__header"><div class="dsc-brand"><span class="dsc-brand-logo" aria-hidden="true">${styles.BRAND_LOGO_SVG}</span></div><div class="dsc-sidebar__header-actions"><button class="dsc-icon-button">N</button></div></div></div>
+      <div data-dsc-frame data-dsc-subagent-page><header data-dsc-conversation-header>
+        <nav data-dsc-header-navigation>
+          <span><button id="ancestor" data-subagent-action><span>Ancestor</span></button></span>
+          <span data-dsc-header-title><div data-subagent-action><button id="current" aria-haspopup="dialog"><span>Child title</span><svg width="12" height="12"></svg></button></div></span>
+        </nav>
+      </header><div data-composer-seat data-conversation-region="composer">
+        <div data-slot="conversation.composer"><div data-chain-overlay-fallback style="display:none"><div data-composer-card>Normal fallback</div></div>
+        <div id="readonly" role="status"><strong>Read only</strong><span>Reason</span></div></div>
+      </div></div>
+      <div data-subagent-panel role="dialog"><div role="treeitem"><button id="menu-row">Child row</button></div></div>
+    </body>`);
+  const read = () => page.evaluate(() => {
+    const style = selector => getComputedStyle(document.querySelector(selector));
+    const logo = style('.dsc-brand-logo'), svg = style('.dsc-brand-logo > svg');
+    const current = style('#current'), ancestor = style('#ancestor'), readonly = style('#readonly');
+    const menu = style('[data-subagent-panel]'), row = style('#menu-row');
+    return {
+      logoHeight: svg.height, logoWidth: svg.width, logoColor: logo.getPropertyValue('--harness-logo-foreground').trim(),
+      logoChip: logo.getPropertyValue('--harness-logo-chip-text').trim(), images: document.querySelectorAll('.dsc-brand img').length,
+      currentWeight: current.fontWeight, currentColor: current.color, ancestorWeight: ancestor.fontWeight,
+      readonlyBackground: readonly.backgroundColor, readonlyRadius: readonly.borderTopLeftRadius, readonlyBorder: readonly.borderTopWidth,
+      fallbackRadius: style('[data-composer-card]').borderTopLeftRadius,
+      menuBackground: menu.backgroundColor, menuRadius: menu.borderTopLeftRadius, rowRadius: row.borderTopLeftRadius
+    };
+  });
+  assert.deepEqual(await read(), {
+    logoHeight: '24px', logoWidth: '187px', logoColor: '#F9FAFB', logoChip: '#353638', images: 0,
+    currentWeight: '600', currentColor: 'rgb(223, 223, 223)', ancestorWeight: '400',
+    readonlyBackground: 'rgb(38, 38, 38)', readonlyRadius: '16px', readonlyBorder: '1px', fallbackRadius: '0px',
+    menuBackground: 'rgb(45, 45, 45)', menuRadius: '20px', rowRadius: '8px'
+  });
+  await page.evaluate(() => document.body.setAttribute('data-dsc-color-scheme', 'light'));
+  assert.deepEqual(await page.evaluate(() => {
+    const logo = getComputedStyle(document.querySelector('.dsc-brand-logo'));
+    return { current: getComputedStyle(document.querySelector('#current')).color,
+      logoColor: logo.getPropertyValue('--harness-logo-foreground').trim(), logoChip: logo.getPropertyValue('--harness-logo-chip-text').trim() };
+  }), { current: 'rgb(48, 48, 48)', logoColor: '#303030', logoChip: '#fff' });
 });

@@ -4,14 +4,11 @@
 
 ## DeepSeek Harness 品牌图
 
-`assets/dsh-mark.png` 从 DeepSeek Harness 公开源码中的应用图标生成：提取鲸鱼区域、转成白色透明剪影并缩小。它仅用于已安装 DSH 内的宿主品牌识别，不作为本插件的独立官方身份标识。
+`assets/harness-logo.svg` 是需求提供的 DeepSeek Harness 官方内联品牌 SVG，源码中的旧光栅图已移除。它仅用于已安装 DSH 内的宿主品牌识别，不作为本插件的独立官方身份标识。
 
-- 来源：[deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness)。
-- 固定版本：`687f282e8625c6b8d11ff58211a90524be2e4317`。
-- 源文件：`apps/desktop/resources/icon.png`。
-- 源文件 Git blob SHA：`d7b136f2bd8b8f15b632904826629546b23f2ebe`。
+- 项目：[deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness)。
 - 版权：Copyright (c) 2026 DeepSeek。
-- 许可：MIT，完整文本随附于 `licenses/DeepSeek-Harness-LICENSE`；该说明同时适用于编入 `lib/client.js` 的图片副本。
+- 许可：MIT，完整文本随附于 `licenses/DeepSeek-Harness-LICENSE`；该说明同时适用于编入 `lib/client.js` 的 SVG 副本。
 - 品牌使用遵循上游 [品牌素材使用规范](https://github.com/deepseek-ai/deepseek-harness/blob/687f282e8625c6b8d11ff58211a90524be2e4317/BRAND_GUIDELINES.zh.md)。
 
 ## Codex 通知铃铛字形
