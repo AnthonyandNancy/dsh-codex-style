@@ -309,10 +309,10 @@ const WINDOWS_NOTIFICATION_TEXT = Object.freeze({
   other: '等待处理',
 });
 
-function readWindowsSessionTitle(readTitle, session) {
+function readWindowsText(readValue, subject) {
   let value;
   try {
-    value = readTitle?.(session);
+    value = readValue?.(subject);
   } catch {
     return '';
   }
@@ -340,7 +340,7 @@ function createWindowsToastQueue(profileDir, identity, report) {
 
   async function drain() {
     while (canSend() && pending.length) {
-      const { ticket, sessionTitle, kind } = pending.shift();
+      const { ticket, projectName, sessionTitle, kind } = pending.shift();
       if (!current(ticket)) continue;
       const controller = new AbortController();
       active = controller;
@@ -350,10 +350,13 @@ function createWindowsToastQueue(profileDir, identity, report) {
         deadline = setTimeout(() => controller.abort(new DOMException('Windows 通知超时', 'TimeoutError')), 5000);
         temporary = await mkdtemp(join(tmpdir(), 'dsc-toast-'));
         const titlePath = join(temporary, 'title.txt');
+        const projectPath = join(temporary, 'project.txt');
         const bodyPath = join(temporary, 'body.txt');
         const label = WINDOWS_NOTIFICATION_TEXT[kind] ?? WINDOWS_NOTIFICATION_TEXT.other;
-        await writeFile(titlePath, sessionTitle ? label : 'DSH Codex Style', { encoding: 'utf8', flag: 'wx' });
-        await writeFile(bodyPath, sessionTitle || label, { encoding: 'utf8', flag: 'wx' });
+        const hasContext = Boolean(projectName || sessionTitle);
+        await writeFile(titlePath, hasContext ? label : 'DSH Codex Style', { encoding: 'utf8', flag: 'wx' });
+        await writeFile(projectPath, projectName, { encoding: 'utf8', flag: 'wx' });
+        await writeFile(bodyPath, sessionTitle || (projectName ? '' : label), { encoding: 'utf8', flag: 'wx' });
         if (!current(ticket)) continue;
         controller.signal.throwIfAborted();
         const handle = subprocess.spawn({
@@ -361,6 +364,7 @@ function createWindowsToastQueue(profileDir, identity, report) {
             identity.powershell, '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden',
             '-File', fileURLToPath(new URL('./notifications/toast.ps1', import.meta.url)),
             '-DesktopExecutable', identity.desktopExe, '-TitleFile', titlePath, '-BodyFile', bodyPath,
+            '-ProjectFile', projectPath,
           ],
           cwd: profileDir,
           stdio: { stdin: 'ignore', stdout: { maxBytes: 8192 }, stderr: { maxBytes: 8192 } },
@@ -404,9 +408,9 @@ function createWindowsToastQueue(profileDir, identity, report) {
       };
     },
     capture() { return canSend() ? generation : undefined; },
-    enqueue(ticket, sessionTitle, kind) {
+    enqueue(ticket, projectName, sessionTitle, kind) {
       if (!current(ticket) || pending.length >= INBOX_LIMIT) return;
-      pending.push({ ticket, sessionTitle, kind });
+      pending.push({ ticket, projectName, sessionTitle, kind });
       schedule();
     },
     dispose() {
@@ -439,6 +443,7 @@ export function applyNotificationsHost(ctx, { Remote, TypertRemoteService }, {
     ctx.logger?.warn('codex-style: Windows 通知未投递', error?.code ?? error?.name ?? 'unknown');
   });
   let readTitle;
+  let readProjectName;
   if (settingsSupported && typeof config?.notifications?.get === 'function') {
     ctx.inject(['settings'], scope => {
       if (typeof scope.settings.configure !== 'function') return;
@@ -472,7 +477,7 @@ export function applyNotificationsHost(ctx, { Remote, TypertRemoteService }, {
         const provider = scope.sessionProjections;
         if (typeof provider?.snapshot !== 'function' || typeof scope.sessions.get !== 'function') return;
         scope.effect(() => {
-          const read = sessionId => readWindowsSessionTitle(
+          const read = sessionId => readWindowsText(
             session => provider.snapshot(session, ['title'])?.values?.title,
             scope.sessions.get(sessionId),
           );
@@ -482,17 +487,35 @@ export function applyNotificationsHost(ctx, { Remote, TypertRemoteService }, {
           };
         }, 'codex-style: Windows notification session title');
       });
+      ctx.inject(['sessions', 'workspaceRegistry'], scope => {
+        const registry = scope.workspaceRegistry;
+        if (typeof registry?.list !== 'function' || typeof scope.sessions.get !== 'function') return;
+        scope.effect(() => {
+          const read = sessionId => readWindowsText(session => {
+            const cwd = session?.header?.cwd;
+            if (typeof cwd !== 'string' || cwd.length === 0) return '';
+            return registry.list().find(workspace => workspace.path === cwd)?.title;
+          }, scope.sessions.get(sessionId));
+          readProjectName = read;
+          return () => {
+            if (readProjectName === read) readProjectName = undefined;
+          };
+        }, 'codex-style: Windows notification project name');
+      });
     }
   }
   const appendRecord = async record => {
     const ticket = toast?.capture();
     let sessionTitle = '';
+    let projectName = '';
     if (ticket !== undefined) {
       try { sessionTitle = readTitle?.(record.sessionId) ?? ''; }
       catch { sessionTitle = ''; }
+      try { projectName = readProjectName?.(record.sessionId) ?? ''; }
+      catch { projectName = ''; }
     }
     const added = await inbox.append(record);
-    if (added && ticket !== undefined) toast.enqueue(ticket, sessionTitle, record.kind);
+    if (added && ticket !== undefined) toast.enqueue(ticket, projectName, sessionTitle, record.kind);
     return added;
   };
   ctx.effect(() => {
