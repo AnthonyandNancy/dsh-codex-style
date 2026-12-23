@@ -4,7 +4,7 @@
 
 **Goal:** 在不新增常驻状态或监听的前提下，让 Windows 系统通知在会话标题之外显示该会话所属项目的名称，并保持现有投递、去重、降级和生命周期语义。
 
-**Architecture:** 继续使用现有 Host 通知链路。仅在系统通知能够投递时，通过可选的 `workspaceRegistry` 按 `session.header.cwd === workspace.path` 读取一次当前项目显示名；在首次 `await` 前把项目名与会话标题一起捕获进现有有界队列。正文复用现有第二文本槽，按 `项目名 · 会话标题` 组合，不修改 PowerShell 或收件箱协议。
+**Architecture:** 继续使用现有 Host 通知链路。仅在系统通知能够投递时，通过可选的 `workspaceRegistry` 按 `session.header.cwd === workspace.path` 读取一次当前项目显示名；在首次 `await` 前把项目名与会话标题一起捕获进现有有界队列。按用户追加要求，WinRT `ToastGeneric` 使用三个独立文本节点：状态、项目名、会话标题；Host 分别写临时文件，PowerShell 只排列已提供的上下文，入箱协议不变。
 
 **Tech Stack:** Node.js 20+、ES modules、Cordis 可选服务注入、Node `node:test`、现有 Windows PowerShell/WinRT `ToastGeneric` 传输。
 
@@ -12,10 +12,10 @@
 
 - 用户已确认的范围是**系统通知弹窗**增加项目名称；应用内通知收件箱和侧栏不在范围内。
 - 只使用项目显示名 `Workspace.title`；不使用工作目录最后一段、完整路径或会话标题充当项目名，不做路径前缀猜测。
-- 规则已确认：有项目和会话名时正文为 `项目名 · 会话标题`；仅有一项时只显示该项；两者都没有时保持 `DSH Codex Style` / 对应状态文案。首行仍是既有状态文案。
+- 按用户追加的布局要求：有项目和会话名时使用独立文本行，**项目名在上，会话标题在下**；首行仍是既有状态文案。仅项目可用时为状态 + 项目名；仅标题可用时保持状态 + 会话标题；两者都没有时保持 `DSH Codex Style` / 对应状态文案。
 - 保留现有事件筛选、子智能体排除、去重、入箱快照、只增不重放、队列上限 100、超时、generation 失效和卸载清理。
 - 不新增持久字段、收件箱版本、Remote 方法、配置项、依赖、定时器、事件订阅、缓存或插件内项目索引。
-- 不修改已安装 DSH、`app.asar`、`src/notifications/toast.ps1`、`src/notifications.js`、`src/client.js`、`src/host.mjs`、安装清单或版本号。
+- 不修改已安装 DSH、`app.asar`、`src/notifications.js`、`src/client.js`、`src/host.mjs`、安装清单或版本号。PowerShell 仅按 Plan Adjustment 增加第三个文本节点的排列，不改 AUMID、发送身份或通知行为。
 - 不顺手重构现有标题读取器、客户端通知或其它并行任务。当前工作树中其它未提交改动不属于本计划。
 - 执行 Coding 前从已核对的干净基线建立隔离工作树；当前工作树有并行改动，不能在其中直接运行会重写整个客户端产物的 `npm run build`。若实际基线或影响范围变化，先记录 Plan Adjustment 并等待确认。
 - 未经用户明确要求不执行 Git commit、push、安装到日用 profile 或发送真实系统通知。
@@ -32,14 +32,14 @@
 
 ### 不包含的内容
 
-- 不修改系统通知的视觉模板、AUMID、Windows 通知中心行为、点击回跳、音频或勿扰策略。
+- 不改变三行文字之外的系统通知视觉样式、AUMID、Windows 通知中心行为、点击回跳、音频或勿扰策略。
 - 不把项目名加入应用内通知列表、预览、日志、Remote 数据或 `v1.json`。
 - 不新增第三方配置、关闭项目名的开关、英文或其它语言本地化、非 Windows 系统通知。
 - 不修改 DSH Workspace 归属算法，不为历史通知补项目名，不在项目改名时更新或关闭已显示的系统通知。
 
 ### 成功标准
 
-- 项目与会话均有效时，实际交给 PowerShell 的第一个临时文件为对应状态文案，第二个为 `项目名 · 会话标题`，顺序、Unicode 和普通标点保持原义。
+- 项目与会话均有效时，实际交给 PowerShell 的状态、项目名、会话标题为三个独立字符串，并分别写入 `ToastGeneric` 的三个文本节点；项目名在上、会话标题在下，Unicode 和普通标点保持原义。
 - 项目在触发后被重命名，但首个通知仍在写盘或排队时，该通知保留触发时项目名；之后的新通知读取新名称。
 - 仅项目可用时显示状态 + 项目名；仅标题可用时精确保持旧的两槽；两者都不可用时精确保持旧回退。
 - 禁止系统通知、非 Windows、缺少投递能力或事件不满足完成条件时，不读取 Workspace 注册表，也不增加真实系统投递次数。
@@ -487,12 +487,14 @@ enqueue(ticket, projectName, sessionTitle, kind) {
 
 | File | Action | Reason |
 | ---- | ------ | ------ |
-| `docs/plans/2026-12-23-windows-notification-project-name-implementation-plan.md` | Add | 新增正式执行文档，记录自检修订、实际变更追踪、验证结果与执行日志。 |
-| `scripts/test-notifications-host.mjs` | Modify | 将 Host fixture 改为多作用域订阅；新增 4 项项目上下文回归，覆盖全部通知类型、跨项目同名与 fork、快照、独立降级、清洗、读取门禁、晚挂载和精确 `cwd` 匹配。 |
-| `src/notifications-host.mjs` | Modify | 泛化既有文本清洗；可选读取当前 `Workspace.title` 并与会话标题在入箱前快照；扩展内部队列项并在第二槽组合 `项目名 · 会话标题`。 |
+| `docs/plans/2026-12-23-windows-notification-project-name-implementation-plan.md` | Add | 新增正式执行文档，记录自检、实际变更追踪与日志，并追加用户要求的上下两行布局调整。 |
+| `scripts/test-notifications-host.mjs` | Modify | 将 Host fixture 改为多作用域订阅；新增 4 项项目上下文回归及 1 项 PowerShell 三节点排列契约；读取并断言状态、项目、会话三个独立载荷，覆盖全部通知类型、跨项目同名与 fork、快照、独立降级、清洗、读取门禁、晚挂载和精确 `cwd` 匹配。 |
+| `src/notifications-host.mjs` | Modify | 泛化既有文本清洗；可选读取当前 `Workspace.title` 并与会话标题在入箱前快照；分别写状态、项目、会话临时文件并把项目文件传给 PowerShell，不再用分隔符拼接上下文。 |
+| `src/notifications/toast.ps1` | Modify | 仅按用户追加布局增加可选 `ProjectFile` 和三节点 `ToastGeneric`：状态首行，项目第二行，会话第三行；缺失项目时回退会话到第二行，AUMID、发送身份和 WinRT 发送调用不变。 |
 | `lib/notifications-host.js` | Modify | 由 `npm run build` 从更新后的通知 Host 生成，验证与源文件逐字一致。 |
+| `lib/notifications/toast.ps1` | Modify | 由 `npm run build` 复制更新后的 PowerShell 脚本，验证与源文件逐字一致。 |
 
-实际仅修改以上文件。未新增产品源码文件，未修改 PowerShell、客户端、构建/安装脚本、配置、包版本或锁文件；当前并行改动留在主工作树，未带入本隔离工作树。
+实际仅修改以上文件。未新增产品源码文件，未修改客户端、构建/安装脚本、配置、包版本或锁文件；当前并行改动留在主工作树，未带入本隔离工作树。
 
 ---
 
@@ -500,7 +502,7 @@ enqueue(ticket, projectName, sessionTitle, kind) {
 
 ### 主流程验证
 
-- [x] 项目 A 的会话成功完成：系统队列实际写出首槽 `会话已完成`，第二槽 `项目A · 会话标题`；名称来自用户可编辑的 Workspace 标题，不来自目录名。
+- [x] 项目 A 的会话成功完成：Host 分别写出状态 `会话已完成`、项目 `项目A`、会话 `会话标题`，PowerShell 的三节点契约将它们依次放入三个独立文本节点；名称来自用户可编辑的 Workspace 标题，不来自目录名。
 - [x] 审批、提问、计划待审、其他等待状态均通过现有 `recordInteraction` 路径显示对应项目名与会话标题，首槽仍为各自状态文案。
 - [x] 两个不同项目下同名会话，正文能区分项目；同一会话后续新通知使用最新已提交会话标题与项目标题。
 
@@ -515,7 +517,7 @@ enqueue(ticket, projectName, sessionTitle, kind) {
 
 - [x] 注册表未挂载或卸载、`list()`/实体 getter 抛错、会话不存在、无 `header.cwd`、没有路径匹配：只省略项目，不阻止标题 Toast、入箱或后续事件。
 - [x] 项目名可用但会话标题为 `null`、未定义、非字符串、空白或读取抛错：仍发送状态 + 项目名，不退成无信息的品牌回退。
-- [x] 两者均不可用：精确回退 `DSH Codex Style` / 对应状态文案。项目名中的 XML 非法码点、孤立代理项被清除，中文、emoji、`& < >` 原义写入，由现有 PowerShell 文本节点处理，不拼 XML。
+- [x] 两者均不可用：精确回退 `DSH Codex Style` / 对应状态文案。项目名中的 XML 非法码点、孤立代理项被清除，中文、emoji、`& < >` 原义写入；PowerShell 用 XML DOM 文本节点处理，不拼字符串 XML。仅项目可用时写状态、项目两行，仅标题可用时写状态、会话两行。
 - [x] 系统通知关闭、非 Windows、缺少 `subprocess`/设置能力、失败或取消的 `turn/end`、子代理：不读取 Workspace 注册表，不产生系统投递。正常合格事件每次捕获阶段最多调用一次 `list()`；待处理重试沿用既有入箱前捕获时点。
 
 ### Test
@@ -527,7 +529,7 @@ enqueue(ticket, projectName, sessionTitle, kind) {
 ### Build
 
 - [x] 在确认无并行产物需要保护的隔离工作树执行 `npm run build`，预期退出 0；随后重新运行通知测试，避免只验证旧生成物。
-- [x] 核对生成 Host 与源文件字节一致、PowerShell 分发副本与基线一致、包清单仍包含两份通知产物且不含源码/测试副本。
+- [x] 核对生成 Host 与源文件字节一致、PowerShell 源与分发副本字节一致、包清单仍包含两份通知产物且不含源码/测试副本。
 
 ### Lint
 
@@ -539,7 +541,7 @@ enqueue(ticket, projectName, sessionTitle, kind) {
 
 ### 实机验收（用户执行或另行明确授权）
 
-- [ ] 自动化只覆盖 Host 写出的 UTF-8 文件和调用契约，不执行真实通知。获批安装到目标 Windows DSH 后，完成两个项目下的具名会话并触发一个待处理，查看系统横幅或通知中心：状态为首行，正文同时包含项目名与会话标题；另看长名称/系统勿扰状态，记录实际可见结果，不把系统截断归为插件丢数据。
+- [ ] 自动化覆盖 Host 写出的三个独立 UTF-8 文件及 PowerShell 三节点排列契约，不执行真实通知。获批安装到目标 Windows DSH 后，完成两个项目下的具名会话并触发一个待处理，查看系统横幅或通知中心：状态为首行，项目名在上、会话标题在下，各占独立行；仅项目或仅标题的情况不出现错位或多余占位行。另看长名称/系统勿扰状态，记录实际可见结果，不把系统截断归为插件丢数据。
 
 ---
 
@@ -571,6 +573,32 @@ enqueue(ticket, projectName, sessionTitle, kind) {
 3. **确认实现切口与正式需求一致。** 保留正文第二槽的方案，保持 PowerShell 和持久协议不变；没有把应用内收件箱、目录名兜底、缓存或新配置混入执行范围。
 
 结论：在以上修正落入 Step 1 后，计划覆盖已确认需求，当前无需要变更产品影响范围的 Plan Adjustment。
+
+---
+
+## Plan Adjustment
+
+### 原计划
+
+首轮 Coding 为保持 PowerShell 不变，把项目名与会话标题用 ` · ` 合并到同一个正文文本节点，系统通知只有状态和正文两槽。原计划明确不修改 `src/notifications/toast.ps1` 或 `lib/notifications/toast.ps1`。
+
+### 新发现（用户追加要求）
+
+用户在首轮完成后明确要求：**项目名在上，会话标题在下**。同一个文本节点中的分隔符或换行不能可靠表达 Windows Toast 的独立行；`ToastGeneric` 本身支持最多三个文本元素，因此应分别输出状态、项目、会话三个文本节点。
+
+### 为什么需要调整
+
+- 仅把 Host 的分隔符改成换行仍依赖系统对单节点换行的处理，无法保证上下两行；独立节点才能表达明确的三行层级并分别由系统截断长项目名或长会话标题。
+- Host 需要把项目和会话写为独立文件，PowerShell 需要读取可选项目文件并调整三节点布局；其安装路径、AUMID 查找、Win32 发送入口与异常行为均可保持原样。
+- 首轮“不修改 PowerShell”的最小范围被新的呈现要求替代；不涉及客户端、收件箱、Remote、设置或依赖。
+
+### 调整范围
+
+- `src/notifications-host.mjs`：不再拼 ` · `；写独立的 `project.txt`，正文文件只承载会话标题（项目存在而标题缺失时为空）；继续在入箱前捕获并清洗，新增 `-ProjectFile` 参数，保留原参数及超时清理。
+- `src/notifications/toast.ps1`、`lib/notifications/toast.ps1`：保留原参数并增加可选 `ProjectFile`；使用三节点 `ToastGeneric`。项目存在时写第二节点项目、第三节点会话；项目缺失时把会话放第二节点；无项目无标题时仍用原回退文案，不留下中间空行。
+- `scripts/test-notifications-host.mjs`：读取状态、项目、会话三个文件；断言两者都有、仅项目、仅标题、都缺失及全部通知类型；增加 PowerShell 三节点与项目在上、会话在下的源码契约回归。
+- `lib/notifications-host.js`：由构建重新生成，与 Host 源同步。
+- 未新增其它文件；计划内原定的客户端和协议不改结论保持。
 
 ---
 
@@ -674,3 +702,34 @@ Verification:
 - 最终完整 `npm test`：退出 0，742 tests / 480 pass / 0 fail / 262 skipped。跳过原因为未设置 `DSH_ASAR`（227+3+3+1 项）、未提供 Playwright 安装（28 项）；未把跳过项计为通过。
 - `git diff --check HEAD`：无输出；人工复核 diff 仅计划内测试、Host 源码和生成物。计划文档为本任务新增未跟踪文件。
 - 未执行：安装插件、打开日用 DSH、发送真实系统通知或核对 Windows 实际横幅/通知中心版式；这些仍需用户实机验收。
+
+### Presentation Adjustment Completed
+
+Modified:
+
+- `scripts/test-notifications-host.mjs`
+- `src/notifications-host.mjs`
+- `src/notifications/toast.ps1`
+- `lib/notifications-host.js`
+- `lib/notifications/toast.ps1`
+- `docs/plans/2026-12-23-windows-notification-project-name-implementation-plan.md`
+
+Changes:
+
+- 测试先改为读取状态、项目、会话三个独立临时文件，并新增 PowerShell 三文本节点且项目节点在会话节点之前的静态契约。
+- Host 不再用分隔符拼接名称：写独立 `project.txt`，正文文件只放会话标题（项目存在而标题缺失时为空），向脚本追加 `-ProjectFile`；仍保留原参数顺序、临时目录清理、超时与队列。
+- PowerShell 模板由两节点改为三节点，保留可选 `ProjectFile` 以兼容旧 Host。两者均有值时依次填状态、项目、会话；仅项目时只填前两行并移除空的第三节点；仅标题时状态填首行、会话填第二行并移除空的第三节点；均无值时沿用原品牌/状态回退且不留空节点。Host、脚本和生成副本同步更新。
+- 执行计划按用户追加要求更新为上下两行，并记录本 Plan Adjustment。
+
+Reason:
+
+- 用户明确要求项目名在上、会话标题在下。Windows 原生三文本节点让两者各自成行，避免依赖单节点换行或使用不表达层级的同线分隔符。
+
+Verification:
+
+- 实现调整前运行 `node --test scripts/test-notifications-host.mjs`：29 tests / 24 pass / 5 fail；4 项项目载荷测试因项目仍混在正文而未进入独立项目节点失败，PowerShell 三节点契约因仍为两节点失败，属预期 Red。
+- 调整 Host 与 PowerShell 后运行 `node --check src/notifications-host.mjs`、PowerShell 只读 AST 语法解析：均成功。`node --test scripts/test-notifications-host.mjs`：29 tests / 29 pass / 0 fail / 0 skipped。
+- 为不依赖 Windows 对尾部空节点的隐式处理，又先增加“未同时提供项目与会话时移除未使用第三节点”的契约断言并确认它失败，再补上条件移除。重建后运行 `node --test scripts/test-notifications-host.mjs`：29 pass / 0 fail / 0 skipped；PowerShell 源和生成副本分别经过只读 AST 语法解析成功。
+- 最终 `src/notifications-host.mjs` 与 `lib/notifications-host.js` SHA-256 均为 `a053bda58826bf6a17631df154ec91bd45a6bc776d8849ae7e2b54569c0535c2`；`src/notifications/toast.ps1` 与 `lib/notifications/toast.ps1` 均为 `8b8786970e7e2d9b0c0414a266314905d91b54a5407a5784951fec313792687e`，均与源码一致。`node --check lib/notifications-host.js` 与 `git diff --check HEAD` 均通过。
+- 最终完整 `npm test`：退出 0，743 tests / 481 pass / 0 fail / 262 skipped。跳过项为未配置的宿主 ASAR/Playwright 环境；未把跳过项计为通过。
+- 自动化验证了三文件载荷、PowerShell 节点排列代码及未使用第三节点移除契约；没有执行 WinRT `Show` 或真实系统通知，最终横幅/通知中心外观仍待用户实机验收。上一条 `Step 3 Completed` 中旧的两槽哈希、28 项测试与 dot 分隔符记录是追加调整前的历史结果，由本节最终结果取代。
