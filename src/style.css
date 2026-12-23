@@ -73,9 +73,10 @@ body[data-dsh-codex-style][data-dsc-color-scheme="dark"] [data-changes-hover-pre
   background-color: var(--cx-popover-fill);
 }
 /* Todo owns its surface; Goal and Queue keep their existing dock tokens. */
-body[data-dsh-codex-style] .dsc-todo-dock { display: flex; justify-content: center; min-width: 0; padding: 0 0 4px; animation: dsc-todo-enter 150ms ease-out both; }
-body[data-dsh-codex-style] [data-dsc-todo-trigger] { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; margin: -6px 0; padding: 6px 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; color: var(--cx-text-2); font: 13px/20px var(--cx-font-sans); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; }
-body[data-dsh-codex-style] [data-dsc-todo-trigger]:hover { background: transparent; color: var(--cx-text); }
+body[data-dsh-codex-style] .dsc-todo-dock { --dsc-todo-trigger-border: rgba(255, 255, 255, .08); --dsc-todo-trigger-text: var(--cx-text-2); display: flex; justify-content: center; min-width: 0; padding: 0 0 4px; animation: dsc-todo-enter 150ms ease-out both; }
+body[data-dsh-codex-style][data-dsc-color-scheme="light"] .dsc-todo-dock { --dsc-todo-trigger-border: #efefef; --dsc-todo-trigger-text: #5d5d5d; }
+body[data-dsh-codex-style] [data-dsc-todo-trigger] { box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; margin: 0; padding: 8px 12px; border: 1px solid var(--dsc-todo-trigger-border); border-radius: var(--cx-radius-full); background: var(--cx-surface); box-shadow: none; color: var(--dsc-todo-trigger-text); font: 13px/20px var(--cx-font-sans); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; }
+body[data-dsh-codex-style] [data-dsc-todo-trigger]:hover { background: var(--cx-surface); color: var(--cx-text); }
 .dsc-todo-ring { width: 12px; height: 12px; flex: none; color: #0285ff; }
 .dsc-todo-ring-track { opacity: .16; }
 .dsc-todo-ring-fill { transition: stroke-dashoffset 120ms ease-out; }
