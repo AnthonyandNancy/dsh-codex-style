@@ -249,7 +249,7 @@ test('subagent-only switcher, catalog, and read-only composer are themed through
   assert.doesNotMatch(section, /:has\(|!important|_[A-Za-z0-9]+_(?:row|frame|menu)/);
   assert.match(section, /\[data-subagent-panel\]\s*\{[^}]*background:\s*var\(--cx-popover-fill\)[^}]*box-shadow:\s*var\(--cx-elevation-menu\)/);
   assert.match(section, /\[data-subagent-panel\]\s+\[role="treeitem"\]/);
-  assert.match(section, /\[data-dsc-frame\]\[data-dsc-subagent-page\]\s+\[data-composer-seat\]\[data-conversation-region="composer"\]\s*>\s*\[data-slot="conversation\.composer"\]\s*>\s*\[role="status"\]\s*\{[^}]*background:\s*var\(--cx-dock-surface\)[^}]*box-shadow:\s*none/);
+  assert.match(section, /\[data-dsc-frame\]\[data-dsc-subagent-page\][\s\S]*\[data-conversation-content\]\[data-conversation-variant="main"\][\s\S]*\[data-conversation-scroll\]:not\([^)]*\)[\s\S]*\[data-slot="conversation\.composer"\]\[data-plugin="@deepseek-ai\/dsh-client-ui-subagent"\][\s\S]*\[role="status"\]\s*\{[^}]*background:\s*var\(--cx-dock-surface\)[^}]*box-shadow:\s*none/);
   assert.match(section, />\s*\[role="status"\]\s*>\s*strong\s*\{[^}]*color:\s*var\(--cx-text\)[^}]*font-weight:\s*500/);
   assert.match(header, /\[data-dsc-header-navigation\]\s+\[data-subagent-action\]\s*>\s*button\s*\{[^}]*border-radius:\s*var\(--cx-radius-md\)/);
   assert.match(header, /\[data-dsc-header-title\]\s+\[data-subagent-action\]\s*>\s*button\s*\{[^}]*color:\s*#dfdfdf[^}]*font-weight:\s*600/);

@@ -1162,9 +1162,15 @@ function workspacePathRank(workspace, cwd) {
   return path.length;
 }
 function currentMainSessionId(sessions) {
-  const ids = Array.isArray(sessions?.ids) ? sessions.ids : [];
-  const active = ids.filter(id => ((sessions.byId?.[id]?.retainedBy?.mainView ?? 0) > 0));
-  return active.length === 1 ? active[0] : null;
+  const byId = sessions?.byId;
+  if (!byId) return null;
+  let active = null;
+  for (const id in byId) {
+    if (!Object.hasOwn(byId, id) || !((byId[id]?.retainedBy?.mainView ?? 0) > 0)) continue;
+    if (active !== null) return null;
+    active = id;
+  }
+  return active;
 }
 function pickSessionWorkspace(sessions, workspaces) {
   const sessionId = currentMainSessionId(sessions);

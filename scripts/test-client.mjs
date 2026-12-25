@@ -13954,13 +13954,14 @@ async function bootSharedStatusNativeHost() {
   };
 }
 
-async function sharedStatusNativeBrowser(t, { oldInjection = false } = {}) {
+async function sharedStatusNativeBrowser(t, { oldInjection = false, subagentPage = false } = {}) {
   const packages = [
     'dsh-client-ui-session', 'dsh-client-ui-session-status', 'dsh-api-session-controller',
     'dsh-api-workspace-controller', 'dsh-client-ui-workspace', 'dsh-client-ui-layout',
     'dsh-client-ui-sidebar', 'dsh-client-shortcuts', 'dsh-client-locale', 'dsh-client-ui-theme',
     'dsh-api-gateway', 'dsh-api-remotes', 'dsh-api-remote-access', 'dsh-client-connection',
     'dsh-typert-registry', 'dsh-client-ui-settings', 'dsh-client-ui-context-menu', 'dsh-client-ui-plugin-manager',
+    ...(subagentPage ? ['dsh-client-ui-conversation', 'dsh-client-ui-subagent'] : []),
   ].map(name => '@deepseek-ai/' + name);
   const host = createDsh03Host(asarPath, {
     packages,
@@ -13968,6 +13969,7 @@ async function sharedStatusNativeBrowser(t, { oldInjection = false } = {}) {
       '@deepseek-ai/dsh-api-session-controller': 'ClientSessions',
       '@deepseek-ai/dsh-client-ui-session': 'UiSession',
       '@deepseek-ai/dsh-client-ui-session-status': 'UiSessionStatus',
+      ...(subagentPage ? { '@deepseek-ai/dsh-client-ui-conversation': 'ConversationContent,en,zh' } : {}),
     },
   });
   let browser, routes, page;
@@ -14027,6 +14029,193 @@ async function sharedStatusNativeBrowser(t, { oldInjection = false } = {}) {
   }, plugin.id);
   return { page, errors, pluginId: plugin.id };
 }
+
+// Worker-local assembly: native stores/retention, renderer, Slot owner,
+// ConversationContent and subagent plugin; transcript/input values are fixtures.
+async function bootSubagentPageIntegration() {
+  const host = window.__dsh03SharedHost, { ctx } = host;
+  window.subagentSlotErrors = [];
+  ctx.slots.onEntryError((slot, entry, error, info) => window.subagentSlotErrors.push({
+    slot, module: entry.module, message: error.message, abdicated: info.abdicated
+  }));
+  const M = window.fixtureModules, R = M.react, h = R.createElement;
+  const { createSnapshotStore: source } = M['@deepseek-ai/dsh-client-store'];
+  const C = M['@deepseek-ai/dsh-client-ui-conversation'].fixture;
+  const absent = source(undefined), input = source({ phase: 'plain', text: '', attachmentIds: [] });
+  const ids = ['fixture-parent', 'fixture-child-a', 'fixture-child-b'];
+  ctx.sessions.manager.handleSessionAdded({ sessionId: ids[0], title: 'Fixture parent',
+    cwd: 'D:/fixture', blank: false, running: false, updatedAt: 1 });
+  const holds = [];
+  let main;
+  const ordinary = ctx.sessions.retain(ids[0], { source: 'fixture-ordinary', connection: false });
+  holds.push(ordinary);
+  const select = id => {
+    const target = id === ids[0] ? id : {
+      parentSessionId: ids[0], childSessionId: id,
+      mode: id === ids[1] ? 'unknown' : 'one-shot'
+    };
+    const next = ctx.sessions.retain(target, { source: 'mainView', connection: false });
+    main?.release();
+    main = next;
+    ctx.sessions.projectList();
+  };
+  // Keep native child bindings without adding them to the host summary order.
+  for (const id of ids.slice(1)) holds.push(ctx.sessions.retain({
+    parentSessionId: ids[0], childSessionId: id, mode: id === ids[1] ? 'unknown' : 'one-shot'
+  }, { source: 'fixture', connection: false }));
+  select(ids[0]);
+  const sessionAdapter = { current: ctx.uiSession.current,
+    bindingSource: reference => ctx.uiSession.bindingSource(reference),
+    renderArea: (_binding, props) => props.children };
+  ctx.slots.installScope('session-maybe', sessionAdapter);
+  ctx.uiSession.provide({ hooks: ['input'], resolve: () => ({ hooks: { input } }) });
+  ctx.locale.register('conversation', { en: C.en, zh: C.zh });
+  const ContentProps = R.createContext(null);
+  const list = { kind: 'list', scope: 'session' }, single = { kind: 'single', scope: 'session' };
+  const contentDefinition = { scope: 'session-maybe', locale: 'conversation',
+    children: {
+      'conversation.session': single, 'conversation.composer': { kind: 'chain', scope: 'session' },
+      'conversation.composer.bar': { kind: 'single', scope: 'session-maybe' },
+      'conversation.input.dock': list, 'conversation.hero.frame': { kind: 'hoc', scope: 'root' },
+      'conversation.hero.workspace': { kind: 'single', scope: 'root' },
+      'conversation.hero.agentPreset': { kind: 'single', scope: 'session-maybe' },
+      'conversation.hero.options': list
+    }, slots: { views: { scope: 'session' }, widthControls: { scope: 'root' } },
+    inject: () => ({ hooks: { composerBlock: absent } })
+  };
+  ctx.slots.registerFactory({ ...contentDefinition, name: 'conversation.content' }, function Content(props) {
+    return h(ContentProps.Provider, { value: props }, h(C.ConversationContent, props));
+  });
+  const Level = R.createContext(0);
+  ctx.slots.register({ name: 'conversation.session' }, function Transcript({ renderFactorySlot }) {
+    const level = R.useContext(Level);
+    const contentProps = R.useContext(ContentProps);
+    return h('article', { 'data-fixture-transcript': '', style: { minHeight: 100 } },
+      'Fixture transcript', level === 0 && h(Level.Provider, { value: 1 },
+        h('section', { 'data-fixture-nested': '', style: { height: 200 } },
+          h(C.ConversationContent, { ...contentProps, phase: 'active', variant: 'embedded', hero: false }))));
+  });
+  ctx.slots.register({ name: 'conversation.composer.bar' }, () => h('div', { 'data-composer-card': '' },
+    h('textarea', { 'aria-label': 'Fixture draft', defaultValue: 'Preserved fixture draft' })));
+  // Owner metadata comes from this plugin's real chain registration, not the DOM fixture.
+  await ctx.plugin({ name: 'fixture-foreign-status', inject: ['slots'], apply(scope) {
+    scope.slots.inject('conversation.composer', () => scope.slots.register({
+      name: 'conversation.composer', priority: 10, select: owner => owner.session?.subagent == null ? {} : null
+    }, () => h('div', { role: 'status', 'data-fixture-foreign': '' }, 'Unrelated fixture status')));
+  } }).await();
+  if (ctx.get('sidebarRight') === undefined) ctx.reflect.provide('sidebarRight', { openResource() {} });
+  window.subagentStatusEntry = await host.native('dsh-client-ui-session-status');
+  await window.__dsh03SharedScope.await();
+  await host.native('dsh-client-ui-subagent');
+  ctx.slots.register({ name: 'conversation.hero.frame', id: 'fixture:hero-wrapper' }, ({ children }) =>
+    h('div', { 'data-fixture-hero-wrapper': '', style: { display: 'contents' } }, children));
+  ctx.slots.register({ name: 'main', key: 'conversation',
+    children: { 'fixture.foreign': { kind: 'single', scope: 'session' } }
+  }, function FixtureMain({ renderFactorySlot, SessionProvider }) {
+    return h('div', { style: { height: '100%', display: 'flex' } },
+      h('section', { 'data-fixture-main': '', style: { width: '65%', display: 'flex', flexDirection: 'column' } },
+        renderFactorySlot('conversation.content', { phase: 'active', variant: 'main', hero: false })),
+      h(Level.Provider, { value: 1 }, h('aside', { 'data-fixture-sibling': '', style: { width: '35%' } },
+        renderFactorySlot('conversation.content', { phase: 'active', variant: 'embedded', hero: false }))),
+      h('aside', { 'data-fixture-ordinary': '', style: { width: 200 } },
+        h(SessionProvider, { session: ordinary }, h(Level.Provider, { value: 1 },
+          renderFactorySlot('conversation.content', { phase: 'active', variant: 'embedded', hero: false })) )));
+  });
+  const unmount = ctx.uiRenderer.mount(document.getElementById('fixture'));
+  window.subagentPageFixture = {
+    select, ids, snapshot: () => ctx.sessions.list.getSnapshot(),
+    async unload() {
+      unmount();
+      await window.__dsh03SharedEntry.fiber.dispose();
+      main?.release(); for (const hold of holds) hold.release();
+    }
+  };
+}
+
+test('subagent real page scopes read-only composer to its main content and native owner', {
+  skip: modelPickerBrowserSkip,
+}, async t => {
+  const { page, errors } = await sharedStatusNativeBrowser(t, { subagentPage: true });
+  assert.equal(await page.locator('[data-dsc-subagent-page]').count(), 0, 'no prewritten identity marker');
+  await page.evaluate(bootSubagentPageIntegration);
+  try { await page.locator('[data-dsc-frame]').waitFor({ state: 'attached', timeout: 3000 }); }
+  catch (error) {
+    throw new Error(JSON.stringify(await page.evaluate(() => ({
+      slots: subagentSlotErrors, html: document.getElementById('fixture').innerHTML.slice(0, 8000),
+      scope: window.__dsh03SharedScope.state,
+      scopeErrors: window.__dsh03SharedScope.getErrors?.().map(String),
+      statusState: window.subagentStatusEntry?.fiber.state,
+      statusErrors: window.subagentStatusEntry?.fiber.getErrors?.().map(String),
+      calls: window.__dsh03SharedHost.calls,
+      deps: Object.fromEntries(['sessions', 'uiSession', 'uiSession.sessionStatus', 'workspaces', 'uiWorkspace', 'layout', 'shortcuts', 'remote', 'locale', 'pluginNavigation', 'modules'].map(key => [key, typeof window.__dsh03SharedHost.ctx.get(key)])),
+      shell: window.__dsh03SharedHost.ctx.slots.entries('shell.overlay').map(e => ({ module: e.module, id: e.options.id }))
+    }))) + errors.join(' | '), { cause: error });
+  }
+  await page.locator('[data-fixture-main] [data-fixture-foreign]').first().waitFor();
+  assert.equal(await page.locator('[data-dsc-subagent-page]').count(), 0);
+  const owned = '[data-slot="conversation.composer"][data-plugin="@deepseek-ai/dsh-client-ui-subagent"] > [role="status"]';
+  const boundary = '[data-dsc-frame][data-dsc-subagent-page] [data-conversation-content][data-conversation-variant="main"] '
+    + '[data-conversation-scroll]:not([data-conversation-content] [data-conversation-content] *) '
+    + '> [data-composer-seat][data-conversation-region="composer"] '
+    + '> [data-slot="conversation.composer"][data-plugin="@deepseek-ai/dsh-client-ui-subagent"] > [role="status"]';
+  const samples = () => page.locator(owned).evaluateAll((nodes, boundary) => nodes.map(node => {
+    const content = node.closest('[data-conversation-content]'), seat = node.parentElement.parentElement;
+    const s = getComputedStyle(node);
+    return { variant: content.dataset.conversationVariant,
+      nested: !!content.closest('[data-fixture-nested]'), owner: node.parentElement.dataset.plugin,
+      directSeat: seat.hasAttribute('data-composer-seat'),
+      closestScroll: seat.parentElement.matches('[data-conversation-scroll]') && seat.parentElement.closest('[data-conversation-content]') === content,
+      hero: !!seat.closest('[data-fixture-hero-wrapper]'), matches: node.matches(boundary),
+      background: s.backgroundColor, radius: s.borderTopLeftRadius, border: s.borderTopWidth,
+      shadow: s.boxShadow, strongWeight: getComputedStyle(node.querySelector('strong')).fontWeight };
+  }), boundary);
+  const themes = [];
+  for (const theme of ['dark', 'light']) {
+    await page.evaluate(theme => document.body.setAttribute('data-dsc-color-scheme', theme), theme);
+    for (const index of [1, 2]) {
+      const id = await page.evaluate(index => subagentPageFixture.ids[index], index);
+      await page.evaluate(id => subagentPageFixture.select(id), id);
+      await page.locator('[data-dsc-frame][data-dsc-subagent-page]').waitFor();
+      await page.waitForFunction(id => document.querySelector('[data-conversation-variant="main"]')?.dataset.conversationSession === id, id);
+      await page.locator('[data-fixture-main]').locator(owned).first().waitFor();
+      const state = await page.evaluate(() => subagentPageFixture.snapshot());
+      assert.equal(state.ids.includes(id), false, 'the active child really is byId-only');
+      assert.equal(state.byId[id].retainedBy.mainView, 1);
+      const foreign = await page.locator('[data-fixture-ordinary] [data-fixture-foreign]').evaluate(node => ({
+        owner: node.parentElement.dataset.plugin, radius: getComputedStyle(node).borderTopLeftRadius,
+        fallback: getComputedStyle(node.previousElementSibling).display
+      }));
+      themes.push({ theme, index, samples: await samples(), foreign });
+    }
+    await page.evaluate(() => subagentPageFixture.select(subagentPageFixture.ids[0]));
+    await page.waitForFunction(() => !document.querySelector('[data-dsc-subagent-page]'));
+    assert.equal(await page.locator('[data-fixture-main] textarea').first().inputValue(), 'Preserved fixture draft');
+  }
+  await page.evaluate(() => subagentPageFixture.unload());
+  await page.waitForFunction(() => !document.querySelector('[data-dsc-frame], [data-dsc-subagent-page]')
+    && !document.body.hasAttribute('data-dsh-codex-chrome'));
+  t.diagnostic(JSON.stringify({ driver: 'native retention fixture, not live user clicks', themes, errors }));
+  assert.deepEqual(errors, [], 'native assembly must not fail before the regression assertion');
+  for (const { theme, samples: values, foreign } of themes) {
+    assert.equal(values.length, 3);
+    assert.ok(values.every(item => item.directSeat && item.closestScroll && item.hero));
+    assert.ok(values.some(item => item.variant === 'embedded' && item.nested));
+    assert.ok(values.some(item => item.variant === 'embedded' && !item.nested));
+    const main = values.find(item => item.variant === 'main');
+    assert.equal(main.matches, true, 'the boundary tolerates the real hero HOC');
+    assert.equal(main.radius, '16px');
+    assert.equal(main.background, theme === 'dark' ? 'rgb(38, 38, 38)' : 'rgb(250, 250, 250)');
+    assert.equal(main.shadow, 'none');
+    assert.equal(main.strongWeight, '500');
+    assert.notEqual(foreign.owner, '@deepseek-ai/dsh-client-ui-subagent');
+    assert.equal(foreign.fallback, 'none');
+    assert.notEqual(foreign.radius, '16px', 'foreign owner must not receive the subagent skin');
+    const embedded = values.filter(item => item.variant === 'embedded');
+    assert.ok(embedded.every(item => !item.matches && item.background !== main.background
+      && item.strongWeight !== main.strongWeight),
+    'subagent page surface and typography must not leak into real embedded ConversationContent');
+  }
+});
 
 test('DSH 0.3 native shared status scope activates after late availability and disposes its entries', { skip: modelPickerBrowserSkip }, async t => {
   const { page, errors, pluginId } = await sharedStatusNativeBrowser(t, {
@@ -14269,6 +14458,43 @@ test('sidebar rows use CSS offscreen skipping while preserving 30px row geometry
   assert.ok(styles.projectCount > 0, 'project rows must be present for CSS verification');
 });
 
+test('subagent main view resolves byId-only children without guessing during handoff', async () => {
+  const { currentMainSessionId, isSubagentMainSession } = await loadClientExports(
+    'currentMainSessionId, isSubagentMainSession');
+  const state = { ids: ['parent'], byId: {
+    parent: { id: 'parent', retainedBy: {} },
+    child: { id: 'child', origin: 'subagent', retainedBy: { mainView: 1 } }
+  } };
+  const service = { subagentAddress: id => id === 'child' ? { childSessionId: id } : undefined };
+  assert.equal(currentMainSessionId(state), 'child');
+  assert.equal(isSubagentMainSession(state, service), true);
+  assert.equal(currentMainSessionId({ ids: [], byId: {} }), null, 'no retained main session is ambiguous');
+  assert.equal(isSubagentMainSession({ ids: [], byId: {} }, service), false);
+  const both = { ...state, byId: { ...state.byId,
+    parent: { id: 'parent', retainedBy: { mainView: 1 } } } };
+  assert.equal(currentMainSessionId(both), null);
+  assert.equal(isSubagentMainSession(both, service), false);
+  const twoChildren = { ids: ['parent'], byId: {
+    childA: { id: 'childA', origin: 'subagent', retainedBy: { mainView: 1 } },
+    childB: { id: 'childB', origin: 'subagent', retainedBy: { mainView: 1 } }
+  } };
+  assert.equal(currentMainSessionId(twoChildren), null, 'two retained children are ambiguous');
+  const ordinary = { ids: ['ordinary'], byId: {
+    ordinary: { id: 'ordinary', origin: 'main', retainedBy: { mainView: 1 } }
+  } };
+  assert.equal(currentMainSessionId(ordinary), 'ordinary');
+  assert.equal(isSubagentMainSession(ordinary, service), false, 'ordinary origin is not guessed as subagent');
+  const noAddress = { ids: ['child'], byId: {
+    child: { id: 'child', origin: 'subagent', retainedBy: { mainView: 1 } }
+  } };
+  assert.equal(currentMainSessionId(noAddress), 'child');
+  assert.equal(isSubagentMainSession(noAddress, { subagentAddress: () => undefined }), false,
+    'origin alone cannot establish subagent identity');
+  const inherited = Object.create({ ghost: { id: 'ghost', retainedBy: { mainView: 1 } } });
+  inherited.child = state.byId.child;
+  assert.equal(currentMainSessionId({ ids: [], byId: inherited }), 'child', 'inherited keys are ignored');
+});
+
 test('subagent page projection notifies only when the unique main session changes identity', async () => {
   const exports = await loadClientExports('createDerivedSource: createDerivedSource, isSubagentMainSession: isSubagentMainSession');
   const listeners = new Set();
@@ -14303,6 +14529,26 @@ test('subagent page projection notifies only when the unique main session change
   assert.equal(listeners.size, 0, 'unsubscribing releases the upstream listener');
 });
 
+test('subagent workspace consumers resolve byId-only sessions and hide ambiguity', async () => {
+  const { pickSessionWorkspace } = await loadClientExports('pickSessionWorkspace');
+  const workspaces = { items: [{ workspaceId: 'w', title: 'Workspace', path: 'C:/repo', sessionIds: ['child'] }] };
+  const byIdOnly = { ids: ['parent'], byId: {
+    parent: { id: 'parent', cwd: 'C:/other', retainedBy: {} },
+    child: { id: 'child', cwd: 'C:/repo/project', retainedBy: { mainView: 1 } }
+  } };
+  assert.equal(pickSessionWorkspace(byIdOnly, workspaces)?.workspaceId, 'w');
+  const ambiguous = { ...byIdOnly, byId: {
+    ...byIdOnly.byId,
+    parent: { ...byIdOnly.byId.parent, retainedBy: { mainView: 1 } }
+  } };
+  assert.equal(pickSessionWorkspace(ambiguous, workspaces), null);
+  const twoChildren = { ids: ['parent'], byId: {
+    childA: { id: 'childA', cwd: 'C:/repo/project', retainedBy: { mainView: 1 } },
+    childB: { id: 'childB', cwd: 'C:/repo/project', retainedBy: { mainView: 1 } }
+  } };
+  assert.equal(pickSessionWorkspace(twoChildren, workspaces), null);
+});
+
 test('brand and subagent controls compute plugin styles without touching ordinary controls', {
   skip: !chromium || !browserPath ? 'Playwright/Chromium unavailable' : false,
 }, async t => {
@@ -14319,9 +14565,12 @@ test('brand and subagent controls compute plugin styles without touching ordinar
           <span><button id="ancestor" data-subagent-action><span>Ancestor</span></button></span>
           <span data-dsc-header-title><div data-subagent-action><button id="current" aria-haspopup="dialog"><span>Child title</span><svg width="12" height="12"></svg></button></div></span>
         </nav>
-      </header><div data-composer-seat data-conversation-region="composer">
-        <div data-slot="conversation.composer"><div data-chain-overlay-fallback style="display:none"><div data-composer-card>Normal fallback</div></div>
-        <div id="readonly" role="status"><strong>Read only</strong><span>Reason</span></div></div>
+      </header><div data-conversation-content data-conversation-variant="main"><div data-conversation-scroll>
+        <div data-composer-seat data-conversation-region="composer">
+          <div data-slot="conversation.composer" data-plugin="@deepseek-ai/dsh-client-ui-subagent"><div data-chain-overlay-fallback style="display:none"><div data-composer-card>Normal fallback</div></div>
+          <div id="readonly" role="status"><strong>Read only</strong><span>Reason</span></div></div>
+        </div>
+      </div></div>
       </div></div>
       <div data-subagent-panel role="dialog"><div role="treeitem"><button id="menu-row">Child row</button></div></div>
     </body>`);
